@@ -16,7 +16,7 @@ jobs:
     name: Build macOS (Apple Silicon)
     runs-on: macos-14
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Versi tag harus sama dengan versi aplikasi
         if: startsWith(github.ref, 'refs/tags/')
