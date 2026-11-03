@@ -26,7 +26,7 @@ jobs:
     name: Lint (fmt · clippy · JS)
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Dependensi sistem Tauri (Linux)
         run: |
@@ -76,7 +76,7 @@ jobs:
       ADS_PW: testpw
       ADS_TLS_DIR: ${{ github.workspace }}/tls
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Dependensi sistem Tauri (Linux)
         run: |
