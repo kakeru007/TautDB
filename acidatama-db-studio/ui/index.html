@@ -4,6 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>ACIDATAMA DB STUDIO</title>
+<script src="theme.js"></script>
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
@@ -54,6 +55,11 @@
       <button class="nav" data-view="help"><span class="ico">?</span>Panduan<kbd>⌘9</kbd></button>
     </nav>
     <div class="sidebar-foot small muted">
+      <div class="seg theme-seg" title="Tema tampilan">
+        <button class="seg-btn" data-theme-set="light" title="Terang">☀︎</button>
+        <button class="seg-btn" data-theme-set="dark" title="Gelap">☾</button>
+        <button class="seg-btn" data-theme-set="system" title="Ikuti sistem macOS">◐</button>
+      </div>
       <button class="btn small ghost lock-btn" id="lock-now" hidden title="⌃⌘L">🔒 Kunci sekarang</button>
       <div>🔒 Password di macOS Keychain</div>
       <div>🛡 Strict mode &amp; verifikasi checksum</div>
@@ -409,9 +415,18 @@
       <header class="view-head">
         <div>
           <h1>Pengaturan <button class="help-btn" data-goto-help="kunci" title="Bantuan">?</button></h1>
-          <p class="muted">Keamanan aplikasi dan data lokal.</p>
+          <p class="muted">Tampilan, keamanan aplikasi, dan data lokal.</p>
         </div>
       </header>
+      <div class="card">
+        <h2>🎨 Tampilan</h2>
+        <div class="seg theme-seg theme-big" style="max-width:460px">
+          <button class="seg-btn" data-theme-set="light">☀︎ Terang</button>
+          <button class="seg-btn" data-theme-set="dark">☾ Gelap</button>
+          <button class="seg-btn" data-theme-set="system">◐ Ikuti sistem</button>
+        </div>
+        <p class="hint" id="theme-hint"></p>
+      </div>
       <div class="card">
         <h2>🔒 Kunci aplikasi</h2>
         <p class="small muted" id="set-method"></p>
@@ -554,6 +569,7 @@
 <ul>
   <li>Aktifkan di <a data-view-link="settings">Pengaturan</a>. Aplikasi terkunci saat dibuka, saat tidak aktif selama waktu yang dipilih, atau saat Anda menekan <kbd>⌃⌘L</kbd>.</li>
   <li>Buka kunci dengan <b>sidik jari (Touch ID)</b>. Bila Touch ID belum diatur di Mac, macOS meminta <b>password login Mac</b>.</li>
+  <li><b>Tema</b>: Terang, Gelap, atau Ikuti sistem — di Pengaturan, tombol ☀︎ ☾ ◐ di bawah sidebar, atau <kbd>⇧⌘T</kbd>.</li>
   <li><b>Password aplikasi</b> (opsional) sebagai alternatif. 5 kali salah → jeda 30 detik, berlipat hingga 15 menit.</li>
   <li>Menonaktifkan kunci atau mengubah password butuh verifikasi ulang.</li>
 </ul>
@@ -670,6 +686,7 @@
 <table class="doc">
 <tr><td><kbd>⌘1</kbd> … <kbd>⌘9</kbd>, <kbd>⌘,</kbd></td><td>Pindah menu · Pengaturan</td></tr>
 <tr><td><kbd>⌃⌘L</kbd></td><td>Kunci aplikasi sekarang</td></tr>
+<tr><td><kbd>⇧⌘T</kbd></td><td>Ganti tema: terang → gelap → ikuti sistem</td></tr>
 <tr><td><kbd>⌘S</kbd></td><td>Simpan tabel/objek di DB Designer, simpan query di SQL Query</td></tr>
 <tr><td><kbd>⌘↵</kbd></td><td>Jalankan query (pilihan/semua) · Validasi Penuh di Transfer Kustom</td></tr>
 <tr><td><kbd>⇧⌘↵</kbd></td><td>Jalankan semua statement di editor</td></tr>

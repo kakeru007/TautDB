@@ -2433,6 +2433,43 @@ $('set-pw-del').onclick = async () => {
   renderSettings().catch(fail);
 };
 
+
+/* =====================================================================
+   Tema: terang / gelap / ikuti sistem
+   ===================================================================== */
+const THEMES = ['light', 'dark', 'system'];
+const THEME_LABEL = { light: 'Terang', dark: 'Gelap', system: 'Ikuti sistem' };
+const darkQuery = window.matchMedia('(prefers-color-scheme: dark)');
+
+function applyTheme(t, { save = true } = {}) {
+  if (!THEMES.includes(t)) t = 'system';
+  const root = document.documentElement;
+  if (t === 'system') root.removeAttribute('data-theme'); else root.setAttribute('data-theme', t);
+  if (save) ls.set('theme', t);
+  $$('[data-theme-set]').forEach((b) => b.classList.toggle('active', b.dataset.themeSet === t));
+  const now = t === 'system' ? (darkQuery.matches ? 'gelap' : 'terang') : THEME_LABEL[t].toLowerCase();
+  if ($('theme-hint')) $('theme-hint').textContent = t === 'system'
+    ? `Mengikuti pengaturan macOS (System Settings → Appearance) — saat ini ${now}. Berubah otomatis bila macOS berganti mode.`
+    : `Selalu ${now}, apa pun pengaturan macOS.`;
+  // Samakan title bar jendela macOS (null = ikuti sistem).
+  try { T.window?.getCurrentWindow?.().setTheme(t === 'system' ? null : t); } catch { /* abaikan */ }
+}
+const currentTheme = () => ls.get('theme', 'system');
+document.addEventListener('click', (e) => {
+  const b = e.target.closest('[data-theme-set]');
+  if (b) { applyTheme(b.dataset.themeSet); toast(`Tema: ${THEME_LABEL[b.dataset.themeSet]}.`); }
+});
+document.addEventListener('keydown', (e) => {
+  if (e.metaKey && e.shiftKey && e.key.toLowerCase() === 't' && $('lock').hidden) {
+    e.preventDefault();
+    const next = THEMES[(THEMES.indexOf(currentTheme()) + 1) % THEMES.length];
+    applyTheme(next);
+    toast(`Tema: ${THEME_LABEL[next]}.`);
+  }
+});
+darkQuery.addEventListener('change', () => { if (currentTheme() === 'system') applyTheme('system', { save: false }); });
+applyTheme(currentTheme(), { save: false });
+
 /* ------------------------------------------------------------- Panduan */
 (function initHelp() {
   const sections = $$('#help-body section');

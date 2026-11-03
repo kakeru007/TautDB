@@ -31,8 +31,33 @@
   --shadow: 0 8px 28px rgba(0,0,0,.12);
   color-scheme: light;
 }
+/* Tema gelap: dipaksa lewat data-theme="dark", atau mengikuti sistem bila tidak dipaksa terang. */
+:root[data-theme="dark"] {
+  --logo-top-l: #2a6236;
+  --logo-top-r: #8a4f1c;
+  --bg: #121614;
+  --panel: #1a201c;
+  --side: #161b18;
+  --text: #f1f3f1;
+  --muted: #9aa39d;
+  --line: #2c3530;
+  --hover: #222a25;
+  --accent: #5bcc76;
+  --accent-bg: #2E9E48;
+  --accent-soft: #1c3a24;
+  --ok: #5bcc76;
+  --ok-soft: #173322;
+  --warn: #f59e4f;
+  --warn-soft: #3a2612;
+  --err: #ff6b6b;
+  --err-soft: #3d1c1c;
+  --info: #8fb3e8;
+  --info-soft: #1f2a3a;
+  --shadow: 0 10px 34px rgba(0,0,0,.55);
+  color-scheme: dark;
+}
 @media (prefers-color-scheme: dark) {
-  :root {
+  :root:not([data-theme="light"]) {
     --logo-top-l: #2a6236;
     --logo-top-r: #8a4f1c;
     --bg: #121614;
@@ -385,8 +410,9 @@ table.doc td:first-child { white-space: nowrap; font-weight: 520; }
 .tk-num { color: #0a66d8; }
 .tk-id { color: #8a5a00; }
 .tk-com { color: var(--muted); font-style: italic; }
+:root[data-theme="dark"] .tk-kw { color: #6fd38a; } :root[data-theme="dark"] .tk-fn { color: #f5a35c; } :root[data-theme="dark"] .tk-str { color: #c7a2ff; } :root[data-theme="dark"] .tk-num { color: #79b8ff; } :root[data-theme="dark"] .tk-id { color: #e3c06b; }
 @media (prefers-color-scheme: dark) {
-  .tk-kw { color: #6fd38a; } .tk-fn { color: #f5a35c; } .tk-str { color: #c7a2ff; } .tk-num { color: #79b8ff; } .tk-id { color: #e3c06b; }
+  :root:not([data-theme="light"]) .tk-kw { color: #6fd38a; } :root:not([data-theme="light"]) .tk-fn { color: #f5a35c; } :root:not([data-theme="light"]) .tk-str { color: #c7a2ff; } :root:not([data-theme="light"]) .tk-num { color: #79b8ff; } :root:not([data-theme="light"]) .tk-id { color: #e3c06b; }
 }
 
 /* ---------- SQL Query ---------- */
@@ -453,3 +479,8 @@ table.datagrid th .ki { font-size: 10px; margin-left: 3px; }
 .cell-ed input, .cell-ed textarea { font: 11.5px var(--mono); padding: 3px 5px; background: var(--panel); }
 .cell-ed textarea { min-height: 60px; resize: vertical; }
 .cell-ed .btn { padding: 2px 6px; font-size: 10.5px; }
+
+/* ---------- Pilihan tema ---------- */
+.theme-seg { margin: 0 0 8px; }
+.theme-seg .seg-btn { font-size: 13px; padding: 3px 0; }
+.theme-big .seg-btn { padding: 8px 10px; font-size: 12.5px; }
