@@ -12,7 +12,7 @@ const step = (m) => console.log('▶ ' + m);
   await page.addInitScript(() => {
     window.__errToasts = [];
     new MutationObserver((ms) => ms.forEach((m) => m.addedNodes.forEach((n) => { if (n.classList?.contains('err')) window.__errToasts.push(n.textContent); })))
-      .observe(document.documentElement, { childList: true, subtree: true });
+      .observe(document, { childList: true, subtree: true });   // `document` selalu ada, documentElement belum tentu
   });
   page.on('pageerror', (e) => errors.push('pageerror: ' + e.message));
   page.on('console', (m) => { if (m.type() === 'error') errors.push('console: ' + m.text()); });
