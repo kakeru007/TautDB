@@ -11,7 +11,7 @@ const step = (m) => console.log('▶ ' + m);
   // Rekam setiap toast error (aplikasi menangkap error JS lalu menampilkannya sebagai toast).
   await page.addInitScript(() => {
     window.__errToasts = [];
-    new MutationObserver((ms) => ms.forEach((m) => m.addedNodes.forEach((n) => { if (n.classList?.contains('err')) window.__errToasts.push(n.textContent); })))
+    new MutationObserver((ms) => ms.forEach((m) => m.addedNodes.forEach((n) => { if (n.classList?.contains('toast') && n.classList.contains('err')) window.__errToasts.push(n.textContent); })))
       .observe(document, { childList: true, subtree: true });   // `document` selalu ada, documentElement belum tentu
   });
   page.on('pageerror', (e) => errors.push('pageerror: ' + e.message));
