@@ -20,9 +20,9 @@ mysql = "25"
 chrono = "0.4"
 dirs = "7"
 keyring = { version = "3", features = ["apple-native"] }
-pbkdf2 = "0.12"
-sha2 = "0.10"
-rand = "0.8"
+pbkdf2 = "0.13"
+sha2 = "0.11"
+rand = "0.9"
 
 [dev-dependencies]
 tiny_http = "0.12"
