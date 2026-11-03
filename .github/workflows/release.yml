@@ -40,6 +40,15 @@ jobs:
           projectPath: acidatama-db-studio
           tagName: ${{ github.ref_name }}
           releaseName: "ACIDATAMA DB STUDIO ${{ github.ref_name }}"
-          releaseBody: "Lihat CHANGELOG.md untuk daftar perubahan. Installer belum di-sign Apple: buka pertama kali lewat klik kanan → Open."
+          releaseBody: |
+            ## Instalasi
+            1. Unduh file `.dmg` di bawah, buka, lalu seret **ACIDATAMA DB STUDIO** ke folder **Applications**.
+            2. Buka aplikasinya. Karena belum ditandatangani Apple Developer ID, macOS akan memblokir dengan pesan *"Apple could not verify…"* — klik **Done**.
+            3. Buka **System Settings → Privacy & Security**, gulir ke bawah, klik **Open Anyway**, lalu masukkan password Mac. Langkah ini hanya sekali.
+            4. Saat pertama terhubung ke server di jaringan lokal, pilih **Allow** pada dialog izin *Local Network*.
+
+            **Kebutuhan:** Mac Apple Silicon (M1 atau lebih baru), macOS 11+.
+
+            Daftar perubahan lengkap ada di [CHANGELOG.md](https://github.com/adhisuranto/acidatama-db-studio/blob/main/CHANGELOG.md).
           releaseDraft: true
           prerelease: false
