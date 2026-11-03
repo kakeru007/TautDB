@@ -7,13 +7,35 @@
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <defs>
+    <clipPath id="lg-left"><rect x="0" y="0" width="60" height="140"/></clipPath>
+    <clipPath id="lg-right"><rect x="60" y="0" width="60" height="140"/></clipPath>
+    <symbol id="logo-db" viewBox="0 0 120 140">
+      <circle cx="60" cy="13" r="11" fill="var(--logo-dot)"/>
+      <g clip-path="url(#lg-left)" fill="var(--logo-l)">
+        <path d="M8 40 A52 12 0 0 0 112 40 V64 A52 12 0 0 1 8 64 Z"/>
+        <path d="M8 72 A52 12 0 0 0 112 72 V94 A52 12 0 0 1 8 94 Z"/>
+        <path d="M8 102 A52 12 0 0 0 112 102 V124 A52 12 0 0 1 8 124 Z"/>
+        <ellipse cx="60" cy="40" rx="52" ry="12" fill="var(--logo-top-l)"/>
+      </g>
+      <g clip-path="url(#lg-right)" fill="var(--logo-r)">
+        <path d="M8 40 A52 12 0 0 0 112 40 V64 A52 12 0 0 1 8 64 Z"/>
+        <path d="M8 72 A52 12 0 0 0 112 72 V94 A52 12 0 0 1 8 94 Z"/>
+        <path d="M8 102 A52 12 0 0 0 112 102 V124 A52 12 0 0 1 8 124 Z"/>
+        <ellipse cx="60" cy="40" rx="52" ry="12" fill="var(--logo-top-r)"/>
+      </g>
+    </symbol>
+  </defs>
+</svg>
 <div class="app">
   <aside class="sidebar">
     <div class="brand">
-      <div class="logo">DB</div>
+      <svg class="logo" role="img" aria-label="Logo ACIDATAMA DB STUDIO"><use href="#logo-db"/></svg>
       <div>
-        <div class="brand-name">ACIDATAMA DB STUDIO</div>
-        <div class="brand-sub">Designer · Query · Upgrade · Transfer MariaDB</div>
+        <div class="brand-kicker">ACIDATAMA</div>
+        <div class="wordmark"><span class="g">DB</span> STUDIO</div>
+        <div class="tagline" title="Designer · Query · Upgrade · Transfer"><i class="g"></i><i class="o"></i>MARIADB TOOLKIT</div>
       </div>
     </div>
     <nav>
@@ -667,8 +689,10 @@
 <!-- Layar kunci -->
 <div id="lock" class="lock" hidden>
   <div class="lock-box">
-    <div class="logo lock-logo">DB</div>
-    <h1>ACIDATAMA DB STUDIO</h1>
+    <svg class="lock-logo" role="img" aria-label="Logo"><use href="#logo-db"/></svg>
+    <div class="brand-kicker">ACIDATAMA</div>
+    <h1 class="wordmark"><span class="g">DB</span> STUDIO</h1>
+    <div class="tagline"><i class="g"></i><i class="o"></i>DESIGNER · QUERY · UPGRADE · TRANSFER</div>
     <p class="muted">🔒 Aplikasi terkunci</p>
     <button class="btn primary lock-main" id="lock-system">👆 Buka dengan Touch ID</button>
     <div id="lock-pw-wrap" hidden>
