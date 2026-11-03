@@ -13,7 +13,7 @@ Target respons: konfirmasi diterima dalam 3 hari kerja, penilaian awal dalam 7 h
 
 ## Cakupan
 
-Termasuk: aplikasi desktop (`acidatama-db-studio/`), script migrasi di root repo, dan workflow GitHub Actions.
+Termasuk: aplikasi desktop (`acidatama-db-studio/`) dan workflow GitHub Actions.
 
 Contoh yang dianggap celah:
 - Data berubah/terhapus tanpa konfirmasi atau di luar transaksi yang dijanjikan

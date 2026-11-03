@@ -23,7 +23,7 @@ env:
 jobs:
   # ---------------------------------------------------------------- 1. Lint
   lint:
-    name: Lint (fmt · clippy · JS · shell)
+    name: Lint (fmt · clippy · JS)
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
@@ -52,9 +52,6 @@ jobs:
       - name: Sintaks JavaScript
         run: |
           for f in $APP_DIR/ui/*.js $APP_DIR/tests/*.js; do node --check "$f"; done
-
-      - name: Sintaks shell
-        run: bash -n migrate_mariadb.sh
 
   # ---------------------------------------------------------------- 2. Test
   test:

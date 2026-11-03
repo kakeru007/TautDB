@@ -601,7 +601,7 @@
   <li>Setelah semua tabel selesai, foreign key dipasang kembali. Server memeriksa seluruh data; bila ada baris yatim, FK tersebut dilaporkan gagal tanpa mengubah data.</li>
 </ol>
 <p><b>Bila tabel sudah ada:</b> <i>Lewati</i> (aman, default) atau <i>DROP lalu buat ulang</i> (butuh konfirmasi).</p>
-<div class="callout warn">⚠ View, stored procedure/function, trigger, dan event <b>tidak ikut</b>. Pindahkan setelah data selesai, mis. dengan script <code>migrate_mariadb.sh prepare-dump</code>.</div>
+<div class="callout warn">⚠ View, stored procedure/function, trigger, dan event <b>tidak ikut</b>. Pindahkan setelah data selesai, mis. <code>mysqldump --no-data --no-create-info --routines --triggers --events NAMA_DB</code> lalu jalankan hasilnya di server baru (atau buat ulang lewat DB Designer → View / Fungsi / Prosedur).</div>
 </section>
 
 <section data-help="transfer">

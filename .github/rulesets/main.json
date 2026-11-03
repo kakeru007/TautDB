@@ -23,7 +23,7 @@
       "parameters": {
         "strict_required_status_checks_policy": true,
         "required_status_checks": [
-          { "context": "Lint (fmt · clippy · JS · shell)" },
+          { "context": "Lint (fmt · clippy · JS)" },
           { "context": "Test (unit · integration MariaDB 10.1 & 11.4 · TLS · E2E UI)" }
         ]
       }

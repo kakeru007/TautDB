@@ -9,6 +9,7 @@ Semua perubahan penting dicatat di sini. Format mengikuti [Keep a Changelog](htt
 
 ### Diubah
 - Kode Rust dirapikan dengan `rustfmt` dan lolos `clippy -D warnings`.
+- Repo kini hanya berisi aplikasi (`acidatama-db-studio/`) dan file alur kerja; tooling migrasi dump tidak lagi dilacak git.
 
 ## [1.0.0] — 2026-11-03
 
@@ -21,4 +22,3 @@ Rilis pertama ACIDATAMA DB STUDIO.
 - Audit upgrade, clone database (MyISAM → InnoDB, tanggal 0000 → NULL, perbaikan error 1075), transfer kustom multi-kolom dengan verifikasi checksum.
 - Kunci aplikasi dengan Touch ID / password Mac dan password aplikasi opsional.
 - Tema terang / gelap / ikuti sistem; logo & palet brand Acidatama.
-- Tooling migrasi berbasis dump (`migrate_mariadb.sh`, `process_dump.php`, `verify_migration.php`).

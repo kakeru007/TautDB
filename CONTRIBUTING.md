@@ -76,7 +76,7 @@ File `transfer.rs`, `clone.rs`, `designer.rs`, `grid.rs`, `query.rs`, dan `lock.
 
 ## Data & rahasia
 
-- Jangan commit `.env.migration`, dump SQL, isi `backups/`, password, atau IP/hostname produksi.
+- Jangan commit file `.env`, dump SQL, backup database, password, atau IP/hostname produksi. `.gitignore` memakai pola whitelist: file baru di root repo tidak ikut git kecuali didaftarkan di sana.
 - Gunakan data contoh buatan di test. Samarkan data sensitif di screenshot dan lampiran issue.
 - Temukan celah keamanan? Ikuti [SECURITY.md](SECURITY.md), jangan buka issue publik.
 
