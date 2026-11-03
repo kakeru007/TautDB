@@ -92,6 +92,8 @@ pub fn system_method() -> &'static str {
 }
 
 /// Menampilkan dialog sistem macOS (Touch ID, atau password login Mac bila Touch ID belum diatur).
+/// Di luar macOS (mis. runner CI Linux) `reason` tidak dipakai karena tidak ada dialog sistem.
+#[cfg_attr(not(target_os = "macos"), allow(unused_variables))]
 pub fn system_auth(reason: &str) -> Result<(), String> {
     if system_method() == "none" {
         return Err("Autentikasi sistem (Touch ID / password Mac) tidak tersedia di perangkat ini.".into());
