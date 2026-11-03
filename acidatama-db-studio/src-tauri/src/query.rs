@@ -1,0 +1,884 @@
+//! Editor SQL: pemecah statement (mendukung DELIMITER), klasifikasi risiko, eksekusi per sesi
+//! dengan tiga mode (baca saja / transaksi manual / auto-commit), serta query tersimpan & riwayat.
+//!
+//! Keamanan:
+//! - Mode "read": hanya SELECT/SHOW/DESCRIBE/EXPLAIN/WITH/USE yang diizinkan, dijalankan di dalam
+//!   `START TRANSACTION READ ONLY` lalu di-ROLLBACK — fungsi tersimpan yang mencoba menulis pun gagal.
+//! - Mode "tx": perubahan ditahan dalam transaksi sampai pengguna menekan Commit/Rollback.
+//!   DDL (CREATE/ALTER/DROP…) diperingatkan karena MariaDB otomatis meng-commit transaksi.
+//! - Statement berisiko (UPDATE/DELETE tanpa WHERE, DROP, TRUNCATE, dll.) tidak dijalankan sebelum dikonfirmasi.
+
+use crate::db;
+use crate::store::{self, ConnConfig};
+use mysql::prelude::*;
+use mysql::{Conn, Value};
+use serde::{Deserialize, Serialize};
+use std::collections::{HashMap, HashSet};
+use std::sync::{Mutex, OnceLock};
+use std::time::Instant;
+
+// --------------------------------------------------------------------------
+// Pemecah statement
+// --------------------------------------------------------------------------
+
+/// Pecah teks SQL menjadi statement. Menghormati string, identifier ber-backtick, komentar,
+/// dan perintah `DELIMITER xx` (untuk badan procedure/function/trigger).
+pub fn split_sql(sql: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut cur = String::new();
+    let mut delim = ";".to_string();
+    let chars: Vec<char> = sql.chars().collect();
+    let n = chars.len();
+    let mut i = 0;
+    let mut line_start = true;
+
+    let flush = |cur: &mut String, out: &mut Vec<String>| {
+        let s = cur.trim();
+        if !s.is_empty() && !is_only_comments(s) {
+            out.push(s.to_string());
+        }
+        cur.clear();
+    };
+
+    while i < n {
+        // Perintah DELIMITER di awal baris (bukan bagian SQL server).
+        if line_start {
+            let mut j = i;
+            while j < n && (chars[j] == ' ' || chars[j] == '\t') {
+                j += 1;
+            }
+            let rest: String = chars[j..n.min(j + 10)].iter().collect();
+            if rest.to_uppercase().starts_with("DELIMITER ") || rest.to_uppercase().starts_with("DELIMITER\t") {
+                let mut k = j + 9;
+                while k < n && (chars[k] == ' ' || chars[k] == '\t') {
+                    k += 1;
+                }
+                let mut d = String::new();
+                while k < n && !chars[k].is_whitespace() {
+                    d.push(chars[k]);
+                    k += 1;
+                }
+                if !d.is_empty() {
+                    flush(&mut cur, &mut out);
+                    delim = d;
+                    while k < n && chars[k] != '\n' {
+                        k += 1;
+                    }
+                    i = k;
+                    continue;
+                }
+            }
+        }
+        let c = chars[i];
+        line_start = c == '\n';
+        match c {
+            '\'' | '"' | '`' => {
+                cur.push(c);
+                i += 1;
+                while i < n {
+                    let d = chars[i];
+                    cur.push(d);
+                    i += 1;
+                    if d == '\\' && c != '`' && i < n {
+                        cur.push(chars[i]);
+                        i += 1;
+                        continue;
+                    }
+                    if d == c {
+                        if i < n && chars[i] == c {
+                            cur.push(chars[i]);
+                            i += 1;
+                            continue;
+                        }
+                        break;
+                    }
+                }
+                continue;
+            }
+            '-' if i + 1 < n && chars[i + 1] == '-' && (i + 2 >= n || chars[i + 2].is_whitespace()) => {
+                while i < n && chars[i] != '\n' {
+                    cur.push(chars[i]);
+                    i += 1;
+                }
+                continue;
+            }
+            '#' => {
+                while i < n && chars[i] != '\n' {
+                    cur.push(chars[i]);
+                    i += 1;
+                }
+                continue;
+            }
+            '/' if i + 1 < n && chars[i + 1] == '*' => {
+                cur.push_str("/*");
+                i += 2;
+                while i < n && !(chars[i] == '*' && i + 1 < n && chars[i + 1] == '/') {
+                    cur.push(chars[i]);
+                    i += 1;
+                }
+                if i < n {
+                    cur.push_str("*/");
+                    i += 2;
+                }
+                continue;
+            }
+            _ => {}
+        }
+        let dl: Vec<char> = delim.chars().collect();
+        if i + dl.len() <= n && chars[i..i + dl.len()] == dl[..] {
+            flush(&mut cur, &mut out);
+            i += dl.len();
+            continue;
+        }
+        cur.push(c);
+        i += 1;
+    }
+    flush(&mut cur, &mut out);
+    out
+}
+
+fn is_only_comments(s: &str) -> bool {
+    strip_leading_comments(s).trim().is_empty()
+}
+
+/// Buang komentar & spasi di awal teks.
+pub fn strip_leading_comments(s: &str) -> &str {
+    let mut t = s.trim_start();
+    loop {
+        if t.starts_with("--") || t.starts_with('#') {
+            t = t.find('\n').map(|i| t[i + 1..].trim_start()).unwrap_or("");
+        } else if t.starts_with("/*") && !t.starts_with("/*!") {
+            t = t.find("*/").map(|i| t[i + 2..].trim_start()).unwrap_or("");
+        } else {
+            return t;
+        }
+    }
+}
+
+/// Kata-kata (huruf besar) di luar string/komentar — untuk klasifikasi.
+fn words(stmt: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut w = String::new();
+    let chars: Vec<char> = stmt.chars().collect();
+    let mut i = 0;
+    while i < chars.len() {
+        let c = chars[i];
+        if c == '\'' || c == '"' || c == '`' {
+            if !w.is_empty() {
+                out.push(std::mem::take(&mut w).to_uppercase());
+            }
+            i += 1;
+            while i < chars.len() && chars[i] != c {
+                if chars[i] == '\\' {
+                    i += 1;
+                }
+                i += 1;
+            }
+            i += 1;
+            continue;
+        }
+        if c == '-' && chars.get(i + 1) == Some(&'-') || c == '#' {
+            while i < chars.len() && chars[i] != '\n' {
+                i += 1;
+            }
+            continue;
+        }
+        if c == '/' && chars.get(i + 1) == Some(&'*') && chars.get(i + 2) != Some(&'!') {
+            i += 2;
+            while i + 1 < chars.len() && !(chars[i] == '*' && chars[i + 1] == '/') {
+                i += 1;
+            }
+            i += 2;
+            continue;
+        }
+        if c.is_alphanumeric() || c == '_' {
+            w.push(c);
+        } else if !w.is_empty() {
+            out.push(std::mem::take(&mut w).to_uppercase());
+        }
+        i += 1;
+    }
+    if !w.is_empty() {
+        out.push(w.to_uppercase());
+    }
+    out
+}
+
+/// Tabel yang dirujuk setelah FROM/INTO/UPDATE/JOIN/TABLE (heuristik, cukup untuk cek engine).
+pub fn referenced_tables(stmt: &str) -> Vec<(Option<String>, String)> {
+    let body = strip_leading_comments(stmt);
+    let mut toks: Vec<String> = Vec::new();
+    let mut cur = String::new();
+    let mut in_bt = false;
+    let mut in_str: Option<char> = None;
+    for c in body.chars() {
+        if let Some(q) = in_str {
+            if c == q {
+                in_str = None;
+            }
+            continue;
+        }
+        if in_bt {
+            cur.push(c);
+            if c == '`' {
+                in_bt = false;
+            }
+            continue;
+        }
+        match c {
+            '`' => {
+                cur.push(c);
+                in_bt = true;
+            }
+            '\'' | '"' => {
+                if !cur.is_empty() {
+                    toks.push(std::mem::take(&mut cur));
+                }
+                in_str = Some(c);
+            }
+            c if c.is_whitespace() || "(),;=".contains(c) => {
+                if !cur.is_empty() {
+                    toks.push(std::mem::take(&mut cur));
+                }
+            }
+            c => cur.push(c),
+        }
+    }
+    if !cur.is_empty() {
+        toks.push(cur);
+    }
+    const KEYS: [&str; 5] = ["FROM", "INTO", "UPDATE", "JOIN", "TABLE"];
+    const SKIP: [&str; 6] = ["SELECT", "LOW_PRIORITY", "IGNORE", "QUICK", "IF", "DUAL"];
+    let mut out = Vec::new();
+    for w in toks.windows(2) {
+        if KEYS.contains(&w[0].to_uppercase().as_str()) && !SKIP.contains(&w[1].to_uppercase().as_str()) {
+            let raw = &w[1];
+            let parts: Vec<String> = raw.split('.').map(|p| p.trim_matches('`').replace("``", "`")).filter(|p| !p.is_empty()).collect();
+            match parts.as_slice() {
+                [t] => out.push((None, t.clone())),
+                [d, t] => out.push((Some(d.clone()), t.clone())),
+                _ => {}
+            }
+        }
+    }
+    out.sort();
+    out.dedup();
+    out
+}
+
+#[derive(Debug, Clone, Serialize, PartialEq)]
+pub struct Classified {
+    /// "read" | "write" | "ddl" | "tx" | "use" | "other"
+    pub kind: String,
+    pub risk: Option<String>,
+}
+
+pub fn classify(stmt: &str) -> Classified {
+    let ws = words(strip_leading_comments(stmt).trim_start_matches('('));
+    let first = ws.first().map(String::as_str).unwrap_or("");
+    let has = |w: &str| ws.iter().any(|x| x == w);
+    let c = |kind: &str, risk: Option<String>| Classified { kind: kind.into(), risk };
+    match first {
+        "SELECT" | "WITH" | "VALUES" | "TABLE" => {
+            if has("OUTFILE") || has("DUMPFILE") {
+                c("write", Some("SELECT … INTO OUTFILE/DUMPFILE menulis file di server.".into()))
+            } else if has("FOR") && has("UPDATE") || has("LOCK") && has("SHARE") {
+                c("write", None)
+            } else {
+                c("read", None)
+            }
+        }
+        "SHOW" | "DESCRIBE" | "DESC" | "EXPLAIN" | "HELP" | "ANALYZE" if first != "ANALYZE" || has("SELECT") => c("read", None),
+        "USE" => c("use", None),
+        "UPDATE" | "DELETE" => {
+            let risk = if has("WHERE") {
+                None
+            } else {
+                Some(format!("{first} tanpa WHERE — mengubah/menghapus SEMUA baris tabel."))
+            };
+            c("write", risk)
+        }
+        "INSERT" | "REPLACE" | "LOAD" | "CALL" | "DO" | "SET" | "LOCK" | "UNLOCK" | "HANDLER" | "PREPARE" | "EXECUTE"
+        | "DEALLOCATE" => c("write", None),
+        "DROP" => c("ddl", Some("DROP — objek dan seluruh isinya dihapus permanen.".into())),
+        "TRUNCATE" => c("ddl", Some("TRUNCATE — seluruh isi tabel dihapus permanen (tidak bisa di-ROLLBACK).".into())),
+        "ALTER" | "CREATE" | "RENAME" | "GRANT" | "REVOKE" | "FLUSH" | "OPTIMIZE" | "REPAIR" | "ANALYZE" | "CHECK"
+        | "INSTALL" | "UNINSTALL" | "KILL" | "RESET" | "PURGE" | "CHANGE" | "SHUTDOWN" => {
+            let risk = if first == "ALTER" && has("DROP") {
+                Some("ALTER … DROP — kolom/index/partisi dihapus permanen.".to_string())
+            } else if first == "SHUTDOWN" || first == "KILL" {
+                Some(format!("{first} memengaruhi server/koneksi lain."))
+            } else {
+                None
+            };
+            c("ddl", risk)
+        }
+        "START" | "BEGIN" | "COMMIT" | "ROLLBACK" | "SAVEPOINT" | "RELEASE" | "XA" => c("tx", None),
+        _ => c("other", None),
+    }
+}
+
+// --------------------------------------------------------------------------
+// Sesi
+// --------------------------------------------------------------------------
+
+struct Session {
+    conn: Conn,
+    cfg_fp: String,
+    db: String,
+    in_tx: bool,
+}
+
+fn sessions() -> &'static Mutex<HashMap<String, Session>> {
+    static S: OnceLock<Mutex<HashMap<String, Session>>> = OnceLock::new();
+    S.get_or_init(|| Mutex::new(HashMap::new()))
+}
+fn busy() -> &'static Mutex<HashSet<String>> {
+    static B: OnceLock<Mutex<HashSet<String>>> = OnceLock::new();
+    B.get_or_init(|| Mutex::new(HashSet::new()))
+}
+fn running() -> &'static Mutex<HashMap<String, (ConnConfig, u32)>> {
+    static R: OnceLock<Mutex<HashMap<String, (ConnConfig, u32)>>> = OnceLock::new();
+    R.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+struct BusyGuard(String);
+impl Drop for BusyGuard {
+    fn drop(&mut self) {
+        busy().lock().unwrap().remove(&self.0);
+        running().lock().unwrap().remove(&self.0);
+    }
+}
+
+fn fingerprint(c: &ConnConfig) -> String {
+    format!("{}|{}|{}|{}|{}|{}", c.id, c.host, c.port, c.user, c.pass, c.tls)
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct RunSpec {
+    pub session: String,
+    pub conn_id: String,
+    #[serde(default)]
+    pub db: String,
+    pub sql: String,
+    /// "read" | "tx" | "auto"
+    pub mode: String,
+    #[serde(default)]
+    pub max_rows: usize,
+    #[serde(default)]
+    pub confirmed: bool,
+    #[serde(default)]
+    pub stop_on_error: Option<bool>,
+}
+
+#[derive(Debug, Clone, Serialize, Default)]
+pub struct StmtResult {
+    pub index: usize,
+    pub sql: String,
+    pub kind: String,
+    pub columns: Vec<String>,
+    pub rows: Vec<Vec<Option<String>>>,
+    pub truncated: bool,
+    pub total_rows: u64,
+    pub affected: u64,
+    pub last_insert_id: Option<u64>,
+    pub warnings: u16,
+    pub ms: u128,
+    pub error: Option<String>,
+    pub info: String,
+    /// Statement lengkap (untuk muat ulang hasil setelah edit grid).
+    pub full_sql: String,
+    /// Sel yang tampil tidak utuh (terpotong / ditampilkan heksa) — tidak boleh diedit: (baris, kolom).
+    pub locked_cells: Vec<(usize, usize)>,
+    /// Informasi edit langsung di grid (None = hanya baca, lihat `edit_reason`).
+    pub edit: Option<crate::grid::EditInfo>,
+    pub edit_reason: Option<String>,
+    #[serde(skip)]
+    pub col_meta: Vec<crate::grid::ColMeta>,
+}
+
+#[derive(Debug, Clone, Serialize, Default)]
+pub struct RunResult {
+    pub results: Vec<StmtResult>,
+    pub in_tx: bool,
+    pub needs_confirm: bool,
+    pub plan: Vec<(String, Classified)>,
+    pub blocked: Option<String>,
+    pub not_run: usize,
+    pub total_ms: u128,
+}
+
+/// (nilai tampilan, utuh?) — false bila dipotong atau ditampilkan sebagai heksa.
+fn cell(v: &Value) -> (Option<String>, bool) {
+    match v {
+        Value::NULL => (None, true),
+        Value::Bytes(b) => match std::str::from_utf8(b) {
+            Ok(s) if s.chars().count() > 20000 => (Some(format!("{}… ({} karakter)", s.chars().take(20000).collect::<String>(), s.chars().count())), false),
+            Ok(s) => (Some(s.to_string()), true),
+            Err(_) => {
+                let hex: String = b.iter().take(64).map(|x| format!("{x:02X}")).collect();
+                (Some(format!("0x{hex}{}", if b.len() > 64 { format!("… ({} byte)", b.len()) } else { String::new() })), false)
+            }
+        },
+        other => (db::vs(other), true),
+    }
+}
+
+fn preview(s: &str) -> String {
+    let one = s.split_whitespace().collect::<Vec<_>>().join(" ");
+    if one.chars().count() > 300 {
+        format!("{}…", one.chars().take(300).collect::<String>())
+    } else {
+        one
+    }
+}
+
+fn exec_one(conn: &mut Conn, sql: &str, max_rows: usize, r: &mut StmtResult) -> Result<(), String> {
+    let mut result = conn.query_iter(sql).map_err(db::err)?;
+    let mut first_set = true;
+    while let Some(set) = result.iter() {
+        let cols: Vec<String> = set.columns().as_ref().iter().map(|c| c.name_str().into_owned()).collect();
+        let meta: Vec<crate::grid::ColMeta> = set
+            .columns()
+            .as_ref()
+            .iter()
+            .map(|c| crate::grid::ColMeta {
+                schema: c.schema_str().into_owned(),
+                table: c.org_table_str().into_owned(),
+                alias: c.table_str().into_owned(),
+                name: c.org_name_str().into_owned(),
+                binary: c.character_set() == 63
+                    && !matches!(
+                        c.column_type(),
+                        mysql::consts::ColumnType::MYSQL_TYPE_LONG
+                            | mysql::consts::ColumnType::MYSQL_TYPE_LONGLONG
+                            | mysql::consts::ColumnType::MYSQL_TYPE_SHORT
+                            | mysql::consts::ColumnType::MYSQL_TYPE_TINY
+                            | mysql::consts::ColumnType::MYSQL_TYPE_INT24
+                            | mysql::consts::ColumnType::MYSQL_TYPE_NEWDECIMAL
+                            | mysql::consts::ColumnType::MYSQL_TYPE_DECIMAL
+                            | mysql::consts::ColumnType::MYSQL_TYPE_FLOAT
+                            | mysql::consts::ColumnType::MYSQL_TYPE_DOUBLE
+                            | mysql::consts::ColumnType::MYSQL_TYPE_DATE
+                            | mysql::consts::ColumnType::MYSQL_TYPE_DATETIME
+                            | mysql::consts::ColumnType::MYSQL_TYPE_TIMESTAMP
+                            | mysql::consts::ColumnType::MYSQL_TYPE_TIME
+                            | mysql::consts::ColumnType::MYSQL_TYPE_YEAR
+                            | mysql::consts::ColumnType::MYSQL_TYPE_NEWDATE
+                    ),
+            })
+            .collect();
+        let mut locked = Vec::new();
+        let affected = set.affected_rows();
+        let last_id = set.last_insert_id();
+        let warnings = set.warnings();
+        let info = set.info_str().into_owned();
+        let mut rows = Vec::new();
+        let mut total = 0u64;
+        for row in set {
+            let row = row.map_err(db::err)?;
+            total += 1;
+            if rows.len() < max_rows {
+                let ri = rows.len();
+                rows.push(
+                    (0..row.len())
+                        .map(|i| {
+                            let (v, whole) = row.as_ref(i).map(cell).unwrap_or((None, true));
+                            if !whole {
+                                locked.push((ri, i));
+                            }
+                            v
+                        })
+                        .collect(),
+                );
+            }
+        }
+        // Statement CALL bisa menghasilkan beberapa result set; tampilkan yang pertama yang berisi kolom.
+        if first_set || (r.columns.is_empty() && !cols.is_empty()) {
+            if !cols.is_empty() {
+                r.columns = cols;
+                r.rows = rows;
+                r.col_meta = meta;
+                r.locked_cells = locked;
+                r.total_rows = total;
+                r.truncated = total as usize > max_rows;
+            }
+            first_set = false;
+        }
+        r.affected += affected;
+        if last_id.is_some() && last_id != Some(0) {
+            r.last_insert_id = last_id;
+        }
+        r.warnings += warnings;
+        if !info.is_empty() {
+            r.info = info;
+        }
+    }
+    Ok(())
+}
+
+pub fn run(spec: &RunSpec) -> Result<RunResult, String> {
+    let mode = spec.mode.as_str();
+    if !matches!(mode, "read" | "tx" | "auto") {
+        return Err(format!("Mode '{mode}' tidak dikenal."));
+    }
+    let stmts = split_sql(&spec.sql);
+    if stmts.is_empty() {
+        return Err("Tidak ada query untuk dijalankan.".into());
+    }
+    let max_rows = if spec.max_rows == 0 { 1000 } else { spec.max_rows.min(50_000) };
+    let plan: Vec<(String, Classified)> = stmts.iter().map(|s| (preview(s), classify(s))).collect();
+    let mut out = RunResult { plan: plan.clone(), ..Default::default() };
+
+    // ---- Aturan per mode (sebelum menyentuh server)
+    if mode == "read" {
+        if let Some((s, c)) = plan.iter().find(|(_, c)| !matches!(c.kind.as_str(), "read" | "use")) {
+            out.blocked = Some(format!(
+                "Mode \"Baca saja\" hanya mengizinkan SELECT/SHOW/DESCRIBE/EXPLAIN. Statement ini bertipe {}:\n{s}\n\nGanti mode ke \"Transaksi\" untuk mengubah data.",
+                c.kind
+            ));
+            return Ok(out);
+        }
+    }
+    if mode == "tx" {
+        if let Some((s, _)) = plan.iter().find(|(_, c)| c.kind == "tx") {
+            out.blocked = Some(format!(
+                "Di mode \"Transaksi\", gunakan tombol Commit/Rollback — jangan menulis BEGIN/COMMIT/ROLLBACK sendiri:\n{s}"
+            ));
+            return Ok(out);
+        }
+    }
+    // Tabel non-transaksional (MyISAM/Aria/…): perubahan langsung permanen walau di mode Transaksi.
+    let mut plan = plan;
+    if mode != "read" && plan.iter().any(|(_, c)| c.kind == "write") {
+        if let Ok(cfg) = store::get(&spec.conn_id) {
+            if let Ok(mut pc) = db::pooled(&cfg) {
+                for (i, s) in stmts.iter().enumerate() {
+                    if plan[i].1.kind != "write" {
+                        continue;
+                    }
+                    for (d, t) in referenced_tables(s) {
+                        let schema = d.unwrap_or_else(|| spec.db.clone());
+                        if schema.is_empty() {
+                            continue;
+                        }
+                        let eng: Option<Option<String>> = pc
+                            .exec_first("SELECT ENGINE FROM information_schema.TABLES WHERE TABLE_SCHEMA=? AND TABLE_NAME=?", (&schema, &t))
+                            .unwrap_or(None);
+                        if let Some(Some(e)) = eng {
+                            if !e.eq_ignore_ascii_case("InnoDB") {
+                                let msg = format!(
+                                    "Tabel {schema}.{t} ber-engine {e} (non-transaksional): perubahan LANGSUNG PERMANEN{}",
+                                    if mode == "tx" { " — tombol Rollback TIDAK bisa membatalkannya." } else { "." }
+                                );
+                                let c = &mut plan[i].1;
+                                c.risk = Some(match &c.risk {
+                                    Some(r) => format!("{r} {msg}"),
+                                    None => msg,
+                                });
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        out.plan = plan.clone();
+    }
+    let needs = mode != "read" && plan.iter().any(|(_, c)| matches!(c.kind.as_str(), "write" | "ddl" | "other") || c.risk.is_some());
+    if needs && !spec.confirmed {
+        out.needs_confirm = true;
+        out.in_tx = session_in_tx(&spec.session);
+        return Ok(out);
+    }
+
+    // ---- Ambil sesi (eksklusif)
+    {
+        let mut b = busy().lock().unwrap();
+        if !b.insert(spec.session.clone()) {
+            return Err("Query sebelumnya di tab ini masih berjalan.".into());
+        }
+    }
+    let _guard = BusyGuard(spec.session.clone());
+    let cfg = store::get(&spec.conn_id)?;
+    let fp = fingerprint(&cfg);
+    let existing = sessions().lock().unwrap().remove(&spec.session);
+    let mut sess = match existing {
+        Some(s) if s.cfg_fp == fp => s,
+        Some(s) if s.in_tx => {
+            sessions().lock().unwrap().insert(spec.session.clone(), s);
+            return Err("Masih ada transaksi terbuka di koneksi sebelumnya. Commit atau Rollback dulu sebelum ganti koneksi.".into());
+        }
+        _ => Session { conn: db::connect(&cfg, None)?, cfg_fp: fp, db: String::new(), in_tx: false },
+    };
+    if mode == "read" && sess.in_tx {
+        sessions().lock().unwrap().insert(spec.session.clone(), sess);
+        return Err("Ada transaksi terbuka. Commit atau Rollback dulu sebelum memakai mode \"Baca saja\".".into());
+    }
+    running().lock().unwrap().insert(spec.session.clone(), (cfg.clone(), sess.conn.connection_id()));
+
+    let t0 = Instant::now();
+    let res = (|| -> Result<(), String> {
+        if !spec.db.is_empty() && spec.db != sess.db {
+            sess.conn.query_drop(format!("USE {}", db::q(&spec.db))).map_err(db::err)?;
+            sess.db = spec.db.clone();
+        }
+        db::enforce_strict(&mut sess.conn)?;
+        match mode {
+            "read" => sess.conn.query_drop("START TRANSACTION READ ONLY").map_err(db::err)?,
+            "tx" if !sess.in_tx => {
+                sess.conn.query_drop("START TRANSACTION").map_err(db::err)?;
+                sess.in_tx = true;
+            }
+            _ => {}
+        }
+        let stop = spec.stop_on_error.unwrap_or(true);
+        for (i, s) in stmts.iter().enumerate() {
+            let mut r = StmtResult { index: i, sql: preview(s), kind: plan[i].1.kind.clone(), full_sql: s.clone(), ..Default::default() };
+            let st = Instant::now();
+            if let Err(e) = exec_one(&mut sess.conn, s, max_rows, &mut r) {
+                r.error = Some(e);
+            }
+            r.ms = st.elapsed().as_millis();
+            if r.error.is_none() && !r.columns.is_empty() {
+                let cur_db = sess.db.clone();
+                match crate::grid::edit_info(&mut sess.conn, s, &cur_db, &r.col_meta) {
+                    Ok(info) => r.edit = Some(info),
+                    Err(reason) => r.edit_reason = Some(reason),
+                }
+            }
+            if plan[i].1.kind == "use" {
+                if let Ok(Some(d)) = sess.conn.query_first::<Option<String>, _>("SELECT DATABASE()") {
+                    sess.db = d.unwrap_or_default();
+                }
+            }
+            if mode == "tx" && plan[i].1.kind == "ddl" && r.error.is_none() {
+                // DDL meng-commit transaksi secara implisit; mulai transaksi baru agar sisa statement tetap tertahan.
+                r.info = format!("{} Catatan: DDL meng-commit transaksi secara otomatis.", r.info).trim().to_string();
+                sess.conn.query_drop("START TRANSACTION").map_err(db::err)?;
+            }
+            let failed = r.error.is_some();
+            out.results.push(r);
+            if failed && stop {
+                out.not_run = stmts.len() - i - 1;
+                break;
+            }
+        }
+        Ok(())
+    })();
+    if mode == "read" {
+        let _ = sess.conn.query_drop("ROLLBACK");
+    }
+    out.total_ms = t0.elapsed().as_millis();
+    out.in_tx = sess.in_tx;
+    let healthy = sess.conn.ping().is_ok();
+    if healthy {
+        sessions().lock().unwrap().insert(spec.session.clone(), sess);
+    } else {
+        out.in_tx = false;
+    }
+    res?;
+    Ok(out)
+}
+
+fn session_in_tx(session: &str) -> bool {
+    sessions().lock().unwrap().get(session).map(|s| s.in_tx).unwrap_or(false)
+}
+
+/// Selesaikan transaksi sesi: commit = true untuk COMMIT, false untuk ROLLBACK.
+/// Mengembalikan peringatan bila ROLLBACK tidak bisa membatalkan semuanya (tabel non-transaksional).
+pub fn finish(session: &str, commit: bool) -> Result<Option<String>, String> {
+    if busy().lock().unwrap().contains(session) {
+        return Err("Query masih berjalan — tunggu selesai atau batalkan dulu.".into());
+    }
+    let mut map = sessions().lock().unwrap();
+    let s = map.get_mut(session).ok_or("Tidak ada sesi aktif.")?;
+    s.conn.query_drop(if commit { "COMMIT" } else { "ROLLBACK" }).map_err(db::err)?;
+    s.in_tx = false;
+    if !commit {
+        let warns: Vec<mysql::Row> = s.conn.query("SHOW WARNINGS").unwrap_or_default();
+        if warns.iter().any(|w| db::row_strings(w).get(1).cloned().flatten().as_deref() == Some("1196")) {
+            return Ok(Some(
+                "Sebagian perubahan TIDAK bisa dibatalkan karena mengenai tabel non-transaksional (MyISAM/Aria). Perubahan pada tabel InnoDB sudah dibatalkan.".into(),
+            ));
+        }
+    }
+    Ok(None)
+}
+
+pub fn cancel(session: &str) {
+    let r = running().lock().unwrap().get(session).cloned();
+    if let Some((cfg, id)) = r {
+        if let Ok(mut k) = db::connect(&cfg, None) {
+            let _ = k.query_drop(format!("KILL QUERY {id}"));
+        }
+    }
+}
+
+pub fn close(session: &str) {
+    if let Some(mut s) = sessions().lock().unwrap().remove(session) {
+        let _ = s.conn.query_drop("ROLLBACK");
+    }
+}
+
+pub fn status(session: &str) -> bool {
+    session_in_tx(session)
+}
+
+// --------------------------------------------------------------------------
+// Query tersimpan & riwayat (disimpan lokal di folder aplikasi)
+// --------------------------------------------------------------------------
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct SavedQuery {
+    #[serde(default)]
+    pub id: String,
+    pub name: String,
+    pub sql: String,
+    #[serde(default)]
+    pub conn_id: String,
+    #[serde(default)]
+    pub db: String,
+    #[serde(default)]
+    pub updated: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct HistoryItem {
+    pub sql: String,
+    pub conn_id: String,
+    pub db: String,
+    pub mode: String,
+    pub at: String,
+    pub ok: bool,
+    pub ms: u128,
+    pub summary: String,
+}
+
+fn read_json<T: serde::de::DeserializeOwned + Default>(file: &str) -> T {
+    std::fs::read_to_string(store::app_dir().join(file))
+        .ok()
+        .and_then(|s| serde_json::from_str(&s).ok())
+        .unwrap_or_default()
+}
+
+fn write_json<T: Serialize>(file: &str, v: &T) -> Result<(), String> {
+    store::write_private(&store::app_dir().join(file), &serde_json::to_string_pretty(v).map_err(|e| e.to_string())?)
+}
+
+pub fn saved_list() -> Vec<SavedQuery> {
+    let mut v: Vec<SavedQuery> = read_json("queries.json");
+    v.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
+    v
+}
+
+pub fn saved_save(mut q: SavedQuery) -> Result<SavedQuery, String> {
+    if q.name.trim().is_empty() {
+        return Err("Nama query wajib diisi.".into());
+    }
+    q.name = q.name.trim().to_string();
+    let mut all: Vec<SavedQuery> = read_json("queries.json");
+    if q.id.is_empty() {
+        q.id = store::new_id("q");
+    }
+    if all.iter().any(|x| x.id != q.id && x.name.eq_ignore_ascii_case(&q.name)) {
+        return Err(format!("Sudah ada query bernama '{}'.", q.name));
+    }
+    q.updated = chrono::Local::now().format("%Y-%m-%d %H:%M:%S").to_string();
+    match all.iter_mut().find(|x| x.id == q.id) {
+        Some(slot) => *slot = q.clone(),
+        None => all.push(q.clone()),
+    }
+    write_json("queries.json", &all)?;
+    Ok(q)
+}
+
+pub fn saved_delete(id: &str) -> Result<(), String> {
+    let mut all: Vec<SavedQuery> = read_json("queries.json");
+    all.retain(|x| x.id != id);
+    write_json("queries.json", &all)
+}
+
+pub fn history() -> Vec<HistoryItem> {
+    read_json("history.json")
+}
+
+pub fn history_add(item: HistoryItem) {
+    let mut all: Vec<HistoryItem> = read_json("history.json");
+    all.insert(0, item);
+    all.truncate(200);
+    let _ = write_json("history.json", &all);
+}
+
+pub fn history_clear() -> Result<(), String> {
+    write_json("history.json", &Vec::<HistoryItem>::new())
+}
+
+/// Jalankan + catat ke riwayat (dipanggil dari dispatch).
+pub fn run_logged(spec: &RunSpec) -> Result<RunResult, String> {
+    let r = run(spec);
+    let executed = match &r {
+        Ok(x) => !x.needs_confirm && x.blocked.is_none(),
+        Err(_) => true,
+    };
+    if executed {
+        let (ok, ms, summary) = match &r {
+            Ok(x) => {
+                let errs = x.results.iter().filter(|s| s.error.is_some()).count();
+                (errs == 0, x.total_ms, format!("{} statement{}", x.results.len(), if errs > 0 { format!(", {errs} error") } else { String::new() }))
+            }
+            Err(e) => (false, 0, e.lines().next().unwrap_or("").to_string()),
+        };
+        history_add(HistoryItem {
+            sql: spec.sql.chars().take(20000).collect(),
+            conn_id: spec.conn_id.clone(),
+            db: spec.db.clone(),
+            mode: spec.mode.clone(),
+            at: chrono::Local::now().format("%Y-%m-%d %H:%M:%S").to_string(),
+            ok,
+            ms,
+            summary,
+        });
+    }
+    r
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn split_handles_quotes_comments_and_delimiter() {
+        let sql = "SELECT 'a;b', \"c;d\", `e;f` FROM t; -- komentar; tidak dipisah\nSELECT 2 /* ; */;\n\nDELIMITER $$\nCREATE PROCEDURE p() BEGIN SELECT 1; SELECT 2; END$$\nDELIMITER ;\nSELECT 'it''s'";
+        let s = split_sql(sql);
+        assert_eq!(s.len(), 4, "{s:#?}");
+        assert_eq!(s[0], "SELECT 'a;b', \"c;d\", `e;f` FROM t");
+        assert!(s[1].starts_with("-- komentar; tidak dipisah\nSELECT 2"));
+        assert_eq!(s[2], "CREATE PROCEDURE p() BEGIN SELECT 1; SELECT 2; END");
+        assert_eq!(s[3], "SELECT 'it''s'");
+        assert!(split_sql("  -- hanya komentar\n ; ").is_empty());
+    }
+
+    #[test]
+    fn classify_statements() {
+        assert_eq!(classify("select * from t").kind, "read");
+        assert_eq!(classify("-- x\n(SELECT 1)").kind, "read");
+        assert_eq!(classify("WITH a AS (SELECT 1) SELECT * FROM a").kind, "read");
+        assert_eq!(classify("SELECT * FROM t INTO OUTFILE '/tmp/x'").kind, "write");
+        assert!(classify("DELETE FROM t").risk.is_some());
+        assert!(classify("DELETE FROM t WHERE id = 1").risk.is_none());
+        assert!(classify("UPDATE t SET a = 'WHERE'").risk.is_some(), "WHERE di dalam string tidak dihitung");
+        assert_eq!(classify("DROP TABLE t").kind, "ddl");
+        assert!(classify("TRUNCATE t").risk.is_some());
+        assert_eq!(classify("CREATE TABLE x (id INT)").kind, "ddl");
+        assert_eq!(classify("COMMIT").kind, "tx");
+        assert_eq!(classify("USE app").kind, "use");
+        assert_eq!(classify("SHOW TABLES").kind, "read");
+        assert_eq!(classify("EXPLAIN SELECT 1").kind, "read");
+        assert_eq!(
+            referenced_tables("DELETE a FROM `legacy`.`pelanggan` a JOIN kota k ON k.id=a.kota WHERE a.nama='FROM x'"),
+            vec![(None, "kota".to_string()), (Some("legacy".to_string()), "pelanggan".to_string())]
+        );
+        assert_eq!(referenced_tables("INSERT IGNORE INTO t2 SELECT * FROM t1"), vec![(None, "t1".to_string()), (None, "t2".to_string())]);
+        assert_eq!(referenced_tables("UPDATE LOW_PRIORITY t SET a=1"), vec![]);
+    }
+}

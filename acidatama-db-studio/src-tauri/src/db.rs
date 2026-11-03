@@ -1,0 +1,417 @@
+//! Koneksi MariaDB/MySQL & pembacaan metadata (information_schema).
+
+use crate::store::ConnConfig;
+use mysql::prelude::*;
+use mysql::{Conn, OptsBuilder, Pool, PoolConstraints, PoolOpts, PooledConn, Row, SslOpts, Value};
+use serde::Serialize;
+use std::collections::HashMap;
+use std::sync::{Mutex, OnceLock};
+use std::time::Duration;
+
+/// Quote identifier dengan backtick (backtick di dalam nama digandakan).
+pub fn q(ident: &str) -> String {
+    format!("`{}`", ident.replace('`', "``"))
+}
+
+/// String literal SQL yang aman.
+pub fn lit(s: &str) -> String {
+    format!("'{}'", s.replace('\\', "\\\\").replace('\'', "''"))
+}
+
+pub fn fq(db: &str, table: &str) -> String {
+    format!("{}.{}", q(db), q(table))
+}
+
+/// Perintah awal setiap sesi:
+/// - utf8mb4 & UTC agar teks dan nilai TIMESTAMP tidak berubah antar server;
+/// - buang NO_BACKSLASH_ESCAPES dari sql_mode sesi supaya literal yang dibuat `lit()` selalu ditafsirkan sama.
+const INIT: [&str; 3] = [
+    "SET NAMES utf8mb4",
+    "SET time_zone = '+00:00'",
+    "SET SESSION sql_mode = TRIM(BOTH ',' FROM REPLACE(CONCAT(',', @@SESSION.sql_mode, ','), ',NO_BACKSLASH_ESCAPES,', ','))",
+];
+
+fn builder(c: &ConnConfig, db: Option<&str>) -> OptsBuilder {
+    let mut b = OptsBuilder::new()
+        .ip_or_hostname(Some(c.host.clone()))
+        .tcp_port(c.port)
+        .user(Some(c.user.clone()))
+        .pass(Some(c.pass.clone()))
+        .tcp_connect_timeout(Some(Duration::from_secs(8)))
+        .prefer_socket(false)
+        .init(INIT.to_vec());
+    if let Some(d) = db.filter(|d| !d.is_empty()) {
+        b = b.db_name(Some(d.to_string()));
+    }
+    if c.tls {
+        b = b.ssl_opts(Some(SslOpts::default().with_danger_accept_invalid_certs(true)));
+    }
+    b
+}
+
+pub fn conn_error(c: &ConnConfig, msg: String) -> String {
+    let hint = if msg.contains("os error 65") || msg.contains("No route to host") {
+        "\n\nKemungkinan besar diblokir izin macOS \"Local Network\". Buka System Settings → Privacy & Security → \
+         Local Network, aktifkan \"ACIDATAMA DB STUDIO\", lalu tutup & buka ulang aplikasi."
+    } else if msg.contains("os error 61") || msg.contains("Connection refused") {
+        "\n\nServer terjangkau tetapi port ditolak: pastikan MariaDB berjalan di port tersebut dan bind-address tidak hanya 127.0.0.1."
+    } else if msg.contains("Access denied") {
+        "\n\nUser/password ditolak, atau user tidak diizinkan login dari host Mac ini (cek `user`@`host` di server)."
+    } else if msg.contains("timed out") || msg.contains("os error 60") {
+        "\n\nWaktu habis: periksa IP/port, firewall server, atau VPN."
+    } else {
+        ""
+    };
+    format!("Gagal konek ke {}:{} — {msg}{hint}", c.host, c.port)
+}
+
+/// Koneksi dengan CLIENT_FOUND_ROWS: affected_rows = baris yang COCOK (bukan hanya yang berubah),
+/// sehingga UPDATE dengan nilai sama tetap terhitung 1 — dipakai edit grid untuk memastikan baris ditemukan.
+pub fn connect_found_rows(c: &ConnConfig) -> Result<Conn, String> {
+    Conn::new(builder(c, None).additional_capabilities(mysql::consts::CapabilityFlags::CLIENT_FOUND_ROWS)).map_err(|e| conn_error(c, e.to_string()))
+}
+
+/// Koneksi khusus (dipakai transfer/clone yang butuh sesi & transaksi sendiri).
+pub fn connect(c: &ConnConfig, db: Option<&str>) -> Result<Conn, String> {
+    Conn::new(builder(c, db)).map_err(|e| conn_error(c, e.to_string()))
+}
+
+// --------------------------------------------------------------------------
+// Pool koneksi per profil: aksi UI (daftar DB/tabel/kolom, designer) memakai ulang
+// koneksi yang sudah login sehingga jauh lebih cepat daripada konek ulang tiap klik.
+// --------------------------------------------------------------------------
+
+fn pools() -> &'static Mutex<HashMap<String, (String, Pool)>> {
+    static P: OnceLock<Mutex<HashMap<String, (String, Pool)>>> = OnceLock::new();
+    P.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+pub fn invalidate_pool(id: &str) {
+    pools().lock().unwrap().remove(id);
+}
+
+pub fn pooled(c: &ConnConfig) -> Result<PooledConn, String> {
+    let fp = format!("{}|{}|{}|{}|{}", c.host, c.port, c.user, c.pass, c.tls);
+    let key = if c.id.is_empty() { fp.clone() } else { c.id.clone() };
+    let pool = {
+        let mut map = pools().lock().unwrap();
+        match map.get(&key) {
+            Some((f, p)) if *f == fp => p.clone(),
+            _ => {
+                let opts = builder(c, None).pool_opts(
+                    PoolOpts::default()
+                        .with_constraints(PoolConstraints::new(0, 4).unwrap())
+                        .with_reset_connection(false),
+                );
+                let p = Pool::new(opts).map_err(|e| conn_error(c, e.to_string()))?;
+                map.insert(key, (fp, p.clone()));
+                p
+            }
+        }
+    };
+    pool.get_conn().map_err(|e| conn_error(c, e.to_string()))
+}
+
+// --------------------------------------------------------------------------
+// Query yang sedang berjalan — agar tombol "Batalkan" bisa menghentikan query panjang (KILL QUERY).
+// --------------------------------------------------------------------------
+
+fn running() -> &'static Mutex<Vec<(ConnConfig, u32)>> {
+    static R: OnceLock<Mutex<Vec<(ConnConfig, u32)>>> = OnceLock::new();
+    R.get_or_init(|| Mutex::new(Vec::new()))
+}
+
+pub fn register_running(c: &ConnConfig, id: u32) {
+    running().lock().unwrap().push((c.clone(), id));
+}
+
+pub fn unregister_running(id: u32) {
+    running().lock().unwrap().retain(|(_, x)| *x != id);
+}
+
+pub fn clear_running() {
+    running().lock().unwrap().clear();
+}
+
+/// Hentikan semua query yang terdaftar (koneksi tetap hidup sehingga ROLLBACK masih bisa dijalankan).
+pub fn kill_running() {
+    let list = running().lock().unwrap().clone();
+    for (c, id) in list {
+        if let Ok(mut k) = connect(&c, None) {
+            let _ = k.query_drop(format!("KILL QUERY {id}"));
+        }
+    }
+}
+
+pub fn err(e: mysql::Error) -> String {
+    e.to_string()
+}
+
+/// Ubah Value hasil query menjadi string (None untuk NULL).
+pub fn vs(v: &Value) -> Option<String> {
+    match v {
+        Value::NULL => None,
+        Value::Bytes(b) => Some(String::from_utf8_lossy(b).into_owned()),
+        Value::Int(i) => Some(i.to_string()),
+        Value::UInt(u) => Some(u.to_string()),
+        Value::Float(f) => Some(f.to_string()),
+        Value::Double(d) => Some(d.to_string()),
+        other => Some(other.as_sql(true).trim_matches('\'').to_string()),
+    }
+}
+
+pub fn vu(v: &Value) -> u64 {
+    vs(v).and_then(|s| s.split('.').next().and_then(|x| x.parse().ok())).unwrap_or(0)
+}
+
+pub fn row_strings(row: &Row) -> Vec<Option<String>> {
+    (0..row.len()).map(|i| row.as_ref(i).and_then(vs)).collect()
+}
+
+// --------------------------------------------------------------------------
+// Versi server
+// --------------------------------------------------------------------------
+
+#[derive(Debug, Clone, Serialize)]
+pub struct ServerInfo {
+    pub version: String,
+    pub comment: String,
+    pub is_mariadb: bool,
+    pub major: u32,
+    pub minor: u32,
+    pub patch: u32,
+    pub sql_mode: String,
+    pub current_user: String,
+    pub charset: String,
+    pub collation: String,
+}
+
+/// "5.5.5-10.1.38-MariaDB" -> (10, 1, 38, true)
+pub fn parse_version(v: &str) -> (u32, u32, u32, bool) {
+    let is_maria = v.to_lowercase().contains("mariadb");
+    let s = v.strip_prefix("5.5.5-").unwrap_or(v);
+    let nums: Vec<u32> = s
+        .split(|c: char| !c.is_ascii_digit())
+        .filter(|p| !p.is_empty())
+        .take(3)
+        .filter_map(|p| p.parse().ok())
+        .collect();
+    (
+        *nums.first().unwrap_or(&0),
+        *nums.get(1).unwrap_or(&0),
+        *nums.get(2).unwrap_or(&0),
+        is_maria,
+    )
+}
+
+pub fn server_info(conn: &mut impl Queryable) -> Result<ServerInfo, String> {
+    let row: Row = conn
+        .query_first(
+            "SELECT VERSION(), @@version_comment, @@sql_mode, CURRENT_USER(), \
+             @@character_set_server, @@collation_server",
+        )
+        .map_err(err)?
+        .ok_or("Server tidak mengembalikan versi")?;
+    let r = row_strings(&row);
+    let version = r[0].clone().unwrap_or_default();
+    let comment = r[1].clone().unwrap_or_default();
+    let (major, minor, patch, m) = parse_version(&version);
+    Ok(ServerInfo {
+        is_mariadb: m || comment.to_lowercase().contains("mariadb"),
+        version,
+        comment,
+        major,
+        minor,
+        patch,
+        sql_mode: r[2].clone().unwrap_or_default(),
+        current_user: r[3].clone().unwrap_or_default(),
+        charset: r[4].clone().unwrap_or_default(),
+        collation: r[5].clone().unwrap_or_default(),
+    })
+}
+
+// --------------------------------------------------------------------------
+// Metadata
+// --------------------------------------------------------------------------
+
+pub const SYSTEM_DBS: &[&str] = &["information_schema", "performance_schema", "mysql", "sys"];
+
+pub fn databases(conn: &mut impl Queryable) -> Result<Vec<String>, String> {
+    let all: Vec<String> = conn.query("SHOW DATABASES").map_err(err)?;
+    Ok(all
+        .into_iter()
+        .filter(|d| !SYSTEM_DBS.contains(&d.to_lowercase().as_str()))
+        .collect())
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct TableInfo {
+    pub name: String,
+    pub table_type: String,
+    pub engine: String,
+    pub rows_estimate: u64,
+    pub size_bytes: u64,
+    pub collation: String,
+    pub row_format: String,
+}
+
+pub fn tables(conn: &mut impl Queryable, db: &str) -> Result<Vec<TableInfo>, String> {
+    let rows: Vec<Row> = conn
+        .exec(
+            "SELECT TABLE_NAME, TABLE_TYPE, IFNULL(ENGINE,''), IFNULL(TABLE_ROWS,0), \
+             IFNULL(DATA_LENGTH,0)+IFNULL(INDEX_LENGTH,0), IFNULL(TABLE_COLLATION,''), IFNULL(ROW_FORMAT,'') \
+             FROM information_schema.TABLES WHERE TABLE_SCHEMA = ? ORDER BY TABLE_NAME",
+            (db,),
+        )
+        .map_err(err)?;
+    Ok(rows
+        .iter()
+        .map(|r| {
+            let s = row_strings(r);
+            TableInfo {
+                name: s[0].clone().unwrap_or_default(),
+                table_type: s[1].clone().unwrap_or_default(),
+                engine: s[2].clone().unwrap_or_default(),
+                rows_estimate: s[3].as_deref().and_then(|x| x.parse().ok()).unwrap_or(0),
+                size_bytes: s[4].as_deref().and_then(|x| x.parse().ok()).unwrap_or(0),
+                collation: s[5].clone().unwrap_or_default(),
+                row_format: s[6].clone().unwrap_or_default(),
+            }
+        })
+        .collect())
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct ColInfo {
+    pub name: String,
+    pub col_type: String,
+    pub data_type: String,
+    pub nullable: bool,
+    pub key: String,
+    pub default: Option<String>,
+    pub extra: String,
+    pub max_len: Option<u64>,
+    /// "num" | "str" | "date" | "bin" | "json" | "other"
+    pub class: String,
+}
+
+impl ColInfo {
+    pub fn is_generated(&self) -> bool {
+        let e = self.extra.to_uppercase();
+        e.contains("GENERATED") || e.contains("VIRTUAL") || e.contains("PERSISTENT") || e.contains("STORED")
+    }
+    pub fn is_auto_increment(&self) -> bool {
+        self.extra.to_lowercase().contains("auto_increment")
+    }
+    /// Kolom wajib diisi: NOT NULL, tanpa default, bukan auto increment / generated.
+    pub fn is_required(&self) -> bool {
+        !self.nullable && self.default.is_none() && !self.is_auto_increment() && !self.is_generated()
+    }
+}
+
+pub fn classify(data_type: &str) -> &'static str {
+    match data_type.to_lowercase().as_str() {
+        "tinyint" | "smallint" | "mediumint" | "int" | "integer" | "bigint" | "decimal" | "numeric"
+        | "float" | "double" | "real" | "bit" | "year" => "num",
+        "char" | "varchar" | "tinytext" | "text" | "mediumtext" | "longtext" | "enum" | "set" => "str",
+        "date" | "datetime" | "timestamp" => "date",
+        "binary" | "varbinary" | "tinyblob" | "blob" | "mediumblob" | "longblob" => "bin",
+        "json" => "json",
+        _ => "other",
+    }
+}
+
+pub fn columns(conn: &mut impl Queryable, db: &str, table: &str) -> Result<Vec<ColInfo>, String> {
+    let rows: Vec<Row> = conn
+        .exec(
+            "SELECT COLUMN_NAME, COLUMN_TYPE, DATA_TYPE, IS_NULLABLE, COLUMN_KEY, COLUMN_DEFAULT, EXTRA, \
+             CHARACTER_MAXIMUM_LENGTH FROM information_schema.COLUMNS \
+             WHERE TABLE_SCHEMA = ? AND TABLE_NAME = ? ORDER BY ORDINAL_POSITION",
+            (db, table),
+        )
+        .map_err(err)?;
+    if rows.is_empty() {
+        return Err(format!("Tabel {db}.{table} tidak ditemukan atau tidak punya kolom."));
+    }
+    Ok(rows
+        .iter()
+        .map(|r| {
+            let s = row_strings(r);
+            let data_type = s[2].clone().unwrap_or_default().to_lowercase();
+            // MariaDB 10.2.7+ menyimpan COLUMN_DEFAULT literal "NULL" untuk default NULL.
+            let default = s[5].clone().filter(|d| d != "NULL");
+            ColInfo {
+                name: s[0].clone().unwrap_or_default(),
+                col_type: s[1].clone().unwrap_or_default(),
+                class: classify(&data_type).to_string(),
+                data_type,
+                nullable: s[3].as_deref() == Some("YES"),
+                key: s[4].clone().unwrap_or_default(),
+                default,
+                extra: s[6].clone().unwrap_or_default(),
+                max_len: s[7].as_deref().and_then(|x| x.parse().ok()),
+            }
+        })
+        .collect())
+}
+
+pub fn primary_key(conn: &mut impl Queryable, db: &str, table: &str) -> Result<Vec<String>, String> {
+    conn.exec(
+        "SELECT COLUMN_NAME FROM information_schema.KEY_COLUMN_USAGE \
+         WHERE TABLE_SCHEMA = ? AND TABLE_NAME = ? AND CONSTRAINT_NAME = 'PRIMARY' ORDER BY ORDINAL_POSITION",
+        (db, table),
+    )
+    .map_err(err)
+}
+
+pub fn table_engine(conn: &mut impl Queryable, db: &str, table: &str) -> Result<String, String> {
+    let e: Option<Option<String>> = conn
+        .exec_first(
+            "SELECT ENGINE FROM information_schema.TABLES WHERE TABLE_SCHEMA = ? AND TABLE_NAME = ?",
+            (db, table),
+        )
+        .map_err(err)?;
+    Ok(e.flatten().unwrap_or_default())
+}
+
+pub fn count_rows(conn: &mut impl Queryable, db: &str, table: &str) -> Result<u64, String> {
+    let r: Option<Row> = conn
+        .query_first(format!("SELECT COUNT(*) FROM {}", fq(db, table)))
+        .map_err(err)?;
+    Ok(r.and_then(|r| r.as_ref(0).map(vu)).unwrap_or(0))
+}
+
+/// Pastikan sesi tulis memakai strict mode: data yang terpotong / tidak valid
+/// akan ERROR (bukan diam-diam diubah) sehingga tidak ada data rusak tersimpan.
+pub fn enforce_strict(conn: &mut impl Queryable) -> Result<(), String> {
+    let mode: Option<String> = conn.query_first("SELECT @@SESSION.sql_mode").map_err(err)?;
+    let mode = mode.unwrap_or_default();
+    if !mode.contains("STRICT_ALL_TABLES") {
+        let new_mode = if mode.is_empty() {
+            "STRICT_ALL_TABLES".to_string()
+        } else {
+            format!("{mode},STRICT_ALL_TABLES")
+        };
+        conn.exec_drop("SET SESSION sql_mode = ?", (new_mode,)).map_err(err)?;
+    }
+    conn.query_drop("SET SESSION foreign_key_checks = 1").map_err(err)?;
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn version_parsing() {
+        assert_eq!(parse_version("5.5.5-10.1.38-MariaDB"), (10, 1, 38, true));
+        assert_eq!(parse_version("11.4.3-MariaDB-ubu2404"), (11, 4, 3, true));
+        assert_eq!(parse_version("8.0.36"), (8, 0, 36, false));
+    }
+
+    #[test]
+    fn quoting() {
+        assert_eq!(q("a`b"), "`a``b`");
+        assert_eq!(lit("it's \\ ok"), "'it''s \\\\ ok'");
+    }
+}
