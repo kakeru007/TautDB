@@ -59,6 +59,25 @@ const step = (m) => console.log('▶ ' + m);
   const failText = await page.locator('#conn-test-result').innerText();
   if (!/refused|port/i.test(failText)) throw 'petunjuk error koneksi tidak muncul: ' + failText;
 
+  if (process.env.TLS_CA) {
+    step('Koneksi TLS: verifikasi sertifikat');
+    await page.click('#conn-new');
+    await page.fill('#conn-form [name=name]', 'TLS 11.4');
+    await page.fill('#conn-form [name=host]', '127.0.0.1');
+    await page.fill('#conn-form [name=port]', '3393');
+    await page.fill('#conn-form [name=pass]', 'testpw');
+    await page.selectOption('#conn-form [name=tls_mode]', 'verify');
+    await page.click('#conn-test');
+    await page.locator('#conn-test-result .verdict.err').waitFor({ timeout: 15000 });
+    if (!(await page.locator('#conn-test-result').innerText()).includes('Verifikasi sertifikat TLS gagal')) throw 'petunjuk TLS tidak muncul';
+    await page.fill('#conn-form [name=tls_ca]', process.env.TLS_CA);
+    await page.click('#conn-test');
+    await page.locator('#conn-test-result .verdict.ok').waitFor({ timeout: 15000 });
+    const t = await page.locator('#conn-test-result').innerText();
+    if (!/TLSv1\.[23]/.test(t) || !t.includes('sertifikat terverifikasi')) throw 'status TLS tidak tampil: ' + t;
+    await shot('01b-tls');
+  }
+
   step('Beranda');
   await page.keyboard.press('Meta+1');
   await page.locator('.step').first().waitFor();

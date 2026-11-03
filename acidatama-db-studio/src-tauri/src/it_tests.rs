@@ -707,3 +707,49 @@ fn it_grid_edit_both_versions() {
     grid_flow("src", "MariaDB 10.1");
     grid_flow("tgt", "MariaDB 11.4");
 }
+
+// ============================================================================
+// TLS: verifikasi sertifikat (butuh ADS_TLS_DIR + server di 3393 & 3394)
+// ============================================================================
+
+#[test]
+fn it_tls_modes() {
+    let Ok(dir) = std::env::var("ADS_TLS_DIR") else { return };
+    let cfg = |port: u16, mode: &str, ca: &str| ConnConfig {
+        id: String::new(),
+        name: "tls".into(),
+        host: "127.0.0.1".into(),
+        port,
+        user: "root".into(),
+        pass: std::env::var("ADS_PW").unwrap_or_default(),
+        tls_mode: mode.into(),
+        tls_ca: if ca.is_empty() { String::new() } else { format!("{dir}/{ca}") },
+        ..Default::default()
+    };
+    let try_conn = |c: ConnConfig| -> Result<(String, String), String> {
+        let mut m = db::connect(&c, None)?;
+        Ok(db::tls_status(&mut m))
+    };
+    // Server dengan sertifikat yang cocok (IP 127.0.0.1)
+    let (ver, cipher) = try_conn(cfg(3393, "verify", "ca.pem")).expect("verify + CA benar harus berhasil");
+    assert!(!ver.is_empty() && !cipher.is_empty(), "sesi harus terenkripsi");
+    eprintln!("TLS verify OK: {ver} {cipher}");
+    let e = try_conn(cfg(3393, "verify", "")).unwrap_err();
+    eprintln!("verify tanpa CA ditolak: {}", e.lines().next().unwrap_or(""));
+    assert!(e.contains("Verifikasi sertifikat TLS gagal"), "harus memberi petunjuk TLS: {e}");
+    assert!(try_conn(cfg(3393, "verify", "other-ca.pem")).is_err(), "CA lain harus ditolak");
+    assert!(try_conn(cfg(3393, "off", "")).is_err(), "server mewajibkan TLS");
+    assert!(try_conn(cfg(3393, "insecure", "")).is_ok());
+    // Server dengan sertifikat untuk nama host lain
+    let e = try_conn(cfg(3394, "verify", "ca.pem")).unwrap_err();
+    eprintln!("nama host salah ditolak: {}", e.lines().next().unwrap_or(""));
+    let (ver, _) = try_conn(cfg(3394, "verify_ca", "ca.pem")).expect("verify_ca mengabaikan nama host");
+    assert!(!ver.is_empty());
+    assert!(try_conn(cfg(3394, "verify_ca", "other-ca.pem")).is_err(), "verify_ca tetap memeriksa rantai CA");
+    // Validasi profil
+    assert!(crate::store::validate_tls(&cfg(3393, "verify_ca", "")).is_err());
+    assert!(crate::store::validate_tls(&cfg(3393, "verify", "tidak-ada.pem")).is_err());
+    // Profil lama `tls: true` diperlakukan sebagai "insecure" (perilaku sebelumnya), bukan diam-diam berubah.
+    let legacy = ConnConfig { tls: true, ..Default::default() };
+    assert_eq!(legacy.tls_effective(), "insecure");
+}

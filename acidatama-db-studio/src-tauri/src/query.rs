@@ -351,7 +351,7 @@ impl Drop for BusyGuard {
 }
 
 fn fingerprint(c: &ConnConfig) -> String {
-    format!("{}|{}|{}|{}|{}|{}", c.id, c.host, c.port, c.user, c.pass, c.tls)
+    format!("{}|{}|{}|{}|{}|{}|{}", c.id, c.host, c.port, c.user, c.pass, c.tls_effective(), c.tls_ca)
 }
 
 #[derive(Debug, Clone, Deserialize)]

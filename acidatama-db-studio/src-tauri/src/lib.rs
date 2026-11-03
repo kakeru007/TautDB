@@ -50,6 +50,7 @@ pub mod api {
         if c.pass.is_empty() && !c.id.is_empty() {
             c.pass = store::get_password(&c.id)?;
         }
+        store::validate_tls(&c)?;
         let t0 = std::time::Instant::now();
         let mut m = db::connect(&c, None)?;
         let latency = t0.elapsed().as_millis();
@@ -57,7 +58,9 @@ pub mod api {
         let dbs = db::databases(&mut m)?;
         use mysql::prelude::Queryable;
         let grants: Vec<String> = m.query("SHOW GRANTS").unwrap_or_default();
-        Ok(json!({ "info": info, "databases": dbs, "grants": grants, "latency_ms": latency }))
+        let (tls_version, tls_cipher) = db::tls_status(&mut m);
+        Ok(json!({ "info": info, "databases": dbs, "grants": grants, "latency_ms": latency,
+                   "tls_mode": c.tls_effective(), "tls_version": tls_version, "tls_cipher": tls_cipher }))
     }
 
     pub fn server_info(conn_id: &str) -> Result<db::ServerInfo, String> {

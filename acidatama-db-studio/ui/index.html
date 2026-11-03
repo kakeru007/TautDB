@@ -99,7 +99,20 @@
                 </select>
               </label>
             </div>
-            <label class="check"><input type="checkbox" name="tls"> Gunakan TLS/SSL <span class="hint">(aktifkan bila server mewajibkan koneksi terenkripsi)</span></label>
+            <div class="row2">
+              <label>Enkripsi (TLS/SSL)
+                <select name="tls_mode">
+                  <option value="off">Tidak — koneksi tanpa enkripsi</option>
+                  <option value="verify">Ya, verifikasi penuh (disarankan)</option>
+                  <option value="verify_ca">Ya, verifikasi CA saja (sertifikat tanpa nama host/IP)</option>
+                  <option value="insecure">Ya, tanpa verifikasi (tidak aman)</option>
+                </select>
+              </label>
+              <label id="tls-ca-wrap">File sertifikat CA <span class="hint">(PEM/DER — untuk CA internal)</span>
+                <input name="tls_ca" placeholder="/Users/…/ca.pem — kosong = CA tepercaya macOS" spellcheck="false">
+              </label>
+            </div>
+            <p class="hint" id="tls-hint"></p>
             <div class="actions">
               <button type="button" class="btn" id="conn-test">⚡ Tes Koneksi</button>
               <button type="submit" class="btn primary">Simpan</button>
@@ -443,7 +456,7 @@
 <tr><td>User &amp; Password</td><td>Akun MariaDB. Password disimpan di <b>macOS Keychain</b>, tidak di file. Saat mengedit, biarkan kosong bila password tidak berubah.</td></tr>
 <tr><td>Database default</td><td>Database yang otomatis terpilih di menu lain (opsional).</td></tr>
 <tr><td>Peran</td><td>Hanya label penanda: Sumber, Tujuan, atau Keduanya.</td></tr>
-<tr><td>TLS/SSL</td><td>Aktifkan bila server mewajibkan koneksi terenkripsi.</td></tr>
+<tr><td>Enkripsi (TLS)</td><td><b>Verifikasi penuh</b> (disarankan): sertifikat server harus dari CA tepercaya <i>dan</i> cocok dengan host/IP. Untuk sertifikat internal (self-signed), isi <b>File sertifikat CA</b>. <b>Verifikasi CA saja</b>: bila sertifikat tidak memuat IP yang Anda pakai. <b>Tanpa verifikasi</b>: tetap terenkripsi tapi rentan disadap (man-in-the-middle) — hindari. <b>Tidak</b>: lalu lintas data &amp; password terbaca di jaringan.</td></tr>
 </table>
 <p><b>Tes Koneksi</b> menampilkan versi server, vendor, waktu respons, <code>sql_mode</code>, charset, dan hak akses user (<code>SHOW GRANTS</code>). Pastikan user punya hak yang cukup: <code>SELECT</code> di sumber; <code>CREATE, ALTER, INSERT, DELETE, DROP, INDEX, REFERENCES</code> di tujuan.</p>
 <div class="callout warn">⚠ <b>Izin "Local Network" macOS</b>. Saat pertama kali konek ke server di jaringan lokal, macOS menampilkan dialog izin. Pilih <b>Allow</b>. Bila terlanjur ditolak, koneksi gagal dengan <code>No route to host (os error 65)</code>. Buka <i>System Settings → Privacy &amp; Security → Local Network</i>, aktifkan <b>ACIDATAMA DB STUDIO</b>, lalu buka ulang aplikasi.</div>

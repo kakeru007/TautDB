@@ -43,10 +43,22 @@ fn builder(c: &ConnConfig, db: Option<&str>) -> OptsBuilder {
     if let Some(d) = db.filter(|d| !d.is_empty()) {
         b = b.db_name(Some(d.to_string()));
     }
-    if c.tls {
-        b = b.ssl_opts(Some(SslOpts::default().with_danger_accept_invalid_certs(true)));
+    let ca = c.tls_ca.trim();
+    let with_ca = |o: SslOpts| if ca.is_empty() { o } else { o.with_root_cert_path(Some(std::path::PathBuf::from(ca))) };
+    match c.tls_effective() {
+        "verify" => b = b.ssl_opts(Some(with_ca(SslOpts::default()))),
+        "verify_ca" => b = b.ssl_opts(Some(with_ca(SslOpts::default()).with_danger_skip_domain_validation(true))),
+        "insecure" => b = b.ssl_opts(Some(SslOpts::default().with_danger_accept_invalid_certs(true))),
+        _ => {}
     }
     b
+}
+
+/// Status enkripsi sesi: (versi TLS, cipher) — kosong bila tidak terenkripsi.
+pub fn tls_status(conn: &mut impl Queryable) -> (String, String) {
+    let rows: Vec<(String, String)> = conn.query("SHOW SESSION STATUS WHERE Variable_name IN ('Ssl_version','Ssl_cipher')").unwrap_or_default();
+    let get = |k: &str| rows.iter().find(|(n, _)| n == k).map(|(_, v)| v.clone()).unwrap_or_default();
+    (get("Ssl_version"), get("Ssl_cipher"))
 }
 
 pub fn conn_error(c: &ConnConfig, msg: String) -> String {
@@ -57,6 +69,10 @@ pub fn conn_error(c: &ConnConfig, msg: String) -> String {
         "\n\nServer terjangkau tetapi port ditolak: pastikan MariaDB berjalan di port tersebut dan bind-address tidak hanya 127.0.0.1."
     } else if msg.contains("Access denied") {
         "\n\nUser/password ditolak, atau user tidak diizinkan login dari host Mac ini (cek `user`@`host` di server)."
+    } else if msg.contains("certificate") || msg.contains("Certificate") || msg.contains("SSL") || msg.contains("TLS") || msg.contains("trust") {
+        "\n\nVerifikasi sertifikat TLS gagal. Bila server memakai sertifikat internal (self-signed), isi file CA-nya. \
+         Bila sertifikat tidak memuat nama host/IP yang Anda pakai, gunakan mode \"verifikasi CA\". Mode \"tanpa verifikasi\" \
+         tetap mengenkripsi tetapi rentan penyadapan (man-in-the-middle)."
     } else if msg.contains("timed out") || msg.contains("os error 60") {
         "\n\nWaktu habis: periksa IP/port, firewall server, atau VPN."
     } else {
@@ -91,7 +107,7 @@ pub fn invalidate_pool(id: &str) {
 }
 
 pub fn pooled(c: &ConnConfig) -> Result<PooledConn, String> {
-    let fp = format!("{}|{}|{}|{}|{}", c.host, c.port, c.user, c.pass, c.tls);
+    let fp = format!("{}|{}|{}|{}|{}|{}", c.host, c.port, c.user, c.pass, c.tls_effective(), c.tls_ca);
     let key = if c.id.is_empty() { fp.clone() } else { c.id.clone() };
     let pool = {
         let mut map = pools().lock().unwrap();

@@ -7,7 +7,7 @@ Aplikasi desktop macOS (Rust + Tauri 2) untuk **upgrade versi MariaDB** dan **tr
 | Menu | Fungsi |
 | :--- | :--- |
 | **Beranda** | Langkah kerja, status koneksi, laporan terakhir. |
-| **Koneksi** | Simpan profil server sumber/tujuan. Password disimpan di **macOS Keychain**, bukan di file. Tes koneksi menampilkan versi, `sql_mode`, charset, dan hak akses (`SHOW GRANTS`). |
+| **Koneksi** | Simpan profil server sumber/tujuan. Password disimpan di **macOS Keychain**, bukan di file. Enkripsi TLS: **verifikasi penuh** (CA + nama host, CA internal PEM/DER opsional), **verifikasi CA saja**, tanpa verifikasi (ditandai tidak aman), atau mati. Tes koneksi menampilkan versi, `sql_mode`, charset, dan hak akses (`SHOW GRANTS`). |
 | **DB Designer** | Seperti Navicat: buat/hapus database; buat/ubah/hapus tabel, kolom (tipe, panjang, unsigned, null, default, AI, PK, komentar, urutan), index, foreign key, engine/collation. Pratinjau SQL sebelum dijalankan; perubahan berisiko butuh konfirmasi; tab DDL & Data. Tab **View / Fungsi / Prosedur**: lihat, edit, buat, hapus — disimpan dengan `CREATE OR REPLACE` sehingga definisi yang salah ditolak dan objek lama tetap utuh. |
 | **SQL Query** | Editor SQL berwarna; jalankan pilihan/semua (⌘↵ / ⇧⌘↵), banyak statement & `DELIMITER`. Mode **Baca saja** (default, READ ONLY), **Transaksi** (Commit/Rollback manual), **Auto-commit**. Statement berisiko (UPDATE/DELETE tanpa WHERE, DROP, TRUNCATE, tabel MyISAM non-transaksional) wajib dikonfirmasi. Query tersimpan & 200 riwayat terakhir disimpan lokal (`queries.json`, `history.json`). **Edit data langsung di grid** (ubah sel, tambah/hapus baris) untuk hasil SELECT satu tabel ber-PRIMARY KEY: satu transaksi, WHERE kunci + nilai lama (deteksi diubah orang lain), strict mode. |
 | **Pengaturan** | **Kunci aplikasi**: Touch ID (atau password login Mac bila Touch ID belum diatur) lewat LocalAuthentication, password aplikasi opsional (PBKDF2 di Keychain, jeda bertingkat bila salah), kunci otomatis saat tidak aktif, ⌃⌘L. Saat terkunci backend menolak semua perintah. |
@@ -60,6 +60,8 @@ docker run -d --name ads_test_src101 -e MYSQL_ROOT_PASSWORD=testpw -p 127.0.0.1:
 docker run -d --name ads_test_tgt114 -e MARIADB_ROOT_PASSWORD=testpw -p 127.0.0.1:3392:3306 mariadb:11.4
 ADS_IT=1 ADS_SRC=127.0.0.1:3391 ADS_TGT=127.0.0.1:3392 ADS_PW=testpw cargo test -- --test-threads=1 --nocapture
 ```
+
+Test TLS (`it_tls_modes`) butuh `ADS_TLS_DIR` berisi `ca.pem`/`other-ca.pem` dan dua server MariaDB ber-TLS di port 3393 (sertifikat untuk 127.0.0.1) & 3394 (sertifikat untuk nama host lain).
 
 Integration test (`src/it_tests.rs`) mencakup audit, clone MyISAM/latin1 dengan zero date + BLOB + FK, transfer multi-kolom, pemblokiran data yang akan terpotong atau NULL, ROLLBACK atomik saat duplikat di tengah transfer, deteksi perubahan data oleh trigger di tujuan, serta INSERT IGNORE. Test ini memakai registry koneksi di memori dan folder temp, jadi tidak menyentuh Keychain.
 

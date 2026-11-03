@@ -36,8 +36,15 @@ pub struct ConnConfig {
     pub pass: String,
     #[serde(default)]
     pub default_db: String,
+    /// Lama (sebelum ada `tls_mode`): true = TLS tanpa verifikasi.
     #[serde(default)]
     pub tls: bool,
+    /// "off" | "verify" (rantai sertifikat + nama host) | "verify_ca" (rantai saja) | "insecure" (tanpa verifikasi)
+    #[serde(default)]
+    pub tls_mode: String,
+    /// File CA (PEM/DER) untuk server dengan sertifikat internal. Kosong = trust store macOS.
+    #[serde(default)]
+    pub tls_ca: String,
     /// "source" | "target" | "both" — label bantu di UI.
     #[serde(default)]
     pub role: String,
@@ -45,6 +52,21 @@ pub struct ConnConfig {
 
 #[cfg(test)]
 pub static TEST_CONNS: std::sync::Mutex<Vec<ConnConfig>> = std::sync::Mutex::new(Vec::new());
+
+impl ConnConfig {
+    pub fn tls_effective(&self) -> &str {
+        match self.tls_mode.as_str() {
+            "" => {
+                if self.tls {
+                    "insecure"
+                } else {
+                    "off"
+                }
+            }
+            m => m,
+        }
+    }
+}
 
 pub fn app_dir() -> PathBuf {
     #[cfg(test)]
@@ -147,6 +169,8 @@ pub fn save(mut c: ConnConfig) -> Result<ConnConfig, String> {
     if c.name.trim().is_empty() || c.host.trim().is_empty() || c.user.trim().is_empty() {
         return Err("Nama, host, dan user wajib diisi.".into());
     }
+    validate_tls(&c)?;
+    c.tls = c.tls_effective() != "off";
     if c.id.is_empty() {
         c.id = new_id("conn");
     }
@@ -179,6 +203,21 @@ pub fn delete(id: &str) -> Result<(), String> {
         if let Ok(e) = keychain(id) {
             let _ = e.delete_credential();
         }
+    }
+    Ok(())
+}
+
+pub fn validate_tls(c: &ConnConfig) -> Result<(), String> {
+    match c.tls_effective() {
+        "off" | "verify" | "insecure" => {}
+        "verify_ca" if c.tls_ca.trim().is_empty() => {
+            return Err("Mode \"verifikasi CA\" butuh file sertifikat CA.".into());
+        }
+        "verify_ca" => {}
+        m => return Err(format!("Mode TLS '{m}' tidak dikenal.")),
+    }
+    if !c.tls_ca.trim().is_empty() && !std::path::Path::new(c.tls_ca.trim()).is_file() {
+        return Err(format!("File CA tidak ditemukan: {}", c.tls_ca.trim()));
     }
     Ok(())
 }

@@ -55,7 +55,7 @@ cargo tauri dev | cargo tauri build          # needs: cargo install tauri-cli --
 ADS_IT=1 ADS_SRC=127.0.0.1:3391 ADS_TGT=127.0.0.1:3392 ADS_PW=testpw cargo test -- --test-threads=1 --nocapture
 ```
 
-UI e2e: `cargo run --example ui_bridge -- 1430` serves `ui/` over HTTP with a `__TAURI__` shim backed by `dispatch()` (memory-only secrets, temp data dir via `ADS_MEMORY_SECRETS`/`ADS_DATA_DIR`), driven by `tests/ui.test.js` (Playwright). Under `cfg(test)`, `store::get` resolves connections from the in-memory `TEST_CONNS` and reports go to a temp dir, so tests never touch the Keychain.
+UI e2e: `cargo run --example ui_bridge -- 1430` serves `ui/` over HTTP with a `__TAURI__` shim backed by `dispatch()` (memory-only secrets, temp data dir via `ADS_MEMORY_SECRETS`/`ADS_DATA_DIR`), driven by `tests/ui.test.js` (Playwright). TLS: `ConnConfig.tls_mode` is `off|verify|verify_ca|insecure` (+ optional `tls_ca` PEM/DER); legacy `tls: true` maps to `insecure` via `tls_effective()`. Native-tls uses the macOS trust store. Under `cfg(test)`, `store::get` resolves connections from the in-memory `TEST_CONNS` and reports go to a temp dir, so tests never touch the Keychain.
 
 ## Notes
 

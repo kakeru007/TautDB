@@ -293,6 +293,27 @@ async function loadConns() {
   fillConnSelects();
 }
 
+const tlsMode = (c) => c.tls_mode || (c.tls ? 'insecure' : 'off');
+const tlsBadge = (c) => ({
+  verify: '<span class="badge ok" title="TLS, sertifikat & host diverifikasi">🔒 TLS</span>',
+  verify_ca: '<span class="badge ok" title="TLS, rantai CA diverifikasi (nama host tidak)">🔒 TLS·CA</span>',
+  insecure: '<span class="badge warn" title="Terenkripsi tetapi sertifikat tidak diverifikasi — rentan penyadapan">⚠ TLS</span>',
+  off: '',
+}[tlsMode(c)]);
+const TLS_HINT = {
+  off: '⚠ Tanpa enkripsi: data & password terkirim apa adanya di jaringan. Aktifkan TLS bila server mendukung.',
+  verify: '🔒 Paling aman. Untuk server dengan sertifikat internal, isi file CA.',
+  verify_ca: '🔒 Rantai sertifikat diverifikasi dengan file CA; nama host/IP tidak dicek.',
+  insecure: '⚠ Terenkripsi, tetapi siapa pun di jaringan bisa menyamar sebagai server (man-in-the-middle). Gunakan hanya sementara.',
+};
+function tlsHint() {
+  const f = $('conn-form'), m = f.tls_mode.value;
+  $('tls-ca-wrap').hidden = m === 'off' || m === 'insecure';
+  $('tls-hint').textContent = TLS_HINT[m] || '';
+  $('tls-hint').className = 'hint ' + (m === 'off' || m === 'insecure' ? 'danger-text' : '');
+}
+$('conn-form').tls_mode.addEventListener('change', tlsHint);
+
 function roleBadge(r) {
   if (r === 'source') return '<span class="badge warn">SUMBER</span>';
   if (r === 'target') return '<span class="badge ok">TUJUAN</span>';
@@ -306,7 +327,7 @@ function renderConnList() {
     <div class="item ${c.id === editingId ? 'active' : ''}" data-id="${esc(c.id)}">
       <span class="dot ${connStatus[c.id] || ''}" title="${connStatus[c.id] === 'ok' ? 'Terhubung' : connStatus[c.id] === 'err' ? 'Gagal' : 'Belum dites'}"></span>
       <div class="grow">
-        <div class="t">${esc(c.name)} ${roleBadge(c.role)}</div>
+        <div class="t">${esc(c.name)} ${roleBadge(c.role)} ${tlsBadge(c)}</div>
         <div class="s">${esc(c.user)}@${esc(c.host)}:${esc(c.port)}${c.default_db ? ' / ' + esc(c.default_db) : ''}</div>
       </div>
     </div>`).join('') : '<div class="empty">Belum ada koneksi.<br>Klik <b>+ Koneksi Baru</b>, isi server lama &amp; server baru.</div>';
@@ -325,7 +346,8 @@ function formData() {
   const f = $('conn-form');
   return {
     id: f.id.value, name: f.name.value.trim(), host: f.host.value.trim(), port: Number(f.port.value) || 3306,
-    user: f.user.value.trim(), pass: f.pass.value, default_db: f.default_db.value.trim(), role: f.role.value, tls: f.tls.checked,
+    user: f.user.value.trim(), pass: f.pass.value, default_db: f.default_db.value.trim(), role: f.role.value,
+    tls_mode: f.tls_mode.value, tls_ca: f.tls_ca.value.trim(), tls: f.tls_mode.value !== 'off',
   };
 }
 
@@ -337,8 +359,10 @@ function editConn(id) {
   f.id.value = c?.id || '';
   if (c) {
     f.name.value = c.name; f.host.value = c.host; f.port.value = c.port; f.user.value = c.user;
-    f.default_db.value = c.default_db || ''; f.role.value = c.role || 'both'; f.tls.checked = !!c.tls;
-  }
+    f.default_db.value = c.default_db || ''; f.role.value = c.role || 'both';
+    f.tls_mode.value = tlsMode(c); f.tls_ca.value = c.tls_ca || '';
+  } else f.tls_mode.value = 'off';
+  tlsHint();
   f.pass.placeholder = c ? '(kosong = tidak diubah)' : 'password MariaDB';
   $('conn-form-title').textContent = c ? `Edit: ${c.name}` : 'Koneksi Baru';
   $('conn-delete').hidden = $('conn-dup').hidden = !c;
@@ -353,8 +377,8 @@ $('conn-dup').onclick = () => {
   const c = conns.find((x) => x.id === editingId);
   editConn(null);
   const f = $('conn-form');
-  Object.entries({ name: c.name + ' (salinan)', host: c.host, port: c.port, user: c.user, default_db: c.default_db || '', role: c.role || 'both' }).forEach(([k, v]) => (f[k].value = v));
-  f.tls.checked = !!c.tls;
+  Object.entries({ name: c.name + ' (salinan)', host: c.host, port: c.port, user: c.user, default_db: c.default_db || '', role: c.role || 'both', tls_mode: tlsMode(c), tls_ca: c.tls_ca || '' }).forEach(([k, v]) => (f[k].value = v));
+  tlsHint();
   toast('Salinan dibuat. Isi password lalu Simpan.');
 };
 
@@ -385,6 +409,7 @@ $('conn-test').onclick = (e) => busy(e.currentTarget, async () => {
         <div class="stat"><div class="k">Database</div><div class="v">${r.databases.length}</div></div>
         <div class="stat"><div class="k">Charset server</div><div class="v small">${esc(i.charset)}</div><div class="small muted">${esc(i.collation)}</div></div>
       </div>
+      <div class="small"><b>Enkripsi:</b> ${r.tls_version ? `<span class="badge ${r.tls_mode === 'insecure' ? 'warn' : 'ok'}">🔒 ${esc(r.tls_version)}</span> <span class="mono">${esc(r.tls_cipher)}</span>${r.tls_mode === 'insecure' ? ' <span class="danger-text">— sertifikat TIDAK diverifikasi</span>' : ' — sertifikat terverifikasi'}` : '<span class="badge warn">⚠ TIDAK TERENKRIPSI</span>'}</div>
       <div class="small"><b>Login sebagai:</b> <span class="mono">${esc(i.current_user)}</span></div>
       <div class="small"><b>sql_mode:</b> <span class="mono">${esc(i.sql_mode || '(kosong — non-strict)')}</span></div>
       <h3>Hak akses</h3><pre>${esc(r.grants.join('\n'))}</pre>
