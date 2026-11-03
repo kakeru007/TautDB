@@ -18,6 +18,9 @@ const step = (m) => console.log('▶ ' + m);
   page.on('console', (m) => { if (m.type() === 'error') errors.push('console: ' + m.text()); });
   const toastErr = async () => (await page.locator('.toast.err').allTextContents());
   const shot = (n) => page.screenshot({ path: `${OUT}/${n}.png` });
+  // Tunggu sampai penyimpanan designer SELESAI: penanda "belum disimpan" hilang. (Jangan menunggu `.toast.ok`
+  // — toast dari langkah sebelumnya bisa masih tampil sehingga menghasilkan race.)
+  const saved = () => page.waitForFunction(() => document.getElementById('ds-dirty')?.textContent === '', null, { timeout: 15000 });
   const yes = async () => { await page.locator('#dialog-yes').waitFor({ state: 'visible' }); await page.click('#dialog-yes'); };
   async function pick(id, text) {
     await page.waitForFunction(([id, t]) => [...document.getElementById(id).options].some((o) => o.text.includes(t)), [id, text], { timeout: 15000 });
@@ -44,7 +47,7 @@ const step = (m) => console.log('▶ ' + m);
     await page.click('#conn-test');
     await page.locator('#conn-test-result .verdict.ok').waitFor({ timeout: 15000 });
     await page.click('#conn-form button[type=submit]');
-    await page.locator('.toast.ok').first().waitFor();
+    await page.locator('#conn-list .item', { hasText: name }).waitFor({ timeout: 10000 });
   }
   await page.waitForTimeout(300); if ((await page.locator('#conn-list .item').count()) !== 2) throw 'koneksi tidak tersimpan 2';
   await shot('01-koneksi');
@@ -128,7 +131,7 @@ const step = (m) => console.log('▶ ' + m);
   console.log(sql2);
   if (!sql2.includes('CHANGE COLUMN `nama` `nama_produk`') || !sql2.includes('ADD KEY')) throw 'SQL alter tidak sesuai';
   await yes();
-  await page.locator('.toast.ok').last().waitFor();
+  await saved();
   for (const t of ['fk', 'opt', 'ddl', 'data', 'cols']) { await page.click(`.tab[data-tab=${t}]`); await page.waitForTimeout(400); }
   await page.click('.tab[data-tab=ddl]');
   await page.locator('#ds-ddl').waitFor();
@@ -143,7 +146,7 @@ const step = (m) => console.log('▶ ' + m);
   if (!(await page.locator('#dialog-yes').isDisabled())) throw 'tombol harus nonaktif sebelum konfirmasi';
   await page.check('#dialog-ack');
   await yes();
-  await page.locator('.toast.ok').last().waitFor();
+  await saved();
 
   step('Designer: buka tabel lama (10.1) & tab-tab');
   await pick('ds-conn', 'Lama 10.1');
