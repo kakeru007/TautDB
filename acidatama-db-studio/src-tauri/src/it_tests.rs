@@ -27,6 +27,8 @@ fn cfg(id: &str, var: &str) -> ConnConfig {
 }
 
 fn setup() -> (mysql::Conn, mysql::Conn) {
+    // Penanda batal bersifat global: jangan sampai sisa dari test lain (mis. yang gagal di tengah) memengaruhi test ini.
+    transfer::CANCEL.store(false, std::sync::atomic::Ordering::SeqCst);
     let s = cfg("src", "ADS_SRC");
     let t = cfg("tgt", "ADS_TGT");
     {
@@ -451,13 +453,15 @@ fn it_cancel_and_autoinc_1075() {
     tgt.query_drop("CREATE TABLE app.besar (id INT PRIMARY KEY, isi VARCHAR(200)) ENGINE=InnoDB").unwrap();
     let mut s = spec_for("besar", "besar");
     s.batch_size = 200;
-    transfer::CANCEL.store(false, std::sync::atomic::Ordering::SeqCst);
-    let h = std::thread::spawn(|| {
-        std::thread::sleep(std::time::Duration::from_millis(400));
-        crate::api::cancel_job();
-    });
-    let rep = transfer::execute(&s, "it", &|_| {});
-    h.join().unwrap();
+    // Batalkan saat transfer SUDAH menulis (bukan setelah waktu tetap, yang bergantung kecepatan mesin).
+    let cancelled = std::sync::atomic::AtomicBool::new(false);
+    let on_progress = |p: transfer::Progress| {
+        if p.stage == "transfer" && p.done >= 200 && !cancelled.swap(true, std::sync::atomic::Ordering::SeqCst) {
+            crate::api::cancel_job();
+        }
+    };
+    let rep = transfer::execute(&s, "it", &on_progress);
+    assert!(cancelled.load(std::sync::atomic::Ordering::SeqCst), "pembatalan harus dipicu dari progres penulisan");
     eprintln!("CANCEL: {} read={} written={} {:?}", rep.verdict, rep.rows_read, rep.rows_written, rep.error);
     assert_eq!(rep.verdict, "DIBATALKAN");
     assert!(rep.rolled_back);
