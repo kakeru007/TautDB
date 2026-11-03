@@ -4,9 +4,9 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Overview
 
-ACIDATAMA DB STUDIO: a macOS desktop app (Rust + Tauri 2, `mysql` crate) for MariaDB work — DB Designer (tables/columns/indexes/FKs/views/routines), SQL query editor with inline grid editing, version-upgrade audit, database clone, and custom column-mapped data transfer with checksum verification. Built for migrating a MariaDB 10.1.38 server to 11.4 LTS. UI text, code comments, and docs are in Indonesian.
+ACIDATAMA DB STUDIO: a macOS desktop app (Rust + Tauri 2, `mysql` crate) for MariaDB work — DB Designer (tables/columns/indexes/FKs/views/routines), SQL query editor with inline grid editing, version-upgrade audit, database clone, and custom column-mapped data transfer with checksum verification. Typical use: upgrading between MariaDB versions (e.g. 10.1 → 11.4). UI text, code comments, and docs are in Indonesian.
 
-**The git repo contains only `acidatama-db-studio/` plus GitHub workflow files.** `.gitignore` is a whitelist (`/*` then `!/acidatama-db-studio/`, `!/.github/`, …). The working directory also holds the user's legacy dump-migration tooling (`migrate_mariadb.sh`, `process_dump.php`, `verify_migration.php`, `.env.migration`, `backups/`, root `README.md`); it is local-only, intentionally untracked, and the app does not depend on it — don't re-add it to git or reference it from tracked files.
+**The git repo contains only `acidatama-db-studio/` plus GitHub workflow files.** `.gitignore` is a whitelist (`/*` then `!/acidatama-db-studio/`, `!/.github/`, …). The working directory may also hold local, untracked files (scripts, backups, `.env`); they are intentionally outside git and the app does not depend on them — don't add them to git or reference them from tracked files.
 
 ## Commands
 

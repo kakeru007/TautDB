@@ -484,3 +484,33 @@ table.datagrid th .ki { font-size: 10px; margin-left: 3px; }
 .theme-seg { margin: 0 0 8px; }
 .theme-seg .seg-btn { font-size: 13px; padding: 3px 0; }
 .theme-big .seg-btn { padding: 8px 10px; font-size: 12.5px; }
+
+/* ---------- Tabel data (tab Data designer & hasil SQL Query) ---------- */
+.data-bar { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-bottom: 8px; }
+.slim-select { width: auto; padding: 2px 6px; font-size: 12px; }
+.table-wrap.data { max-height: calc(100vh - 330px); min-height: 160px; }
+table.data-table { width: max-content; min-width: 100%; }
+table.data-table th, table.data-table td { white-space: nowrap; vertical-align: middle; }
+table.data-table td { max-width: 340px; overflow: hidden; text-overflow: ellipsis; padding: 5px 10px; }
+table.data-table th { padding: 6px 10px; }
+table.data-table th .ty { display: block; font-size: 9.5px; font-weight: 400; text-transform: none; letter-spacing: 0; opacity: .75; font-family: var(--mono); }
+table.data-table .num { text-align: right; font-variant-numeric: tabular-nums; }
+table.data-table tbody tr:nth-child(even) td { background: color-mix(in srgb, var(--hover) 60%, transparent); }
+table.data-table tbody tr:hover td { background: var(--accent-soft); }
+table.data-table .rn { position: sticky; left: 0; z-index: 1; background: var(--panel); color: var(--muted); text-align: right; font-size: 11px; border-right: 1px solid var(--line); }
+table.data-table thead .rn { z-index: 3; }
+table.data-table td.null { font-size: 11px; }
+table.data-table td.editing { max-width: none; overflow: visible; }
+/* Warna mode edit selalu menang atas warna selang-seling & hover */
+table.data-table tbody td.chg { background: var(--warn-soft) !important; }
+table.data-table tbody tr.rdel td { background: var(--err-soft) !important; }
+table.data-table tbody tr.radd td { background: var(--ok-soft) !important; }
+table.data-table.editing-grid .rn { position: static; }
+/* Header designer: nama tabel tidak mendorong tombol ke baris kedua */
+.ds-toolbar .name { width: auto; flex: 0 1 300px; min-width: 140px; }
+.data-bar .slim-select { min-width: 0; width: auto; }
+/* Header designer: satu baris; nama tabel yang mengalah menyempit */
+.ds-toolbar { flex-wrap: nowrap; }
+.ds-toolbar .name { flex: 1 1 260px; max-width: 320px; min-width: 120px; }
+.ds-toolbar .btn { flex: none; }
+@media (max-width: 1100px) { .ds-toolbar { flex-wrap: wrap; } }

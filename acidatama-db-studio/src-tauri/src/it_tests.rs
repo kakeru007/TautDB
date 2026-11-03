@@ -429,7 +429,7 @@ fn it_cancel_and_autoinc_1075() {
         return;
     }
     let (mut src, mut tgt) = setup();
-    // Tabel MyISAM dengan AUTO_INCREMENT di posisi kedua composite key (kasus iac.pbjk).
+    // Tabel MyISAM dengan AUTO_INCREMENT di posisi kedua composite key (pola umum tabel eks-MyISAM).
     src.query_drop("CREATE TABLE legacy.pbjk (kode VARCHAR(5) NOT NULL, no INT NOT NULL AUTO_INCREMENT, ket VARCHAR(20), PRIMARY KEY (kode, no)) ENGINE=MyISAM").unwrap();
     src.query_drop("INSERT INTO legacy.pbjk (kode, ket) VALUES ('A','a1'),('A','a2'),('B','b1')").unwrap();
     let mut spec = clone_spec();

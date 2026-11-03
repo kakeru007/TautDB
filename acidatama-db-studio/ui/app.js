@@ -1498,24 +1498,64 @@ async function dsRenderData() {
   return dataView('ds-tab', d.original, () => ds.tab === 'data', dsRenderData);
 }
 
+/* Kolom yang semua nilainya angka → rata kanan. */
+function numericCols(columns, rows) {
+  return columns.map((_, c) => {
+    let seen = 0;
+    for (const r of rows) {
+      const v = r[c];
+      if (v == null || v === '') continue;
+      if (!/^-?\d+(\.\d+)?(e[-+]?\d+)?$/i.test(v)) return false;
+      seen++;
+    }
+    return seen > 0;
+  });
+}
+const cellText = (v, max = 160) => (v.length > max ? v.slice(0, max) + '…' : v);
+/* Sel tabel data: satu baris, terpotong rapi, nilai lengkap di tooltip. */
+function dataCell(v, isNum, extraCls = '', attrs = '') {
+  if (v == null) return `<td class="null ${extraCls}" ${attrs}>NULL</td>`;
+  const one = v.replace(/\s*\n\s*/g, ' ⏎ ');
+  return `<td class="mono ${isNum ? 'num' : ''} ${extraCls}" title="${esc(v.length > 4000 ? v.slice(0, 4000) + '…' : v)}" ${attrs}>${esc(cellText(one))}</td>`;
+}
+
 async function dataView(targetId, table, stillHere, rerender) {
+  const limit = ls.get('data.limit', 100);
   $(targetId).innerHTML = '<div class="muted">Memuat data…</div>';
   let page;
-  try { page = await api('table_data', { connId: ds.conn, dbName: ds.db, table, offset: ds.dataOffset, limit: 100 }); }
+  try { page = await api('table_data', { connId: ds.conn, dbName: ds.db, table, offset: ds.dataOffset, limit }); }
   catch (e) { $(targetId).innerHTML = `<div class="callout err">${esc(e)}</div>`; return; }
   if (!stillHere() || !$(targetId)) return;
+  const est = (cache.tables[ds.conn + '|' + ds.db] || []).find((t) => t.name === table)?.rows_estimate;
+  const types = Object.fromEntries((ds.design?.columns || []).map((c) => [c.name, c.data_type + (c.length ? `(${c.length})` : '')]));
+  const num = numericCols(page.columns, page.rows);
+  const from = page.rows.length ? page.offset + 1 : 0, to = page.offset + page.rows.length;
   $(targetId).innerHTML = `
-    <div class="actions tight" style="margin-bottom:8px">
-      <button class="btn small" id="ds-prev" ${ds.dataOffset ? '' : 'disabled'}>← Sebelumnya</button>
-      <span class="small muted">Baris ${fmt(page.offset + 1)}–${fmt(page.offset + page.rows.length)} · hanya baca</span>
-      <button class="btn small" id="ds-next" ${page.has_more ? '' : 'disabled'}>Berikutnya →</button>
+    <div class="data-bar">
+      <button class="btn small" id="ds-prev" ${ds.dataOffset ? '' : 'disabled'} title="Halaman sebelumnya">←</button>
+      <span class="small"><b>${fmt(from)}–${fmt(to)}</b>${est ? ` <span class="muted">dari ±${fmt(Math.max(est, to))} baris</span>` : ''}</span>
+      <button class="btn small" id="ds-next" ${page.has_more ? '' : 'disabled'} title="Halaman berikutnya">→</button>
+      <label class="inline-label small muted">per halaman
+        <select id="ds-limit" class="slim-select">${[50, 100, 250, 500, 1000].map((n) => `<option ${n === limit ? 'selected' : ''}>${n}</option>`).join('')}</select>
+      </label>
+      <span class="spacer"></span>
+      <span class="badge" title="Tab ini hanya membaca data">HANYA BACA</span>
+      <button class="btn small" id="ds-copy-page" ${page.rows.length ? '' : 'disabled'}>Salin halaman</button>
+      <button class="btn small" id="ds-open-query" title="Buka di SQL Query — data bisa diedit langsung di grid">⌨ Buka di SQL Query</button>
     </div>
-    <div class="table-wrap"><table>
-      <thead><tr>${page.columns.map((c) => `<th>${esc(c)}</th>`).join('')}</tr></thead>
-      <tbody>${page.rows.map((r) => `<tr>${r.map((v) => v == null ? '<td class="null">NULL</td>' : `<td class="mono">${esc(v.length > 200 ? v.slice(0, 200) + '…' : v)}</td>`).join('')}</tr>`).join('') || `<tr><td colspan="${page.columns.length}" class="muted">Tabel kosong.</td></tr>`}</tbody>
+    <div class="table-wrap data"><table class="data-table">
+      <thead><tr><th class="rn">#</th>${page.columns.map((c, i) => `<th class="${num[i] ? 'num' : ''}" title="${esc(types[c] || '')}">${esc(c)}${types[c] ? `<span class="ty">${esc(types[c].toLowerCase())}</span>` : ''}</th>`).join('')}</tr></thead>
+      <tbody>${page.rows.map((r, i) => `<tr><td class="rn">${fmt(page.offset + i + 1)}</td>${r.map((v, c) => dataCell(v, num[c])).join('')}</tr>`).join('') || `<tr><td colspan="${page.columns.length + 1}" class="muted">Tabel kosong.</td></tr>`}</tbody>
     </table></div>`;
-  $('ds-prev').onclick = () => { ds.dataOffset = Math.max(0, ds.dataOffset - 100); rerender(); };
-  $('ds-next').onclick = () => { ds.dataOffset += 100; rerender(); };
+  $('ds-prev').onclick = () => { ds.dataOffset = Math.max(0, ds.dataOffset - limit); rerender(); };
+  $('ds-next').onclick = () => { ds.dataOffset += limit; rerender(); };
+  $('ds-limit').onchange = (e) => { ls.set('data.limit', Number(e.target.value)); ds.dataOffset = 0; rerender(); };
+  $('ds-copy-page').onclick = () => {
+    const clean = (v) => (v == null ? 'NULL' : String(v).replace(/[\t\n\r]/g, ' '));
+    const tsv = [page.columns.join('\t'), ...page.rows.map((r) => r.map(clean).join('\t'))].join('\n');
+    navigator.clipboard.writeText(tsv).then(() => toast(`${fmt(page.rows.length)} baris disalin — bisa ditempel ke Excel/Numbers.`), () => fail('Gagal menyalin.'));
+  };
+  $('ds-open-query').onclick = () => qOpenWith(ds.conn, ds.db, `SELECT *\nFROM ${qid(table)}\nLIMIT ${limit} OFFSET ${ds.dataOffset};`).catch(fail);
 }
 
 /* ---------- Simpan ---------- */
@@ -2025,11 +2065,12 @@ function qRenderPanel() {
         <button class="btn small" id="g-done">Selesai</button>`;
     }
   }
-  const cellHtml = (v, cls, attrs) => v == null ? `<td class="null ${cls}" ${attrs}>NULL</td>` : `<td class="mono ${cls}" ${attrs}>${esc(v.length > 300 ? v.slice(0, 300) + '…' : v)}</td>`;
+  const num = numericCols(x.columns, x.rows);
+  const cellHtml = (v, cls, attrs, c) => dataCell(v, c != null && num[c], cls, attrs);
   const colEditable = (c) => editing && e.columns[c]?.editable;
   const head = x.columns.map((c, i) => {
     const ki = e ? (e.key_idx.includes(i) ? '<span class="ki" title="Kolom kunci">🔑</span>' : !e.columns[i]?.editable ? `<span class="ki" title="${esc(e.columns[i]?.reason || '')}">🔒</span>` : '') : '';
-    return `<th>${esc(c)}${editing ? ki : ''}</th>`;
+    return `<th class="${num[i] ? 'num' : ''}">${esc(c)}${editing ? ki : ''}</th>`;
   }).join('');
   const body = x.rows.map((row, r) => {
     const del = editing && g.del.has(r);
@@ -2037,7 +2078,7 @@ function qRenderPanel() {
       const ed = g.edits[r] && Object.prototype.hasOwnProperty.call(g.edits[r], c);
       const val = ed ? g.edits[r][c] : v;
       const can = colEditable(c) && !locked.has(r + ':' + c) && !del;
-      return cellHtml(val, `${can ? 'ce' : editing ? 'lk' : ''} ${ed ? 'chg' : ''}`, can ? `tabindex="0" data-r="${r}" data-c="${c}"` : '');
+      return cellHtml(val, `${can ? 'ce' : editing ? 'lk' : ''} ${ed ? 'chg' : ''}`, can ? `tabindex="0" data-r="${r}" data-c="${c}"` : '', c);
     }).join('');
     const act = editing ? `<td class="act"><button class="btn icon ghost" data-gdel="${r}" title="${del ? 'Batal hapus' : 'Tandai hapus'}">${del ? '↺' : '🗑'}</button></td>` : '';
     return `<tr class="${del ? 'rdel' : ''}">${act}<td class="rn">${r + 1}</td>${tds}</tr>`;
@@ -2046,7 +2087,7 @@ function qRenderPanel() {
     const can = e.columns[c]?.editable;
     const has = Object.prototype.hasOwnProperty.call(nr, c);
     if (!can) return `<td class="lk muted small">${e.columns[c]?.auto_increment ? 'otomatis' : '—'}</td>`;
-    return has ? cellHtml(nr[c], 'ce chg', `tabindex="0" data-n="${i}" data-c="${c}"`) : `<td class="ce muted small" tabindex="0" data-n="${i}" data-c="${c}">${e.columns[c].auto_increment ? 'otomatis' : e.columns[c].has_default ? 'DEFAULT' : '⚠ wajib'}</td>`;
+    return has ? cellHtml(nr[c], 'ce chg', `tabindex="0" data-n="${i}" data-c="${c}"`, c) : `<td class="ce muted small" tabindex="0" data-n="${i}" data-c="${c}">${e.columns[c].auto_increment ? 'otomatis' : e.columns[c].has_default ? 'DEFAULT' : '⚠ wajib'}</td>`;
   }).join('')}</tr>`).join('') : '';
 
   $('q-res-panel').innerHTML = `
@@ -2054,7 +2095,7 @@ function qRenderPanel() {
     <div class="res-meta">${meta.join(' · ')}${x.columns.length ? '<span class="spacer"></span><button class="btn small" id="q-copy">Salin hasil</button>' : ''}</div>
     ${x.error ? `<div class="callout err" style="white-space:pre-wrap">${esc(x.error)}</div>` : ''}
     ${bar ? `<div class="grid-bar">${bar}</div>` : ''}
-    ${x.columns.length ? `<div class="table-wrap" style="max-height:480px"><table class="datagrid">
+    ${x.columns.length ? `<div class="table-wrap data"><table class="datagrid data-table ${editing ? 'editing-grid' : ''}">
       <thead><tr>${editing ? '<th></th>' : ''}<th class="rn">#</th>${head}</tr></thead>
       <tbody id="g-body">${body}${added}${!x.rows.length && !g.added.length ? `<tr><td colspan="${x.columns.length + 2}" class="muted">0 baris.</td></tr>` : ''}</tbody>
     </table></div>` : ''}`;
@@ -2125,6 +2166,7 @@ function openCellEditor(td) {
   const cur = gridCellValue(td);
   const text = cur == null ? '' : cur;
   const multi = text.includes('\n') || text.length > 80 || /text|json/i.test(col.data_type);
+  td.classList.add('editing');
   td.innerHTML = `<div class="cell-ed">${multi ? '<textarea></textarea>' : '<input>'}${col.nullable ? '<button class="btn" data-null title="Set NULL">NULL</button>' : ''}</div>`;
   const inp = td.querySelector('input,textarea');
   inp.value = text;

@@ -37,7 +37,7 @@ cargo tauri dev        # jalankan dalam mode pengembangan
 cargo tauri build      # hasil: target/release/bundle/macos/*.app dan bundle/dmg/*.dmg
 ```
 
-**Izin Local Network (macOS 15+):** saat pertama kali konek ke server LAN (mis. `192.168.74.48`), macOS menampilkan dialog izin. Pilih *Allow*. Bila ditolak, koneksi gagal dengan `No route to host (os error 65)` walaupun server bisa di-ping dari Terminal. Aktifkan ulang di *System Settings → Privacy & Security → Local Network*. `Info.plist` berisi `NSLocalNetworkUsageDescription`, dan `bundle.macOS.signingIdentity = "-"` membuat identifier tanda tangan tetap `id.acidatama.dbstudio`, sehingga izin tidak hilang setiap kali build ulang.
+**Izin Local Network (macOS 15+):** saat pertama kali konek ke server LAN (mis. `192.168.1.10`), macOS menampilkan dialog izin. Pilih *Allow*. Bila ditolak, koneksi gagal dengan `No route to host (os error 65)` walaupun server bisa di-ping dari Terminal. Aktifkan ulang di *System Settings → Privacy & Security → Local Network*. `Info.plist` berisi `NSLocalNetworkUsageDescription`, dan `bundle.macOS.signingIdentity = "-"` membuat identifier tanda tangan tetap `id.acidatama.dbstudio`, sehingga izin tidak hilang setiap kali build ulang.
 
 Frontend berupa HTML/CSS/JS biasa di `ui/` (tanpa build step, memakai `window.__TAURI__`).
 
