@@ -1,0 +1,11 @@
+# Pemilik kode — otomatis diminta me-review setiap Pull Request.
+*                                              @adhisuranto
+
+# Jalur tulis data: wajib di-review pemilik (lihat "Keamanan data" di CONTRIBUTING.md)
+/acidatama-db-studio/src-tauri/src/transfer.rs @adhisuranto
+/acidatama-db-studio/src-tauri/src/clone.rs    @adhisuranto
+/acidatama-db-studio/src-tauri/src/designer.rs @adhisuranto
+/acidatama-db-studio/src-tauri/src/grid.rs     @adhisuranto
+/acidatama-db-studio/src-tauri/src/query.rs    @adhisuranto
+/acidatama-db-studio/src-tauri/src/lock.rs     @adhisuranto
+/.github/                                      @adhisuranto

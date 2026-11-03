@@ -7,13 +7,13 @@ pub mod clone;
 pub mod db;
 pub mod designer;
 pub mod grid;
+#[cfg(test)]
+mod it_tests;
 pub mod lock;
 pub mod objects;
 pub mod query;
 pub mod store;
 pub mod transfer;
-#[cfg(test)]
-mod it_tests;
 
 use serde::de::DeserializeOwned;
 use serde_json::{json, Value as JsonValue};
@@ -91,8 +91,7 @@ pub mod api {
 }
 
 fn arg<T: DeserializeOwned>(args: &JsonValue, key: &str) -> Result<T, String> {
-    serde_json::from_value(args.get(key).cloned().unwrap_or(JsonValue::Null))
-        .map_err(|e| format!("Argumen '{key}' tidak valid: {e}"))
+    serde_json::from_value(args.get(key).cloned().unwrap_or(JsonValue::Null)).map_err(|e| format!("Argumen '{key}' tidak valid: {e}"))
 }
 
 fn ok<T: serde::Serialize>(v: Result<T, String>) -> Result<JsonValue, String> {
@@ -119,11 +118,9 @@ pub fn dispatch(cmd: &str, a: &JsonValue, emit: &dyn Fn(transfer::Progress)) -> 
         "list_databases" => ok(api::list_databases(&arg::<String>(a, "connId")?)),
         "list_tables" => ok(api::list_tables(&arg::<String>(a, "connId")?, &arg::<String>(a, "dbName")?)),
         "list_columns" => ok(api::list_columns(&arg::<String>(a, "connId")?, &arg::<String>(a, "dbName")?, &arg::<String>(a, "table")?)),
-        "audit_upgrade" => ok(audit::run(
-            &arg::<String>(a, "srcConn")?,
-            &arg::<Vec<String>>(a, "dbs")?,
-            arg::<Option<String>>(a, "tgtConn")?.as_deref(),
-        )),
+        "audit_upgrade" => {
+            ok(audit::run(&arg::<String>(a, "srcConn")?, &arg::<Vec<String>>(a, "dbs")?, arg::<Option<String>>(a, "tgtConn")?.as_deref()))
+        }
         "preflight_transfer" => ok(transfer::preflight(&arg(a, "spec")?, arg(a, "deep")?)),
         "run_transfer" => ok(api::run_transfer(arg(a, "spec")?, emit)),
         "run_clone" => ok(api::run_clone(arg(a, "spec")?, emit)),
@@ -144,8 +141,12 @@ pub fn dispatch(cmd: &str, a: &JsonValue, emit: &dyn Fn(transfer::Progress)) -> 
             &arg::<Vec<String>>(a, "expected")?,
             arg(a, "confirm")?,
         )),
-        "create_database" => ok(designer::create_database(&arg::<String>(a, "connId")?, &arg::<String>(a, "name")?, &arg::<String>(a, "collation")?)),
-        "drop_database" => ok(designer::drop_database(&arg::<String>(a, "connId")?, &arg::<String>(a, "name")?, &arg::<String>(a, "confirm")?)),
+        "create_database" => {
+            ok(designer::create_database(&arg::<String>(a, "connId")?, &arg::<String>(a, "name")?, &arg::<String>(a, "collation")?))
+        }
+        "drop_database" => {
+            ok(designer::drop_database(&arg::<String>(a, "connId")?, &arg::<String>(a, "name")?, &arg::<String>(a, "confirm")?))
+        }
         "drop_table" => ok(designer::drop_table(
             &arg::<String>(a, "connId")?,
             &arg::<String>(a, "dbName")?,
@@ -178,7 +179,12 @@ pub fn dispatch(cmd: &str, a: &JsonValue, emit: &dyn Fn(transfer::Progress)) -> 
         "query_history" => ok(Ok(query::history())),
         "query_history_clear" => ok(query::history_clear()),
         "objects_list" => ok(objects::list(&arg::<String>(a, "connId")?, &arg::<String>(a, "dbName")?)),
-        "object_ddl" => ok(objects::ddl(&arg::<String>(a, "connId")?, &arg::<String>(a, "dbName")?, &arg::<String>(a, "kind")?, &arg::<String>(a, "name")?)),
+        "object_ddl" => ok(objects::ddl(
+            &arg::<String>(a, "connId")?,
+            &arg::<String>(a, "dbName")?,
+            &arg::<String>(a, "kind")?,
+            &arg::<String>(a, "name")?,
+        )),
         "object_save" => ok(objects::save(&arg(a, "spec")?)),
         "object_drop" => ok(objects::drop(
             &arg::<String>(a, "connId")?,

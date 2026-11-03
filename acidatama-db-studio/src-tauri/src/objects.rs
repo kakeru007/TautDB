@@ -37,7 +37,11 @@ pub fn list(conn_id: &str, db_name: &str) -> Result<Vec<ObjectInfo>, String> {
         out.push(ObjectInfo {
             name: s[0].clone().unwrap_or_default(),
             kind: "VIEW".into(),
-            detail: format!("SQL SECURITY {}{}", s[2].clone().unwrap_or_default(), if s[3].as_deref() == Some("YES") { " · bisa di-update" } else { "" }),
+            detail: format!(
+                "SQL SECURITY {}{}",
+                s[2].clone().unwrap_or_default(),
+                if s[3].as_deref() == Some("YES") { " · bisa di-update" } else { "" }
+            ),
             definer: s[1].clone().unwrap_or_default(),
             modified: String::new(),
             comment: String::new(),
@@ -79,9 +83,7 @@ pub fn ddl(conn_id: &str, db_name: &str, kind: &str, name: &str) -> Result<Strin
     let kind = check_kind(kind)?;
     let c = store::get(conn_id)?;
     let mut conn = db::pooled(&c)?;
-    let r: Option<Row> = conn
-        .query_first(format!("SHOW CREATE {kind} {}", db::fq(db_name, name)))
-        .map_err(db::err)?;
+    let r: Option<Row> = conn.query_first(format!("SHOW CREATE {kind} {}", db::fq(db_name, name))).map_err(db::err)?;
     let s = row_strings(&r.ok_or("Objek tidak ditemukan.")?);
     // SHOW CREATE VIEW: kolom ke-2; SHOW CREATE FUNCTION/PROCEDURE: kolom ke-3 (NULL bila tidak punya hak).
     let idx = if kind == "VIEW" { 1 } else { 2 };
@@ -354,7 +356,14 @@ mod tests {
     use super::*;
 
     fn spec(sql: &str, kind: &str, strip: bool) -> SaveSpec {
-        SaveSpec { conn_id: String::new(), db: "app".into(), kind: kind.into(), original: String::new(), sql: sql.into(), strip_definer: strip }
+        SaveSpec {
+            conn_id: String::new(),
+            db: "app".into(),
+            kind: kind.into(),
+            original: String::new(),
+            sql: sql.into(),
+            strip_definer: strip,
+        }
     }
 
     #[test]

@@ -59,7 +59,9 @@ fn main() {
                     Ok(v) => serde_json::json!({ "ok": true, "value": v }),
                     Err(e) => serde_json::json!({ "ok": false, "error": e }),
                 };
-                let _ = req.respond(Response::from_string(out.to_string()).with_header(Header::from_bytes("Content-Type", "application/json").unwrap()));
+                let _ = req.respond(
+                    Response::from_string(out.to_string()).with_header(Header::from_bytes("Content-Type", "application/json").unwrap()),
+                );
                 return;
             }
             if url == "/events" {

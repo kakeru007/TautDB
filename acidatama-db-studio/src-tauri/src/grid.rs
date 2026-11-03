@@ -139,7 +139,15 @@ pub fn edit_info(conn: &mut impl Queryable, stmt: &str, cur_db: &str, meta: &[Co
         .map(|m| {
             let tc = if m.table == table { tcols.iter().find(|c| c.name.eq_ignore_ascii_case(&m.name)) } else { None };
             match tc {
-                None => EditCol { name: None, editable: false, reason: Some("kolom hasil hitungan / ekspresi".into()), nullable: true, data_type: String::new(), auto_increment: false, has_default: true },
+                None => EditCol {
+                    name: None,
+                    editable: false,
+                    reason: Some("kolom hasil hitungan / ekspresi".into()),
+                    nullable: true,
+                    data_type: String::new(),
+                    auto_increment: false,
+                    has_default: true,
+                },
                 Some(tc) => {
                     let reason = if tc.is_generated() {
                         Some("generated column (dihitung server)".to_string())
@@ -342,11 +350,9 @@ pub fn apply(spec: &GridSpec) -> Result<GridResult, String> {
         let r = conn.exec_drop(&s.sql, Params::Positional(s.params.clone()));
         let fail = match r {
             Err(e) => Some(format!("Perubahan #{} gagal: {e}\n{}", i + 1, s.display)),
-            Ok(_) if conn.affected_rows() != 1 => Some(format!(
-                "Perubahan #{}: baris tidak ditemukan atau SUDAH DIUBAH orang lain sejak data dimuat.\n{}",
-                i + 1,
-                s.display
-            )),
+            Ok(_) if conn.affected_rows() != 1 => {
+                Some(format!("Perubahan #{}: baris tidak ditemukan atau SUDAH DIUBAH orang lain sejak data dimuat.\n{}", i + 1, s.display))
+            }
             Ok(_) => None,
         };
         if let Some(msg) = fail {

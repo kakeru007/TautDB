@@ -291,19 +291,16 @@ pub fn classify(stmt: &str) -> Classified {
         "SHOW" | "DESCRIBE" | "DESC" | "EXPLAIN" | "HELP" | "ANALYZE" if first != "ANALYZE" || has("SELECT") => c("read", None),
         "USE" => c("use", None),
         "UPDATE" | "DELETE" => {
-            let risk = if has("WHERE") {
-                None
-            } else {
-                Some(format!("{first} tanpa WHERE — mengubah/menghapus SEMUA baris tabel."))
-            };
+            let risk = if has("WHERE") { None } else { Some(format!("{first} tanpa WHERE — mengubah/menghapus SEMUA baris tabel.")) };
             c("write", risk)
         }
-        "INSERT" | "REPLACE" | "LOAD" | "CALL" | "DO" | "SET" | "LOCK" | "UNLOCK" | "HANDLER" | "PREPARE" | "EXECUTE"
-        | "DEALLOCATE" => c("write", None),
+        "INSERT" | "REPLACE" | "LOAD" | "CALL" | "DO" | "SET" | "LOCK" | "UNLOCK" | "HANDLER" | "PREPARE" | "EXECUTE" | "DEALLOCATE" => {
+            c("write", None)
+        }
         "DROP" => c("ddl", Some("DROP — objek dan seluruh isinya dihapus permanen.".into())),
         "TRUNCATE" => c("ddl", Some("TRUNCATE — seluruh isi tabel dihapus permanen (tidak bisa di-ROLLBACK).".into())),
-        "ALTER" | "CREATE" | "RENAME" | "GRANT" | "REVOKE" | "FLUSH" | "OPTIMIZE" | "REPAIR" | "ANALYZE" | "CHECK"
-        | "INSTALL" | "UNINSTALL" | "KILL" | "RESET" | "PURGE" | "CHANGE" | "SHUTDOWN" => {
+        "ALTER" | "CREATE" | "RENAME" | "GRANT" | "REVOKE" | "FLUSH" | "OPTIMIZE" | "REPAIR" | "ANALYZE" | "CHECK" | "INSTALL"
+        | "UNINSTALL" | "KILL" | "RESET" | "PURGE" | "CHANGE" | "SHUTDOWN" => {
             let risk = if first == "ALTER" && has("DROP") {
                 Some("ALTER … DROP — kolom/index/partisi dihapus permanen.".to_string())
             } else if first == "SHUTDOWN" || first == "KILL" {
@@ -413,7 +410,9 @@ fn cell(v: &Value) -> (Option<String>, bool) {
     match v {
         Value::NULL => (None, true),
         Value::Bytes(b) => match std::str::from_utf8(b) {
-            Ok(s) if s.chars().count() > 20000 => (Some(format!("{}… ({} karakter)", s.chars().take(20000).collect::<String>(), s.chars().count())), false),
+            Ok(s) if s.chars().count() > 20000 => {
+                (Some(format!("{}… ({} karakter)", s.chars().take(20000).collect::<String>(), s.chars().count())), false)
+            }
             Ok(s) => (Some(s.to_string()), true),
             Err(_) => {
                 let hex: String = b.iter().take(64).map(|x| format!("{x:02X}")).collect();
@@ -542,9 +541,8 @@ pub fn run(spec: &RunSpec) -> Result<RunResult, String> {
     }
     if mode == "tx" {
         if let Some((s, _)) = plan.iter().find(|(_, c)| c.kind == "tx") {
-            out.blocked = Some(format!(
-                "Di mode \"Transaksi\", gunakan tombol Commit/Rollback — jangan menulis BEGIN/COMMIT/ROLLBACK sendiri:\n{s}"
-            ));
+            out.blocked =
+                Some(format!("Di mode \"Transaksi\", gunakan tombol Commit/Rollback — jangan menulis BEGIN/COMMIT/ROLLBACK sendiri:\n{s}"));
             return Ok(out);
         }
     }
@@ -755,10 +753,7 @@ pub struct HistoryItem {
 }
 
 fn read_json<T: serde::de::DeserializeOwned + Default>(file: &str) -> T {
-    std::fs::read_to_string(store::app_dir().join(file))
-        .ok()
-        .and_then(|s| serde_json::from_str(&s).ok())
-        .unwrap_or_default()
+    std::fs::read_to_string(store::app_dir().join(file)).ok().and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default()
 }
 
 fn write_json<T: Serialize>(file: &str, v: &T) -> Result<(), String> {
@@ -767,7 +762,7 @@ fn write_json<T: Serialize>(file: &str, v: &T) -> Result<(), String> {
 
 pub fn saved_list() -> Vec<SavedQuery> {
     let mut v: Vec<SavedQuery> = read_json("queries.json");
-    v.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
+    v.sort_by_key(|a| a.name.to_lowercase());
     v
 }
 
@@ -824,7 +819,11 @@ pub fn run_logged(spec: &RunSpec) -> Result<RunResult, String> {
         let (ok, ms, summary) = match &r {
             Ok(x) => {
                 let errs = x.results.iter().filter(|s| s.error.is_some()).count();
-                (errs == 0, x.total_ms, format!("{} statement{}", x.results.len(), if errs > 0 { format!(", {errs} error") } else { String::new() }))
+                (
+                    errs == 0,
+                    x.total_ms,
+                    format!("{} statement{}", x.results.len(), if errs > 0 { format!(", {errs} error") } else { String::new() }),
+                )
             }
             Err(e) => (false, 0, e.lines().next().unwrap_or("").to_string()),
         };

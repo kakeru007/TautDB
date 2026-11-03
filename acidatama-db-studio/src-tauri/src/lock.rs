@@ -108,7 +108,9 @@ pub fn system_auth(reason: &str) -> Result<(), String> {
             let r = if ok.as_bool() {
                 Ok(())
             } else {
-                let msg = unsafe { err.as_ref() }.map(|e| e.localizedDescription().to_string()).unwrap_or_else(|| "Autentikasi dibatalkan.".into());
+                let msg = unsafe { err.as_ref() }
+                    .map(|e| e.localizedDescription().to_string())
+                    .unwrap_or_else(|| "Autentikasi dibatalkan.".into());
                 Err(msg)
             };
             let _ = tx.send(r);
@@ -286,4 +288,3 @@ mod tests {
         assert_eq!(unhex(&hex(&h)).unwrap(), h);
     }
 }
-

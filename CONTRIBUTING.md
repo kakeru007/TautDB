@@ -1,0 +1,95 @@
+# Panduan Kontribusi
+
+Terima kasih ingin membantu ACIDATAMA DB STUDIO. Aplikasi ini mengubah data database produksi, jadi alur kerjanya mengutamakan **review** dan **test otomatis** sebelum kode masuk ke `main`.
+
+## Alur kerja singkat (GitHub Flow)
+
+```
+issue  →  branch  →  commit  →  Pull Request  →  CI hijau + review  →  squash merge ke main  →  tag rilis
+```
+
+1. **Mulai dari issue.** Cari atau buat issue (template *Laporan bug* / *Usulan fitur*). Untuk perubahan besar, diskusikan desainnya di issue dulu.
+2. **Buat branch dari `main` terbaru**, satu branch untuk satu topik:
+
+   | Awalan | Untuk | Contoh |
+   | :--- | :--- | :--- |
+   | `feat/` | fitur baru | `feat/export-csv` |
+   | `fix/` | perbaikan bug | `fix/grid-null-decimal` |
+   | `docs/` | dokumentasi | `docs/panduan-tls` |
+   | `refactor/`, `chore/` | perapian, CI, dependensi | `chore/update-tauri` |
+
+   ```bash
+   git switch main && git pull
+   git switch -c feat/export-csv
+   ```
+3. **Commit kecil dan jelas.** Kalimat pertama ≤ 72 karakter, kata kerja di awal, bahasa Indonesia atau Inggris konsisten dalam satu PR:
+   `Tambah ekspor hasil query ke CSV` · `Perbaiki NULL pada kolom DECIMAL di grid`
+4. **Jalankan pemeriksaan lokal** (lihat di bawah) sebelum push.
+5. **Buka Pull Request ke `main`** dan isi template PR. Tandai *Draft* bila belum siap di-review.
+6. **CI harus hijau** dan **minimal 1 approval** (perubahan di jalur tulis data wajib di-review pemilik kode, lihat `.github/CODEOWNERS`).
+7. **Squash merge.** Branch otomatis terhapus setelah merge.
+8. **Rilis** dibuat dengan tag versi (bagian *Rilis* di bawah).
+
+> `main` selalu dalam keadaan bisa dirilis. Jangan push langsung ke `main`.
+
+## Menyiapkan lingkungan
+
+Kebutuhan: macOS, [Rust](https://rustup.rs) (stable), Node.js 20+, Docker.
+
+```bash
+cd acidatama-db-studio/src-tauri
+cargo install tauri-cli --version "^2" --locked   # sekali saja
+cargo tauri dev                                  # jalankan aplikasi
+```
+
+## Pemeriksaan sebelum push
+
+Semua ini juga dijalankan CI (`.github/workflows/ci.yml`) di setiap PR.
+
+```bash
+cd acidatama-db-studio/src-tauri
+cargo fmt                                   # rapikan format
+cargo clippy --all-targets -- -D warnings   # lint, warning = error
+cargo test --lib                            # unit test
+
+# Integration test terhadap MariaDB sungguhan (10.1 sumber, 11.4 tujuan)
+docker run -d --name ads_test_src101 -e MYSQL_ROOT_PASSWORD=testpw -p 127.0.0.1:3391:3306 mariadb:10.1.38
+docker run -d --name ads_test_tgt114 -e MARIADB_ROOT_PASSWORD=testpw -p 127.0.0.1:3392:3306 mariadb:11.4
+ADS_IT=1 ADS_SRC=127.0.0.1:3391 ADS_TGT=127.0.0.1:3392 ADS_PW=testpw cargo test --lib -- --test-threads=1
+
+# Test UI end-to-end (setelah integration test di atas)
+cargo run --example ui_bridge -- 1430 &
+cd ../tests && npm ci && npx playwright-core install chromium && npm test
+```
+
+## Aturan keamanan data (wajib untuk perubahan di jalur tulis)
+
+File `transfer.rs`, `clone.rs`, `designer.rs`, `grid.rs`, `query.rs`, dan `lock.rs` menjaga data produksi. Perubahan di sana **tidak boleh melemahkan** jaminan berikut, dan harus disertai test:
+
+- Data sumber hanya dibaca, dalam transaksi `READ ONLY` / snapshot konsisten.
+- Sesi tulis selalu `STRICT_ALL_TABLES` dan `foreign_key_checks=1` — data tidak valid ditolak, bukan dipotong.
+- Perubahan data atomik: gagal di tengah → `ROLLBACK`; hasil transfer diverifikasi checksum.
+- Aksi destruktif (DROP, TRUNCATE, DELETE tanpa WHERE, hapus kolom) butuh konfirmasi eksplisit **yang dicek di backend**, bukan hanya di UI.
+- SQL dari pengguna/desain dibangun dengan identifier ber-quote dan nilai sebagai parameter; input yang masuk ke SQL divalidasi.
+- Saat aplikasi terkunci, `dispatch` menolak semua perintah kecuali buka kunci.
+- Password hanya di macOS Keychain; tidak pernah ditulis ke file, log, laporan, atau test.
+
+## Data & rahasia
+
+- Jangan commit `.env.migration`, dump SQL, isi `backups/`, password, atau IP/hostname produksi.
+- Gunakan data contoh buatan di test. Samarkan data sensitif di screenshot dan lampiran issue.
+- Temukan celah keamanan? Ikuti [SECURITY.md](SECURITY.md), jangan buka issue publik.
+
+## Rilis (maintainer)
+
+Versi mengikuti [SemVer](https://semver.org): `MAJOR.MINOR.PATCH`.
+
+1. Buat PR `chore/release-x.y.z` yang:
+   - menaikkan `version` di `acidatama-db-studio/src-tauri/Cargo.toml` **dan** `tauri.conf.json`,
+   - memindahkan isi *Belum dirilis* di `CHANGELOG.md` ke bagian versi baru.
+2. Setelah merge: `git tag vX.Y.Z && git push origin vX.Y.Z`.
+3. Workflow *Release* membuat draf GitHub Release berisi `.dmg`. Periksa, lalu klik *Publish*.
+
+## Review
+
+Reviewer memeriksa: kebenaran, keamanan data (checklist di template PR), test yang memadai, kejelasan UI & pesan error (bahasa Indonesia), dan dokumentasi/Panduan ikut diperbarui. Beri komentar yang spesifik dan usulkan perbaikannya.

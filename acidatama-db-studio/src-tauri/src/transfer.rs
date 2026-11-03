@@ -103,12 +103,7 @@ pub struct Issue {
 
 impl Issue {
     pub fn new(level: &str, category: &str, object: &str, message: impl Into<String>) -> Self {
-        Issue {
-            level: level.into(),
-            category: category.into(),
-            object: object.into(),
-            message: message.into(),
-        }
+        Issue { level: level.into(), category: category.into(), object: object.into(), message: message.into() }
     }
 }
 
@@ -142,15 +137,11 @@ pub struct Prepared {
 
 fn build_expr(m: &Mapping, src: &HashMap<String, ColInfo>) -> Result<(String, String), String> {
     let need = |name: &str| -> Result<&ColInfo, String> {
-        src.get(name)
-            .ok_or_else(|| format!("Kolom asal '{name}' tidak ada (dipetakan ke '{}').", m.target))
+        src.get(name).ok_or_else(|| format!("Kolom asal '{name}' tidak ada (dipetakan ke '{}').", m.target))
     };
     let (mut e, mut class) = match m.mode.as_str() {
         "column" | "" => {
-            let name = m
-                .sources
-                .first()
-                .ok_or_else(|| format!("Kolom tujuan '{}': pilih 1 kolom asal.", m.target))?;
+            let name = m.sources.first().ok_or_else(|| format!("Kolom tujuan '{}': pilih 1 kolom asal.", m.target))?;
             let c = need(name)?;
             (q(&c.name), c.class.clone())
         }
@@ -205,15 +196,8 @@ fn cs_expr(e: &str, src_is_bin: bool, tgt_class: &str) -> String {
 }
 
 fn checksum_select(items: &[String]) -> String {
-    let mut parts: Vec<String> = items
-        .iter()
-        .map(|c| format!("SUM(CRC32(IFNULL({c}, CHAR(0))))"))
-        .collect();
-    let row = items
-        .iter()
-        .map(|c| format!("IFNULL({c}, CHAR(0))"))
-        .collect::<Vec<_>>()
-        .join(", ");
+    let mut parts: Vec<String> = items.iter().map(|c| format!("SUM(CRC32(IFNULL({c}, CHAR(0))))")).collect();
+    let row = items.iter().map(|c| format!("IFNULL({c}, CHAR(0))")).collect::<Vec<_>>().join(", ");
     parts.push(format!("SUM(CRC32(CONCAT_WS(CHAR(31), {row})))"));
     parts.join(", ")
 }
@@ -252,9 +236,7 @@ pub fn prepare(spec: &TransferSpec, src: &mut Conn, tgt: &mut Conn) -> Result<Pr
     let mut seen = HashSet::new();
     let mut plans = Vec::new();
     for m in active {
-        let tc = tgt_map
-            .get(&m.target)
-            .ok_or_else(|| format!("Kolom tujuan '{}' tidak ada di {}.", m.target, spec.tgt_table))?;
+        let tc = tgt_map.get(&m.target).ok_or_else(|| format!("Kolom tujuan '{}' tidak ada di {}.", m.target, spec.tgt_table))?;
         if !seen.insert(m.target.clone()) {
             return Err(format!("Kolom tujuan '{}' dipetakan lebih dari sekali.", m.target));
         }
@@ -266,25 +248,23 @@ pub fn prepare(spec: &TransferSpec, src: &mut Conn, tgt: &mut Conn) -> Result<Pr
         // Kompatibilitas tipe
         let obj = t(&m.target);
         match (src_class.as_str(), tc.class.as_str()) {
-            ("null", _) if !tc.nullable => issues.push(Issue::new(
-                "error", "tipe", &obj, "Diisi NULL padahal kolom tujuan NOT NULL.",
-            )),
+            ("null", _) if !tc.nullable => issues.push(Issue::new("error", "tipe", &obj, "Diisi NULL padahal kolom tujuan NOT NULL.")),
             (a, b) if a == b || a == "null" => {}
             ("str", "num") => issues.push(Issue::new(
-                "warn", "tipe", &obj,
+                "warn",
+                "tipe",
+                &obj,
                 format!("Teks -> angka ({}). Isi data akan dicek apakah semuanya angka valid.", tc.col_type),
             )),
             ("str", "date") => issues.push(Issue::new(
-                "warn", "tipe", &obj,
+                "warn",
+                "tipe",
+                &obj,
                 format!("Teks -> tanggal ({}). Nilai yang bukan format tanggal akan ditolak server (strict mode).", tc.col_type),
             )),
-            ("bin", "str") => issues.push(Issue::new(
-                "warn", "tipe", &obj, "Biner -> teks: byte yang bukan UTF-8 valid akan ditolak.",
-            )),
+            ("bin", "str") => issues.push(Issue::new("warn", "tipe", &obj, "Biner -> teks: byte yang bukan UTF-8 valid akan ditolak.")),
             ("str", "json") | ("json", "str") => {}
-            (a, b) => issues.push(Issue::new(
-                "info", "tipe", &obj, format!("Konversi tipe {a} -> {b} ({}).", tc.col_type),
-            )),
+            (a, b) => issues.push(Issue::new("info", "tipe", &obj, format!("Konversi tipe {a} -> {b} ({}).", tc.col_type))),
         }
         // Panjang deklarasi
         if m.mode == "column" || m.mode.is_empty() {
@@ -292,7 +272,9 @@ pub fn prepare(spec: &TransferSpec, src: &mut Conn, tgt: &mut Conn) -> Result<Pr
                 if let Some(sl) = sc.max_len {
                     if sl > tl {
                         issues.push(Issue::new(
-                            "warn", "panjang", &obj,
+                            "warn",
+                            "panjang",
+                            &obj,
                             format!("Kapasitas asal {} ({}) > tujuan {} ({}). Isi data akan dicek.", sc.col_type, sl, tc.col_type, tl),
                         ));
                     }
@@ -305,7 +287,9 @@ pub fn prepare(spec: &TransferSpec, src: &mut Conn, tgt: &mut Conn) -> Result<Pr
     for c in &tgt_cols {
         if c.is_required() && !seen.contains(&c.name) {
             issues.push(Issue::new(
-                "error", "wajib", &t(&c.name),
+                "error",
+                "wajib",
+                &t(&c.name),
                 format!("Kolom tujuan NOT NULL tanpa default ({}) belum dipetakan.", c.col_type),
             ));
         }
@@ -315,53 +299,49 @@ pub fn prepare(spec: &TransferSpec, src: &mut Conn, tgt: &mut Conn) -> Result<Pr
     let tgt_engine = db::table_engine(tgt, &spec.tgt_db, &spec.tgt_table)?;
     if !src_engine.eq_ignore_ascii_case("InnoDB") {
         issues.push(Issue::new(
-            "warn", "engine", &spec.src_table,
+            "warn",
+            "engine",
+            &spec.src_table,
             format!("Tabel asal ber-engine {src_engine}: tidak ada snapshot konsisten. Hentikan penulisan ke tabel asal selama transfer."),
         ));
     }
     if !tgt_engine.eq_ignore_ascii_case("InnoDB") {
         issues.push(Issue::new(
-            "warn", "engine", &spec.tgt_table,
+            "warn",
+            "engine",
+            &spec.tgt_table,
             format!("Tabel tujuan ber-engine {tgt_engine}: tidak transaksional, ROLLBACK tidak mungkin bila gagal di tengah."),
         ));
     }
     if spec.write_mode == "UPSERT" && !tgt_cols.iter().any(|c| c.key == "PRI" || c.key == "UNI") {
         issues.push(Issue::new(
-            "warn", "kunci", &spec.tgt_table,
+            "warn",
+            "kunci",
+            &spec.tgt_table,
             "Mode UPSERT tapi tabel tujuan tidak punya PRIMARY/UNIQUE key: semua baris akan menjadi INSERT.",
         ));
     }
     if spec.write_mode == "INSERT_IGNORE" {
         issues.push(Issue::new(
-            "warn", "mode", &spec.tgt_table,
+            "warn",
+            "mode",
+            &spec.tgt_table,
             "INSERT IGNORE melewati baris duplikat; jumlah baris yang dilewati dicatat di laporan.",
         ));
     }
 
     let pk = db::primary_key(src, &spec.src_db, &spec.src_table)?;
     let base = fq(&spec.src_db, &spec.src_table);
-    let w = if spec.where_clause.trim().is_empty() {
-        String::new()
-    } else {
-        format!(" WHERE ({})", spec.where_clause.trim())
-    };
+    let w = if spec.where_clause.trim().is_empty() { String::new() } else { format!(" WHERE ({})", spec.where_clause.trim()) };
     let from = if spec.limit > 0 {
-        let order = if pk.is_empty() {
-            "1".to_string()
-        } else {
-            pk.iter().map(|c| q(c)).collect::<Vec<_>>().join(", ")
-        };
+        let order = if pk.is_empty() { "1".to_string() } else { pk.iter().map(|c| q(c)).collect::<Vec<_>>().join(", ") };
         format!("(SELECT * FROM {base}{w} ORDER BY {order} LIMIT {}) AS s", spec.limit)
     } else {
         format!("{base} AS s{w}")
     };
     let select_sql = format!(
         "SELECT {} FROM {from}",
-        plans
-            .iter()
-            .map(|p| format!("{} AS {}", p.expr, q(&p.target.name)))
-            .collect::<Vec<_>>()
-            .join(", ")
+        plans.iter().map(|p| format!("{} AS {}", p.expr, q(&p.target.name))).collect::<Vec<_>>().join(", ")
     );
 
     Ok(Prepared { plans, issues, from, select_sql, src_engine, tgt_engine })
@@ -397,11 +377,7 @@ pub fn analyze(src: &mut Conn, p: &Prepared, issues: &mut Vec<Issue>, tgt_table:
             "SUM(({e}) IS NOT NULL AND CAST(({e}) AS CHAR) NOT REGEXP '^[[:space:]]*-?[0-9]+([.][0-9]+)?([eE][-+]?[0-9]+)?[[:space:]]*$')"
         ));
     }
-    let cs: Vec<String> = p
-        .plans
-        .iter()
-        .map(|pl| cs_expr(&format!("({})", pl.expr), pl.src_class == "bin", &pl.target.class))
-        .collect();
+    let cs: Vec<String> = p.plans.iter().map(|pl| cs_expr(&format!("({})", pl.expr), pl.src_class == "bin", &pl.target.class)).collect();
     sel.push(checksum_select(&cs));
     let sql = format!("SELECT {} FROM {}", sel.join(", "), p.from);
     let row: Row = src.query_first(sql).map_err(db::err)?.ok_or("Analisis tidak mengembalikan hasil")?;
@@ -416,29 +392,37 @@ pub fn analyze(src: &mut Conn, p: &Prepared, issues: &mut Vec<Issue>, tgt_table:
         let obj = format!("{tgt_table}.{}", tc.name);
         if nulls > 0 && !tc.nullable {
             issues.push(Issue::new(
-                "error", "null", &obj,
+                "error",
+                "null",
+                &obj,
                 format!("{nulls} baris bernilai NULL, kolom tujuan NOT NULL. Beri transformasi/default atau ubah kolom tujuan."),
             ));
         }
         if let Some(cap) = tc.max_len {
             if maxlen > cap && matches!(tc.class.as_str(), "str" | "bin") {
                 issues.push(Issue::new(
-                    "error", "panjang", &obj,
-                    format!("Data terpanjang {maxlen} karakter > kapasitas {} ({cap}). Data akan terpotong — perbesar kolom tujuan.", tc.col_type),
+                    "error",
+                    "panjang",
+                    &obj,
+                    format!(
+                        "Data terpanjang {maxlen} karakter > kapasitas {} ({cap}). Data akan terpotong — perbesar kolom tujuan.",
+                        tc.col_type
+                    ),
                 ));
             }
         }
         if zeros > 0 && tc.class == "date" {
             issues.push(Issue::new(
-                "error", "tanggal", &obj,
-                format!("{zeros} baris bertanggal '0000-00-00'. Tambahkan transformasi 'Tanggal 0000 -> NULL' (kolom tujuan harus NULL-able)."),
+                "error",
+                "tanggal",
+                &obj,
+                format!(
+                    "{zeros} baris bertanggal '0000-00-00'. Tambahkan transformasi 'Tanggal 0000 -> NULL' (kolom tujuan harus NULL-able)."
+                ),
             ));
         }
         if nonnum > 0 && tc.class == "num" && pl.src_class != "num" {
-            issues.push(Issue::new(
-                "error", "angka", &obj,
-                format!("{nonnum} baris bukan angka valid untuk kolom {}.", tc.col_type),
-            ));
+            issues.push(Issue::new("error", "angka", &obj, format!("{nonnum} baris bukan angka valid untuk kolom {}.", tc.col_type)));
         }
     }
     let base = 1 + p.plans.len() * 4;
@@ -477,14 +461,8 @@ pub fn preflight(spec: &TransferSpec, deep: bool) -> Result<Preflight, String> {
     let mut issues = p.issues.clone();
 
     begin_snapshot(&mut src)?;
-    let rows: Vec<Row> = src
-        .query(format!("{} LIMIT 10", p.select_sql))
-        .map_err(|e| format!("Query sumber gagal: {e}"))?;
-    let source_rows = if deep {
-        Some(analyze(&mut src, &p, &mut issues, &spec.tgt_table)?.total)
-    } else {
-        None
-    };
+    let rows: Vec<Row> = src.query(format!("{} LIMIT 10", p.select_sql)).map_err(|e| format!("Query sumber gagal: {e}"))?;
+    let source_rows = if deep { Some(analyze(&mut src, &p, &mut issues, &spec.tgt_table)?.total) } else { None };
     let _ = src.query_drop("ROLLBACK");
     let target_rows = db::count_rows(&mut tgt, &spec.tgt_db, &spec.tgt_table)?;
     if target_rows > 0 && !spec.truncate_first {
@@ -495,7 +473,9 @@ pub fn preflight(spec: &TransferSpec, deep: bool) -> Result<Preflight, String> {
     }
     if !deep {
         issues.push(Issue::new(
-            "info", "analisis", &spec.src_table,
+            "info",
+            "analisis",
+            &spec.src_table,
             "Analisis isi data (NULL, panjang, tanggal 0000, angka) belum dijalankan. Analisis tetap otomatis dijalankan sebelum transfer.",
         ));
     }
@@ -615,7 +595,11 @@ fn run(spec: &TransferSpec, job: &str, progress: &dyn Fn(Progress), rep: &mut Re
     emit("analisis", 0, 0, "Menganalisis isi data sumber (snapshot konsisten)...".into());
     begin_snapshot(&mut src)?;
     let an = analyze(&mut src, &p, &mut rep.issues, &spec.tgt_table).map_err(|e| {
-        if CANCEL.load(Ordering::SeqCst) { "Dibatalkan oleh pengguna.".to_string() } else { e }
+        if CANCEL.load(Ordering::SeqCst) {
+            "Dibatalkan oleh pengguna.".to_string()
+        } else {
+            e
+        }
     })?;
     rep.rows_source = an.total;
     if rep.issues.iter().any(|i| i.level == "error") {
@@ -643,11 +627,7 @@ fn run(spec: &TransferSpec, job: &str, progress: &dyn Fn(Progress), rep: &mut Re
 
     if spec.truncate_first {
         emit("kosongkan", 0, an.total, format!("Mengosongkan {}...", spec.tgt_table));
-        let sql = if spec.atomic {
-            format!("DELETE FROM {target_table}")
-        } else {
-            format!("TRUNCATE TABLE {target_table}")
-        };
+        let sql = if spec.atomic { format!("DELETE FROM {target_table}") } else { format!("TRUNCATE TABLE {target_table}") };
         if let Err(e) = tgt.query_drop(sql) {
             return fail(&mut tgt, rep, format!("Gagal mengosongkan tabel tujuan: {e}"));
         }
@@ -751,11 +731,7 @@ fn verify(spec: &TransferSpec, p: &Prepared, an: &Analysis, tgt: &mut Conn, rep:
         return Ok(());
     }
 
-    let cs: Vec<String> = p
-        .plans
-        .iter()
-        .map(|pl| cs_expr(&q(&pl.target.name), pl.target.class == "bin", &pl.target.class))
-        .collect();
+    let cs: Vec<String> = p.plans.iter().map(|pl| cs_expr(&q(&pl.target.name), pl.target.class == "bin", &pl.target.class)).collect();
     let sql = format!("SELECT COUNT(*), {} FROM {}", checksum_select(&cs), fq(&spec.tgt_db, &spec.tgt_table));
     let row: Row = tgt.query_first(sql).map_err(db::err)?.ok_or("Checksum tujuan kosong")?;
     let v = |i: usize| row.as_ref(i).and_then(db::vs).unwrap_or_default();

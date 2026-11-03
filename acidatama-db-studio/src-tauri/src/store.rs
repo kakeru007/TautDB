@@ -86,10 +86,7 @@ fn conn_file() -> PathBuf {
 }
 
 pub fn list() -> Vec<ConnConfig> {
-    fs::read_to_string(conn_file())
-        .ok()
-        .and_then(|s| serde_json::from_str(&s).ok())
-        .unwrap_or_default()
+    fs::read_to_string(conn_file()).ok().and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default()
 }
 
 /// ID unik: waktu (ns) + penghitung proses — tidak bisa kembar walau dibuat di milidetik yang sama.
@@ -176,9 +173,7 @@ pub fn save(mut c: ConnConfig) -> Result<ConnConfig, String> {
     }
     if !c.pass.is_empty() {
         if !memory_only() {
-            keychain(&c.id)?
-                .set_password(&c.pass)
-                .map_err(|e| format!("Gagal menyimpan password ke Keychain: {e}"))?;
+            keychain(&c.id)?.set_password(&c.pass).map_err(|e| format!("Gagal menyimpan password ke Keychain: {e}"))?;
         }
         secret_cache().lock().unwrap().insert(c.id.clone(), c.pass.clone());
     }
@@ -228,10 +223,7 @@ pub fn get(id: &str) -> Result<ConnConfig, String> {
     if let Some(c) = TEST_CONNS.lock().unwrap().iter().find(|c| c.id == id) {
         return Ok(c.clone());
     }
-    let mut c = list()
-        .into_iter()
-        .find(|c| c.id == id)
-        .ok_or_else(|| format!("Koneksi '{id}' tidak ditemukan."))?;
+    let mut c = list().into_iter().find(|c| c.id == id).ok_or_else(|| format!("Koneksi '{id}' tidak ditemukan."))?;
     c.pass = get_password(id)?;
     Ok(c)
 }

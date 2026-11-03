@@ -10,8 +10,20 @@ use std::collections::HashSet;
 
 /// Kata yang menjadi reserved word di MariaDB 10.2+ dan rawan bila dipakai sebagai nama tanpa backtick.
 const NEW_RESERVED: &[&str] = &[
-    "ROWS", "WINDOW", "OVER", "RECURSIVE", "EXCEPT", "INTERSECT", "OFFSET", "RETURNING",
-    "ROW_NUMBER", "SYSTEM", "PERIOD", "PORTION", "SYSTEM_TIME", "VERSIONING",
+    "ROWS",
+    "WINDOW",
+    "OVER",
+    "RECURSIVE",
+    "EXCEPT",
+    "INTERSECT",
+    "OFFSET",
+    "RETURNING",
+    "ROW_NUMBER",
+    "SYSTEM",
+    "PERIOD",
+    "PORTION",
+    "SYSTEM_TIME",
+    "VERSIONING",
 ];
 
 #[derive(Serialize)]
@@ -41,9 +53,7 @@ pub struct AuditReport {
 }
 
 fn rows(conn: &mut Conn, sql: &str, db: &str) -> Vec<Vec<Option<String>>> {
-    conn.exec::<Row, _, _>(sql, (db,))
-        .map(|r| r.iter().map(row_strings).collect())
-        .unwrap_or_default()
+    conn.exec::<Row, _, _>(sql, (db,)).map(|r| r.iter().map(row_strings).collect()).unwrap_or_default()
 }
 
 fn s(v: &Option<String>) -> String {
@@ -65,19 +75,30 @@ pub fn run(src_id: &str, dbs: &[String], tgt_id: Option<&str>) -> Result<AuditRe
             let sv = (source.major, source.minor, source.patch);
             let tv = (ti.major, ti.minor, ti.patch);
             if tv < sv {
-                issues.push(Issue::new("error", "versi", "server",
-                    format!("Versi tujuan {} lebih LAMA dari sumber {} — downgrade tidak didukung.", ti.version, source.version)));
+                issues.push(Issue::new(
+                    "error",
+                    "versi",
+                    "server",
+                    format!("Versi tujuan {} lebih LAMA dari sumber {} — downgrade tidak didukung.", ti.version, source.version),
+                ));
             } else {
-                issues.push(Issue::new("info", "versi", "server",
-                    format!("Upgrade {} -> {}.", source.version, ti.version)));
+                issues.push(Issue::new("info", "versi", "server", format!("Upgrade {} -> {}.", source.version, ti.version)));
             }
             if source.is_mariadb != ti.is_mariadb {
-                issues.push(Issue::new("warn", "versi", "server",
-                    "Sumber dan tujuan beda vendor (MariaDB vs MySQL): beberapa tipe/fungsi bisa berbeda perilaku."));
+                issues.push(Issue::new(
+                    "warn",
+                    "versi",
+                    "server",
+                    "Sumber dan tujuan beda vendor (MariaDB vs MySQL): beberapa tipe/fungsi bisa berbeda perilaku.",
+                ));
             }
             if !ti.sql_mode.contains("STRICT") {
-                issues.push(Issue::new("info", "sql_mode", "server",
-                    format!("sql_mode tujuan tidak strict ({}). Studio tetap memaksa strict di sesi transfer.", ti.sql_mode)));
+                issues.push(Issue::new(
+                    "info",
+                    "sql_mode",
+                    "server",
+                    format!("sql_mode tujuan tidak strict ({}). Studio tetap memaksa strict di sesi transfer.", ti.sql_mode),
+                ));
             }
             Some(ti)
         }
@@ -94,8 +115,7 @@ pub fn run(src_id: &str, dbs: &[String], tgt_id: Option<&str>) -> Result<AuditRe
         .ok()
         .map(|v| v.into_iter().map(|(u, h)| format!("{u}@{h}")).collect());
     if users.is_none() {
-        issues.push(Issue::new("info", "definer", "server",
-            "Tidak punya akses ke mysql.user — pemeriksaan DEFINER yatim dilewati."));
+        issues.push(Issue::new("info", "definer", "server", "Tidak punya akses ke mysql.user — pemeriksaan DEFINER yatim dilewati."));
     }
 
     let dbs: Vec<String> = if dbs.is_empty() { db::databases(&mut src)? } else { dbs.to_vec() };
@@ -112,40 +132,64 @@ pub fn run(src_id: &str, dbs: &[String], tgt_id: Option<&str>) -> Result<AuditRe
             }
             let obj = format!("{d}.{}", t.name);
             if !t.engine.eq_ignore_ascii_case("InnoDB") {
-                issues.push(Issue::new("warn", "engine", &obj,
-                    format!("Engine {} — tidak transaksional & tanpa foreign key. Disarankan konversi ke InnoDB.", t.engine)));
+                issues.push(Issue::new(
+                    "warn",
+                    "engine",
+                    &obj,
+                    format!("Engine {} — tidak transaksional & tanpa foreign key. Disarankan konversi ke InnoDB.", t.engine),
+                ));
             }
             if matches!(t.row_format.to_uppercase().as_str(), "COMPACT" | "REDUNDANT") {
-                issues.push(Issue::new("info", "row_format", &obj,
-                    format!("ROW_FORMAT={} — gunakan DYNAMIC di versi baru (batas panjang index & kolom lebih longgar).", t.row_format)));
+                issues.push(Issue::new(
+                    "info",
+                    "row_format",
+                    &obj,
+                    format!("ROW_FORMAT={} — gunakan DYNAMIC di versi baru (batas panjang index & kolom lebih longgar).", t.row_format),
+                ));
             }
             if t.collation.starts_with("latin1") || t.collation.starts_with("utf8_") {
-                issues.push(Issue::new("info", "charset", &obj,
-                    format!("Collation {} — pertimbangkan utf8mb4 (emoji & karakter 4-byte).", t.collation)));
+                issues.push(Issue::new(
+                    "info",
+                    "charset",
+                    &obj,
+                    format!("Collation {} — pertimbangkan utf8mb4 (emoji & karakter 4-byte).", t.collation),
+                ));
             }
             if NEW_RESERVED.contains(&t.name.to_uppercase().as_str()) {
-                issues.push(Issue::new("warn", "reserved", &obj,
-                    "Nama tabel adalah reserved word di versi baru — wajib ditulis dengan backtick di query."));
+                issues.push(Issue::new(
+                    "warn",
+                    "reserved",
+                    &obj,
+                    "Nama tabel adalah reserved word di versi baru — wajib ditulis dengan backtick di query.",
+                ));
             }
         }
 
         // Tabel tanpa primary key
-        for r in rows(&mut src,
+        for r in rows(
+            &mut src,
             "SELECT t.TABLE_NAME FROM information_schema.TABLES t \
              LEFT JOIN information_schema.TABLE_CONSTRAINTS c ON c.TABLE_SCHEMA=t.TABLE_SCHEMA \
                AND c.TABLE_NAME=t.TABLE_NAME AND c.CONSTRAINT_TYPE='PRIMARY KEY' \
-             WHERE t.TABLE_SCHEMA=? AND t.TABLE_TYPE='BASE TABLE' AND c.CONSTRAINT_NAME IS NULL", d)
-        {
-            issues.push(Issue::new("warn", "primary_key", &format!("{d}.{}", s(&r[0])),
-                "Tidak punya PRIMARY KEY — verifikasi & UPSERT kurang presisi, replikasi lambat."));
+             WHERE t.TABLE_SCHEMA=? AND t.TABLE_TYPE='BASE TABLE' AND c.CONSTRAINT_NAME IS NULL",
+            d,
+        ) {
+            issues.push(Issue::new(
+                "warn",
+                "primary_key",
+                &format!("{d}.{}", s(&r[0])),
+                "Tidak punya PRIMARY KEY — verifikasi & UPSERT kurang presisi, replikasi lambat.",
+            ));
         }
 
         // Kolom tanggal dengan default/isi zero date
-        for r in rows(&mut src,
+        for r in rows(
+            &mut src,
             "SELECT TABLE_NAME, COLUMN_NAME, COLUMN_TYPE, IS_NULLABLE, IFNULL(COLUMN_DEFAULT,'') FROM information_schema.COLUMNS \
              WHERE TABLE_SCHEMA=? AND DATA_TYPE IN ('date','datetime','timestamp') \
-               AND (COLUMN_DEFAULT LIKE '0000-00-00%' OR IS_NULLABLE='NO')", d)
-        {
+               AND (COLUMN_DEFAULT LIKE '0000-00-00%' OR IS_NULLABLE='NO')",
+            d,
+        ) {
             let zero_default = s(&r[4]).starts_with("0000-00-00");
             issues.push(Issue::new(
                 if zero_default { "warn" } else { "info" },
@@ -162,8 +206,12 @@ pub fn run(src_id: &str, dbs: &[String], tgt_id: Option<&str>) -> Result<AuditRe
         // Kolom bernama reserved word
         for r in rows(&mut src, "SELECT TABLE_NAME, COLUMN_NAME FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=?", d) {
             if NEW_RESERVED.contains(&s(&r[1]).to_uppercase().as_str()) {
-                issues.push(Issue::new("warn", "reserved", &format!("{d}.{}.{}", s(&r[0]), s(&r[1])),
-                    "Nama kolom adalah reserved word di versi baru — wajib ditulis dengan backtick."));
+                issues.push(Issue::new(
+                    "warn",
+                    "reserved",
+                    &format!("{d}.{}.{}", s(&r[0]), s(&r[1])),
+                    "Nama kolom adalah reserved word di versi baru — wajib ditulis dengan backtick.",
+                ));
             }
         }
 

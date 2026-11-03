@@ -63,3 +63,9 @@ UI e2e: `cargo run --example ui_bridge -- 1430` serves `ui/` over HTTP with a `_
 - README refers to the repo as `/Volumes/Project/mariadb-migration-tool`; the actual path is `/Volumes/Project/database-migration-tool`.
 - Config (`SRC_*`, `TGT_*`, `MIGRATE_DBS`, `PARALLEL_JOBS`, `CONVERT_MYISAM_TO_INNODB`, `STRIP_DEFINER`, `MIGRATE_ROUTINES/VIEWS/TRIGGERS/GRANTS`) is shared by the Bash, PHP and Docker pieces through `.env.migration` / environment variables.
 - Default target credentials in the examples are `root`/`toor` on port 3311.
+
+## Workflow (GitHub)
+
+- `main` is protected by convention (and by `.github/rulesets/main.json` once the plan allows rulesets): work on `feat/…`, `fix/…`, `chore/…` branches and open a PR using the template; squash-merge after CI is green. See CONTRIBUTING.md.
+- CI (`.github/workflows/ci.yml`, ubuntu): `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, `node --check`, then unit + integration tests against MariaDB 10.1.38/11.4 service containers, TLS servers on 3393/3394 generated in-job, and the Playwright E2E (`acidatama-db-studio/tests`, `npm ci`). Keep code rustfmt-clean (`rustfmt.toml`: max_width 140) and clippy-clean.
+- Release (`.github/workflows/release.yml`, macOS): push tag `vX.Y.Z` matching `version` in both `Cargo.toml` and `tauri.conf.json` → draft GitHub Release with the .dmg. Update CHANGELOG.md in the release PR.

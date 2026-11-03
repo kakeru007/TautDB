@@ -56,7 +56,8 @@ fn builder(c: &ConnConfig, db: Option<&str>) -> OptsBuilder {
 
 /// Status enkripsi sesi: (versi TLS, cipher) — kosong bila tidak terenkripsi.
 pub fn tls_status(conn: &mut impl Queryable) -> (String, String) {
-    let rows: Vec<(String, String)> = conn.query("SHOW SESSION STATUS WHERE Variable_name IN ('Ssl_version','Ssl_cipher')").unwrap_or_default();
+    let rows: Vec<(String, String)> =
+        conn.query("SHOW SESSION STATUS WHERE Variable_name IN ('Ssl_version','Ssl_cipher')").unwrap_or_default();
     let get = |k: &str| rows.iter().find(|(n, _)| n == k).map(|(_, v)| v.clone()).unwrap_or_default();
     (get("Ssl_version"), get("Ssl_cipher"))
 }
@@ -69,7 +70,12 @@ pub fn conn_error(c: &ConnConfig, msg: String) -> String {
         "\n\nServer terjangkau tetapi port ditolak: pastikan MariaDB berjalan di port tersebut dan bind-address tidak hanya 127.0.0.1."
     } else if msg.contains("Access denied") {
         "\n\nUser/password ditolak, atau user tidak diizinkan login dari host Mac ini (cek `user`@`host` di server)."
-    } else if msg.contains("certificate") || msg.contains("Certificate") || msg.contains("SSL") || msg.contains("TLS") || msg.contains("trust") {
+    } else if msg.contains("certificate")
+        || msg.contains("Certificate")
+        || msg.contains("SSL")
+        || msg.contains("TLS")
+        || msg.contains("trust")
+    {
         "\n\nVerifikasi sertifikat TLS gagal. Bila server memakai sertifikat internal (self-signed), isi file CA-nya. \
          Bila sertifikat tidak memuat nama host/IP yang Anda pakai, gunakan mode \"verifikasi CA\". Mode \"tanpa verifikasi\" \
          tetap mengenkripsi tetapi rentan penyadapan (man-in-the-middle)."
@@ -84,7 +90,8 @@ pub fn conn_error(c: &ConnConfig, msg: String) -> String {
 /// Koneksi dengan CLIENT_FOUND_ROWS: affected_rows = baris yang COCOK (bukan hanya yang berubah),
 /// sehingga UPDATE dengan nilai sama tetap terhitung 1 — dipakai edit grid untuk memastikan baris ditemukan.
 pub fn connect_found_rows(c: &ConnConfig) -> Result<Conn, String> {
-    Conn::new(builder(c, None).additional_capabilities(mysql::consts::CapabilityFlags::CLIENT_FOUND_ROWS)).map_err(|e| conn_error(c, e.to_string()))
+    Conn::new(builder(c, None).additional_capabilities(mysql::consts::CapabilityFlags::CLIENT_FOUND_ROWS))
+        .map_err(|e| conn_error(c, e.to_string()))
 }
 
 /// Koneksi khusus (dipakai transfer/clone yang butuh sesi & transaksi sendiri).
@@ -114,11 +121,8 @@ pub fn pooled(c: &ConnConfig) -> Result<PooledConn, String> {
         match map.get(&key) {
             Some((f, p)) if *f == fp => p.clone(),
             _ => {
-                let opts = builder(c, None).pool_opts(
-                    PoolOpts::default()
-                        .with_constraints(PoolConstraints::new(0, 4).unwrap())
-                        .with_reset_connection(false),
-                );
+                let opts = builder(c, None)
+                    .pool_opts(PoolOpts::default().with_constraints(PoolConstraints::new(0, 4).unwrap()).with_reset_connection(false));
                 let p = Pool::new(opts).map_err(|e| conn_error(c, e.to_string()))?;
                 map.insert(key, (fp, p.clone()));
                 p
@@ -206,18 +210,8 @@ pub struct ServerInfo {
 pub fn parse_version(v: &str) -> (u32, u32, u32, bool) {
     let is_maria = v.to_lowercase().contains("mariadb");
     let s = v.strip_prefix("5.5.5-").unwrap_or(v);
-    let nums: Vec<u32> = s
-        .split(|c: char| !c.is_ascii_digit())
-        .filter(|p| !p.is_empty())
-        .take(3)
-        .filter_map(|p| p.parse().ok())
-        .collect();
-    (
-        *nums.first().unwrap_or(&0),
-        *nums.get(1).unwrap_or(&0),
-        *nums.get(2).unwrap_or(&0),
-        is_maria,
-    )
+    let nums: Vec<u32> = s.split(|c: char| !c.is_ascii_digit()).filter(|p| !p.is_empty()).take(3).filter_map(|p| p.parse().ok()).collect();
+    (*nums.first().unwrap_or(&0), *nums.get(1).unwrap_or(&0), *nums.get(2).unwrap_or(&0), is_maria)
 }
 
 pub fn server_info(conn: &mut impl Queryable) -> Result<ServerInfo, String> {
@@ -254,10 +248,7 @@ pub const SYSTEM_DBS: &[&str] = &["information_schema", "performance_schema", "m
 
 pub fn databases(conn: &mut impl Queryable) -> Result<Vec<String>, String> {
     let all: Vec<String> = conn.query("SHOW DATABASES").map_err(err)?;
-    Ok(all
-        .into_iter()
-        .filter(|d| !SYSTEM_DBS.contains(&d.to_lowercase().as_str()))
-        .collect())
+    Ok(all.into_iter().filter(|d| !SYSTEM_DBS.contains(&d.to_lowercase().as_str())).collect())
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -327,8 +318,8 @@ impl ColInfo {
 
 pub fn classify(data_type: &str) -> &'static str {
     match data_type.to_lowercase().as_str() {
-        "tinyint" | "smallint" | "mediumint" | "int" | "integer" | "bigint" | "decimal" | "numeric"
-        | "float" | "double" | "real" | "bit" | "year" => "num",
+        "tinyint" | "smallint" | "mediumint" | "int" | "integer" | "bigint" | "decimal" | "numeric" | "float" | "double" | "real"
+        | "bit" | "year" => "num",
         "char" | "varchar" | "tinytext" | "text" | "mediumtext" | "longtext" | "enum" | "set" => "str",
         "date" | "datetime" | "timestamp" => "date",
         "binary" | "varbinary" | "tinyblob" | "blob" | "mediumblob" | "longblob" => "bin",
@@ -382,18 +373,13 @@ pub fn primary_key(conn: &mut impl Queryable, db: &str, table: &str) -> Result<V
 
 pub fn table_engine(conn: &mut impl Queryable, db: &str, table: &str) -> Result<String, String> {
     let e: Option<Option<String>> = conn
-        .exec_first(
-            "SELECT ENGINE FROM information_schema.TABLES WHERE TABLE_SCHEMA = ? AND TABLE_NAME = ?",
-            (db, table),
-        )
+        .exec_first("SELECT ENGINE FROM information_schema.TABLES WHERE TABLE_SCHEMA = ? AND TABLE_NAME = ?", (db, table))
         .map_err(err)?;
     Ok(e.flatten().unwrap_or_default())
 }
 
 pub fn count_rows(conn: &mut impl Queryable, db: &str, table: &str) -> Result<u64, String> {
-    let r: Option<Row> = conn
-        .query_first(format!("SELECT COUNT(*) FROM {}", fq(db, table)))
-        .map_err(err)?;
+    let r: Option<Row> = conn.query_first(format!("SELECT COUNT(*) FROM {}", fq(db, table))).map_err(err)?;
     Ok(r.and_then(|r| r.as_ref(0).map(vu)).unwrap_or(0))
 }
 
@@ -403,11 +389,7 @@ pub fn enforce_strict(conn: &mut impl Queryable) -> Result<(), String> {
     let mode: Option<String> = conn.query_first("SELECT @@SESSION.sql_mode").map_err(err)?;
     let mode = mode.unwrap_or_default();
     if !mode.contains("STRICT_ALL_TABLES") {
-        let new_mode = if mode.is_empty() {
-            "STRICT_ALL_TABLES".to_string()
-        } else {
-            format!("{mode},STRICT_ALL_TABLES")
-        };
+        let new_mode = if mode.is_empty() { "STRICT_ALL_TABLES".to_string() } else { format!("{mode},STRICT_ALL_TABLES") };
         conn.exec_drop("SET SESSION sql_mode = ?", (new_mode,)).map_err(err)?;
     }
     conn.query_drop("SET SESSION foreign_key_checks = 1").map_err(err)?;

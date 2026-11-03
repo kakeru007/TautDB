@@ -1,0 +1,35 @@
+name: Usulan fitur
+description: Ide untuk fitur baru atau perbaikan alur kerja
+labels: ["enhancement", "perlu-triase"]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: Masalah yang ingin diselesaikan
+      description: Ceritakan situasinya, bukan solusinya dulu. "Saat … saya kesulitan …"
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Usulan solusi
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatif yang sudah dipertimbangkan
+  - type: dropdown
+    id: data
+    attributes:
+      label: Apakah fitur ini mengubah data di database?
+      description: Fitur yang menulis data butuh desain keamanan (konfirmasi, transaksi, verifikasi).
+      options: ["Tidak — hanya membaca", "Ya", "Belum tahu"]
+    validations:
+      required: true
+  - type: checkboxes
+    id: contribute
+    attributes:
+      label: Kontribusi
+      options:
+        - label: Saya bersedia membuat Pull Request untuk fitur ini

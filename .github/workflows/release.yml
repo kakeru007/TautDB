@@ -1,0 +1,45 @@
+name: Release
+
+# Membuat installer macOS (.dmg & .app) dan draf GitHub Release setiap kali tag versi dipush:
+#   git tag v1.1.0 && git push origin v1.1.0
+# Draf release diperiksa dulu, lalu dipublikasikan manual dari halaman Releases.
+on:
+  push:
+    tags: ["v*.*.*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  macos:
+    name: Build macOS (Apple Silicon)
+    runs-on: macos-14
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Versi tag harus sama dengan versi aplikasi
+        if: startsWith(github.ref, 'refs/tags/')
+        run: |
+          TAG="${GITHUB_REF_NAME#v}"
+          CONF=$(python3 -c "import json;print(json.load(open('acidatama-db-studio/src-tauri/tauri.conf.json'))['version'])")
+          CARGO=$(grep -m1 '^version' acidatama-db-studio/src-tauri/Cargo.toml | cut -d'"' -f2)
+          echo "tag=$TAG tauri.conf=$CONF Cargo.toml=$CARGO"
+          [ "$TAG" = "$CONF" ] && [ "$TAG" = "$CARGO" ] || { echo "::error::Samakan versi di tauri.conf.json & Cargo.toml dengan tag"; exit 1; }
+
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: acidatama-db-studio/src-tauri
+
+      - name: Build & buat draf release
+        uses: tauri-apps/tauri-action@v0
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        with:
+          projectPath: acidatama-db-studio
+          tagName: ${{ github.ref_name }}
+          releaseName: "ACIDATAMA DB STUDIO ${{ github.ref_name }}"
+          releaseBody: "Lihat CHANGELOG.md untuk daftar perubahan. Installer belum di-sign Apple: buka pertama kali lewat klik kanan → Open."
+          releaseDraft: true
+          prerelease: false

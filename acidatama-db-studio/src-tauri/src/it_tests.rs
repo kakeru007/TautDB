@@ -166,21 +166,14 @@ fn it_full_flow() {
         .unwrap();
     assert_eq!(engine, "InnoDB");
     // Data spesifik byte demi byte
-    let (nama, blk, foto): (String, String, Option<Vec<u8>>) = tgt
-        .query_first("SELECT nama_depan, nama_belakang, foto FROM legacy_new.pelanggan WHERE id=2")
-        .unwrap()
-        .unwrap();
+    let (nama, blk, foto): (String, String, Option<Vec<u8>>) =
+        tgt.query_first("SELECT nama_depan, nama_belakang, foto FROM legacy_new.pelanggan WHERE id=2").unwrap().unwrap();
     assert_eq!((nama.as_str(), blk.as_str(), foto), ("José", "Muñoz", None));
-    let (nm, foto1): (String, Vec<u8>) = tgt
-        .query_first("SELECT nama_belakang, foto FROM legacy_new.pelanggan WHERE id=4")
-        .unwrap()
-        .unwrap();
+    let (nm, foto1): (String, Vec<u8>) =
+        tgt.query_first("SELECT nama_belakang, foto FROM legacy_new.pelanggan WHERE id=4").unwrap().unwrap();
     assert_eq!(nm, "O\\Brien");
     assert_eq!(foto1, vec![0xDE, 0xAD, 0xBE, 0xEF]);
-    let zero: Option<String> = tgt
-        .query_first("SELECT CAST(tgl_daftar AS CHAR) FROM legacy_new.pelanggan WHERE id=2")
-        .unwrap()
-        .unwrap();
+    let zero: Option<String> = tgt.query_first("SELECT CAST(tgl_daftar AS CHAR) FROM legacy_new.pelanggan WHERE id=2").unwrap().unwrap();
     assert_eq!(zero, None, "zero date harus menjadi NULL");
     let ts_src: String = src.query_first("SELECT CAST(dibuat AS CHAR) FROM legacy.pelanggan WHERE id=1").unwrap().unwrap();
     let ts_tgt: String = tgt.query_first("SELECT CAST(dibuat AS CHAR) FROM legacy_new.pelanggan WHERE id=1").unwrap().unwrap();
@@ -228,10 +221,8 @@ fn it_full_flow() {
     assert!(rep.error.is_none());
     assert_eq!(rep.rows_written, 2504);
     assert!(matches!(rep.verdict.as_str(), "TERVERIFIKASI" | "TERVERIFIKASI_KONVERSI"));
-    let (fname, code, note): (String, Option<i64>, Option<String>) = tgt
-        .query_first("SELECT full_name, code, note FROM app.customer WHERE id=3")
-        .unwrap()
-        .unwrap();
+    let (fname, code, note): (String, Option<i64>, Option<String>) =
+        tgt.query_first("SELECT full_name, code, note FROM app.customer WHERE id=3").unwrap().unwrap();
     assert_eq!(fname, "Siti");
     assert_eq!(code, Some(303));
     assert_eq!(note.as_deref(), Some("Line\nbaru"));
@@ -357,7 +348,15 @@ fn designer_roundtrip(conn_id: &str, label: &str) {
     let r = designer::apply(conn_id, "dsg", &copy, &pc.statements, false).unwrap();
     assert!(r.error.is_none(), "[{label}] create gagal: {:?}\n{:#?}", r.error, pc.statements);
     let reloaded = designer::load(conn_id, "dsg", "salinan").unwrap();
-    let strip = |cols: &[designer::ColumnDef]| cols.iter().map(|c| { let mut c = c.clone(); c.original = None; c }).collect::<Vec<_>>();
+    let strip = |cols: &[designer::ColumnDef]| {
+        cols.iter()
+            .map(|c| {
+                let mut c = c.clone();
+                c.original = None;
+                c
+            })
+            .collect::<Vec<_>>()
+    };
     assert_eq!(strip(&reloaded.columns), strip(&loaded.columns), "[{label}] kolom salinan harus identik");
 
     // 3. ALTER yang memperkecil kolom berisi data panjang: ditolak, data utuh.
@@ -524,7 +523,17 @@ fn query_and_objects(conn: &str, label: &str) {
     let n: i64 = m.query_first("SELECT COUNT(*) FROM qtest.t").unwrap().unwrap();
     assert_eq!(n, 3, "[{label}] sesi lain belum melihat perubahan sebelum commit");
     // Selama transaksi terbuka, mode baca ditolak.
-    assert!(query::run(&query::RunSpec { session: s.clone(), conn_id: conn.into(), db: "qtest".into(), sql: "SELECT 1".into(), mode: "read".into(), max_rows: 10, confirmed: false, stop_on_error: None }).is_err());
+    assert!(query::run(&query::RunSpec {
+        session: s.clone(),
+        conn_id: conn.into(),
+        db: "qtest".into(),
+        sql: "SELECT 1".into(),
+        mode: "read".into(),
+        max_rows: 10,
+        confirmed: false,
+        stop_on_error: None
+    })
+    .is_err());
     query::finish(&s, false).unwrap();
     let n: i64 = m.query_first("SELECT COUNT(*) FROM qtest.t").unwrap().unwrap();
     assert_eq!(n, 3, "[{label}] rollback");
@@ -550,14 +559,29 @@ fn query_and_objects(conn: &str, label: &str) {
     assert_eq!(r.not_run, 1);
 
     // Procedure via DELIMITER (auto-commit) + CALL.
-    let r = qrun(&s, conn, "DELIMITER $$\nCREATE PROCEDURE p_hitung(IN x INT)\nBEGIN\n  SELECT x * 2 AS hasil;\nEND$$\nDELIMITER ;\nCALL p_hitung(21);", "auto", true);
+    let r = qrun(
+        &s,
+        conn,
+        "DELIMITER $$\nCREATE PROCEDURE p_hitung(IN x INT)\nBEGIN\n  SELECT x * 2 AS hasil;\nEND$$\nDELIMITER ;\nCALL p_hitung(21);",
+        "auto",
+        true,
+    );
     assert!(r.results.iter().all(|x| x.error.is_none()), "[{label}] {:?}", r.results);
     assert_eq!(r.results[1].rows[0][0].as_deref(), Some("42"));
 
     // Objek: daftar, DDL, simpan view baru, ubah, definisi salah ditolak & lama utuh, rename, drop.
     let list = objects::list(conn, "qtest").unwrap();
     assert!(list.iter().any(|o| o.kind == "PROCEDURE" && o.name == "p_hitung"));
-    let save = |original: &str, sql: &str, kind: &str| objects::save(&objects::SaveSpec { conn_id: conn.into(), db: "qtest".into(), kind: kind.into(), original: original.into(), sql: sql.into(), strip_definer: true });
+    let save = |original: &str, sql: &str, kind: &str| {
+        objects::save(&objects::SaveSpec {
+            conn_id: conn.into(),
+            db: "qtest".into(),
+            kind: kind.into(),
+            original: original.into(),
+            sql: sql.into(),
+            strip_definer: true,
+        })
+    };
     save("", "CREATE VIEW v_t AS SELECT id, v FROM t", "VIEW").unwrap();
     save("v_t", "CREATE VIEW v_t AS SELECT id, UPPER(v) AS v FROM t", "VIEW").unwrap();
     let up: String = m.query_first("SELECT v FROM qtest.v_t WHERE id=1").unwrap().unwrap();
@@ -566,7 +590,8 @@ fn query_and_objects(conn: &str, label: &str) {
     let still: String = m.query_first("SELECT v FROM qtest.v_t WHERE id=1").unwrap().unwrap();
     assert_eq!(still, "A", "[{label}] view lama harus utuh setelah definisi salah");
     let ddl = objects::ddl(conn, "qtest", "VIEW", "v_t").unwrap();
-    let l = ddl.to_lowercase(); assert!(l.contains("upper") || l.contains("ucase"), "{ddl}");
+    let l = ddl.to_lowercase();
+    assert!(l.contains("upper") || l.contains("ucase"), "{ddl}");
     // Function: buat, ubah, definisi salah ditolak & fungsi lama tetap jalan.
     save("", "CREATE FUNCTION f_dobel(a INT) RETURNS INT DETERMINISTIC\nBEGIN\n  RETURN a * 2;\nEND", "FUNCTION").unwrap();
     let fsql = objects::ddl(conn, "qtest", "FUNCTION", "f_dobel").unwrap();
@@ -603,7 +628,10 @@ fn it_query_and_objects_both_versions() {
         }
     }
     let q = query::saved_save(query::SavedQuery { name: "Cek pelanggan".into(), sql: "SELECT 1".into(), ..Default::default() }).unwrap();
-    assert!(query::saved_save(query::SavedQuery { name: "cek PELANGGAN".into(), sql: "x".into(), ..Default::default() }).is_err(), "nama kembar ditolak");
+    assert!(
+        query::saved_save(query::SavedQuery { name: "cek PELANGGAN".into(), sql: "x".into(), ..Default::default() }).is_err(),
+        "nama kembar ditolak"
+    );
     assert!(query::saved_list().iter().any(|x| x.id == q.id));
     query::saved_delete(&q.id).unwrap();
     assert!(!query::saved_list().iter().any(|x| x.id == q.id));
@@ -630,7 +658,19 @@ fn grid_flow(conn: &str, label: &str) {
     }
     let s = format!("grid_{conn}");
     let run = |sql: &str| {
-        query::run(&query::RunSpec { session: s.clone(), conn_id: conn.into(), db: "gtest".into(), sql: sql.into(), mode: "read".into(), max_rows: 100, confirmed: false, stop_on_error: None }).unwrap().results.remove(0)
+        query::run(&query::RunSpec {
+            session: s.clone(),
+            conn_id: conn.into(),
+            db: "gtest".into(),
+            sql: sql.into(),
+            mode: "read".into(),
+            max_rows: 100,
+            confirmed: false,
+            stop_on_error: None,
+        })
+        .unwrap()
+        .results
+        .remove(0)
     };
     // Bisa diedit
     let r = run("SELECT id, nama, harga, stok, stok * 2 AS dobel FROM barang ORDER BY id");
@@ -650,8 +690,20 @@ fn grid_flow(conn: &str, label: &str) {
         assert!(r.edit_reason.as_deref().unwrap_or("").contains(why), "[{label}] {sql}: {:?}", r.edit_reason);
     }
 
-    let spec = |changes: Vec<grid::Change>, confirmed: bool| grid::GridSpec { conn_id: conn.into(), schema: "gtest".into(), table: "barang".into(), key: vec!["id".into()], changes, confirmed };
-    let upd = |id: &str, col: &str, new: Option<&str>, old: Option<&str>| grid::Change { op: "update".into(), key: vec![Some(id.into())], set: vec![(col.into(), new.map(Into::into))], orig: vec![(col.into(), old.map(Into::into))] };
+    let spec = |changes: Vec<grid::Change>, confirmed: bool| grid::GridSpec {
+        conn_id: conn.into(),
+        schema: "gtest".into(),
+        table: "barang".into(),
+        key: vec!["id".into()],
+        changes,
+        confirmed,
+    };
+    let upd = |id: &str, col: &str, new: Option<&str>, old: Option<&str>| grid::Change {
+        op: "update".into(),
+        key: vec![Some(id.into())],
+        set: vec![(col.into(), new.map(Into::into))],
+        orig: vec![(col.into(), old.map(Into::into))],
+    };
 
     // Pratinjau tanpa eksekusi
     let p = grid::apply(&spec(vec![upd("1", "nama", Some("Pupuk A"), Some("Pupuk"))], false)).unwrap();
@@ -664,30 +716,42 @@ fn grid_flow(conn: &str, label: &str) {
         vec![
             upd("1", "nama", Some("Pupuk A"), Some("Pupuk")),
             upd("2", "harga", None, Some("200.00")),
-            grid::Change { op: "insert".into(), key: vec![], set: vec![("nama".into(), Some("Baru".into())), ("harga".into(), Some("9.99".into()))], orig: vec![] },
+            grid::Change {
+                op: "insert".into(),
+                key: vec![],
+                set: vec![("nama".into(), Some("Baru".into())), ("harga".into(), Some("9.99".into()))],
+                orig: vec![],
+            },
             grid::Change { op: "delete".into(), key: vec![Some("3".into())], set: vec![], orig: vec![] },
         ],
         true,
     ))
     .unwrap_or_else(|e| panic!("[{label}] {e}"));
     assert_eq!(r.applied, 4);
-    let rows: Vec<(i64, String, Option<String>, i64)> = m.query("SELECT id, nama, CAST(harga AS CHAR), stok FROM gtest.barang ORDER BY id").unwrap();
+    let rows: Vec<(i64, String, Option<String>, i64)> =
+        m.query("SELECT id, nama, CAST(harga AS CHAR), stok FROM gtest.barang ORDER BY id").unwrap();
     assert_eq!(rows.len(), 3, "[{label}] {rows:?}");
     assert_eq!(rows[0].1, "Pupuk A");
     assert_eq!(rows[1].2, None);
     assert_eq!((rows[2].1.as_str(), rows[2].2.as_deref(), rows[2].3), ("Baru", Some("9.99"), 0), "[{label}] insert memakai DEFAULT stok");
 
     // Strict mode: nilai terlalu panjang ditolak, tidak dipotong; semua di-rollback.
-    let e = grid::apply(&spec(vec![upd("2", "stok", Some("7"), Some("5")), upd("1", "nama", Some("Nama yang terlalu panjang"), Some("Pupuk A"))], true)).unwrap_err();
+    let e = grid::apply(&spec(
+        vec![upd("2", "stok", Some("7"), Some("5")), upd("1", "nama", Some("Nama yang terlalu panjang"), Some("Pupuk A"))],
+        true,
+    ))
+    .unwrap_err();
     assert!(e.contains("ROLLBACK"), "[{label}] {e}");
     let stok: i64 = m.query_first("SELECT stok FROM gtest.barang WHERE id=2").unwrap().unwrap();
     assert_eq!(stok, 5, "[{label}] perubahan pertama harus ikut dibatalkan");
 
     // Konkurensi: baris diubah pihak lain sejak dimuat -> ditolak & rollback.
     m.query_drop("UPDATE gtest.barang SET nama='Diubah' WHERE id=1").unwrap();
-    let e = grid::apply(&spec(vec![upd("2", "stok", Some("8"), Some("5")), upd("1", "nama", Some("Punyaku"), Some("Pupuk A"))], true)).unwrap_err();
+    let e = grid::apply(&spec(vec![upd("2", "stok", Some("8"), Some("5")), upd("1", "nama", Some("Punyaku"), Some("Pupuk A"))], true))
+        .unwrap_err();
     assert!(e.contains("SUDAH DIUBAH"), "[{label}] {e}");
-    let (nama, stok): (String, i64) = m.query_first("SELECT (SELECT nama FROM gtest.barang WHERE id=1), (SELECT stok FROM gtest.barang WHERE id=2)").unwrap().unwrap();
+    let (nama, stok): (String, i64) =
+        m.query_first("SELECT (SELECT nama FROM gtest.barang WHERE id=1), (SELECT stok FROM gtest.barang WHERE id=2)").unwrap().unwrap();
     assert_eq!((nama.as_str(), stok), ("Diubah", 5), "[{label}]");
 
     // Kunci palsu dari frontend ditolak.

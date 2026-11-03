@@ -135,11 +135,52 @@ fn is_word(s: &str) -> bool {
 }
 
 const TYPES: &[&str] = &[
-    "TINYINT", "SMALLINT", "MEDIUMINT", "INT", "INTEGER", "BIGINT", "DECIMAL", "NUMERIC", "FLOAT", "DOUBLE",
-    "REAL", "BIT", "BOOLEAN", "BOOL", "SERIAL", "CHAR", "VARCHAR", "BINARY", "VARBINARY", "TINYTEXT", "TEXT",
-    "MEDIUMTEXT", "LONGTEXT", "TINYBLOB", "BLOB", "MEDIUMBLOB", "LONGBLOB", "ENUM", "SET", "DATE", "TIME",
-    "DATETIME", "TIMESTAMP", "YEAR", "JSON", "UUID", "INET4", "INET6", "GEOMETRY", "POINT", "LINESTRING",
-    "POLYGON", "MULTIPOINT", "MULTILINESTRING", "MULTIPOLYGON", "GEOMETRYCOLLECTION",
+    "TINYINT",
+    "SMALLINT",
+    "MEDIUMINT",
+    "INT",
+    "INTEGER",
+    "BIGINT",
+    "DECIMAL",
+    "NUMERIC",
+    "FLOAT",
+    "DOUBLE",
+    "REAL",
+    "BIT",
+    "BOOLEAN",
+    "BOOL",
+    "SERIAL",
+    "CHAR",
+    "VARCHAR",
+    "BINARY",
+    "VARBINARY",
+    "TINYTEXT",
+    "TEXT",
+    "MEDIUMTEXT",
+    "LONGTEXT",
+    "TINYBLOB",
+    "BLOB",
+    "MEDIUMBLOB",
+    "LONGBLOB",
+    "ENUM",
+    "SET",
+    "DATE",
+    "TIME",
+    "DATETIME",
+    "TIMESTAMP",
+    "YEAR",
+    "JSON",
+    "UUID",
+    "INET4",
+    "INET6",
+    "GEOMETRY",
+    "POINT",
+    "LINESTRING",
+    "POLYGON",
+    "MULTIPOINT",
+    "MULTILINESTRING",
+    "MULTIPOLYGON",
+    "GEOMETRYCOLLECTION",
 ];
 
 fn is_string_type(t: &str) -> bool {
@@ -388,19 +429,15 @@ fn validate(d: &TableDesign) -> Result<Vec<Warning>, String> {
         return Err("Hanya boleh ada satu kolom AUTO_INCREMENT.".into());
     }
     if let Some(c) = ai.first() {
-        let first_in_key = d
-            .indexes
-            .iter()
-            .any(|i| i.columns.first().map(|f| split_prefix(f).0.eq_ignore_ascii_case(&c.name)).unwrap_or(false));
+        let first_in_key =
+            d.indexes.iter().any(|i| i.columns.first().map(|f| split_prefix(f).0.eq_ignore_ascii_case(&c.name)).unwrap_or(false));
         if !first_in_key {
-            return Err(format!(
-                "Kolom AUTO_INCREMENT '{}' harus menjadi kolom pertama di PRIMARY KEY atau sebuah index.",
-                c.name
-            ));
+            return Err(format!("Kolom AUTO_INCREMENT '{}' harus menjadi kolom pertama di PRIMARY KEY atau sebuah index.", c.name));
         }
     }
     if primaries == 0 {
-        warnings.push(w("warn", "Tabel tidak punya PRIMARY KEY. Disarankan selalu ada (replikasi, Laravel/Eloquent, verifikasi transfer)."));
+        warnings
+            .push(w("warn", "Tabel tidak punya PRIMARY KEY. Disarankan selalu ada (replikasi, Laravel/Eloquent, verifikasi transfer)."));
     }
     if !d.engine.is_empty() && !is_word(&d.engine) {
         return Err("Engine tidak valid.".into());
@@ -460,7 +497,10 @@ pub fn plan_alter(db_name: &str, old: &TableDesign, d: &TableDesign) -> Result<P
 
     if d.name != old.name {
         statements.push(format!("RENAME TABLE {} TO {}", fq(db_name, &old.name), fq(db_name, &d.name)));
-        warnings.push(w("warn", format!("Tabel {} diganti nama menjadi {}. Query/aplikasi yang memakai nama lama akan gagal.", old.name, d.name)));
+        warnings.push(w(
+            "warn",
+            format!("Tabel {} diganti nama menjadi {}. Query/aplikasi yang memakai nama lama akan gagal.", old.name, d.name),
+        ));
         table = d.name.clone();
     }
     let target = fq(db_name, &table);
@@ -529,18 +569,17 @@ pub fn plan_alter(db_name: &str, old: &TableDesign, d: &TableDesign) -> Result<P
         if !same {
             idx_add.push(format!("ADD {}", render_index(ni)?));
             if ni.kind == "UNIQUE" || ni.kind == "PRIMARY" {
-                warnings.push(w("info", format!("Index {} {} akan gagal bila sudah ada data duplikat — data tidak akan diubah.", ni.kind, ni.name)));
+                warnings.push(w(
+                    "info",
+                    format!("Index {} {} akan gagal bila sudah ada data duplikat — data tidak akan diubah.", ni.kind, ni.name),
+                ));
             }
         }
     }
 
     // ---- Kolom: ubah / pindah / tambah (urut sesuai desain baru)
-    let kept_old: Vec<&str> = old
-        .columns
-        .iter()
-        .map(|c| c.name.as_str())
-        .filter(|n| d.columns.iter().any(|c| c.original.as_deref() == Some(n)))
-        .collect();
+    let kept_old: Vec<&str> =
+        old.columns.iter().map(|c| c.name.as_str()).filter(|n| d.columns.iter().any(|c| c.original.as_deref() == Some(n))).collect();
     let kept_new: Vec<&str> = d.columns.iter().filter_map(|c| c.original.as_deref()).collect();
     for (i, c) in d.columns.iter().enumerate() {
         let pos = if i == 0 { "FIRST".to_string() } else { format!("AFTER {}", q(&d.columns[i - 1].name)) };
@@ -551,7 +590,10 @@ pub fn plan_alter(db_name: &str, old: &TableDesign, d: &TableDesign) -> Result<P
                 }
                 clauses.push(format!("ADD COLUMN {} {pos}", render_column(c, &d.collation)?));
                 if !c.nullable && c.default_kind != "value" && c.default_kind != "expr" && !c.auto_increment {
-                    warnings.push(w("info", format!("Kolom baru {} NOT NULL tanpa default: baris lama akan berisi nilai kosong/0 dari server.", c.name)));
+                    warnings.push(w(
+                        "info",
+                        format!("Kolom baru {} NOT NULL tanpa default: baris lama akan berisi nilai kosong/0 dari server.", c.name),
+                    ));
                 }
             }
             Some(orig) => {
@@ -713,10 +755,8 @@ pub fn load_table(conn: &mut impl Queryable, db_name: &str, table: &str) -> Resu
         let el = extra.to_lowercase();
         let (length, unsigned, zerofill) = parse_column_type(&s[2].clone().unwrap_or_default());
         let (default_kind, default_value) = parse_default(s[4].clone(), nullable, new_fmt);
-        let on_update = el
-            .find("on update ")
-            .map(|i| extra[i + 10..].split_whitespace().next().unwrap_or("").to_uppercase())
-            .unwrap_or_default();
+        let on_update =
+            el.find("on update ").map(|i| extra[i + 10..].split_whitespace().next().unwrap_or("").to_uppercase()).unwrap_or_default();
         let generated = if el.contains("virtual") || el.contains("persistent") || el.contains("stored") || el.contains("generated") {
             extra.clone()
         } else {
@@ -979,22 +1019,12 @@ pub fn table_data(conn_id: &str, db_name: &str, table: &str, offset: u64, limit:
     let mut conn = db::pooled(&c)?;
     let limit = limit.clamp(1, 1000);
     let cols: Vec<String> = db::columns(&mut conn, db_name, table)?.into_iter().map(|c| c.name).collect();
-    let select = cols
-        .iter()
-        .map(|c| format!("IF(LENGTH({0}) > 2000, CONCAT(LEFT({0}, 2000), '…'), {0})", q(c)))
-        .collect::<Vec<_>>()
-        .join(", ");
-    let rows: Vec<Row> = conn
-        .query(format!("SELECT {select} FROM {} LIMIT {} OFFSET {offset}", fq(db_name, table), limit + 1))
-        .map_err(db::err)?;
+    let select =
+        cols.iter().map(|c| format!("IF(LENGTH({0}) > 2000, CONCAT(LEFT({0}, 2000), '…'), {0})", q(c))).collect::<Vec<_>>().join(", ");
+    let rows: Vec<Row> =
+        conn.query(format!("SELECT {select} FROM {} LIMIT {} OFFSET {offset}", fq(db_name, table), limit + 1)).map_err(db::err)?;
     let has_more = rows.len() as u64 > limit;
-    Ok(DataPage {
-        columns: cols,
-        rows: rows.iter().take(limit as usize).map(row_strings).collect(),
-        offset,
-        limit,
-        has_more,
-    })
+    Ok(DataPage { columns: cols, rows: rows.iter().take(limit as usize).map(row_strings).collect(), offset, limit, has_more })
 }
 
 #[cfg(test)]
@@ -1026,7 +1056,12 @@ mod tests {
             collation: "utf8mb4_unicode_ci".into(),
             comment: String::new(),
             columns: vec![id, col("nama", "VARCHAR", "100"), col("email", "VARCHAR", "150")],
-            indexes: vec![IndexDef { name: "PRIMARY".into(), original: Some("PRIMARY".into()), kind: "PRIMARY".into(), columns: vec!["id".into()] }],
+            indexes: vec![IndexDef {
+                name: "PRIMARY".into(),
+                original: Some("PRIMARY".into()),
+                kind: "PRIMARY".into(),
+                columns: vec!["id".into()],
+            }],
             fks: vec![],
         }
     }
@@ -1060,7 +1095,17 @@ mod tests {
         let mut new = table();
         new.columns[1].name = "nama_lengkap".into(); // rename
         new.columns.remove(2); // drop email
-        new.columns.insert(1, ColumnDef { name: "kode".into(), data_type: "CHAR".into(), length: "5".into(), nullable: true, default_kind: "null".into(), ..Default::default() });
+        new.columns.insert(
+            1,
+            ColumnDef {
+                name: "kode".into(),
+                data_type: "CHAR".into(),
+                length: "5".into(),
+                nullable: true,
+                default_kind: "null".into(),
+                ..Default::default()
+            },
+        );
         new.indexes.push(IndexDef { name: "uq_kode".into(), original: None, kind: "UNIQUE".into(), columns: vec!["kode".into()] });
         let p = plan_alter("app", &old, &new).unwrap();
         assert!(p.needs_confirm, "drop column butuh konfirmasi");

@@ -129,3 +129,9 @@ DB_DATABASE=iac
 DB_USERNAME=root
 DB_PASSWORD=toor
 ```
+
+---
+
+## Kontribusi & Alur Kerja
+
+Perubahan masuk ke `main` lewat **Pull Request** yang lolos CI dan di-review. Lihat [CONTRIBUTING.md](CONTRIBUTING.md) untuk alur lengkap, [SECURITY.md](SECURITY.md) untuk melaporkan celah keamanan, dan [CHANGELOG.md](CHANGELOG.md) untuk riwayat rilis. Aplikasi desktop: [acidatama-db-studio/README.md](acidatama-db-studio/README.md).

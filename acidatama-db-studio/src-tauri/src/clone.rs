@@ -140,11 +140,7 @@ pub fn adapt_ddl(ddl: &str, spec: &CloneSpec) -> (String, Vec<String>) {
             }
             body = body.replace(&format!("CHARACTER SET {cs} "), "CHARACTER SET utf8mb4 ");
         }
-        opts = opts
-            .split_whitespace()
-            .filter(|w| !w.starts_with("COLLATE="))
-            .collect::<Vec<_>>()
-            .join(" ");
+        opts = opts.split_whitespace().filter(|w| !w.starts_with("COLLATE=")).collect::<Vec<_>>().join(" ");
         body = body
             .lines()
             .map(|l| match l.find(" COLLATE ") {
@@ -167,10 +163,7 @@ pub fn adapt_ddl(ddl: &str, spec: &CloneSpec) -> (String, Vec<String>) {
 /// Perbaikan error 1075 (MyISAM -> InnoDB): kolom AUTO_INCREMENT yang bukan kolom pertama
 /// sebuah index ditolak InnoDB. Tambahkan `KEY idx_auto_<kolom> (<kolom>)`.
 pub fn add_auto_inc_key(ddl: &str) -> Option<String> {
-    let col_line = ddl
-        .lines()
-        .map(str::trim)
-        .find(|l| l.starts_with('`') && l.contains("AUTO_INCREMENT"))?;
+    let col_line = ddl.lines().map(str::trim).find(|l| l.starts_with('`') && l.contains("AUTO_INCREMENT"))?;
     let end = col_line[1..].find('`')? + 1;
     let col = &col_line[1..end];
     let close = ddl.rfind("\n)")?;
@@ -192,13 +185,9 @@ pub fn run(spec: &CloneSpec, job: &str, progress: &dyn Fn(Progress)) -> CloneRep
     if let Err(e) = run_inner(spec, job, progress, &mut rep) {
         rep.issues.push(Issue::new("error", "clone", &spec.tgt_db, e));
     }
-    let failed = rep.tables.iter().filter(|t| t.status == "gagal").count()
-        + rep.foreign_keys.iter().filter(|t| t.status == "gagal").count();
-    let unverified = rep
-        .tables
-        .iter()
-        .filter(|t| t.status == "ok" && t.verdict != "TERVERIFIKASI")
-        .count();
+    let failed =
+        rep.tables.iter().filter(|t| t.status == "gagal").count() + rep.foreign_keys.iter().filter(|t| t.status == "gagal").count();
+    let unverified = rep.tables.iter().filter(|t| t.status == "ok" && t.verdict != "TERVERIFIKASI").count();
     rep.ok = failed == 0 && !rep.issues.iter().any(|i| i.level == "error");
     rep.summary = format!(
         "{} tabel diproses: {} terverifikasi identik, {} perlu ditinjau, {} gagal, {} dilewati. Foreign key: {} terpasang, {} gagal.",
@@ -225,11 +214,8 @@ fn run_inner(spec: &CloneSpec, job: &str, progress: &dyn Fn(Progress), rep: &mut
     let mut src = db::connect(&sc, Some(&spec.src_db))?;
     let mut tgt = db::connect(&tc, None)?;
 
-    tgt.query_drop(format!(
-        "CREATE DATABASE IF NOT EXISTS {} CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci",
-        q(&spec.tgt_db)
-    ))
-    .map_err(db::err)?;
+    tgt.query_drop(format!("CREATE DATABASE IF NOT EXISTS {} CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci", q(&spec.tgt_db)))
+        .map_err(db::err)?;
     tgt.query_drop(format!("USE {}", q(&spec.tgt_db))).map_err(db::err)?;
 
     let all = db::tables(&mut src, &spec.src_db)?;
@@ -282,9 +268,7 @@ fn run_inner(spec: &CloneSpec, job: &str, progress: &dyn Fn(Progress), rep: &mut
             }
         }
 
-        let ddl: Option<(String, String)> = src
-            .query_first(format!("SHOW CREATE TABLE {}", fq(&spec.src_db, table)))
-            .map_err(db::err)?;
+        let ddl: Option<(String, String)> = src.query_first(format!("SHOW CREATE TABLE {}", fq(&spec.src_db, table))).map_err(db::err)?;
         let Some((_, ddl)) = ddl else { continue };
         let (mut new_ddl, fks) = adapt_ddl(&ddl, spec);
         let mut created = tgt.query_drop(&new_ddl);
@@ -321,11 +305,7 @@ fn run_inner(spec: &CloneSpec, job: &str, progress: &dyn Fn(Progress), rep: &mut
                 sources: vec![c.name.clone()],
                 separator: String::new(),
                 constant: String::new(),
-                transforms: if spec.fix_zero_dates && c.class == "date" && c.nullable {
-                    vec!["zero_date_null".into()]
-                } else {
-                    vec![]
-                },
+                transforms: if spec.fix_zero_dates && c.class == "date" && c.nullable { vec!["zero_date_null".into()] } else { vec![] },
             })
             .collect();
         let tspec = TransferSpec {
@@ -360,12 +340,8 @@ fn run_inner(spec: &CloneSpec, job: &str, progress: &dyn Fn(Progress), rep: &mut
             res.status = "gagal".into();
             res.message = e.clone();
             // Tampilkan temuan validasi yang memblokir.
-            let errs: Vec<String> = r
-                .issues
-                .iter()
-                .filter(|x| x.level == "error")
-                .map(|x| format!("{}: {}", x.object, x.message))
-                .collect();
+            let errs: Vec<String> =
+                r.issues.iter().filter(|x| x.level == "error").map(|x| format!("{}: {}", x.object, x.message)).collect();
             if !errs.is_empty() {
                 res.message.push_str(&format!("\n{}", errs.join("\n")));
             }
@@ -378,20 +354,11 @@ fn run_inner(spec: &CloneSpec, job: &str, progress: &dyn Fn(Progress), rep: &mut
     // Pasang foreign key setelah semua data masuk: server memvalidasi semua baris.
     let n = pending_fks.len() as u64;
     for (k, (table, fk)) in pending_fks.iter().enumerate() {
-        progress(Progress {
-            job: job.into(),
-            stage: "fk".into(),
-            done: k as u64,
-            total: n,
-            message: format!("Foreign key {table}: {fk}"),
-        });
+        progress(Progress { job: job.into(), stage: "fk".into(), done: k as u64, total: n, message: format!("Foreign key {table}: {fk}") });
         let sql = format!("ALTER TABLE {} ADD {fk}", fq(&spec.tgt_db, table));
         let (status, message) = match tgt.query_drop(&sql) {
             Ok(_) => ("ok", "Terpasang & seluruh data lolos validasi referensial.".to_string()),
-            Err(e) => (
-                "gagal",
-                format!("{e}. Kemungkinan ada baris anak yatim (data lama MyISAM tanpa FK) — periksa sebelum dipasang."),
-            ),
+            Err(e) => ("gagal", format!("{e}. Kemungkinan ada baris anak yatim (data lama MyISAM tanpa FK) — periksa sebelum dipasang.")),
         };
         rep.foreign_keys.push(TableResult {
             table: table.clone(),
@@ -402,13 +369,7 @@ fn run_inner(spec: &CloneSpec, job: &str, progress: &dyn Fn(Progress), rep: &mut
             ddl: sql,
         });
     }
-    progress(Progress {
-        job: job.into(),
-        stage: "selesai".into(),
-        done: total,
-        total,
-        message: "Selesai".into(),
-    });
+    progress(Progress { job: job.into(), stage: "selesai".into(), done: total, total, message: "Selesai".into() });
     Ok(())
 }
 
