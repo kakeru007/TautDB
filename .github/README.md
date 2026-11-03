@@ -20,7 +20,7 @@ Data sumber hanya dibaca dalam transaksi `READ ONLY`. Sesi tulis memakai strict 
 
 ## Mulai
 
-- **Pakai:** unduh `.dmg` dari [Releases](https://github.com/adhisuranto/acidatama-db-studio/releases). Saat pertama dibuka: klik kanan → Open.
+- **Pakai:** unduh `.dmg` dari [Releases](https://github.com/adhisuranto/acidatama-db-studio/releases), seret aplikasi ke **Applications**. Karena belum ditandatangani Apple, saat pertama dibuka macOS akan memblokir: buka **System Settings → Privacy & Security**, gulir ke bawah, klik **Open Anyway**, lalu masukkan password Mac. Saat ini khusus Mac Apple Silicon.
 - **Kembangkan:** lihat [acidatama-db-studio/README.md](../acidatama-db-studio/README.md) untuk build & test.
 - **Berkontribusi:** baca [CONTRIBUTING.md](../CONTRIBUTING.md). Semua perubahan masuk lewat Pull Request yang lolos CI dan di-review.
 - **Keamanan:** laporkan celah secara privat sesuai [SECURITY.md](../SECURITY.md).
