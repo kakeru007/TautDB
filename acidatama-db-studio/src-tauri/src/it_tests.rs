@@ -1,0 +1,819 @@
+//! Integration test terhadap server MariaDB sungguhan.
+//! Jalankan:  ADS_IT=1 ADS_SRC=127.0.0.1:3391 ADS_TGT=127.0.0.1:3392 ADS_PW=testpw cargo test it_ -- --test-threads=1 --nocapture
+//! Tanpa ADS_IT=1 test ini dilewati.
+
+use crate::clone::{self, CloneSpec};
+use crate::db;
+use crate::store::{ConnConfig, TEST_CONNS};
+use crate::transfer::{self, Mapping, TransferSpec};
+use mysql::prelude::*;
+
+fn enabled() -> bool {
+    std::env::var("ADS_IT").ok().as_deref() == Some("1")
+}
+
+fn cfg(id: &str, var: &str) -> ConnConfig {
+    let addr = std::env::var(var).unwrap();
+    let (host, port) = addr.split_once(':').unwrap();
+    ConnConfig {
+        id: id.into(),
+        name: id.into(),
+        host: host.into(),
+        port: port.parse().unwrap(),
+        user: "root".into(),
+        pass: std::env::var("ADS_PW").unwrap_or_default(),
+        ..Default::default()
+    }
+}
+
+fn setup() -> (mysql::Conn, mysql::Conn) {
+    let s = cfg("src", "ADS_SRC");
+    let t = cfg("tgt", "ADS_TGT");
+    {
+        let mut reg = TEST_CONNS.lock().unwrap();
+        reg.clear();
+        reg.push(s.clone());
+        reg.push(t.clone());
+    }
+    let mut src = db::connect(&s, None).unwrap();
+    let mut tgt = db::connect(&t, None).unwrap();
+
+    // Data lama ala MariaDB 10.1: MyISAM, latin1, zero date, HTML, biner, angka dalam teks.
+    for q in [
+        "SET SESSION sql_mode = ''",
+        "DROP DATABASE IF EXISTS legacy",
+        "CREATE DATABASE legacy CHARACTER SET latin1",
+        "USE legacy",
+        "CREATE TABLE pelanggan (
+            id INT NOT NULL AUTO_INCREMENT PRIMARY KEY,
+            nama_depan VARCHAR(30) NOT NULL,
+            nama_belakang VARCHAR(30) NULL,
+            tgl_daftar DATE NOT NULL DEFAULT '0000-00-00',
+            diubah DATETIME NOT NULL DEFAULT '0000-00-00 00:00:00',
+            dibuat TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            saldo DECIMAL(12,2) NOT NULL DEFAULT 0,
+            kode VARCHAR(10) NULL,
+            catatan TEXT NULL,
+            foto BLOB NULL
+         ) ENGINE=MyISAM DEFAULT CHARSET=latin1",
+        "INSERT INTO pelanggan (nama_depan,nama_belakang,tgl_daftar,diubah,dibuat,saldo,kode,catatan,foto) VALUES
+            ('Budi','Santoso','2020-01-15','2020-01-15 10:00:00','2020-01-15 03:00:00',1500.50,'101','<b>VIP</b> pelanggan',0x00FF10FE),
+            ('José','Muñoz','0000-00-00','0000-00-00 00:00:00','2021-06-01 12:30:00',0,'202',NULL,NULL),
+            ('Siti',NULL,'2019-12-31','2019-12-31 23:59:59','2019-12-31 23:59:59',-25.75,' 303 ','<p>Line\\nbaru</p>',X''),
+            ('A''nita','O\\\\Brien','2022-02-28','0000-00-00 00:00:00','2022-02-28 00:00:01',99999.99,NULL,'tanda \\'kutip\\'',0xDEADBEEF)",
+        "CREATE TABLE kota (id INT PRIMARY KEY, nama VARCHAR(50) NOT NULL) ENGINE=InnoDB",
+        "INSERT INTO kota VALUES (1,'Jakarta'),(2,'Surabaya')",
+        "CREATE TABLE alamat (
+            id INT PRIMARY KEY, kota_id INT NOT NULL, jalan VARCHAR(100),
+            KEY kota_id (kota_id),
+            CONSTRAINT fk_alamat_kota FOREIGN KEY (kota_id) REFERENCES kota (id)
+         ) ENGINE=InnoDB",
+        "INSERT INTO alamat VALUES (1,1,'Jl. Sudirman'),(2,2,'Jl. Tunjungan'),(3,1,'Jl. Thamrin')",
+    ] {
+        src.query_drop(q).unwrap_or_else(|e| panic!("seed gagal: {e}\n{q}"));
+    }
+    // 2.500 baris tambahan untuk menguji batching.
+    src.query_drop(
+        "INSERT INTO legacy.pelanggan (nama_depan,nama_belakang,tgl_daftar,diubah,saldo,kode,catatan) \
+         SELECT CONCAT('User',a.n*50+b.n), 'Gen', '2023-05-05', '2023-05-05 05:05:05', a.n+b.n/100, CAST(a.n*50+b.n AS CHAR), REPEAT('x', b.n) \
+         FROM (SELECT @r:=@r+1 AS n FROM information_schema.COLUMNS, (SELECT @r:=-1) z LIMIT 50) a \
+         CROSS JOIN (SELECT @s:=@s+1 AS n FROM information_schema.COLUMNS, (SELECT @s:=-1) z LIMIT 50) b",
+    )
+    .unwrap();
+
+    for q in ["DROP DATABASE IF EXISTS legacy_new", "DROP DATABASE IF EXISTS app", "CREATE DATABASE app CHARACTER SET utf8mb4"] {
+        tgt.query_drop(q).unwrap();
+    }
+    (src, tgt)
+}
+
+fn clone_spec() -> CloneSpec {
+    CloneSpec {
+        src_conn: "src".into(),
+        src_db: "legacy".into(),
+        tgt_conn: "tgt".into(),
+        tgt_db: "legacy_new".into(),
+        tables: vec![],
+        convert_innodb: true,
+        fix_zero_dates: true,
+        row_format_dynamic: true,
+        to_utf8mb4: true,
+        existing: "skip".into(),
+        confirm_drop: false,
+    }
+}
+
+fn map(target: &str, mode: &str, sources: &[&str], transforms: &[&str]) -> Mapping {
+    Mapping {
+        target: target.into(),
+        mode: mode.into(),
+        sources: sources.iter().map(|s| s.to_string()).collect(),
+        separator: " ".into(),
+        constant: String::new(),
+        transforms: transforms.iter().map(|s| s.to_string()).collect(),
+    }
+}
+
+fn spec(tgt_table: &str, mappings: Vec<Mapping>) -> TransferSpec {
+    TransferSpec {
+        src_conn: "src".into(),
+        src_db: "legacy".into(),
+        src_table: "pelanggan".into(),
+        tgt_conn: "tgt".into(),
+        tgt_db: "app".into(),
+        tgt_table: tgt_table.into(),
+        where_clause: String::new(),
+        write_mode: "INSERT".into(),
+        truncate_first: false,
+        confirm_overwrite: false,
+        atomic: true,
+        batch_size: 300,
+        limit: 0,
+        mappings,
+    }
+}
+
+#[test]
+fn it_full_flow() {
+    if !enabled() {
+        eprintln!("ADS_IT != 1, integration test dilewati");
+        return;
+    }
+    let (mut src, mut tgt) = setup();
+    let log = |p: transfer::Progress| eprintln!("  [{}] {}", p.stage, p.message);
+
+    // ---------- 0. Audit upgrade ----------
+    let a = crate::audit::run("src", &["legacy".into()], Some("tgt")).unwrap();
+    eprintln!("AUDIT: {:?}", a.counts);
+    assert!(a.issues.iter().any(|i| i.category == "engine" && i.object == "legacy.pelanggan"));
+    assert!(a.issues.iter().any(|i| i.category == "tanggal" && i.level == "warn"));
+
+    // ---------- 1. Clone database 10.1 -> 11.4 ----------
+    let r = clone::run(&clone_spec(), "it", &log);
+    eprintln!("CLONE: {}", r.summary);
+    for t in &r.tables {
+        eprintln!("  {} {} {} rows={} {}", t.table, t.status, t.verdict, t.rows, t.message);
+    }
+    assert!(r.ok, "clone harus sukses: {:#?}", r.issues);
+    assert_eq!(r.tables.len(), 3);
+    assert!(r.tables.iter().all(|t| t.verdict == "TERVERIFIKASI"), "semua tabel harus identik");
+    assert_eq!(r.foreign_keys.len(), 1);
+    assert_eq!(r.foreign_keys[0].status, "ok");
+
+    let engine: String = tgt
+        .query_first("SELECT ENGINE FROM information_schema.TABLES WHERE TABLE_SCHEMA='legacy_new' AND TABLE_NAME='pelanggan'")
+        .unwrap()
+        .unwrap();
+    assert_eq!(engine, "InnoDB");
+    // Data spesifik byte demi byte
+    let (nama, blk, foto): (String, String, Option<Vec<u8>>) =
+        tgt.query_first("SELECT nama_depan, nama_belakang, foto FROM legacy_new.pelanggan WHERE id=2").unwrap().unwrap();
+    assert_eq!((nama.as_str(), blk.as_str(), foto), ("José", "Muñoz", None));
+    let (nm, foto1): (String, Vec<u8>) =
+        tgt.query_first("SELECT nama_belakang, foto FROM legacy_new.pelanggan WHERE id=4").unwrap().unwrap();
+    assert_eq!(nm, "O\\Brien");
+    assert_eq!(foto1, vec![0xDE, 0xAD, 0xBE, 0xEF]);
+    let zero: Option<String> = tgt.query_first("SELECT CAST(tgl_daftar AS CHAR) FROM legacy_new.pelanggan WHERE id=2").unwrap().unwrap();
+    assert_eq!(zero, None, "zero date harus menjadi NULL");
+    let ts_src: String = src.query_first("SELECT CAST(dibuat AS CHAR) FROM legacy.pelanggan WHERE id=1").unwrap().unwrap();
+    let ts_tgt: String = tgt.query_first("SELECT CAST(dibuat AS CHAR) FROM legacy_new.pelanggan WHERE id=1").unwrap().unwrap();
+    assert_eq!(ts_src, ts_tgt, "TIMESTAMP tidak boleh bergeser");
+
+    // Clone ulang: tabel yang sudah ada dilewati (tidak ditimpa).
+    let r2 = clone::run(&clone_spec(), "it", &log);
+    assert!(r2.tables.iter().all(|t| t.status == "dilewati"));
+
+    // ---------- 2. Transfer kustom multi-kolom ----------
+    tgt.query_drop(
+        "CREATE TABLE app.customer (
+            id INT PRIMARY KEY,
+            full_name VARCHAR(61) NOT NULL,
+            joined DATE NULL,
+            balance DECIMAL(12,2) NOT NULL,
+            code INT NULL,
+            note TEXT NULL,
+            source VARCHAR(20) NOT NULL
+         ) ENGINE=InnoDB",
+    )
+    .unwrap();
+    let mut constant = map("source", "constant", &[], &[]);
+    constant.constant = "legacy-10.1".into();
+    let s = spec(
+        "customer",
+        vec![
+            map("id", "column", &["id"], &[]),
+            map("full_name", "concat", &["nama_depan", "nama_belakang"], &["trim"]),
+            map("joined", "column", &["tgl_daftar"], &["zero_date_null"]),
+            map("balance", "column", &["saldo"], &[]),
+            map("code", "column", &["kode"], &["trim", "null_if_empty"]),
+            map("note", "column", &["catatan"], &["strip_html"]),
+            constant,
+        ],
+    );
+    let pf = transfer::preflight(&s, true).unwrap();
+    for i in &pf.issues {
+        eprintln!("  PREFLIGHT {} {} {}", i.level, i.object, i.message);
+    }
+    assert!(pf.can_run);
+    assert_eq!(pf.source_rows, Some(2504));
+    let rep = transfer::execute(&s, "it", &log);
+    eprintln!("TRANSFER: {} — {} {:?}", rep.verdict, rep.verdict_detail, rep.error);
+    assert!(rep.error.is_none());
+    assert_eq!(rep.rows_written, 2504);
+    assert!(matches!(rep.verdict.as_str(), "TERVERIFIKASI" | "TERVERIFIKASI_KONVERSI"));
+    let (fname, code, note): (String, Option<i64>, Option<String>) =
+        tgt.query_first("SELECT full_name, code, note FROM app.customer WHERE id=3").unwrap().unwrap();
+    assert_eq!(fname, "Siti");
+    assert_eq!(code, Some(303));
+    assert_eq!(note.as_deref(), Some("Line\nbaru"));
+
+    // ---------- 3. Validasi memblokir data yang akan terpotong / NULL ----------
+    tgt.query_drop("CREATE TABLE app.sempit (id INT PRIMARY KEY, nama VARCHAR(4) NOT NULL, belakang VARCHAR(30) NOT NULL) ENGINE=InnoDB")
+        .unwrap();
+    let s3 = spec(
+        "sempit",
+        vec![
+            map("id", "column", &["id"], &[]),
+            map("nama", "column", &["nama_depan"], &[]),
+            map("belakang", "column", &["nama_belakang"], &[]),
+        ],
+    );
+    let rep3 = transfer::execute(&s3, "it", &log);
+    eprintln!("BLOKIR: {:?}", rep3.error);
+    assert_eq!(rep3.verdict, "GAGAL");
+    assert!(rep3.issues.iter().any(|i| i.level == "error" && i.category == "panjang"));
+    assert!(rep3.issues.iter().any(|i| i.level == "error" && i.category == "null"));
+    assert_eq!(db::count_rows(&mut tgt, "app", "sempit").unwrap(), 0);
+
+    // ---------- 4. ROLLBACK atomik saat gagal di tengah ----------
+    tgt.query_drop("CREATE TABLE app.cust2 LIKE app.customer").unwrap();
+    // Baris id=2000 sudah ada -> INSERT gagal di batch ke-7 (batch 300).
+    tgt.query_drop("INSERT INTO app.cust2 VALUES (2000,'existing',NULL,0,NULL,NULL,'manual')").unwrap();
+    let mut s4 = s.clone();
+    s4.tgt_table = "cust2".into();
+    let rep4 = transfer::execute(&s4, "it", &log);
+    eprintln!("ROLLBACK: {:?}", rep4.error);
+    assert!(rep4.error.is_some());
+    assert!(rep4.rolled_back);
+    assert!(rep4.rows_written >= 1500, "beberapa batch sudah masuk sebelum gagal");
+    assert_eq!(db::count_rows(&mut tgt, "app", "cust2").unwrap(), 1, "tabel tujuan harus kembali ke kondisi awal");
+
+    // ---------- 4b. Verifikasi harus MENDETEKSI data yang berubah diam-diam ----------
+    tgt.query_drop("CREATE TABLE app.cust3 LIKE app.customer").unwrap();
+    tgt.query_drop(
+        "CREATE TRIGGER app.rusak BEFORE INSERT ON app.cust3 FOR EACH ROW \
+         IF NEW.id = 1234 THEN SET NEW.balance = NEW.balance + 0.01; END IF",
+    )
+    .unwrap();
+    let mut s4b = s.clone();
+    s4b.tgt_table = "cust3".into();
+    let rep4b = transfer::execute(&s4b, "it", &log);
+    eprintln!("DETEKSI: {} — {}", rep4b.verdict, rep4b.verdict_detail);
+    assert_eq!(rep4b.verdict, "TIDAK_COCOK");
+    let bad: Vec<&str> = rep4b.columns.iter().filter(|c| !c.matched).map(|c| c.column.as_str()).collect();
+    assert_eq!(bad, vec!["balance"], "hanya kolom balance yang berubah");
+    assert_eq!(rep4b.row_checksum_match, Some(false));
+
+    // ---------- 5. UPSERT & INSERT IGNORE ----------
+    let mut s5 = s4.clone();
+    s5.write_mode = "INSERT_IGNORE".into();
+    let rep5 = transfer::execute(&s5, "it", &log);
+    eprintln!("IGNORE: {} {}", rep5.verdict, rep5.verdict_detail);
+    assert_eq!(rep5.rows_skipped, 1);
+    assert_eq!(db::count_rows(&mut tgt, "app", "cust2").unwrap(), 2504);
+}
+
+// ============================================================================
+// Designer, pembatalan, dan clone 1075
+// ============================================================================
+
+use crate::designer;
+
+const DESIGN_DDL: &str = "CREATE TABLE dsg.lengkap (
+    id INT UNSIGNED NOT NULL AUTO_INCREMENT,
+    kode CHAR(5) NOT NULL DEFAULT 'A''B\\\\C',
+    nama VARCHAR(100) NOT NULL,
+    status ENUM('aktif','non''aktif') NOT NULL DEFAULT 'aktif',
+    nilai DECIMAL(10,2) UNSIGNED ZEROFILL NULL DEFAULT NULL,
+    jumlah INT NOT NULL DEFAULT 0,
+    catatan TEXT NULL,
+    dibuat TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    tgl DATE NULL,
+    ref_id INT UNSIGNED NULL COMMENT 'rujukan ''induk''',
+    PRIMARY KEY (id),
+    UNIQUE KEY uq_kode (kode),
+    KEY idx_nama (nama(20), status),
+    FULLTEXT KEY ft_catatan (catatan),
+    CONSTRAINT fk_induk FOREIGN KEY (ref_id) REFERENCES induk (id) ON DELETE SET NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='tabel uji'";
+
+fn designer_roundtrip(conn_id: &str, label: &str) {
+    let c = crate::store::get(conn_id).unwrap();
+    let mut m = db::connect(&c, None).unwrap();
+    for q in [
+        "DROP DATABASE IF EXISTS dsg",
+        "CREATE DATABASE dsg CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci",
+        "CREATE TABLE dsg.induk (id INT UNSIGNED PRIMARY KEY) ENGINE=InnoDB",
+        DESIGN_DDL,
+        "INSERT INTO dsg.induk VALUES (1)",
+        "INSERT INTO dsg.lengkap (kode,nama,nilai,catatan,ref_id) VALUES ('K1','Nama yang cukup panjang sekali',12.5,'teks',1)",
+    ] {
+        m.query_drop(q).unwrap_or_else(|e| panic!("[{label}] {e}\n{q}"));
+    }
+
+    // 1. Muat lalu bandingkan dengan dirinya sendiri: TIDAK boleh ada SQL.
+    let loaded = designer::load(conn_id, "dsg", "lengkap").unwrap();
+    let p = designer::plan(conn_id, "dsg", &loaded).unwrap();
+    assert!(p.statements.is_empty(), "[{label}] tanpa perubahan harus nol SQL, dapat: {:#?}\nloaded: {:#?}", p.statements, loaded.columns);
+    let kode = loaded.columns.iter().find(|c| c.name == "kode").unwrap();
+    assert_eq!((kode.default_kind.as_str(), kode.default_value.as_str()), ("value", "A'B\\C"), "[{label}]");
+    assert_eq!(loaded.fks.len(), 1);
+    assert_eq!(loaded.indexes.iter().find(|i| i.name == "idx_nama").unwrap().columns, vec!["nama(20)", "status"]);
+
+    // 2. Buat salinan dari desain yang dimuat -> struktur identik.
+    let mut copy = loaded.clone();
+    copy.name = "salinan".into();
+    copy.original = None;
+    for col in &mut copy.columns {
+        col.original = None;
+    }
+    for i in &mut copy.indexes {
+        i.original = None;
+    }
+    for f in &mut copy.fks {
+        f.original = None;
+        f.name = "fk_induk2".into();
+    }
+    let pc = designer::plan(conn_id, "dsg", &copy).unwrap();
+    let r = designer::apply(conn_id, "dsg", &copy, &pc.statements, false).unwrap();
+    assert!(r.error.is_none(), "[{label}] create gagal: {:?}\n{:#?}", r.error, pc.statements);
+    let reloaded = designer::load(conn_id, "dsg", "salinan").unwrap();
+    let strip = |cols: &[designer::ColumnDef]| {
+        cols.iter()
+            .map(|c| {
+                let mut c = c.clone();
+                c.original = None;
+                c
+            })
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(strip(&reloaded.columns), strip(&loaded.columns), "[{label}] kolom salinan harus identik");
+
+    // 3. ALTER yang memperkecil kolom berisi data panjang: ditolak, data utuh.
+    let mut shrink = loaded.clone();
+    shrink.columns.iter_mut().find(|c| c.name == "nama").unwrap().length = "5".into();
+    let ps = designer::plan(conn_id, "dsg", &shrink).unwrap();
+    assert!(ps.needs_confirm);
+    assert!(designer::apply(conn_id, "dsg", &shrink, &ps.statements, false).is_err(), "tanpa konfirmasi harus ditolak");
+    let rs = designer::apply(conn_id, "dsg", &shrink, &ps.statements, true).unwrap();
+    assert!(rs.error.is_some(), "[{label}] strict mode harus menolak pemotongan data");
+    let nama: String = m.query_first("SELECT nama FROM dsg.lengkap").unwrap().unwrap();
+    assert_eq!(nama, "Nama yang cukup panjang sekali");
+
+    // 4. Rename + tambah kolom + pindah posisi + index baru.
+    let mut alt = designer::load(conn_id, "dsg", "lengkap").unwrap();
+    alt.columns.iter_mut().find(|c| c.name == "jumlah").unwrap().name = "qty".into();
+    let tgl = alt.columns.iter().position(|c| c.name == "tgl").unwrap();
+    let tgl_col = alt.columns.remove(tgl);
+    alt.columns.insert(1, tgl_col);
+    alt.columns.push(designer::ColumnDef {
+        name: "email".into(),
+        data_type: "VARCHAR".into(),
+        length: "150".into(),
+        nullable: true,
+        default_kind: "null".into(),
+        ..Default::default()
+    });
+    alt.indexes.push(designer::IndexDef { name: "idx_email".into(), original: None, kind: "INDEX".into(), columns: vec!["email".into()] });
+    let pa = designer::plan(conn_id, "dsg", &alt).unwrap();
+    let ra = designer::apply(conn_id, "dsg", &alt, &pa.statements, pa.needs_confirm).unwrap();
+    assert!(ra.error.is_none(), "[{label}] alter gagal: {:?}\n{:#?}", ra.error, pa.statements);
+    let after = designer::load(conn_id, "dsg", "lengkap").unwrap();
+    let names: Vec<&str> = after.columns.iter().map(|c| c.name.as_str()).collect();
+    assert_eq!(names, vec!["id", "tgl", "kode", "nama", "status", "nilai", "qty", "catatan", "dibuat", "ref_id", "email"], "[{label}]");
+    let qty: i64 = m.query_first("SELECT qty FROM dsg.lengkap").unwrap().unwrap();
+    assert_eq!(qty, 0);
+    assert!(designer::plan(conn_id, "dsg", &after).unwrap().statements.is_empty(), "[{label}] setelah alter, muat ulang harus nol SQL");
+
+    // 5. Pratinjau basi ditolak.
+    let mut stale = after.clone();
+    stale.comment = "baru".into();
+    assert!(designer::apply(conn_id, "dsg", &stale, &["ALTER TABLE x".into()], false).is_err());
+
+    // 6. Hapus tabel & database butuh konfirmasi nama yang tepat.
+    assert!(designer::drop_table(conn_id, "dsg", "salinan", "salah").is_err());
+    designer::drop_table(conn_id, "dsg", "salinan", "salinan").unwrap();
+    assert!(designer::drop_database(conn_id, "mysql", "mysql").is_err());
+    designer::create_database(conn_id, "dsg_baru", "utf8mb4_unicode_ci").unwrap();
+    designer::drop_database(conn_id, "dsg_baru", "dsg_baru").unwrap();
+
+    // 7. Pratinjau data.
+    let page = designer::table_data(conn_id, "dsg", "lengkap", 0, 50).unwrap();
+    assert_eq!(page.rows.len(), 1);
+    eprintln!("[{label}] designer OK");
+}
+
+#[test]
+fn it_designer_both_versions() {
+    if !enabled() {
+        return;
+    }
+    let _ = setup();
+    designer_roundtrip("src", "MariaDB 10.1");
+    designer_roundtrip("tgt", "MariaDB 11.4");
+}
+
+#[test]
+fn it_cancel_and_autoinc_1075() {
+    if !enabled() {
+        return;
+    }
+    let (mut src, mut tgt) = setup();
+    // Tabel MyISAM dengan AUTO_INCREMENT di posisi kedua composite key (pola umum tabel eks-MyISAM).
+    src.query_drop("CREATE TABLE legacy.pbjk (kode VARCHAR(5) NOT NULL, no INT NOT NULL AUTO_INCREMENT, ket VARCHAR(20), PRIMARY KEY (kode, no)) ENGINE=MyISAM").unwrap();
+    src.query_drop("INSERT INTO legacy.pbjk (kode, ket) VALUES ('A','a1'),('A','a2'),('B','b1')").unwrap();
+    let mut spec = clone_spec();
+    spec.tables = vec!["pbjk".into()];
+    let r = clone::run(&spec, "it", &|_| {});
+    eprintln!("1075: {:?}", r.tables);
+    assert_eq!(r.tables[0].status, "ok");
+    assert_eq!(r.tables[0].verdict, "TERVERIFIKASI");
+    assert!(r.tables[0].ddl.contains("idx_auto_no"));
+
+    // Pembatalan di tengah transfer besar -> ROLLBACK, tabel tujuan tetap kosong.
+    src.query_drop("CREATE TABLE legacy.besar (id INT PRIMARY KEY, isi VARCHAR(200)) ENGINE=InnoDB").unwrap();
+    src.query_drop(
+        "INSERT INTO legacy.besar SELECT a.n*1000+b.n, REPEAT('x', 150) FROM \
+         (SELECT @a:=@a+1 n FROM information_schema.COLUMNS, (SELECT @a:=-1) z LIMIT 60) a CROSS JOIN \
+         (SELECT @b:=@b+1 n FROM information_schema.COLUMNS, (SELECT @b:=-1) z LIMIT 1000) b",
+    )
+    .unwrap();
+    tgt.query_drop("CREATE TABLE app.besar (id INT PRIMARY KEY, isi VARCHAR(200)) ENGINE=InnoDB").unwrap();
+    let mut s = spec_for("besar", "besar");
+    s.batch_size = 200;
+    transfer::CANCEL.store(false, std::sync::atomic::Ordering::SeqCst);
+    let h = std::thread::spawn(|| {
+        std::thread::sleep(std::time::Duration::from_millis(400));
+        crate::api::cancel_job();
+    });
+    let rep = transfer::execute(&s, "it", &|_| {});
+    h.join().unwrap();
+    eprintln!("CANCEL: {} read={} written={} {:?}", rep.verdict, rep.rows_read, rep.rows_written, rep.error);
+    assert_eq!(rep.verdict, "DIBATALKAN");
+    assert!(rep.rolled_back);
+    assert_eq!(db::count_rows(&mut tgt, "app", "besar").unwrap(), 0);
+    transfer::CANCEL.store(false, std::sync::atomic::Ordering::SeqCst);
+}
+
+fn spec_for(src_table: &str, tgt_table: &str) -> TransferSpec {
+    let mut s = spec(tgt_table, vec![map("id", "column", &["id"], &[]), map("isi", "column", &["isi"], &[])]);
+    s.src_table = src_table.into();
+    s
+}
+
+// ============================================================================
+// Query editor & objek (view/function/procedure)
+// ============================================================================
+
+use crate::{objects, query};
+
+fn qrun(session: &str, conn: &str, sql: &str, mode: &str, confirmed: bool) -> query::RunResult {
+    query::run(&query::RunSpec {
+        session: session.into(),
+        conn_id: conn.into(),
+        db: "qtest".into(),
+        sql: sql.into(),
+        mode: mode.into(),
+        max_rows: 2,
+        confirmed,
+        stop_on_error: None,
+    })
+    .unwrap_or_else(|e| panic!("query gagal: {e}"))
+}
+
+fn query_and_objects(conn: &str, label: &str) {
+    let c = crate::store::get(conn).unwrap();
+    let mut m = db::connect(&c, None).unwrap();
+    for q in [
+        "DROP DATABASE IF EXISTS qtest",
+        "CREATE DATABASE qtest",
+        "CREATE TABLE qtest.t (id INT PRIMARY KEY, v VARCHAR(20)) ENGINE=InnoDB",
+        "INSERT INTO qtest.t VALUES (1,'a'),(2,'b'),(3,'c')",
+    ] {
+        m.query_drop(q).unwrap();
+    }
+    let s = format!("sess_{conn}");
+
+    // Mode baca: SELECT jalan, maksimal 2 baris ditampilkan, total tetap dihitung.
+    let r = qrun(&s, conn, "SELECT * FROM t ORDER BY id; SHOW TABLES", "read", false);
+    assert_eq!(r.results.len(), 2, "[{label}]");
+    assert_eq!(r.results[0].rows.len(), 2);
+    assert_eq!(r.results[0].total_rows, 3);
+    assert!(r.results[0].truncated);
+    // Mode baca: statement tulis diblokir tanpa dieksekusi.
+    let r = qrun(&s, conn, "SELECT 1; DELETE FROM t WHERE id=1", "read", false);
+    assert!(r.blocked.is_some() && r.results.is_empty(), "[{label}]");
+
+    // Mode transaksi: butuh konfirmasi, lalu Rollback membatalkan.
+    let r = qrun(&s, conn, "DELETE FROM t", "tx", false);
+    assert!(r.needs_confirm && r.plan[0].1.risk.is_some(), "[{label}] DELETE tanpa WHERE harus diminta konfirmasi");
+    let r = qrun(&s, conn, "DELETE FROM t", "tx", true);
+    assert_eq!(r.results[0].affected, 3);
+    assert!(r.in_tx);
+    let n: i64 = m.query_first("SELECT COUNT(*) FROM qtest.t").unwrap().unwrap();
+    assert_eq!(n, 3, "[{label}] sesi lain belum melihat perubahan sebelum commit");
+    // Selama transaksi terbuka, mode baca ditolak.
+    assert!(query::run(&query::RunSpec {
+        session: s.clone(),
+        conn_id: conn.into(),
+        db: "qtest".into(),
+        sql: "SELECT 1".into(),
+        mode: "read".into(),
+        max_rows: 10,
+        confirmed: false,
+        stop_on_error: None
+    })
+    .is_err());
+    query::finish(&s, false).unwrap();
+    let n: i64 = m.query_first("SELECT COUNT(*) FROM qtest.t").unwrap().unwrap();
+    assert_eq!(n, 3, "[{label}] rollback");
+    // Commit menyimpan.
+    qrun(&s, conn, "UPDATE t SET v='z' WHERE id=2", "tx", true);
+    query::finish(&s, true).unwrap();
+    let v: String = m.query_first("SELECT v FROM qtest.t WHERE id=2").unwrap().unwrap();
+    assert_eq!(v, "z", "[{label}] commit");
+
+    // Tabel MyISAM: mode transaksi memperingatkan bahwa Rollback tidak bisa membatalkan.
+    m.query_drop("CREATE TABLE qtest.my (id INT PRIMARY KEY) ENGINE=MyISAM").unwrap();
+    m.query_drop("INSERT INTO qtest.my VALUES (1),(2)").unwrap();
+    let r = qrun(&s, conn, "DELETE FROM my WHERE id = 1", "tx", false);
+    assert!(r.needs_confirm);
+    assert!(r.plan[0].1.risk.as_deref().unwrap_or("").contains("MyISAM"), "[{label}] {:?}", r.plan);
+    qrun(&s, conn, "DELETE FROM my WHERE id = 1", "tx", true);
+    let warn = query::finish(&s, false).unwrap();
+    assert!(warn.is_some(), "[{label}] rollback harus memperingatkan tabel non-transaksional");
+
+    // Error berhenti di statement yang gagal; sisanya tidak dijalankan.
+    let r = qrun(&s, conn, "SELECT 1; SELECT * FROM tidak_ada; SELECT 3", "read", false);
+    assert!(r.results[1].error.is_some());
+    assert_eq!(r.not_run, 1);
+
+    // Procedure via DELIMITER (auto-commit) + CALL.
+    let r = qrun(
+        &s,
+        conn,
+        "DELIMITER $$\nCREATE PROCEDURE p_hitung(IN x INT)\nBEGIN\n  SELECT x * 2 AS hasil;\nEND$$\nDELIMITER ;\nCALL p_hitung(21);",
+        "auto",
+        true,
+    );
+    assert!(r.results.iter().all(|x| x.error.is_none()), "[{label}] {:?}", r.results);
+    assert_eq!(r.results[1].rows[0][0].as_deref(), Some("42"));
+
+    // Objek: daftar, DDL, simpan view baru, ubah, definisi salah ditolak & lama utuh, rename, drop.
+    let list = objects::list(conn, "qtest").unwrap();
+    assert!(list.iter().any(|o| o.kind == "PROCEDURE" && o.name == "p_hitung"));
+    let save = |original: &str, sql: &str, kind: &str| {
+        objects::save(&objects::SaveSpec {
+            conn_id: conn.into(),
+            db: "qtest".into(),
+            kind: kind.into(),
+            original: original.into(),
+            sql: sql.into(),
+            strip_definer: true,
+        })
+    };
+    save("", "CREATE VIEW v_t AS SELECT id, v FROM t", "VIEW").unwrap();
+    save("v_t", "CREATE VIEW v_t AS SELECT id, UPPER(v) AS v FROM t", "VIEW").unwrap();
+    let up: String = m.query_first("SELECT v FROM qtest.v_t WHERE id=1").unwrap().unwrap();
+    assert_eq!(up, "A");
+    assert!(save("v_t", "CREATE VIEW v_t AS SELECT kolom_salah FROM t", "VIEW").is_err());
+    let still: String = m.query_first("SELECT v FROM qtest.v_t WHERE id=1").unwrap().unwrap();
+    assert_eq!(still, "A", "[{label}] view lama harus utuh setelah definisi salah");
+    let ddl = objects::ddl(conn, "qtest", "VIEW", "v_t").unwrap();
+    let l = ddl.to_lowercase();
+    assert!(l.contains("upper") || l.contains("ucase"), "{ddl}");
+    // Function: buat, ubah, definisi salah ditolak & fungsi lama tetap jalan.
+    save("", "CREATE FUNCTION f_dobel(a INT) RETURNS INT DETERMINISTIC\nBEGIN\n  RETURN a * 2;\nEND", "FUNCTION").unwrap();
+    let fsql = objects::ddl(conn, "qtest", "FUNCTION", "f_dobel").unwrap();
+    save("f_dobel", &fsql.replace("a * 2", "a * 3"), "FUNCTION").unwrap();
+    let x: i64 = m.query_first("SELECT qtest.f_dobel(5)").unwrap().unwrap();
+    assert_eq!(x, 15, "[{label}]");
+    assert!(save("f_dobel", "CREATE FUNCTION f_dobel(a INT) RETURNS INT\nBEGIN\n  RETURN a +* 2;\nEND", "FUNCTION").is_err());
+    let x: i64 = m.query_first("SELECT qtest.f_dobel(5)").unwrap().unwrap();
+    assert_eq!(x, 15, "[{label}] fungsi lama harus utuh");
+    // Rename procedure.
+    let psql = objects::ddl(conn, "qtest", "PROCEDURE", "p_hitung").unwrap();
+    save("p_hitung", &psql.replace("p_hitung", "p_kali"), "PROCEDURE").unwrap();
+    let names: Vec<String> = objects::list(conn, "qtest").unwrap().into_iter().map(|o| o.name).collect();
+    assert!(names.contains(&"p_kali".to_string()) && !names.contains(&"p_hitung".to_string()), "[{label}] {names:?}");
+    assert!(objects::drop(conn, "qtest", "VIEW", "v_t", "salah").is_err());
+    objects::drop(conn, "qtest", "VIEW", "v_t", "v_t").unwrap();
+    query::close(&s);
+    eprintln!("[{label}] query & objek OK");
+}
+
+#[test]
+fn it_query_and_objects_both_versions() {
+    if !enabled() {
+        return;
+    }
+    let _ = setup();
+    query_and_objects("src", "MariaDB 10.1");
+    query_and_objects("tgt", "MariaDB 11.4");
+
+    // Query tersimpan & riwayat (lokal).
+    for x in query::saved_list() {
+        if x.name.eq_ignore_ascii_case("Cek pelanggan") {
+            query::saved_delete(&x.id).unwrap();
+        }
+    }
+    let q = query::saved_save(query::SavedQuery { name: "Cek pelanggan".into(), sql: "SELECT 1".into(), ..Default::default() }).unwrap();
+    assert!(
+        query::saved_save(query::SavedQuery { name: "cek PELANGGAN".into(), sql: "x".into(), ..Default::default() }).is_err(),
+        "nama kembar ditolak"
+    );
+    assert!(query::saved_list().iter().any(|x| x.id == q.id));
+    query::saved_delete(&q.id).unwrap();
+    assert!(!query::saved_list().iter().any(|x| x.id == q.id));
+}
+
+// ============================================================================
+// Edit data langsung di grid
+// ============================================================================
+
+use crate::grid;
+
+fn grid_flow(conn: &str, label: &str) {
+    let c = crate::store::get(conn).unwrap();
+    let mut m = db::connect(&c, None).unwrap();
+    for q in [
+        "DROP DATABASE IF EXISTS gtest",
+        "CREATE DATABASE gtest",
+        "CREATE TABLE gtest.barang (id INT PRIMARY KEY AUTO_INCREMENT, nama VARCHAR(10) NOT NULL, harga DECIMAL(10,2) NULL, stok INT NOT NULL DEFAULT 0) ENGINE=InnoDB",
+        "INSERT INTO gtest.barang (nama, harga, stok) VALUES ('Pupuk',1500.50,10),('Benih',200,5),('Alat',NULL,1)",
+        "CREATE TABLE gtest.tanpa_pk (a INT, b INT) ENGINE=InnoDB",
+        "CREATE VIEW gtest.v_barang AS SELECT id, nama FROM gtest.barang",
+    ] {
+        m.query_drop(q).unwrap();
+    }
+    let s = format!("grid_{conn}");
+    let run = |sql: &str| {
+        query::run(&query::RunSpec {
+            session: s.clone(),
+            conn_id: conn.into(),
+            db: "gtest".into(),
+            sql: sql.into(),
+            mode: "read".into(),
+            max_rows: 100,
+            confirmed: false,
+            stop_on_error: None,
+        })
+        .unwrap()
+        .results
+        .remove(0)
+    };
+    // Bisa diedit
+    let r = run("SELECT id, nama, harga, stok, stok * 2 AS dobel FROM barang ORDER BY id");
+    let e = r.edit.clone().unwrap_or_else(|| panic!("[{label}] harus bisa diedit: {:?}", r.edit_reason));
+    assert_eq!((e.table.as_str(), e.key.clone(), e.key_idx.clone()), ("barang", vec!["id".to_string()], vec![0]));
+    assert!(e.columns[1].editable && !e.columns[4].editable, "[{label}] kolom hitungan harus terkunci");
+    // Tidak bisa diedit
+    for (sql, why) in [
+        ("SELECT a.id, b.id FROM barang a JOIN barang b ON a.id=b.id", "JOIN"),
+        ("SELECT * FROM v_barang", "VIEW"),
+        ("SELECT * FROM tanpa_pk", "PRIMARY KEY"),
+        ("SELECT nama, COUNT(*) FROM barang GROUP BY nama", "GROUP"),
+        ("SELECT nama FROM barang", "kunci"),
+    ] {
+        let r = run(sql);
+        assert!(r.edit.is_none(), "[{label}] {sql} harus hanya-baca");
+        assert!(r.edit_reason.as_deref().unwrap_or("").contains(why), "[{label}] {sql}: {:?}", r.edit_reason);
+    }
+
+    let spec = |changes: Vec<grid::Change>, confirmed: bool| grid::GridSpec {
+        conn_id: conn.into(),
+        schema: "gtest".into(),
+        table: "barang".into(),
+        key: vec!["id".into()],
+        changes,
+        confirmed,
+    };
+    let upd = |id: &str, col: &str, new: Option<&str>, old: Option<&str>| grid::Change {
+        op: "update".into(),
+        key: vec![Some(id.into())],
+        set: vec![(col.into(), new.map(Into::into))],
+        orig: vec![(col.into(), old.map(Into::into))],
+    };
+
+    // Pratinjau tanpa eksekusi
+    let p = grid::apply(&spec(vec![upd("1", "nama", Some("Pupuk A"), Some("Pupuk"))], false)).unwrap();
+    assert!(p.needs_confirm && p.statements[0].contains("UPDATE"));
+    let n: String = m.query_first("SELECT nama FROM gtest.barang WHERE id=1").unwrap().unwrap();
+    assert_eq!(n, "Pupuk", "[{label}] pratinjau tidak boleh mengubah data");
+
+    // Update + set NULL + insert + delete dalam satu transaksi
+    let r = grid::apply(&spec(
+        vec![
+            upd("1", "nama", Some("Pupuk A"), Some("Pupuk")),
+            upd("2", "harga", None, Some("200.00")),
+            grid::Change {
+                op: "insert".into(),
+                key: vec![],
+                set: vec![("nama".into(), Some("Baru".into())), ("harga".into(), Some("9.99".into()))],
+                orig: vec![],
+            },
+            grid::Change { op: "delete".into(), key: vec![Some("3".into())], set: vec![], orig: vec![] },
+        ],
+        true,
+    ))
+    .unwrap_or_else(|e| panic!("[{label}] {e}"));
+    assert_eq!(r.applied, 4);
+    let rows: Vec<(i64, String, Option<String>, i64)> =
+        m.query("SELECT id, nama, CAST(harga AS CHAR), stok FROM gtest.barang ORDER BY id").unwrap();
+    assert_eq!(rows.len(), 3, "[{label}] {rows:?}");
+    assert_eq!(rows[0].1, "Pupuk A");
+    assert_eq!(rows[1].2, None);
+    assert_eq!((rows[2].1.as_str(), rows[2].2.as_deref(), rows[2].3), ("Baru", Some("9.99"), 0), "[{label}] insert memakai DEFAULT stok");
+
+    // Strict mode: nilai terlalu panjang ditolak, tidak dipotong; semua di-rollback.
+    let e = grid::apply(&spec(
+        vec![upd("2", "stok", Some("7"), Some("5")), upd("1", "nama", Some("Nama yang terlalu panjang"), Some("Pupuk A"))],
+        true,
+    ))
+    .unwrap_err();
+    assert!(e.contains("ROLLBACK"), "[{label}] {e}");
+    let stok: i64 = m.query_first("SELECT stok FROM gtest.barang WHERE id=2").unwrap().unwrap();
+    assert_eq!(stok, 5, "[{label}] perubahan pertama harus ikut dibatalkan");
+
+    // Konkurensi: baris diubah pihak lain sejak dimuat -> ditolak & rollback.
+    m.query_drop("UPDATE gtest.barang SET nama='Diubah' WHERE id=1").unwrap();
+    let e = grid::apply(&spec(vec![upd("2", "stok", Some("8"), Some("5")), upd("1", "nama", Some("Punyaku"), Some("Pupuk A"))], true))
+        .unwrap_err();
+    assert!(e.contains("SUDAH DIUBAH"), "[{label}] {e}");
+    let (nama, stok): (String, i64) =
+        m.query_first("SELECT (SELECT nama FROM gtest.barang WHERE id=1), (SELECT stok FROM gtest.barang WHERE id=2)").unwrap().unwrap();
+    assert_eq!((nama.as_str(), stok), ("Diubah", 5), "[{label}]");
+
+    // Kunci palsu dari frontend ditolak.
+    let mut bad = spec(vec![upd("2", "stok", Some("1"), Some("5"))], true);
+    bad.key = vec!["nama".into()];
+    assert!(grid::apply(&bad).is_err());
+    query::close(&s);
+    eprintln!("[{label}] grid OK");
+}
+
+#[test]
+fn it_grid_edit_both_versions() {
+    if !enabled() {
+        return;
+    }
+    let _ = setup();
+    grid_flow("src", "MariaDB 10.1");
+    grid_flow("tgt", "MariaDB 11.4");
+}
+
+// ============================================================================
+// TLS: verifikasi sertifikat (butuh ADS_TLS_DIR + server di 3393 & 3394)
+// ============================================================================
+
+#[test]
+fn it_tls_modes() {
+    let Ok(dir) = std::env::var("ADS_TLS_DIR") else { return };
+    let cfg = |port: u16, mode: &str, ca: &str| ConnConfig {
+        id: String::new(),
+        name: "tls".into(),
+        host: "127.0.0.1".into(),
+        port,
+        user: "root".into(),
+        pass: std::env::var("ADS_PW").unwrap_or_default(),
+        tls_mode: mode.into(),
+        tls_ca: if ca.is_empty() { String::new() } else { format!("{dir}/{ca}") },
+        ..Default::default()
+    };
+    let try_conn = |c: ConnConfig| -> Result<(String, String), String> {
+        let mut m = db::connect(&c, None)?;
+        Ok(db::tls_status(&mut m))
+    };
+    // Server dengan sertifikat yang cocok (IP 127.0.0.1)
+    let (ver, cipher) = try_conn(cfg(3393, "verify", "ca.pem")).expect("verify + CA benar harus berhasil");
+    assert!(!ver.is_empty() && !cipher.is_empty(), "sesi harus terenkripsi");
+    eprintln!("TLS verify OK: {ver} {cipher}");
+    let e = try_conn(cfg(3393, "verify", "")).unwrap_err();
+    eprintln!("verify tanpa CA ditolak: {}", e.lines().next().unwrap_or(""));
+    assert!(e.contains("Verifikasi sertifikat TLS gagal"), "harus memberi petunjuk TLS: {e}");
+    assert!(try_conn(cfg(3393, "verify", "other-ca.pem")).is_err(), "CA lain harus ditolak");
+    assert!(try_conn(cfg(3393, "off", "")).is_err(), "server mewajibkan TLS");
+    assert!(try_conn(cfg(3393, "insecure", "")).is_ok());
+    // Server dengan sertifikat untuk nama host lain
+    let e = try_conn(cfg(3394, "verify", "ca.pem")).unwrap_err();
+    eprintln!("nama host salah ditolak: {}", e.lines().next().unwrap_or(""));
+    let (ver, _) = try_conn(cfg(3394, "verify_ca", "ca.pem")).expect("verify_ca mengabaikan nama host");
+    assert!(!ver.is_empty());
+    assert!(try_conn(cfg(3394, "verify_ca", "other-ca.pem")).is_err(), "verify_ca tetap memeriksa rantai CA");
+    // Validasi profil
+    assert!(crate::store::validate_tls(&cfg(3393, "verify_ca", "")).is_err());
+    assert!(crate::store::validate_tls(&cfg(3393, "verify", "tidak-ada.pem")).is_err());
+    // Profil lama `tls: true` diperlakukan sebagai "insecure" (perilaku sebelumnya), bukan diam-diam berubah.
+    let legacy = ConnConfig { tls: true, ..Default::default() };
+    assert_eq!(legacy.tls_effective(), "insecure");
+}

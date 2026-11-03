@@ -1,0 +1,234 @@
+//! Acidatama DB Studio — backend.
+//! `run()` menjalankan aplikasi Tauri. `dispatch()` mengekspos command yang sama untuk
+//! bridge pengujian UI (examples/ui_bridge.rs) sehingga UI bisa diuji end-to-end terhadap backend asli.
+
+pub mod audit;
+pub mod clone;
+pub mod db;
+pub mod designer;
+pub mod grid;
+#[cfg(test)]
+mod it_tests;
+pub mod lock;
+pub mod objects;
+pub mod query;
+pub mod store;
+pub mod transfer;
+
+use serde::de::DeserializeOwned;
+use serde_json::{json, Value as JsonValue};
+use std::sync::atomic::{AtomicBool, Ordering};
+use store::ConnConfig;
+
+/// Hanya satu pekerjaan tulis besar (transfer / clone) yang boleh berjalan sekaligus.
+static BUSY: AtomicBool = AtomicBool::new(false);
+
+struct BusyGuard;
+impl BusyGuard {
+    fn acquire() -> Result<Self, String> {
+        if BUSY.swap(true, Ordering::SeqCst) {
+            return Err("Masih ada proses transfer/clone yang berjalan. Tunggu selesai atau batalkan dulu.".into());
+        }
+        transfer::CANCEL.store(false, Ordering::SeqCst);
+        Ok(BusyGuard)
+    }
+}
+impl Drop for BusyGuard {
+    fn drop(&mut self) {
+        BUSY.store(false, Ordering::SeqCst);
+        db::clear_running();
+    }
+}
+
+// ---------------------------------------------------------------- Implementasi (sinkron)
+
+pub mod api {
+    use super::*;
+
+    pub fn test_connection(conn: ConnConfig) -> Result<JsonValue, String> {
+        let mut c = conn;
+        if c.pass.is_empty() && !c.id.is_empty() {
+            c.pass = store::get_password(&c.id)?;
+        }
+        store::validate_tls(&c)?;
+        let t0 = std::time::Instant::now();
+        let mut m = db::connect(&c, None)?;
+        let latency = t0.elapsed().as_millis();
+        let info = db::server_info(&mut m)?;
+        let dbs = db::databases(&mut m)?;
+        use mysql::prelude::Queryable;
+        let grants: Vec<String> = m.query("SHOW GRANTS").unwrap_or_default();
+        let (tls_version, tls_cipher) = db::tls_status(&mut m);
+        Ok(json!({ "info": info, "databases": dbs, "grants": grants, "latency_ms": latency,
+                   "tls_mode": c.tls_effective(), "tls_version": tls_version, "tls_cipher": tls_cipher }))
+    }
+
+    pub fn server_info(conn_id: &str) -> Result<db::ServerInfo, String> {
+        db::server_info(&mut db::pooled(&store::get(conn_id)?)?)
+    }
+    pub fn list_databases(conn_id: &str) -> Result<Vec<String>, String> {
+        db::databases(&mut db::pooled(&store::get(conn_id)?)?)
+    }
+    pub fn list_tables(conn_id: &str, db_name: &str) -> Result<Vec<db::TableInfo>, String> {
+        db::tables(&mut db::pooled(&store::get(conn_id)?)?, db_name)
+    }
+    pub fn list_columns(conn_id: &str, db_name: &str, table: &str) -> Result<Vec<db::ColInfo>, String> {
+        db::columns(&mut db::pooled(&store::get(conn_id)?)?, db_name, table)
+    }
+
+    pub fn run_transfer(spec: transfer::TransferSpec, emit: &dyn Fn(transfer::Progress)) -> Result<transfer::Report, String> {
+        let _g = BusyGuard::acquire()?;
+        Ok(transfer::execute(&spec, "transfer", emit))
+    }
+    pub fn run_clone(spec: clone::CloneSpec, emit: &dyn Fn(transfer::Progress)) -> Result<clone::CloneReport, String> {
+        let _g = BusyGuard::acquire()?;
+        Ok(clone::run(&spec, "clone", emit))
+    }
+    pub fn cancel_job() {
+        transfer::CANCEL.store(true, Ordering::SeqCst);
+        std::thread::spawn(db::kill_running);
+    }
+}
+
+fn arg<T: DeserializeOwned>(args: &JsonValue, key: &str) -> Result<T, String> {
+    serde_json::from_value(args.get(key).cloned().unwrap_or(JsonValue::Null)).map_err(|e| format!("Argumen '{key}' tidak valid: {e}"))
+}
+
+fn ok<T: serde::Serialize>(v: Result<T, String>) -> Result<JsonValue, String> {
+    v.and_then(|x| serde_json::to_value(x).map_err(|e| e.to_string()))
+}
+
+/// Pemanggil generik (nama command + argumen camelCase seperti dari `invoke` di frontend).
+pub fn dispatch(cmd: &str, a: &JsonValue, emit: &dyn Fn(transfer::Progress)) -> Result<JsonValue, String> {
+    // Saat terkunci, hanya perintah buka kunci yang dilayani — bukan sekadar disembunyikan di tampilan.
+    if lock::is_locked() && !matches!(cmd, "lock_status" | "unlock") {
+        return Err("LOCKED: Aplikasi terkunci. Buka kunci dengan Touch ID atau password.".into());
+    }
+    match cmd {
+        "lock_status" => ok(Ok(lock::status())),
+        "unlock" => ok(lock::unlock(arg(a, "password")?).map(|_| lock::status())),
+        "lock_now" => ok(lock::lock().map(|_| lock::status())),
+        "lock_configure" => ok(lock::configure(arg(a, "enabled")?, arg(a, "idleMinutes")?, arg(a, "password")?)),
+        "lock_set_password" => ok(lock::set_password(arg(a, "newPassword")?, arg(a, "current")?)),
+        "list_connections" => ok(Ok(store::list())),
+        "save_connection" => ok(store::save(arg(a, "conn")?)),
+        "delete_connection" => ok(store::delete(&arg::<String>(a, "id")?)),
+        "test_connection" => api::test_connection(arg(a, "conn")?),
+        "server_info" => ok(api::server_info(&arg::<String>(a, "connId")?)),
+        "list_databases" => ok(api::list_databases(&arg::<String>(a, "connId")?)),
+        "list_tables" => ok(api::list_tables(&arg::<String>(a, "connId")?, &arg::<String>(a, "dbName")?)),
+        "list_columns" => ok(api::list_columns(&arg::<String>(a, "connId")?, &arg::<String>(a, "dbName")?, &arg::<String>(a, "table")?)),
+        "audit_upgrade" => {
+            ok(audit::run(&arg::<String>(a, "srcConn")?, &arg::<Vec<String>>(a, "dbs")?, arg::<Option<String>>(a, "tgtConn")?.as_deref()))
+        }
+        "preflight_transfer" => ok(transfer::preflight(&arg(a, "spec")?, arg(a, "deep")?)),
+        "run_transfer" => ok(api::run_transfer(arg(a, "spec")?, emit)),
+        "run_clone" => ok(api::run_clone(arg(a, "spec")?, emit)),
+        "cancel_job" => {
+            api::cancel_job();
+            Ok(JsonValue::Null)
+        }
+        "list_reports" => ok(Ok(store::list_reports())),
+        "read_report" => store::read_report(&arg::<String>(a, "file")?),
+        "reports_dir" => ok(Ok(store::app_dir().join("reports").to_string_lossy().into_owned())),
+        "designer_meta" => ok(designer::meta(&arg::<String>(a, "connId")?)),
+        "designer_load" => ok(designer::load(&arg::<String>(a, "connId")?, &arg::<String>(a, "dbName")?, &arg::<String>(a, "table")?)),
+        "designer_plan" => ok(designer::plan(&arg::<String>(a, "connId")?, &arg::<String>(a, "dbName")?, &arg(a, "design")?)),
+        "designer_apply" => ok(designer::apply(
+            &arg::<String>(a, "connId")?,
+            &arg::<String>(a, "dbName")?,
+            &arg(a, "design")?,
+            &arg::<Vec<String>>(a, "expected")?,
+            arg(a, "confirm")?,
+        )),
+        "create_database" => {
+            ok(designer::create_database(&arg::<String>(a, "connId")?, &arg::<String>(a, "name")?, &arg::<String>(a, "collation")?))
+        }
+        "drop_database" => {
+            ok(designer::drop_database(&arg::<String>(a, "connId")?, &arg::<String>(a, "name")?, &arg::<String>(a, "confirm")?))
+        }
+        "drop_table" => ok(designer::drop_table(
+            &arg::<String>(a, "connId")?,
+            &arg::<String>(a, "dbName")?,
+            &arg::<String>(a, "table")?,
+            &arg::<String>(a, "confirm")?,
+        )),
+        "show_create" => ok(designer::show_create(&arg::<String>(a, "connId")?, &arg::<String>(a, "dbName")?, &arg::<String>(a, "table")?)),
+        "table_data" => ok(designer::table_data(
+            &arg::<String>(a, "connId")?,
+            &arg::<String>(a, "dbName")?,
+            &arg::<String>(a, "table")?,
+            arg(a, "offset")?,
+            arg(a, "limit")?,
+        )),
+        "grid_apply" => ok(grid::apply(&arg(a, "spec")?)),
+        "query_run" => ok(query::run_logged(&arg(a, "spec")?)),
+        "query_finish" => ok(query::finish(&arg::<String>(a, "session")?, arg(a, "commit")?)),
+        "query_cancel" => {
+            query::cancel(&arg::<String>(a, "session")?);
+            Ok(JsonValue::Null)
+        }
+        "query_close" => {
+            query::close(&arg::<String>(a, "session")?);
+            Ok(JsonValue::Null)
+        }
+        "query_status" => ok(Ok(query::status(&arg::<String>(a, "session")?))),
+        "query_saved_list" => ok(Ok(query::saved_list())),
+        "query_saved_save" => ok(query::saved_save(arg(a, "query")?)),
+        "query_saved_delete" => ok(query::saved_delete(&arg::<String>(a, "id")?)),
+        "query_history" => ok(Ok(query::history())),
+        "query_history_clear" => ok(query::history_clear()),
+        "objects_list" => ok(objects::list(&arg::<String>(a, "connId")?, &arg::<String>(a, "dbName")?)),
+        "object_ddl" => ok(objects::ddl(
+            &arg::<String>(a, "connId")?,
+            &arg::<String>(a, "dbName")?,
+            &arg::<String>(a, "kind")?,
+            &arg::<String>(a, "name")?,
+        )),
+        "object_save" => ok(objects::save(&arg(a, "spec")?)),
+        "object_drop" => ok(objects::drop(
+            &arg::<String>(a, "connId")?,
+            &arg::<String>(a, "dbName")?,
+            &arg::<String>(a, "kind")?,
+            &arg::<String>(a, "name")?,
+            &arg::<String>(a, "confirm")?,
+        )),
+        other => Err(format!("Command tidak dikenal: {other}")),
+    }
+}
+
+// ---------------------------------------------------------------- Tauri
+
+/// Satu pintu masuk untuk semua command: argumen diteruskan apa adanya ke `dispatch`,
+/// pekerjaan dijalankan di thread terpisah agar UI tidak pernah membeku.
+#[tauri::command]
+async fn call(app: tauri::AppHandle, cmd: String, args: JsonValue) -> Result<JsonValue, String> {
+    use tauri::Emitter;
+    tauri::async_runtime::spawn_blocking(move || {
+        let emit = |p: transfer::Progress| {
+            let _ = app.emit("progress", p);
+        };
+        dispatch(&cmd, &args, &emit)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+/// `cancel_job` dipisah agar tidak antre di belakang pekerjaan lain.
+#[tauri::command]
+fn cancel_job() {
+    api::cancel_job();
+}
+
+/// Batalkan query editor tanpa antre di belakang pekerjaan lain.
+#[tauri::command]
+fn query_cancel(session: String) {
+    std::thread::spawn(move || query::cancel(&session));
+}
+
+pub fn run() {
+    tauri::Builder::default()
+        .invoke_handler(tauri::generate_handler![call, cancel_job, query_cancel])
+        .run(tauri::generate_context!())
+        .expect("gagal menjalankan Acidatama DB Studio");
+}

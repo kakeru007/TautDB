@@ -1,0 +1,17 @@
+# Repo ini hanya berisi aplikasi ACIDATAMA DB STUDIO + file alur kerja GitHub.
+# Pola whitelist: semua di root diabaikan, kecuali yang diizinkan di bawah.
+# (Tooling migrasi dump, .env, backups/, dsb. tetap ada di Mac tetapi tidak ikut git.)
+/*
+!/acidatama-db-studio/
+!/.github/
+!/.gitignore
+!/CONTRIBUTING.md
+!/SECURITY.md
+!/CHANGELOG.md
+!/CLAUDE.md
+
+# Di dalam folder yang diizinkan
+.DS_Store
+acidatama-db-studio/src-tauri/target/
+acidatama-db-studio/src-tauri/gen/
+node_modules/

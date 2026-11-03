@@ -1,0 +1,11 @@
+{
+  "name": "acidatama-db-studio-e2e",
+  "private": true,
+  "description": "Test UI end-to-end ACIDATAMA DB STUDIO (Playwright) terhadap backend asli lewat examples/ui_bridge.rs",
+  "scripts": {
+    "test": "node ui.test.js"
+  },
+  "devDependencies": {
+    "playwright-core": "1.63.0"
+  }
+}

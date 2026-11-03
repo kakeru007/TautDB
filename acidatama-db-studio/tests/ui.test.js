@@ -1,0 +1,394 @@
+let PAGE;
+const { chromium } = require(process.env.PLAYWRIGHT_CORE || 'playwright-core');
+const OUT = process.env.SHOTS_DIR || require('os').tmpdir();
+const errors = [];
+const step = (m) => console.log('▶ ' + m);
+
+(async () => {
+  const browser = await chromium.launch({ executablePath: process.env.CHROME_PATH || undefined });
+  const page = await browser.newPage({ viewport: { width: 1460, height: 920 } });
+  PAGE = page;
+  // Rekam setiap toast error (aplikasi menangkap error JS lalu menampilkannya sebagai toast).
+  await page.addInitScript(() => {
+    window.__errToasts = [];
+    new MutationObserver((ms) => ms.forEach((m) => m.addedNodes.forEach((n) => { if (n.classList?.contains('toast') && n.classList.contains('err')) window.__errToasts.push(n.textContent); })))
+      .observe(document, { childList: true, subtree: true });   // `document` selalu ada, documentElement belum tentu
+  });
+  page.on('pageerror', (e) => errors.push('pageerror: ' + e.message));
+  page.on('console', (m) => { if (m.type() === 'error') errors.push('console: ' + m.text()); });
+  const toastErr = async () => (await page.locator('.toast.err').allTextContents());
+  const shot = (n) => page.screenshot({ path: `${OUT}/${n}.png` });
+  const yes = async () => { await page.locator('#dialog-yes').waitFor({ state: 'visible' }); await page.click('#dialog-yes'); };
+  async function pick(id, text) {
+    await page.waitForFunction(([id, t]) => [...document.getElementById(id).options].some((o) => o.text.includes(t)), [id, text], { timeout: 15000 });
+    const input = page.locator(`#${id}`).locator('xpath=..').locator('input.combo-input');
+    await input.click();
+    await input.fill(text);
+    await page.keyboard.press('Enter');
+    await page.waitForTimeout(250);
+  }
+
+  await page.goto('http://127.0.0.1:1430/');
+  await page.waitForTimeout(500);
+
+  step('Koneksi: tambah sumber 10.1 & tujuan 11.4');
+  await page.keyboard.press('Meta+2');
+  for (const [name, port, role] of [['Lama 10.1', '3391', 'source'], ['Baru 11.4', '3392', 'target']]) {
+    await page.click('#conn-new');
+    await page.fill('#conn-form [name=name]', name);
+    await page.fill('#conn-form [name=host]', '127.0.0.1');
+    await page.fill('#conn-form [name=port]', port);
+    await page.fill('#conn-form [name=user]', 'root');
+    await page.fill('#conn-form [name=pass]', 'testpw');
+    await page.selectOption('#conn-form [name=role]', role);
+    await page.click('#conn-test');
+    await page.locator('#conn-test-result .verdict.ok').waitFor({ timeout: 15000 });
+    await page.click('#conn-form button[type=submit]');
+    await page.locator('.toast.ok').first().waitFor();
+  }
+  await page.waitForTimeout(300); if ((await page.locator('#conn-list .item').count()) !== 2) throw 'koneksi tidak tersimpan 2';
+  await shot('01-koneksi');
+
+  step('Koneksi gagal menampilkan petunjuk');
+  await page.click('#conn-new');
+  await page.fill('#conn-form [name=name]', 'Salah');
+  await page.fill('#conn-form [name=host]', '127.0.0.1');
+  await page.fill('#conn-form [name=port]', '3399');
+  await page.click('#conn-test');
+  await page.locator('#conn-test-result .verdict.err').waitFor({ timeout: 15000 });
+  const failText = await page.locator('#conn-test-result').innerText();
+  if (!/refused|port/i.test(failText)) throw 'petunjuk error koneksi tidak muncul: ' + failText;
+
+  if (process.env.TLS_CA) {
+    step('Koneksi TLS: verifikasi sertifikat');
+    await page.click('#conn-new');
+    await page.fill('#conn-form [name=name]', 'TLS 11.4');
+    await page.fill('#conn-form [name=host]', '127.0.0.1');
+    await page.fill('#conn-form [name=port]', '3393');
+    await page.fill('#conn-form [name=pass]', 'testpw');
+    await page.selectOption('#conn-form [name=tls_mode]', 'verify');
+    await page.click('#conn-test');
+    await page.locator('#conn-test-result .verdict.err').waitFor({ timeout: 15000 });
+    if (!(await page.locator('#conn-test-result').innerText()).includes('Verifikasi sertifikat TLS gagal')) throw 'petunjuk TLS tidak muncul';
+    await page.fill('#conn-form [name=tls_ca]', process.env.TLS_CA);
+    await page.click('#conn-test');
+    await page.locator('#conn-test-result .verdict.ok').waitFor({ timeout: 15000 });
+    const t = await page.locator('#conn-test-result').innerText();
+    if (!/TLSv1\.[23]/.test(t) || !t.includes('sertifikat terverifikasi')) throw 'status TLS tidak tampil: ' + t;
+    await shot('01b-tls');
+  }
+
+  step('Beranda');
+  await page.keyboard.press('Meta+1');
+  await page.locator('.step').first().waitFor();
+  await shot('02-beranda');
+
+  step('Designer: buat database & tabel baru');
+  await page.keyboard.press('Meta+3');
+  await pick('ds-conn', 'Baru 11.4');
+  await page.locator('#ds-dbs .item').first().waitFor();
+  await page.click('#ds-new-db');
+  await page.fill('#nd-name', 'ui_test');
+  await yes();
+  await page.locator('#ds-dbs .item.active[data-db="ui_test"]').waitFor({ timeout: 10000 });
+  await page.click('#ds-new-table');
+  await page.fill('#ds-name', 'produk');
+  await page.click('#ds-add-col');
+  const nm = page.locator('#ds-cols tr').nth(1).locator('input.nm');
+  await nm.fill('nama'); await nm.press('Tab');
+  await page.click('#ds-add-col');
+  const row3 = page.locator('#ds-cols tr').nth(2);
+  await row3.locator('input.nm').fill('harga'); await row3.locator('input.nm').press('Tab');
+  await page.locator('#ds-cols tr').nth(2).locator('select[data-f=data_type]').selectOption('DECIMAL');
+  await page.locator('#ds-cols tr').nth(2).locator('input[data-f=nullable]').uncheck();
+  await page.click('#ds-add-col');
+  const row4 = page.locator('#ds-cols tr').nth(3);
+  await row4.locator('input.nm').fill('status'); await row4.locator('input.nm').press('Tab');
+  await page.locator('#ds-cols tr').nth(3).locator('select[data-f=data_type]').selectOption('ENUM');
+  await page.click('#ds-add-ts');
+  await shot('03-designer-baru');
+  await page.keyboard.press('Meta+s');
+  await page.locator('#dialog-body pre').waitFor();
+  const sql = await page.locator('#dialog-body pre').innerText();
+  console.log(sql);
+  if (!sql.includes("`status` ENUM('a','b')") || !sql.includes('`harga` DECIMAL(12,2) NOT NULL')) throw 'SQL create tidak sesuai';
+  await shot('04-designer-preview');
+  await yes();
+  await page.locator('#ds-tables .item.active[data-table="produk"]').waitFor({ timeout: 10000 });
+
+  step('Designer: rename kolom + tambah index + PK, ubah index');
+  const nama = page.locator('#ds-cols tr').nth(1).locator('input.nm');
+  await nama.fill('nama_produk'); await nama.press('Tab');
+  await page.click('.tab[data-tab=idx]');
+  await page.click('#ds-add-idx');
+  await page.locator('#ds-idx tr').last().locator('select[data-add=idx]').selectOption('nama_produk');
+  await page.keyboard.press('Meta+s');
+  await page.locator('#dialog-body pre').waitFor();
+  const sql2 = await page.locator('#dialog-body pre').innerText();
+  console.log(sql2);
+  if (!sql2.includes('CHANGE COLUMN `nama` `nama_produk`') || !sql2.includes('ADD KEY')) throw 'SQL alter tidak sesuai';
+  await yes();
+  await page.locator('.toast.ok').last().waitFor();
+  for (const t of ['fk', 'opt', 'ddl', 'data', 'cols']) { await page.click(`.tab[data-tab=${t}]`); await page.waitForTimeout(400); }
+  await page.click('.tab[data-tab=ddl]');
+  await page.locator('#ds-ddl').waitFor();
+  if (!(await page.locator('#ds-ddl').innerText()).includes('nama_produk')) throw 'DDL tidak memuat kolom baru';
+  await shot('05-designer-ddl');
+
+  step('Designer: hapus kolom berisiko butuh konfirmasi');
+  await page.click('.tab[data-tab=cols]');
+  await page.locator('#ds-cols tr').nth(3).locator('[data-a=del]').click();
+  await page.keyboard.press('Meta+s');
+  await page.locator('#dialog-ack-wrap').waitFor({ state: 'visible' });
+  if (!(await page.locator('#dialog-yes').isDisabled())) throw 'tombol harus nonaktif sebelum konfirmasi';
+  await page.check('#dialog-ack');
+  await yes();
+  await page.locator('.toast.ok').last().waitFor();
+
+  step('Designer: buka tabel lama (10.1) & tab-tab');
+  await pick('ds-conn', 'Lama 10.1');
+  await page.locator('#ds-dbs [data-db="legacy"]').click();
+  await page.locator('#ds-tables [data-table="pelanggan"]').click();
+  await page.locator('#ds-cols').waitFor();
+  await page.click('.tab[data-tab=data]');
+  await page.locator('#ds-next').waitFor();
+  await shot('06-designer-data');
+
+
+  step('Designer: View & Fungsi');
+  await page.keyboard.press('Meta+3');
+  await pick('ds-conn', 'Baru 11.4');
+  await page.locator('#ds-dbs [data-db="ui_test"]').click();
+  await page.click('#ds-kind [data-kind=VIEW]');
+  await page.click('#ds-new-table');
+  const ta = page.locator('#obj-body textarea');
+  await ta.fill('CREATE VIEW `v_produk` AS\nSELECT id, nama_produk FROM produk');
+  await page.click('#obj-save');
+  await page.locator('#ds-tables [data-obj="v_produk"]').waitFor({ timeout: 10000 });
+  // definisi salah ditolak, view lama tetap ada
+  await page.locator('#obj-body textarea').fill('CREATE VIEW `v_produk` AS\nSELECT kolom_tidak_ada FROM produk');
+  await page.keyboard.press('Meta+s');
+  await page.locator('#obj-msg .callout.err').waitFor({ timeout: 10000 });
+  await shot('13-view-error');
+  await page.click('#ds-kind [data-kind=FUNCTION]');
+  await page.click('#ds-new-table');
+  await page.locator('#dialog-yes').click({ timeout: 2000 }).catch(() => {}); // buang perubahan view
+  await page.locator('#obj-body textarea').waitFor();
+  await page.click('#obj-save');
+  await page.locator('#ds-tables [data-obj="fn_baru"]').waitFor({ timeout: 10000 });
+  await shot('14-fungsi');
+
+  step('SQL Query: baca saja, transaksi + rollback, simpan, riwayat');
+  await page.click('#obj-query');
+  await page.locator('#q-results .res-meta').first().waitFor({ timeout: 15000 });
+  const fnRes = await page.locator('#q-res-panel').innerText();
+  if (!fnRes.includes('fn_baru')) console.log('(hasil fungsi tanpa argumen bisa error — wajar)');
+  await page.keyboard.press('Meta+4');
+  await pick('q-conn', 'Lama 10.1');
+  await pick('q-db', 'legacy');
+  await page.selectOption('#q-mode', 'read');
+  const ed = page.locator('#q-editor textarea');
+  await ed.fill('SELECT id, nama_depan FROM pelanggan ORDER BY id LIMIT 5;\nSHOW TABLES;');
+  await ed.press('Meta+Enter');
+  await page.locator('#q-res-panel table').waitFor({ timeout: 15000 });
+  await shot('15-query-baca');
+  // Tabel MyISAM: konfirmasi harus memperingatkan bahwa Rollback tidak bisa membatalkan, lalu batal.
+  await ed.fill('DELETE FROM pelanggan WHERE id = 1;');
+  await ed.press('Meta+Enter');
+  await page.locator('#q-results .callout.warn').waitFor({ timeout: 10000 });   // diblokir mode baca
+  await page.click('#q-to-tx');
+  await ed.press('Meta+Enter');
+  await page.locator('#dialog-body').getByText('Rollback TIDAK bisa').waitFor({ timeout: 10000 });
+  await shot('16-query-myisam');
+  await page.click('#dialog-no');
+  // Tabel InnoDB: DELETE tanpa WHERE dalam transaksi lalu Rollback memulihkan data.
+  await ed.fill('DELETE FROM alamat;');
+  await ed.press('Meta+Enter');
+  await page.locator('#dialog-ack-wrap').waitFor({ state: 'visible' });       // DELETE tanpa WHERE → konfirmasi
+  await page.check('#dialog-ack');
+  await yes();
+  await page.locator('#q-tx').waitFor({ state: 'visible', timeout: 15000 });
+  await page.click('#q-rollback');
+  await page.locator('#q-tx').waitFor({ state: 'hidden', timeout: 10000 });
+  await page.selectOption('#q-mode', 'read');
+  await ed.fill('SELECT COUNT(*) AS jumlah FROM alamat');
+  await ed.press('Meta+Enter');
+  await page.locator('#q-res-panel table').waitFor({ timeout: 15000 });
+  const cnt = await page.locator('#q-res-panel tbody tr td').nth(1).innerText();
+  console.log('Jumlah setelah rollback:', cnt);
+  if (cnt === '0') throw 'ROLLBACK tidak bekerja';
+  await ed.press('Meta+s');
+  await page.fill('#qs-name', 'Hitung pelanggan');
+  await page.keyboard.press('Enter');
+  await page.locator('#q-list [data-qid]').first().waitFor({ timeout: 10000 });
+  await page.click('#q-side-tabs [data-qside=history]');
+  await page.locator('#q-list [data-hist]').first().waitFor({ timeout: 10000 });
+  await shot('17-query-riwayat');
+
+
+  step('SQL Query: edit data langsung di grid (ubah, tambah, hapus baris)');
+  await page.selectOption('#q-mode', 'read');
+  await ed.fill('SELECT * FROM alamat ORDER BY id');
+  await ed.press('Meta+Enter');
+  await page.locator('#g-edit').waitFor({ timeout: 15000 });
+  await page.click('#g-edit');
+  const cell = page.locator('#g-body td[data-r="0"][data-c="2"]');           // kolom jalan, baris 1
+  await cell.dblclick();
+  await page.locator('#g-body .cell-ed input').fill('Jl. Sudirman No. 1');
+  await page.keyboard.press('Enter');
+  await page.click('#g-add');
+  const nr = (c) => page.locator(`#g-body td[data-n="0"][data-c="${c}"]`);
+  await nr(0).dblclick(); await page.locator('#g-body .cell-ed input').fill('99'); await page.keyboard.press('Tab');
+  await page.locator('#g-body .cell-ed input').fill('2'); await page.keyboard.press('Tab');
+  await page.locator('#g-body .cell-ed input').fill('Jl. Baru'); await page.keyboard.press('Enter');
+  await page.locator('#g-body [data-gdel="2"]').click();                         // tandai hapus baris ke-3
+  await shot('18-grid-edit');
+  await page.click('#g-save');
+  await page.locator('#dialog-body pre').waitFor();
+  const gsql = await page.locator('#dialog-body pre').innerText();
+  console.log(gsql);
+  if (!/UPDATE .*alamat.* SET `jalan` = 'Jl. Sudirman No. 1'/.test(gsql) || !gsql.includes('INSERT INTO') || !gsql.includes('DELETE FROM')) throw 'SQL grid tidak sesuai';
+  await page.check('#dialog-ack');
+  await yes();
+  await page.locator('.toast.ok', { hasText: 'perubahan tersimpan' }).waitFor({ timeout: 15000 });
+  await page.waitForFunction(() => { const t = document.getElementById('g-body')?.innerText || ''; return t.includes('Jl. Baru') && !t.includes('Jl. Thamrin'); }, null, { timeout: 15000 });
+  const gridTxt = await page.locator('#g-body').innerText();
+  if (!gridTxt.includes('Jl. Sudirman No. 1') || !gridTxt.includes('Jl. Baru') || gridTxt.includes('Jl. Thamrin')) throw 'grid tidak termuat ulang dengan data baru: ' + gridTxt;
+  await shot('19-grid-tersimpan');
+  await page.click('#g-done');
+  // Hasil JOIN harus hanya-baca
+  await ed.fill('SELECT a.id, k.nama FROM alamat a JOIN kota k ON k.id = a.kota_id');
+  await ed.press('Meta+Enter');
+  await page.locator('#q-res-panel .grid-bar').getByText('JOIN').waitFor({ timeout: 15000 });
+
+  step('Kunci aplikasi: password, kunci, tolak salah, buka');
+  await page.keyboard.press('Meta+,');
+  await page.locator('#set-method').waitFor();
+  await page.click('#set-pw');
+  await page.fill('#ap-new', 'rahasia-123');
+  await page.fill('#ap-new2', 'rahasia-123');
+  await yes();
+  await page.locator('#set-pw-status .badge.ok').waitFor({ timeout: 10000 });
+  await page.check('#set-lock-enabled');
+  await page.locator('#lock-now:not([hidden])').waitFor({ timeout: 10000 });
+  await shot('20-pengaturan');
+  await page.keyboard.press('Control+Meta+l');
+  await page.locator('#lock:not([hidden])').waitFor({ timeout: 10000 });
+  const blocked = await page.evaluate(() => window.__TAURI__.core.invoke('call', { cmd: 'list_connections', args: {} }).then(() => 'LOLOS', (e) => String(e)));
+  if (!blocked.startsWith('LOCKED')) throw 'backend harus menolak perintah saat terkunci: ' + blocked;
+  await page.fill('#lock-pw', 'salah-sekali');
+  await page.keyboard.press('Enter');
+  await page.locator('#lock-msg', { hasText: 'Password salah' }).waitFor({ timeout: 10000 });
+  await shot('21-terkunci');
+  await page.fill('#lock-pw', 'rahasia-123');
+  await page.keyboard.press('Enter');
+  await page.locator('#lock').waitFor({ state: 'hidden', timeout: 10000 });
+  await page.uncheck('#set-lock-enabled');
+  await page.fill('#ap-cur', 'rahasia-123');
+  await yes();
+  await page.locator('#lock-now').waitFor({ state: 'hidden', timeout: 10000 });
+  await page.keyboard.press('Meta+4');
+
+  step('SQL Query: auto-commit membuat tabel tujuan untuk transfer');
+  await pick('q-conn', 'Baru 11.4');
+  await pick('q-db', 'app');
+  await page.selectOption('#q-mode', 'auto');
+  await ed.fill("DROP TABLE IF EXISTS customer;\nCREATE TABLE customer (\n  id INT PRIMARY KEY,\n  full_name VARCHAR(61) NOT NULL,\n  joined DATE NULL,\n  balance DECIMAL(12,2) NOT NULL,\n  code INT NULL,\n  note TEXT NULL,\n  source VARCHAR(20) NOT NULL\n) ENGINE=InnoDB;");
+  await ed.press('Meta+Shift+Enter');
+  await page.locator('#dialog-ack-wrap').waitFor({ state: 'visible' });
+  await page.check('#dialog-ack');
+  await yes();
+  await page.locator('#q-results .badge.ok').first().waitFor({ timeout: 15000 });
+  await page.selectOption('#q-mode', 'read');
+
+  step('Audit');
+  await page.keyboard.press('Meta+5');
+  await pick('audit-src', 'Lama 10.1');
+  await pick('audit-tgt', 'Baru 11.4');
+  await page.locator('#audit-dbs .cl-item').first().waitFor();
+  await page.fill('#audit-dbs .cl-head input', 'legacy');
+  await page.click('#audit-dbs [data-a=all]');
+  await page.click('#audit-run');
+  await page.locator('#audit-result .verdict').waitFor({ timeout: 30000 });
+  await shot('07-audit');
+
+  step('Clone');
+  await page.keyboard.press('Meta+6');
+  await pick('clone-src', 'Lama 10.1');
+  await pick('clone-src-db', 'legacy');
+  await page.locator('#clone-tables .cl-item').first().waitFor();
+  await page.fill('#clone-tgt-db', 'legacy_ui');
+  await pick('clone-tgt', 'Baru 11.4');
+  await page.click('#clone-run');
+  await yes();
+  await page.locator('#clone-result .verdict').waitFor({ timeout: 60000 });
+  const cloneTxt = await page.locator('#clone-result .verdict').innerText();
+  console.log(cloneTxt);
+  await shot('08-clone');
+
+  step('Transfer kustom multi-kolom');
+  await page.keyboard.press('Meta+7');
+  await pick('tr-src', 'Lama 10.1');
+  await pick('tr-src-db', 'legacy');
+  await pick('tr-src-table', 'pelanggan');
+  await pick('tr-tgt', 'Baru 11.4');
+  await pick('tr-tgt-db', 'app');
+  await pick('tr-tgt-table', 'customer');
+  await page.locator('#tr-mapping tr').first().waitFor();
+  const row = (n) => page.locator(`#tr-mapping tr[data-name="${n}"]`);
+  await row('full_name').locator('select[data-k=mode]').selectOption('concat');
+  await row('full_name').locator('select[data-k=add]').selectOption('nama_depan');
+  await row('full_name').locator('select[data-k=add]').selectOption('nama_belakang');
+  await row('joined').locator('select[data-k=mode]').selectOption('column');
+  await row('joined').locator('select[data-k=src1]').selectOption('tgl_daftar');
+  await row('balance').locator('select[data-k=mode]').selectOption('column');
+  await row('balance').locator('select[data-k=src1]').selectOption('saldo');
+  await row('source').locator('select[data-k=mode]').selectOption('constant');
+  await row('source').locator('input[data-k=const]').fill('ui-test');
+  await row('source').locator('input[data-k=const]').press('Tab');
+  await page.check('#tr-truncate');
+  await page.click('#tr-preview');
+  await page.locator('#tr-result .verdict').waitFor({ timeout: 30000 });
+  const pre = await page.locator('#tr-result .verdict').innerText();
+  console.log('Preflight:', pre);
+  await shot('09-transfer-preflight');
+  if (await page.locator('#tr-run').isDisabled()) {
+    // tanggal 0000 belum ditangani -> tambahkan transformasi lalu validasi ulang
+    await row('joined').locator('details summary').click();
+    await row('joined').locator('input[value=zero_date_null]').check();
+    await page.click('#tr-preview');
+    await page.waitForTimeout(500);
+    await page.locator('#tr-result .verdict').waitFor({ timeout: 30000 });
+  }
+  if (await page.locator('#tr-run').isDisabled()) throw 'validasi tetap gagal: ' + (await page.locator('#tr-result').innerText()).slice(0, 800);
+  await page.click('#tr-run');
+  await page.check('#dialog-ack');
+  await yes();
+  await page.locator('#tr-result .stats').waitFor({ timeout: 60000 });
+  const verdict = await page.locator('#tr-result .verdict .big').first().innerText();
+  console.log('Transfer:', verdict);
+  if (!/Terverifikasi|Cocok/i.test(verdict)) throw 'transfer tidak terverifikasi: ' + verdict;
+  await shot('10-transfer-hasil');
+
+  step('Laporan & panduan');
+  await page.keyboard.press('Meta+8');
+  await page.locator('#reports-list .item').first().click();
+  await page.locator('#report-view .card').first().waitFor();
+  await shot('11-laporan');
+  await page.keyboard.press('Meta+9');
+  await page.fill('#help-search', 'Local Network');
+  await page.waitForTimeout(200);
+  const visible = await page.locator('#help-body section:not([hidden])').count();
+  if (visible < 1) throw 'pencarian panduan kosong';
+  await page.fill('#help-search', '');
+  await shot('12-panduan');
+
+  const te = await page.evaluate(() => window.__errToasts);
+  const expected = [/Connection refused|3399/i];   // dari langkah uji koneksi gagal yang disengaja
+  const unexpected = te.filter((t) => !expected.some((r) => r.test(t)));
+  console.log('\nToast error:', te.length, '· tak terduga:', unexpected.length ? unexpected : 'tidak ada');
+  errors.push(...unexpected.map((t) => 'toast: ' + t));
+  console.log('JS errors:', errors.length ? errors : 'tidak ada');
+  await browser.close();
+  process.exit(errors.length ? 1 : 0);
+})().catch(async (e) => { console.error('GAGAL:', String(e).split('\n')[0]); try { await PAGE.screenshot({ path: OUT + '/gagal.png' }); console.error('view:', await PAGE.evaluate(() => currentView), '\nq-results:', (await PAGE.locator('#q-results').innerText()).slice(0, 600), '\ntoasts:', await PAGE.locator('.toast').allTextContents()); } catch (_) {} console.error('JS errors:', errors); process.exit(2); });

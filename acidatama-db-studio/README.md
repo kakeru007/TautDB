@@ -1,0 +1,80 @@
+# ACIDATAMA DB STUDIO
+
+Aplikasi desktop macOS (Rust + Tauri 2) untuk **upgrade versi MariaDB** dan **transfer data tanpa rusak**, dengan pemetaan kolom kustom (termasuk multi-kolom) dan verifikasi checksum setelah transfer.
+
+## Menu
+
+| Menu | Fungsi |
+| :--- | :--- |
+| **Beranda** | Langkah kerja, status koneksi, laporan terakhir. |
+| **Koneksi** | Simpan profil server sumber/tujuan. Password disimpan di **macOS Keychain**, bukan di file. Enkripsi TLS: **verifikasi penuh** (CA + nama host, CA internal PEM/DER opsional), **verifikasi CA saja**, tanpa verifikasi (ditandai tidak aman), atau mati. Tes koneksi menampilkan versi, `sql_mode`, charset, dan hak akses (`SHOW GRANTS`). |
+| **DB Designer** | Seperti Navicat: buat/hapus database; buat/ubah/hapus tabel, kolom (tipe, panjang, unsigned, null, default, AI, PK, komentar, urutan), index, foreign key, engine/collation. Pratinjau SQL sebelum dijalankan; perubahan berisiko butuh konfirmasi; tab DDL & Data. Tab **View / Fungsi / Prosedur**: lihat, edit, buat, hapus — disimpan dengan `CREATE OR REPLACE` sehingga definisi yang salah ditolak dan objek lama tetap utuh. |
+| **SQL Query** | Editor SQL berwarna; jalankan pilihan/semua (⌘↵ / ⇧⌘↵), banyak statement & `DELIMITER`. Mode **Baca saja** (default, READ ONLY), **Transaksi** (Commit/Rollback manual), **Auto-commit**. Statement berisiko (UPDATE/DELETE tanpa WHERE, DROP, TRUNCATE, tabel MyISAM non-transaksional) wajib dikonfirmasi. Query tersimpan & 200 riwayat terakhir disimpan lokal (`queries.json`, `history.json`). **Edit data langsung di grid** (ubah sel, tambah/hapus baris) untuk hasil SELECT satu tabel ber-PRIMARY KEY: satu transaksi, WHERE kunci + nilai lama (deteksi diubah orang lain), strict mode. |
+| **Pengaturan** | **Kunci aplikasi**: Touch ID (atau password login Mac bila Touch ID belum diatur) lewat LocalAuthentication, password aplikasi opsional (PBKDF2 di Keychain, jeda bertingkat bila salah), kunci otomatis saat tidak aktif, ⌃⌘L. Saat terkunci backend menolak semua perintah. |
+| **Audit Upgrade** | Hanya membaca. Memeriksa engine non-InnoDB, tanggal `0000-00-00`, tabel tanpa PK, reserved word versi baru, DEFINER yatim, charset lama, versi tujuan < sumber, dan jumlah view/routine/trigger/event. |
+| **Clone Database** | Menyalin struktur & data semua tabel ke server versi baru. Opsional: MyISAM→InnoDB, tanggal 0000→NULL, `ROW_FORMAT=DYNAMIC`, utf8mb4. Tiap tabel ditransfer dalam 1 transaksi lalu diverifikasi. Foreign key dipasang **setelah** semua data masuk sehingga server ikut memvalidasi integritas referensial. |
+| **Transfer Kustom** | Tabel asal → tabel tujuan. Per kolom tujuan bisa diisi dari 1 kolom, **gabungan beberapa kolom** (`CONCAT_WS` dengan pemisah), nilai tetap, atau NULL, ditambah transformasi (TRIM, kosong→NULL, tanggal 0000→NULL, hapus HTML, upper/lower). Ada filter WHERE, limit, dan mode INSERT / INSERT IGNORE / UPSERT. |
+| **Panduan** | Panduan lengkap di dalam aplikasi (tombol ? di setiap halaman). |
+| **Laporan** | Setiap audit/clone/transfer (termasuk yang gagal) tersimpan sebagai JSON di `~/Library/Application Support/AcidatamaDBStudio/reports/`. |
+
+## Jaminan keamanan data
+
+1. **Validasi struktur** — kolom tujuan wajib (NOT NULL tanpa default) harus terpetakan; kolom yang dirujuk harus ada; kompatibilitas tipe diperiksa.
+2. **Analisis isi data** dalam snapshot konsisten `READ ONLY` di sumber: NULL ke kolom NOT NULL, data lebih panjang dari kapasitas kolom tujuan, tanggal `0000-00-00`, teks non-angka ke kolom angka. Bila ada **error**, transfer tidak dijalankan.
+3. **Penulisan aman** — sesi tujuan dipaksa `STRICT_ALL_TABLES` dan `foreign_key_checks=1`, sehingga server menolak (bukan memotong diam-diam) data yang tidak valid. Mode atomik (default) = 1 transaksi; error di baris mana pun berarti **ROLLBACK** total. Kedua sesi memakai `time_zone='+00:00'` agar nilai TIMESTAMP tidak bergeser.
+4. **Verifikasi** — jumlah baris, checksum CRC32 per kolom, dan checksum per baris (semua kolom) dihitung di sumber (pada snapshot yang sama) dan di tujuan, lalu dibandingkan. Hasilnya `TERVERIFIKASI`, `TERVERIFIKASI_KONVERSI` (beda hanya pada kolom yang dikonversi tipe), `JUMLAH_SAJA` (tujuan tidak kosong / UPSERT), atau `TIDAK_COCOK`.
+5. Operasi destruktif (kosongkan tabel tujuan, DROP tabel saat clone) butuh centang konfirmasi eksplisit, dan backend menolaknya tanpa flag konfirmasi.
+
+Batasan: Clone Database hanya menyalin **tabel**. View, routine, trigger, dan event tidak ikut; jumlahnya ditampilkan di Audit dan laporan Clone. Untuk tabel sumber MyISAM tidak ada snapshot konsisten, jadi hentikan penulisan ke tabel asal selama transfer (aplikasi menampilkan peringatan ini).
+
+## Build & jalankan
+
+Butuh Rust (`rustup`) dan Tauri CLI (`cargo install tauri-cli --version "^2" --locked`).
+
+```bash
+cd acidatama-db-studio/src-tauri
+cargo tauri dev        # jalankan dalam mode pengembangan
+cargo tauri build      # hasil: target/release/bundle/macos/*.app dan bundle/dmg/*.dmg
+```
+
+**Izin Local Network (macOS 15+):** saat pertama kali konek ke server LAN (mis. `192.168.1.10`), macOS menampilkan dialog izin. Pilih *Allow*. Bila ditolak, koneksi gagal dengan `No route to host (os error 65)` walaupun server bisa di-ping dari Terminal. Aktifkan ulang di *System Settings → Privacy & Security → Local Network*. `Info.plist` berisi `NSLocalNetworkUsageDescription`, dan `bundle.macOS.signingIdentity = "-"` membuat identifier tanda tangan tetap `id.acidatama.dbstudio`, sehingga izin tidak hilang setiap kali build ulang.
+
+Frontend berupa HTML/CSS/JS biasa di `ui/` (tanpa build step, memakai `window.__TAURI__`).
+
+## Test
+
+Test UI end-to-end (Playwright) menjalankan backend asli lewat bridge HTTP khusus test (`examples/ui_bridge.rs`, tidak ikut ter-bundle; password hanya di memori):
+
+```bash
+cd src-tauri && cargo run --example ui_bridge -- 1430 &        # lalu, dengan container test di atas berjalan:
+PLAYWRIGHT_CORE=/path/ke/node_modules/playwright-core CHROME_PATH=/path/ke/chrome node ../tests/ui.test.js
+```
+
+
+```bash
+cd acidatama-db-studio/src-tauri
+cargo test                         # unit test
+
+# Integration test terhadap MariaDB sungguhan (10.1.38 -> 11.4):
+docker run -d --name ads_test_src101 -e MYSQL_ROOT_PASSWORD=testpw -p 127.0.0.1:3391:3306 mariadb:10.1.38
+docker run -d --name ads_test_tgt114 -e MARIADB_ROOT_PASSWORD=testpw -p 127.0.0.1:3392:3306 mariadb:11.4
+ADS_IT=1 ADS_SRC=127.0.0.1:3391 ADS_TGT=127.0.0.1:3392 ADS_PW=testpw cargo test -- --test-threads=1 --nocapture
+```
+
+Test TLS (`it_tls_modes`) butuh `ADS_TLS_DIR` berisi `ca.pem`/`other-ca.pem` dan dua server MariaDB ber-TLS di port 3393 (sertifikat untuk 127.0.0.1) & 3394 (sertifikat untuk nama host lain).
+
+Integration test (`src/it_tests.rs`) mencakup audit, clone MyISAM/latin1 dengan zero date + BLOB + FK, transfer multi-kolom, pemblokiran data yang akan terpotong atau NULL, ROLLBACK atomik saat duplikat di tengah transfer, deteksi perubahan data oleh trigger di tujuan, serta INSERT IGNORE. Test ini memakai registry koneksi di memori dan folder temp, jadi tidak menyentuh Keychain.
+
+## Struktur kode (`src-tauri/src/`)
+
+- `lib.rs` — `dispatch()` semua command (dipakai Tauri `call` & bridge test), event `progress`, pembatas 1 job tulis.
+- `query.rs` — pemecah statement (DELIMITER), klasifikasi risiko, sesi per editor (read/tx/auto), cek engine non-transaksional, query tersimpan & riwayat.
+- `objects.rs` — View/Function/Procedure: daftar, SHOW CREATE, simpan via CREATE OR REPLACE, rename, drop.
+- `grid.rs` — syarat bisa-edit dari metadata kolom (satu tabel, kunci, bukan JOIN/VIEW/agregat), penerapan perubahan bertransaksi.
+- `lock.rs` — kunci aplikasi (LocalAuthentication, password PBKDF2, rate limit), pengaturan `settings.json`.
+- `designer.rs` — muat struktur, diff → CREATE/ALTER, validasi input, eksekusi strict.
+- `store.rs` — profil koneksi (JSON) + Keychain, penyimpanan laporan.
+- `db.rs` — koneksi, quoting, metadata `information_schema`, strict mode.
+- `audit.rs` — audit kompatibilitas upgrade.
+- `transfer.rs` — pemetaan → SQL, preflight/analisis, eksekusi batch, verifikasi checksum.
+- `clone.rs` — penyesuaian DDL (FK dilepas lalu dipasang ulang) dan clone per tabel.
