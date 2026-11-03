@@ -1,0 +1,6 @@
+.env.migration
+backups/
+.DS_Store
+acidatama-db-studio/src-tauri/target/
+acidatama-db-studio/src-tauri/gen/
+node_modules/
