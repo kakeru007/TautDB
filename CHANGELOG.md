@@ -4,13 +4,6 @@ Semua perubahan penting dicatat di sini. Format mengikuti [Keep a Changelog](htt
 
 ## [Belum dirilis]
 
-### Ditambahkan
-- Alur kerja GitHub: CI (lint, unit & integration test MariaDB 10.1 & 11.4, test TLS, E2E UI), workflow rilis macOS, template PR & issue, CODEOWNERS, Dependabot, CONTRIBUTING.md, SECURITY.md.
-
-### Diubah
-- Kode Rust dirapikan dengan `rustfmt` dan lolos `clippy -D warnings`.
-- Repo kini hanya berisi aplikasi (`acidatama-db-studio/`) dan file alur kerja; tooling migrasi dump tidak lagi dilacak git.
-
 ## [1.0.0] — 2026-11-03
 
 Rilis pertama ACIDATAMA DB STUDIO.
@@ -22,3 +15,8 @@ Rilis pertama ACIDATAMA DB STUDIO.
 - Audit upgrade, clone database (MyISAM → InnoDB, tanggal 0000 → NULL, perbaikan error 1075), transfer kustom multi-kolom dengan verifikasi checksum.
 - Kunci aplikasi dengan Touch ID / password Mac dan password aplikasi opsional.
 - Tema terang / gelap / ikuti sistem; logo & palet brand Acidatama.
+- Tab Data & grid hasil query yang rapi: satu baris per record, tipe kolom, angka rata kanan, pilihan baris per halaman, salin halaman.
+- Alur kerja GitHub: CI (lint, unit & integration test MariaDB 10.1 & 11.4, test TLS, E2E UI), workflow rilis macOS, template PR & issue, CODEOWNERS, Dependabot, CONTRIBUTING.md, SECURITY.md.
+
+### Catatan
+- Build untuk Apple Silicon (M1/M2/M3/M4) dan belum ditandatangani Apple Developer ID / dinotarisasi — macOS menampilkan peringatan saat pertama dibuka (lihat petunjuk instalasi di halaman Release).
