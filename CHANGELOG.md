@@ -10,6 +10,9 @@ Semua perubahan penting dicatat di sini. Format mengikuti [Keep a Changelog](htt
 - **Jalankan & pratinjau Function / Procedure** di DB Designer (tab **▶ Jalankan**): form parameter otomatis dari `information_schema.PARAMETERS` (IN/OUT/INOUT, tombol NULL), hasil semua result set dalam tab, nilai parameter OUT/INOUT, salin SQL/hasil, dan **Buka di SQL Query**. Mode **Baca saja** (default) menjalankan di sesi `READ ONLY` lalu ROLLBACK, dan menolak routine (termasuk procedure yang dipanggilnya) yang bisa mengubah sesi menjadi READ WRITE. Mode **Auto-commit** wajib konfirmasi yang diperiksa backend. Nilai parameter dikirim sebagai literal, bukan ekspresi SQL. Setiap eksekusi tercatat di riwayat query.
 - SQL Query: `CALL` procedure yang menghasilkan beberapa result set kini menampilkan **semua** result set (tab `· set 2`, `· set 3`, … hanya baca), tidak hanya yang pertama.
 
+### Diubah
+- DMG rilis kini ditandatangani sertifikat tetap (bukan ad-hoc), sehingga dialog izin Keychain *"…wants to use your confidential information…"* cukup dijawab **Always Allow** sekali dan tidak muncul lagi di setiap versi baru. Maintainer memakai `scripts/build-signed.sh` untuk build & mengganti file di draf release; private key tidak disimpan di CI.
+
 ### Diperbaiki
 - SQL Query: nomor tab tidak lagi terus bertambah — menutup *Query 1* lalu membuka tab baru kembali memberi *Query 1* (nomor terkecil yang kosong).
 

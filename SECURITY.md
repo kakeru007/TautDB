@@ -29,3 +29,4 @@ Contoh yang dianggap celah:
 - TLS dengan verifikasi sertifikat (CA internal didukung).
 - Sesi tulis strict mode, transaksi, konfirmasi aksi destruktif yang dicek backend.
 - File lokal ditulis dengan izin `0600`.
+- DMG rilis ditandatangani sertifikat code signing yang private key-nya hanya ada di Mac maintainer (tidak di CI), sehingga izin Keychain "Always Allow" hanya berlaku untuk build dari maintainer.

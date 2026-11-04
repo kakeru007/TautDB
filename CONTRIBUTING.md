@@ -88,7 +88,25 @@ Versi mengikuti [SemVer](https://semver.org): `MAJOR.MINOR.PATCH`.
    - menaikkan `version` di `acidatama-db-studio/src-tauri/Cargo.toml` **dan** `tauri.conf.json`,
    - memindahkan isi *Belum dirilis* di `CHANGELOG.md` ke bagian versi baru.
 2. Setelah merge: `git tag vX.Y.Z && git push origin vX.Y.Z`.
-3. Workflow *Release* membuat draf GitHub Release berisi `.dmg`. Periksa, lalu klik *Publish*.
+3. Workflow *Release* membuat draf GitHub Release berisi `.dmg` (tanda tangan ad-hoc).
+4. Di Mac maintainer: `acidatama-db-studio/scripts/build-signed.sh --upload vX.Y.Z`. Script ini mem-build ulang dengan sertifikat tanda tangan lokal, memverifikasinya, lalu mengganti `.dmg` & `.app.tar.gz` di draf. Periksa draf, lalu klik *Publish*.
+
+### Tanda tangan lokal
+
+Build ad-hoc (`signingIdentity: "-"`) punya identitas yang berubah setiap build, sehingga macOS menanyakan izin Keychain (*"…wants to use your confidential information stored in id.acidatama.dbstudio"*) lagi di setiap versi baru. Rilis ditandatangani sertifikat self-signed yang tetap. Pengguna cukup memilih **Always Allow** sekali; versi berikutnya yang ditandatangani sertifikat yang sama tidak ditanya lagi.
+
+Buat sertifikat **sekali** di Mac maintainer:
+
+1. Buka **Keychain Access** → menu *Keychain Access* → *Certificate Assistant* → *Create a Certificate…*
+2. Name: `ACIDATAMA DB Studio` · Identity Type: *Self Signed Root* · Certificate Type: *Code Signing* → *Create*.
+3. Bila `codesign` menolak sertifikat yang belum dipercaya: klik dua kali sertifikat itu → *Trust* → *Code Signing: Always Trust*.
+4. Cek: `security find-identity -p codesigning` menampilkan `"ACIDATAMA DB Studio"`.
+
+Aturan keamanan untuk private key sertifikat ini:
+
+- **Jangan diekspor dan jangan diunggah** ke GitHub Secrets atau CI. Siapa pun yang memegang key ini bisa membuat aplikasi yang membaca password koneksi pengguna tanpa dialog Keychain. Karena itu penandatanganan hanya dilakukan di Mac maintainer, bukan di workflow.
+- Bila key bocor atau Mac hilang: hapus sertifikat, buat sertifikat baru, rilis ulang, dan umumkan agar pengguna mencabut izin lama. Caranya: Keychain Access → item `id.acidatama.dbstudio` → *Access Control* → hapus aplikasi lama.
+- Sertifikat ini tidak menggantikan Apple Developer ID: Gatekeeper tetap memperingatkan saat aplikasi pertama kali dibuka.
 
 ## Review
 
