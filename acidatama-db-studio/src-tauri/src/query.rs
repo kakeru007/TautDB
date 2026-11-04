@@ -339,12 +339,25 @@ fn running() -> &'static Mutex<HashMap<String, (ConnConfig, u32)>> {
     R.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
-struct BusyGuard(String);
+pub(crate) struct BusyGuard(String);
 impl Drop for BusyGuard {
     fn drop(&mut self) {
         busy().lock().unwrap().remove(&self.0);
         running().lock().unwrap().remove(&self.0);
     }
+}
+
+/// Klaim sesi secara eksklusif (satu pekerjaan per sesi). Dilepas saat guard di-drop.
+pub(crate) fn claim(session: &str) -> Result<BusyGuard, String> {
+    if !busy().lock().unwrap().insert(session.to_string()) {
+        return Err("Pekerjaan sebelumnya di sesi ini masih berjalan.".into());
+    }
+    Ok(BusyGuard(session.to_string()))
+}
+
+/// Daftarkan koneksi yang sedang bekerja agar `cancel(session)` bisa mengirim KILL QUERY.
+pub(crate) fn track(session: &str, cfg: &ConnConfig, conn_id: u32) {
+    running().lock().unwrap().insert(session.to_string(), (cfg.clone(), conn_id));
 }
 
 fn fingerprint(c: &ConnConfig) -> String {
@@ -368,6 +381,18 @@ pub struct RunSpec {
     pub stop_on_error: Option<bool>,
 }
 
+/// Result set tambahan (mis. procedure yang menjalankan beberapa SELECT). Selalu hanya baca.
+#[derive(Debug, Clone, Serialize, Default)]
+pub struct ResultSet {
+    pub columns: Vec<String>,
+    pub rows: Vec<Vec<Option<String>>>,
+    pub truncated: bool,
+    pub total_rows: u64,
+}
+
+/// Batas result set tambahan yang disimpan per statement (sisanya hanya dihitung).
+const MAX_EXTRA_SETS: usize = 50;
+
 #[derive(Debug, Clone, Serialize, Default)]
 pub struct StmtResult {
     pub index: usize,
@@ -390,6 +415,10 @@ pub struct StmtResult {
     /// Informasi edit langsung di grid (None = hanya baca, lihat `edit_reason`).
     pub edit: Option<crate::grid::EditInfo>,
     pub edit_reason: Option<String>,
+    /// Result set ke-2 dst. (CALL procedure); result set pertama ada di `columns`/`rows`.
+    pub extra_sets: Vec<ResultSet>,
+    /// Result set tambahan yang tidak disimpan karena melebihi `MAX_EXTRA_SETS`.
+    pub sets_omitted: usize,
     #[serde(skip)]
     pub col_meta: Vec<crate::grid::ColMeta>,
 }
@@ -423,7 +452,7 @@ fn cell(v: &Value) -> (Option<String>, bool) {
     }
 }
 
-fn preview(s: &str) -> String {
+pub(crate) fn preview(s: &str) -> String {
     let one = s.split_whitespace().collect::<Vec<_>>().join(" ");
     if one.chars().count() > 300 {
         format!("{}…", one.chars().take(300).collect::<String>())
@@ -432,9 +461,8 @@ fn preview(s: &str) -> String {
     }
 }
 
-fn exec_one(conn: &mut Conn, sql: &str, max_rows: usize, r: &mut StmtResult) -> Result<(), String> {
+pub(crate) fn exec_one(conn: &mut Conn, sql: &str, max_rows: usize, r: &mut StmtResult) -> Result<(), String> {
     let mut result = conn.query_iter(sql).map_err(db::err)?;
-    let mut first_set = true;
     while let Some(set) = result.iter() {
         let cols: Vec<String> = set.columns().as_ref().iter().map(|c| c.name_str().into_owned()).collect();
         let meta: Vec<crate::grid::ColMeta> = set
@@ -492,17 +520,21 @@ fn exec_one(conn: &mut Conn, sql: &str, max_rows: usize, r: &mut StmtResult) -> 
                 );
             }
         }
-        // Statement CALL bisa menghasilkan beberapa result set; tampilkan yang pertama yang berisi kolom.
-        if first_set || (r.columns.is_empty() && !cols.is_empty()) {
-            if !cols.is_empty() {
+        // Statement CALL bisa menghasilkan beberapa result set: yang pertama berkolom menjadi hasil utama
+        // (bisa diedit bila memenuhi syarat), sisanya disimpan sebagai result set tambahan (hanya baca).
+        if !cols.is_empty() {
+            if r.columns.is_empty() {
                 r.columns = cols;
                 r.rows = rows;
                 r.col_meta = meta;
                 r.locked_cells = locked;
                 r.total_rows = total;
                 r.truncated = total as usize > max_rows;
+            } else if r.extra_sets.len() < MAX_EXTRA_SETS {
+                r.extra_sets.push(ResultSet { columns: cols, rows, truncated: total as usize > max_rows, total_rows: total });
+            } else {
+                r.sets_omitted += 1;
             }
-            first_set = false;
         }
         r.affected += affected;
         if last_id.is_some() && last_id != Some(0) {

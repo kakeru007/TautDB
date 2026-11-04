@@ -539,13 +539,23 @@
 </ol>
 <h3>View, Fungsi &amp; Prosedur</h3>
 <ul>
-  <li>Pilih tab <b>View</b>, <b>Fungsi</b>, atau <b>Prosedur</b> di panel kiri. Klik objek untuk melihat &amp; mengedit definisinya; <b>+ View / + Fungsi / + Prosedur</b> membuat dari templat.</li>
+  <li>Pilih tab <b>View</b>, <b>Fungsi</b>, atau <b>Proc</b> (prosedur) di panel kiri. Klik objek untuk melihat &amp; mengedit definisinya; <b>+ View / + Fungsi / + Prosedur</b> membuat dari templat.</li>
   <li>Edit definisi lengkap (<code>CREATE … VIEW / FUNCTION / PROCEDURE</code>). Tidak perlu <code>DELIMITER</code>.</li>
   <li><b>Simpan</b> memakai <code>CREATE OR REPLACE</code>: bila definisi baru salah, server menolak dan <b>objek lama tetap utuh</b>.</li>
   <li>Mengganti nama di definisi = buat objek baru lalu hapus yang lama (hanya bila pembuatan berhasil).</li>
   <li><b>Hapus DEFINER</b>: centang bila Anda tidak punya hak membuat objek atas nama user lain; objek akan dimiliki user koneksi Anda.</li>
   <li>View punya tab <b>Data</b> untuk melihat hasilnya.</li>
 </ul>
+<h3>Menjalankan Fungsi &amp; Prosedur</h3>
+<ul>
+  <li>Buka fungsi/prosedur, pilih tab <b>▶ Jalankan</b>. Parameter dibaca dari server: isi nilai untuk parameter <b>IN</b>/<b>INOUT</b> (centang <b>NULL</b> untuk NULL); parameter <b>OUT</b> diisi oleh prosedur.</li>
+  <li>Klik <b>Jalankan</b> atau tekan <kbd>⌘↵</kbd>. Hasil menampilkan SQL yang dijalankan, semua result set (tab <b>Result 1, 2, …</b>), dan nilai parameter OUT/INOUT. <b>Buka di SQL Query</b> menyalin pemanggilan itu ke editor.</li>
+  <li><b>Maks baris</b> membatasi baris yang ditampilkan per result set (sisanya tetap dihitung). <b>Hentikan</b> membatalkan eksekusi yang sedang berjalan di server. Setiap eksekusi tercatat di tab <b>Riwayat</b> SQL Query.</li>
+  <li>Nilai dikirim sebagai <b>literal</b> (mis. <code>42</code>, <code>2024-01-31</code>, <code>teks</code>), bukan ekspresi SQL — <code>NOW()</code> akan dikirim sebagai teks.</li>
+  <li>Yang dijalankan adalah versi yang <b>tersimpan di server</b>; simpan dulu bila definisi baru diubah.</li>
+</ul>
+<div class="callout">🔒 Mode <b>Baca saja</b> (default) menjalankan routine di sesi <code>READ ONLY</code> lalu ROLLBACK: INSERT/UPDATE/DELETE/DDL di dalamnya ditolak server, data tidak berubah. Routine (atau prosedur yang dipanggilnya) yang mengubah mode transaksi (<code>READ WRITE</code>, <code>tx_read_only</code>) tidak dijalankan di mode ini.</div>
+<div class="callout warn">⚡ Mode <b>Auto-commit</b> menjalankan routine apa adanya: semua perubahannya <b>langsung permanen</b>. Aplikasi meminta konfirmasi dulu. Untuk mencoba perubahan dengan Rollback, pakai <b>Buka di SQL Query</b> dengan mode <b>Transaksi</b>.</div>
 <div class="callout">🛡 Sesi designer selalu <b>strict mode</b>: perubahan yang akan memotong data (mis. VARCHAR(100) → VARCHAR(5) padahal ada teks 30 karakter) <b>ditolak server</b>, data tetap utuh.</div>
 <div class="callout warn">⚠ Perintah struktur (DDL) di MariaDB tidak bisa di-ROLLBACK. Bila ada beberapa perintah dan salah satunya gagal, perintah sebelumnya sudah berlaku. Hasil eksekusi menunjukkan perintah mana yang sudah dan belum dijalankan.</div>
 </section>
@@ -555,7 +565,7 @@
 <ol>
   <li>Pilih <b>Koneksi</b> &amp; <b>Database</b>, tulis query, tekan <kbd>⌘↵</kbd>. Bila ada teks yang dipilih, hanya bagian itu yang dijalankan; <kbd>⇧⌘↵</kbd> menjalankan semua.</li>
   <li>Beberapa statement dipisah <code>;</code>. Untuk procedure/trigger bisa memakai <code>DELIMITER $$</code> seperti di klien MySQL.</li>
-  <li>Hasil setiap statement tampil di tab terpisah (maks. baris tampil bisa diatur). <b>Salin</b> menyalin hasil sebagai tabel (bisa ditempel ke Excel).</li>
+  <li>Hasil setiap statement tampil di tab terpisah (maks. baris tampil bisa diatur). <code>CALL</code> yang menghasilkan beberapa result set ditampilkan sebagai tab <b>· set 2</b>, <b>· set 3</b>, … (hanya baca). <b>Salin</b> menyalin hasil sebagai tabel (bisa ditempel ke Excel).</li>
 </ol>
 <h3>Saran saat mengetik</h3>
 <ul>
@@ -722,7 +732,7 @@
 <tr><td><kbd>⌃⌘L</kbd></td><td>Kunci aplikasi sekarang</td></tr>
 <tr><td><kbd>⇧⌘T</kbd></td><td>Ganti tema: terang → gelap → ikuti sistem</td></tr>
 <tr><td><kbd>⌘S</kbd></td><td>Simpan tabel/objek di DB Designer, simpan query di SQL Query</td></tr>
-<tr><td><kbd>⌘↵</kbd></td><td>Jalankan query (pilihan/semua) · Validasi Penuh di Transfer Kustom</td></tr>
+<tr><td><kbd>⌘↵</kbd></td><td>Jalankan query (pilihan/semua) · Jalankan fungsi/prosedur di tab <b>▶ Jalankan</b> (DB Designer) · Validasi Penuh di Transfer Kustom</td></tr>
 <tr><td><kbd>⇧⌘↵</kbd></td><td>Jalankan semua statement di editor</td></tr>
 <tr><td><kbd>⌘T</kbd></td><td>Tab query baru (di SQL Query)</td></tr>
 <tr><td><kbd>⌃Space</kbd> / <kbd>⌥Esc</kbd></td><td>Tampilkan saran (tabel, kolom, kata kunci) di editor SQL</td></tr>

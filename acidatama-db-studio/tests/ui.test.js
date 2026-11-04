@@ -225,6 +225,14 @@ async function pick(id, text) {
   await page.click('#obj-save');
   await page.locator('#ds-tables [data-obj="fn_baru"]').waitFor({ timeout: 10000 });
   await shot('14-fungsi');
+  // Jalankan & pratinjau: isi parameter, jalankan (baca saja), hasil tampil.
+  await page.click('#obj-tab-run');
+  await page.locator('[data-rt-arg="0"]').fill('21');
+  await page.click('#rt-run');
+  await page.locator('#rt-out .data-table').waitFor({ timeout: 15000 });
+  const rtText = await page.locator('#rt-out').innerText();
+  if (!rtText.includes('42')) throw 'hasil fn_baru(21) bukan 42: ' + rtText;
+  await shot('14b-fungsi-jalankan');
 
   step('SQL Query: baca saja, transaksi + rollback, simpan, riwayat');
   await page.click('#obj-query');
