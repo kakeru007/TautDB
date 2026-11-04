@@ -379,8 +379,9 @@ function editConn(id) {
   tlsHint();
   f.pass.placeholder = c ? '(kosong = tidak diubah)' : 'password MariaDB';
   $('conn-form-title').textContent = c ? `Edit: ${c.name}` : 'Koneksi Baru';
-  $('conn-delete').hidden = $('conn-dup').hidden = !c;
+  $('conn-delete').hidden = $('conn-dup').hidden = $('conn-detail-btn').hidden = !c;
   $('conn-test-result').innerHTML = '';
+  $('conn-detail').innerHTML = '';
   renderConnList();
   f.name.focus();
 }
@@ -417,6 +418,7 @@ $('conn-test').onclick = (e) => busy(e.currentTarget, async () => {
     const i = r.info;
     $('conn-test-result').innerHTML = `
       <div class="verdict ok" style="margin-top:14px"><div class="big">✓ Terhubung</div><div class="detail">${esc(i.version)} · ${r.latency_ms} md</div></div>
+      ${r.lifecycle ? lifeBanner(r.lifecycle, !!data.id) : ''}
       <div class="stats">
         <div class="stat"><div class="k">Versi</div><div class="v">${i.major}.${i.minor}.${i.patch}</div></div>
         <div class="stat"><div class="k">Vendor</div><div class="v">${i.is_mariadb ? 'MariaDB' : 'MySQL'}</div></div>
@@ -434,6 +436,94 @@ $('conn-test').onclick = (e) => busy(e.currentTarget, async () => {
       <p class="small"><a data-goto-help="masalah">Lihat pemecahan masalah →</a></p>`;
   }
   renderConnList();
+});
+
+/* ------------------------------------------------------------- Detail server & rekomendasi upgrade */
+const LIFE = {
+  kritis: ['err', '⛔ KRITIS — harus segera di-upgrade'],
+  segera: ['warn', '⚠ Segera jadwalkan upgrade'],
+  disarankan: ['info', 'ℹ Upgrade disarankan (tidak mendesak)'],
+  terbaru: ['ok', '✓ Versi direkomendasikan'],
+  tidak_dikenal: ['info', '? Versi tidak ada di data siklus hidup'],
+};
+function lifeBanner(l, canDetail = false) {
+  const [cls, label] = LIFE[l.status] || LIFE.tidak_dikenal;
+  const vcls = cls === 'info' ? 'warn' : cls;
+  return `
+    <div class="life ${cls}">
+      <div class="life-head">
+        <span class="badge ${cls}">${esc(label)}</span>
+        <span class="life-series">${esc(l.vendor)} ${esc(l.series)}${l.lts ? ' <span class="badge acc">LTS</span>' : ''}</span>
+        <span class="spacer"></span>
+        <span class="small muted" title="0 = aman, 100 = harus segera">Urgensi upgrade <b>${l.urgency}</b>/100</span>
+      </div>
+      <div class="meter ${vcls}" role="meter" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${l.urgency}"><i style="width:${l.urgency}%"></i></div>
+      <div class="life-title">${esc(l.headline)}</div>
+      <ul class="small">${l.reasons.map((x) => `<li>${esc(x)}</li>`).join('')}</ul>
+      <div class="small muted">Dukungan berakhir: <b>${esc(l.eol || 'mengikuti rilis berikutnya (jangka pendek)')}</b>${l.days_left != null ? ` (${l.days_left < 0 ? fmt(-l.days_left) + ' hari lalu' : fmt(l.days_left) + ' hari lagi'})` : ''}
+        · Rekomendasi: <b>${esc(l.vendor)} ${esc(l.recommended)} LTS</b> (sampai ${esc(l.recommended_eol)}) · data per ${esc(l.data_as_of)}
+        ${canDetail ? ' · <a data-act="conn-detail">Lihat detail server →</a>' : ''}</div>
+    </div>`;
+}
+const uptime = (s) => { const d = Math.floor(s / 86400), h = Math.floor((s % 86400) / 3600); return d ? `${d} hari ${h} jam` : `${h} jam ${Math.floor((s % 3600) / 60)} mnt`; };
+
+function renderServerDetail(d, target) {
+  const v = d.variables || {};
+  const row = (k, val) => `<tr><td class="muted">${esc(k)}</td><td class="mono">${esc(val ?? '-')}</td></tr>`;
+  target.innerHTML = `
+    <div class="card inner">
+      <h2>Detail server</h2>
+      ${lifeBanner(d.lifecycle)}
+      <div class="stats">
+        <div class="stat"><div class="k">Versi</div><div class="v">${esc(d.info.major + '.' + d.info.minor + '.' + d.info.patch)}</div><div class="small muted">${esc(d.info.version)}</div></div>
+        <div class="stat"><div class="k">Aktif sejak</div><div class="v small">${uptime(d.uptime_s)}</div><div class="small muted">${fmt(d.threads_connected)} koneksi aktif</div></div>
+        <div class="stat"><div class="k">Database</div><div class="v">${fmt(d.databases.length)}</div></div>
+        <div class="stat"><div class="k">Tabel</div><div class="v">${fmt(d.total_tables)}</div></div>
+        <div class="stat"><div class="k">Ukuran data</div><div class="v">${bytes(d.total_size)}</div></div>
+      </div>
+      <div class="small"><b>Engine:</b> ${d.engines.map(([e, n]) => `<span class="badge ${e === 'InnoDB' ? 'ok' : 'warn'}">${esc(e || '?')} ${fmt(n)}</span>`).join(' ') || '-'}</div>
+      <h3>Temuan</h3>
+      ${issuesView(d.findings)}
+      <h3>Langkah upgrade (dilakukan mandiri)</h3>
+      <p class="hint">Aplikasi ini tidak mengganti versi server — itu dilakukan admin di mesin server. Aplikasi membantu <b>audit</b>, <b>memindahkan data tanpa rusak</b> ke server versi baru, dan <b>membuktikan hasilnya identik</b>.</p>
+      <ol class="small steps-list">${d.upgrade_steps.map((x) => `<li>${esc(x)}</li>`).join('')}</ol>
+      <div class="actions tight"><button class="btn small" data-view-link="audit">Audit Upgrade →</button><button class="btn small" data-view-link="clone">Clone Database →</button></div>
+      <h3>Database</h3>
+      <div class="table-wrap" style="max-height:320px"><table>
+        <thead><tr><th>Database</th><th>Charset</th><th>Tabel</th><th>Non-InnoDB</th><th>~Baris</th><th>Ukuran</th><th>View</th><th>Routine</th><th>Trigger</th><th>Event</th></tr></thead>
+        <tbody>${d.databases.map((x) => `<tr>
+          <td class="mono">${esc(x.name)}</td><td class="small">${esc(x.charset)}</td><td class="num">${fmt(x.tables)}</td>
+          <td class="num">${x.non_innodb ? `<span class="badge warn">${fmt(x.non_innodb)}</span>` : '0'}</td>
+          <td class="num">${fmt(x.rows_estimate)}</td><td class="num">${bytes(x.size_bytes)}</td>
+          <td class="num">${fmt(x.views)}</td><td class="num">${fmt(x.routines)}</td><td class="num">${fmt(x.triggers)}</td><td class="num">${fmt(x.events)}</td></tr>`).join('') || '<tr><td colspan="10" class="muted">Tidak ada database.</td></tr>'}</tbody>
+      </table></div>
+      <h3>Variabel server</h3>
+      <div class="table-wrap" style="max-height:260px"><table><tbody>
+        ${row('sql_mode', d.info.sql_mode || '(kosong — non-strict)')}${row('charset / collation', d.info.charset + ' / ' + d.info.collation)}
+        ${Object.entries(v).map(([k, val]) => row(k, k.endsWith('_size') || k === 'max_allowed_packet' ? `${val} (${bytes(val)})` : val)).join('')}
+      </tbody></table></div>
+    </div>`;
+}
+
+async function showServerDetail(btn) {
+  const id = editingId;
+  if (!id) return;
+  await busy(btn, async () => {
+    $('conn-detail').innerHTML = '<div class="card muted" style="margin-top:12px">Membaca detail server…</div>';
+    try {
+      const d = await api('server_detail', { connId: id });
+      connStatus[id] = 'ok';
+      renderServerDetail(d, $('conn-detail'));
+    } catch (err) {
+      connStatus[id] = 'err';
+      $('conn-detail').innerHTML = '';
+      throw err;
+    } finally { renderConnList(); }
+  });
+}
+$('conn-detail-btn').onclick = (e) => showServerDetail(e.currentTarget);
+$('conn-test-result').addEventListener('click', (e) => {
+  if (e.target.closest('[data-act="conn-detail"]')) { e.preventDefault(); showServerDetail($('conn-detail-btn')); }
 });
 
 $('conn-delete').onclick = async () => {
@@ -615,6 +705,7 @@ $('clone-run').onclick = async () => {
     convert_innodb: $('clone-innodb').checked, fix_zero_dates: $('clone-zero').checked,
     row_format_dynamic: $('clone-dynamic').checked, to_utf8mb4: $('clone-utf8mb4').checked,
     existing: $('clone-existing').value, confirm_drop: false,
+    copy_objects: $('clone-objects').checked,
   };
   if (!spec.src_conn || !spec.src_db) return fail('Pilih koneksi & database sumber.');
   if (!spec.tgt_conn || !spec.tgt_db) return fail('Pilih koneksi tujuan & isi nama database tujuan.');
@@ -627,6 +718,7 @@ $('clone-run').onclick = async () => {
       <li>Dari <b>${esc(src.name)}</b> · <span class="mono">${esc(spec.src_db)}</span> <span class="badge ok">hanya dibaca</span></li>
       <li>Ke <b>${esc(tgt.name)}</b> · <span class="mono">${esc(spec.tgt_db)}</span></li>
       <li>${spec.tables.length ? fmt(spec.tables.length) : 'Semua'} tabel · tiap tabel 1 transaksi + verifikasi checksum</li>
+      ${spec.copy_objects ? '<li>View, routine, trigger &amp; event disalin setelah data selesai (event dibuat nonaktif)</li>' : ''}
       ${drop ? '<li class="danger-text"><b>Tabel bernama sama di tujuan akan di-DROP (dihapus permanen).</b></li>' : '<li>Tabel yang sudah ada di tujuan dilewati.</li>'}
     </ul>`,
     ack: drop ? `Saya paham tabel di ${spec.tgt_db} yang bernama sama akan dihapus permanen.` : null,
@@ -656,7 +748,8 @@ const verdictLabel = {
 };
 
 function renderClone(r, target) {
-  const st = (s) => s === 'ok' ? 'ok' : s === 'dilewati' ? 'info' : 'err';
+  const st = (s) => s === 'ok' ? 'ok' : s === 'dilewati' ? 'info' : s === 'peringatan' ? 'warn' : 'err';
+  const objs = r.objects || [];
   target.innerHTML = `
     <div class="card">
       <div class="verdict ${r.ok ? 'ok' : 'err'}">
@@ -680,6 +773,13 @@ function renderClone(r, target) {
         <tbody>${r.foreign_keys.map((t) => `<tr><td class="mono">${esc(t.table)}</td>
           <td><span class="badge ${st(t.status)}">${esc(t.status.toUpperCase())}</span></td>
           <td class="mono">${esc(t.ddl)}</td><td class="small">${esc(t.message)}</td></tr>`).join('')}</tbody>
+      </table></div>` : ''}
+      ${objs.length ? `<h3>View, routine, trigger &amp; event</h3>
+      <div class="table-wrap"><table>
+        <thead><tr><th>Jenis</th><th>Nama</th><th>Status</th><th>Keterangan</th></tr></thead>
+        <tbody>${objs.map((t) => `<tr><td><span class="badge">${esc(t.verdict)}</span></td><td class="mono">${esc(t.table)}</td>
+          <td><span class="badge ${st(t.status)}">${esc(t.status.toUpperCase())}</span></td>
+          <td class="small" style="white-space:pre-wrap" title="${esc(t.ddl)}">${esc(t.message)}</td></tr>`).join('')}</tbody>
       </table></div>` : ''}
       <p class="hint" style="margin-top:10px">Laporan: <span class="mono">${esc(r.report_path || '-')}</span></p>
     </div>`;

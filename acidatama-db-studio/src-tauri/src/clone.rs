@@ -36,6 +36,9 @@ pub struct CloneSpec {
     pub existing: String,
     #[serde(default)]
     pub confirm_drop: bool,
+    /// Salin juga view, function, procedure, trigger, dan event (setelah data & FK selesai).
+    #[serde(default)]
+    pub copy_objects: bool,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -59,6 +62,8 @@ pub struct CloneReport {
     pub target: String,
     pub tables: Vec<TableResult>,
     pub foreign_keys: Vec<TableResult>,
+    /// Objek program (view/routine/trigger/event); `verdict` berisi jenis objek.
+    pub objects: Vec<TableResult>,
     pub issues: Vec<Issue>,
     pub summary: String,
     pub ok: bool,
@@ -120,6 +125,8 @@ pub fn adapt_ddl(ddl: &str, spec: &CloneSpec) -> (String, Vec<String>) {
     if spec.convert_innodb {
         for e in ["MyISAM", "Aria", "MEMORY", "ARCHIVE"] {
             opts = opts.replace(&format!("ENGINE={e}"), "ENGINE=InnoDB");
+            // Partisi ditulis "ENGINE = MyISAM": semua partisi harus ber-engine sama dengan tabel.
+            opts = opts.replace(&format!("ENGINE = {e}"), "ENGINE = InnoDB");
         }
     }
     if spec.row_format_dynamic {
@@ -185,12 +192,13 @@ pub fn run(spec: &CloneSpec, job: &str, progress: &dyn Fn(Progress)) -> CloneRep
     if let Err(e) = run_inner(spec, job, progress, &mut rep) {
         rep.issues.push(Issue::new("error", "clone", &spec.tgt_db, e));
     }
-    let failed =
-        rep.tables.iter().filter(|t| t.status == "gagal").count() + rep.foreign_keys.iter().filter(|t| t.status == "gagal").count();
+    let failed = rep.tables.iter().filter(|t| t.status == "gagal").count()
+        + rep.foreign_keys.iter().filter(|t| t.status == "gagal").count()
+        + rep.objects.iter().filter(|t| t.status == "gagal").count();
     let unverified = rep.tables.iter().filter(|t| t.status == "ok" && t.verdict != "TERVERIFIKASI").count();
     rep.ok = failed == 0 && !rep.issues.iter().any(|i| i.level == "error");
     rep.summary = format!(
-        "{} tabel diproses: {} terverifikasi identik, {} perlu ditinjau, {} gagal, {} dilewati. Foreign key: {} terpasang, {} gagal.",
+        "{} tabel diproses: {} terverifikasi identik, {} perlu ditinjau, {} gagal, {} dilewati. Foreign key: {} terpasang, {} gagal.{}",
         rep.tables.len(),
         rep.tables.iter().filter(|t| t.verdict == "TERVERIFIKASI").count(),
         unverified,
@@ -198,6 +206,16 @@ pub fn run(spec: &CloneSpec, job: &str, progress: &dyn Fn(Progress)) -> CloneRep
         rep.tables.iter().filter(|t| t.status == "dilewati").count(),
         rep.foreign_keys.iter().filter(|t| t.status == "ok").count(),
         rep.foreign_keys.iter().filter(|t| t.status == "gagal").count(),
+        if rep.objects.is_empty() {
+            String::new()
+        } else {
+            format!(
+                " Objek program: {} dibuat, {} gagal, {} dilewati.",
+                rep.objects.iter().filter(|t| t.status == "ok" || t.status == "peringatan").count(),
+                rep.objects.iter().filter(|t| t.status == "gagal").count(),
+                rep.objects.iter().filter(|t| t.status == "dilewati").count(),
+            )
+        },
     );
     rep.duration_ms = t0.elapsed().as_millis();
     rep.finished = chrono::Local::now().format("%Y-%m-%d %H:%M:%S").to_string();
@@ -369,6 +387,15 @@ fn run_inner(spec: &CloneSpec, job: &str, progress: &dyn Fn(Progress), rep: &mut
             ddl: sql,
         });
     }
+    // Objek program terakhir: trigger tidak boleh menyala saat data dimuat, view butuh tabelnya.
+    if spec.copy_objects {
+        if transfer::CANCEL.load(Ordering::SeqCst) {
+            return Err("Dibatalkan oleh pengguna.".into());
+        }
+        let emit =
+            |m: String| progress(Progress { job: job.into(), stage: "objek".into(), done: 0, total: 0, message: format!("Objek: {m}") });
+        rep.objects = crate::objcopy::copy_all(&mut src, &mut tgt, &spec.src_db, &spec.tgt_db, &emit);
+    }
     progress(Progress { job: job.into(), stage: "selesai".into(), done: total, total, message: "Selesai".into() });
     Ok(())
 }
@@ -390,6 +417,7 @@ mod tests {
             to_utf8mb4: false,
             existing: "skip".into(),
             confirm_drop: false,
+            copy_objects: false,
         }
     }
 
@@ -404,6 +432,14 @@ mod tests {
         assert!(out.contains("ENGINE=InnoDB"));
         assert!(out.contains("ROW_FORMAT=DYNAMIC"));
         assert!(!out.contains("FOREIGN KEY"));
+    }
+
+    #[test]
+    fn partitions_follow_engine_conversion() {
+        let ddl = "CREATE TABLE `p` (\n  `id` int(11) NOT NULL,\n  PRIMARY KEY (`id`)\n) ENGINE=MyISAM DEFAULT CHARSET=latin1\n/*!50100 PARTITION BY RANGE (id)\n(PARTITION p0 VALUES LESS THAN (10) ENGINE = MyISAM,\n PARTITION p1 VALUES LESS THAN MAXVALUE ENGINE = MyISAM) */";
+        let (out, _) = adapt_ddl(ddl, &spec());
+        assert!(!out.contains("MyISAM"), "{out}");
+        assert!(out.contains("ENGINE = InnoDB"), "{out}");
     }
 
     #[test]

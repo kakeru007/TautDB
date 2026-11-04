@@ -235,7 +235,7 @@ pub fn run(src_id: &str, dbs: &[String], tgt_id: Option<&str>) -> Result<AuditRe
         let prog = views.len() + routines.len() + triggers.len() + events.len();
         if prog > 0 {
             issues.push(Issue::new("info", "objek", d,
-                format!("{} view, {} routine, {} trigger, {} event — tidak ikut disalin oleh Clone Database; migrasikan terpisah (mysqldump --routines --triggers --events --no-data) atau lewat DB Designer.",
+                format!("{} view, {} routine, {} trigger, {} event — centang 'Salin view, routine, trigger & event' di Clone Database agar ikut dipindah (event dibuat nonaktif).",
                     views.len(), routines.len(), triggers.len(), events.len())));
         }
 

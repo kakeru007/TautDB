@@ -4,6 +4,15 @@ Semua perubahan penting dicatat di sini. Format mengikuti [Keep a Changelog](htt
 
 ## [Belum dirilis]
 
+### Ditambahkan
+- Koneksi: penilaian siklus hidup versi server setelah Tes Koneksi — status *kritis / segera / disarankan / direkomendasikan*, skor urgensi 0–100, tanggal End Of Life, dan rekomendasi versi tujuan (MariaDB 11.4 LTS / MySQL 8.4 LTS).
+- Koneksi: tombol **Detail Server** — lama aktif, ukuran & isi tiap database (tabel, non-InnoDB, view, routine, trigger, event), engine, variabel penting, temuan kesiapan, dan langkah upgrade mandiri.
+- Clone Database: opsi **Salin view, routine, trigger & event** (default aktif). Dibuat setelah data terverifikasi, urut dependensi, dengan `sql_mode` asli; rujukan nama database sumber diganti; event dibuat DISABLE; DEFINER yang tidak ada di tujuan dilepas dan ditandai peringatan.
+
+### Diperbaiki
+- Transfer/clone tabel ber-BLOB/TEXT besar gagal karena satu batch INSERT melebihi `max_allowed_packet`: batch kini juga dibatasi ukuran byte (separuh `max_allowed_packet` tujuan).
+- Konversi MyISAM → InnoDB pada tabel berpartisi: engine tiap partisi ikut dikonversi.
+
 ## [1.0.0] — 2026-11-03
 
 Rilis pertama ACIDATAMA DB STUDIO.

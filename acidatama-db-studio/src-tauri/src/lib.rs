@@ -9,9 +9,12 @@ pub mod designer;
 pub mod grid;
 #[cfg(test)]
 mod it_tests;
+pub mod lifecycle;
 pub mod lock;
+pub mod objcopy;
 pub mod objects;
 pub mod query;
+pub mod serverinfo;
 pub mod store;
 pub mod transfer;
 
@@ -59,7 +62,8 @@ pub mod api {
         use mysql::prelude::Queryable;
         let grants: Vec<String> = m.query("SHOW GRANTS").unwrap_or_default();
         let (tls_version, tls_cipher) = db::tls_status(&mut m);
-        Ok(json!({ "info": info, "databases": dbs, "grants": grants, "latency_ms": latency,
+        let life = lifecycle::assess_today(info.major, info.minor, info.is_mariadb);
+        Ok(json!({ "info": info, "lifecycle": life, "databases": dbs, "grants": grants, "latency_ms": latency,
                    "tls_mode": c.tls_effective(), "tls_version": tls_version, "tls_cipher": tls_cipher }))
     }
 
@@ -115,6 +119,7 @@ pub fn dispatch(cmd: &str, a: &JsonValue, emit: &dyn Fn(transfer::Progress)) -> 
         "delete_connection" => ok(store::delete(&arg::<String>(a, "id")?)),
         "test_connection" => api::test_connection(arg(a, "conn")?),
         "server_info" => ok(api::server_info(&arg::<String>(a, "connId")?)),
+        "server_detail" => ok(serverinfo::detail(&arg::<String>(a, "connId")?)),
         "list_databases" => ok(api::list_databases(&arg::<String>(a, "connId")?)),
         "list_tables" => ok(api::list_tables(&arg::<String>(a, "connId")?, &arg::<String>(a, "dbName")?)),
         "list_columns" => ok(api::list_columns(&arg::<String>(a, "connId")?, &arg::<String>(a, "dbName")?, &arg::<String>(a, "table")?)),
