@@ -656,7 +656,7 @@ pub fn run(spec: &RoutineRunSpec) -> Result<RoutineRunResult, String> {
             ..Default::default()
         };
         let st = std::time::Instant::now();
-        if let Err(e) = crate::query::exec_one(&mut conn, &call, max_rows, &mut r) {
+        if let Err(e) = crate::query::exec_one(&mut conn, &call, 0, max_rows, &mut r) {
             r.error = Some(e);
         }
         r.ms = st.elapsed().as_millis();

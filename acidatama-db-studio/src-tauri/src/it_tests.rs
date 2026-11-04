@@ -530,6 +530,7 @@ fn qrun(session: &str, conn: &str, sql: &str, mode: &str, confirmed: bool) -> qu
         sql: sql.into(),
         mode: mode.into(),
         max_rows: 2,
+        offset: 0,
         confirmed,
         stop_on_error: None,
     })
@@ -555,6 +556,24 @@ fn query_and_objects(conn: &str, label: &str) {
     assert_eq!(r.results[0].rows.len(), 2);
     assert_eq!(r.results[0].total_rows, 3);
     assert!(r.results[0].truncated);
+    // Halaman berikutnya: offset melewati baris pertama, truncated mati di halaman terakhir.
+    let page = |offset: usize| {
+        query::run(&query::RunSpec {
+            session: s.clone(),
+            conn_id: conn.into(),
+            db: "qtest".into(),
+            sql: "SELECT id FROM t ORDER BY id".into(),
+            mode: "read".into(),
+            max_rows: 2,
+            offset,
+            confirmed: false,
+            stop_on_error: None,
+        })
+        .unwrap()
+    };
+    let p2 = page(2);
+    assert_eq!(p2.results[0].rows, vec![vec![Some("3".to_string())]], "[{label}]");
+    assert!(!p2.results[0].truncated && p2.results[0].offset == 2 && p2.results[0].total_rows == 3);
     // Mode baca: statement tulis diblokir tanpa dieksekusi.
     let r = qrun(&s, conn, "SELECT 1; DELETE FROM t WHERE id=1", "read", false);
     assert!(r.blocked.is_some() && r.results.is_empty(), "[{label}]");
@@ -575,6 +594,7 @@ fn query_and_objects(conn: &str, label: &str) {
         sql: "SELECT 1".into(),
         mode: "read".into(),
         max_rows: 10,
+        offset: 0,
         confirmed: false,
         stop_on_error: None
     })
@@ -762,6 +782,7 @@ fn grid_flow(conn: &str, label: &str) {
             sql: sql.into(),
             mode: "read".into(),
             max_rows: 100,
+            offset: 0,
             confirmed: false,
             stop_on_error: None,
         })
