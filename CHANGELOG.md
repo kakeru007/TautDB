@@ -4,10 +4,16 @@ Semua perubahan penting dicatat di sini. Format mengikuti [Keep a Changelog](htt
 
 ## [Belum dirilis]
 
+## [1.1.0] — 2026-11-04
+
+### Ditambahkan
+- Tab query ganda di SQL Query, explorer database di sisi kiri, dan saran otomatis (nama tabel/kolom) saat mengetik. Kontribusi aldomarcelino.
+
 ### Diubah
 - Bar navigasi atas lebih ringkas: Audit Upgrade, Clone Database, Transfer Kustom, dan Laporan digabung dalam submenu **Migrasi** (bisa dibuka dengan klik atau keyboard ↓ / Esc). Pintasan ⌘5–⌘8 tetap berlaku.
 
 ### Diperbaiki
+- Memuat ulang daftar tabel tidak lagi mengosongkan cache view/fungsi/procedure di explorer.
 - Menyembunyikan explorer database (tombol panel di kiri atas / ⌘B) tidak lagi menjepit konten halaman ke kolom selebar 0. Tombolnya kini berikon panel sidebar dan menunjukkan status tampil/tersembunyi.
 
 ## [1.0.0] — 2026-11-03
