@@ -360,6 +360,21 @@ async function pick(id, text) {
   await page.waitForFunction(() => document.querySelectorAll('#q-tabs .q-tab').length === 1, null, { timeout: 5000 });
   if ((await page.locator('#q-tabs .q-tab .lbl').first().innerText()).trim() !== firstLbl) throw 'tab pertama berubah';
 
+  step('SQL Query: halaman hasil (Berikutnya/Sebelumnya)');
+  await page.selectOption('#q-max', '100');
+  await ed.fill('SELECT seq FROM seq_1_to_250');
+  await ed.press('Meta+Enter');
+  await page.locator('#q-next:not([disabled])').waitFor({ timeout: 15000 });
+  if ((await page.locator('#g-body tr').count()) !== 100) throw 'halaman 1 harus 100 baris';
+  await page.click('#q-next');
+  await page.waitForFunction(() => document.querySelector('#g-body tr .rn')?.textContent.trim() === '101', null, { timeout: 5000 });
+  await page.click('#q-next');
+  await page.waitForFunction(() => document.querySelectorAll('#g-body tr').length === 50, null, { timeout: 5000 });
+  if (!(await page.locator('#q-next').isDisabled())) throw 'halaman terakhir: Berikutnya harus nonaktif';
+  await page.click('#q-prev');
+  await page.waitForFunction(() => document.querySelector('#g-body tr .rn')?.textContent.trim() === '101', null, { timeout: 5000 });
+  await page.selectOption('#q-max', '1000');
+
   step('SQL Query: saran saat mengetik (tabel & kolom)');
   await ed.fill('');
   await ed.pressSequentially('SELECT * FROM alam');

@@ -2983,7 +2983,8 @@ function qRenderPanel() {
   const g = qs.grid, e = x.edit, editing = !!(e && g.editing);
   const locked = new Set((x.locked_cells || []).map(([r, c]) => r + ':' + c));
   const meta = [kindBadge(x.kind), `<span>${dur(x.ms)}</span>`];
-  if (x.columns.length) meta.push(`<span><b>${fmt(x.total_rows)}</b> baris${x.truncated ? ` <span class="badge warn">ditampilkan ${fmt(x.rows.length)} pertama</span>` : ''}</span>`);
+  const off = x.offset || 0, pageable = x.kind === 'read' && !x.set_no && !x.error && (off > 0 || x.truncated);
+  if (x.columns.length) meta.push(`<span><b>${fmt(x.total_rows)}</b> baris${off || x.truncated ? ` <span class="badge warn">ditampilkan ${fmt(off + (x.rows.length ? 1 : 0))}–${fmt(off + x.rows.length)}</span>` : ''}</span>`);
   else if (!x.error) meta.push(`<span><b>${fmt(x.affected)}</b> baris terpengaruh</span>`);
   if (x.last_insert_id) meta.push(`<span>ID terakhir: <b>${x.last_insert_id}</b></span>`);
   if (x.warnings) meta.push(`<span class="badge warn">${x.warnings} warning</span>`);
@@ -2992,11 +2993,12 @@ function qRenderPanel() {
 
   let bar = '';
   if (x.columns.length) {
-    if (!e) bar = `<span class="hint" title="${esc(x.edit_reason || '')}">🔒 ${esc((x.edit_reason || 'Hanya baca').replace(/^Hanya baca: /, 'Hanya baca — '))}</span>`;
-    else if (!editing) bar = `<button class="btn small" id="g-edit">✎ Edit data</button><span class="hint">tabel <code>${esc(e.schema)}.${esc(e.table)}</code> · kunci <code>${esc(e.key.join(', '))}</code>${e.engine && e.engine !== 'InnoDB' ? ` · <span class="danger-text">${esc(e.engine)} non-transaksional</span>` : ''}</span>`;
+    if (pageable) bar += `<button class="btn small" id="q-prev" ${off > 0 ? '' : 'disabled'} title="Halaman sebelumnya">‹ Sebelumnya</button><button class="btn small" id="q-next" ${x.truncated ? '' : 'disabled'} title="Halaman berikutnya">Berikutnya ›</button><span class="hint">${fmt(x.rows.length)} baris per halaman (atur lewat "Maks. baris tampil")</span>`;
+    if (!e) bar += `<span class="hint" title="${esc(x.edit_reason || '')}">🔒 ${esc((x.edit_reason || 'Hanya baca').replace(/^Hanya baca: /, 'Hanya baca — '))}</span>`;
+    else if (!editing) bar += `<button class="btn small" id="g-edit">✎ Edit data</button><span class="hint">tabel <code>${esc(e.schema)}.${esc(e.table)}</code> · kunci <code>${esc(e.key.join(', '))}</code>${e.engine && e.engine !== 'InnoDB' ? ` · <span class="danger-text">${esc(e.engine)} non-transaksional</span>` : ''}</span>`;
     else {
       const n = gridRowsChanged();
-      bar = `<span class="badge acc">✎ MODE EDIT · ${esc(e.table)}</span>
+      bar += `<span class="badge acc">✎ MODE EDIT · ${esc(e.table)}</span>
         <button class="btn small" id="g-add">+ Baris</button>
         <span class="spacer"></span>
         <span class="small ${n ? '' : 'muted'}">${n ? `${n} baris berubah` : 'Klik dua kali sel untuk mengedit'}</span>
@@ -3021,7 +3023,7 @@ function qRenderPanel() {
       return cellHtml(val, `${can ? 'ce' : editing ? 'lk' : ''} ${ed ? 'chg' : ''}`, can ? `tabindex="0" data-r="${r}" data-c="${c}"` : '', c);
     }).join('');
     const act = editing ? `<td class="act"><button class="btn icon ghost" data-gdel="${r}" title="${del ? 'Batal hapus' : 'Tandai hapus'}">${del ? '↺' : '🗑'}</button></td>` : '';
-    return `<tr class="${del ? 'rdel' : ''}">${act}<td class="rn">${r + 1}</td>${tds}</tr>`;
+    return `<tr class="${del ? 'rdel' : ''}">${act}<td class="rn">${off + r + 1}</td>${tds}</tr>`;
   }).join('');
   const added = editing ? g.added.map((nr, i) => `<tr class="radd"><td class="act"><button class="btn icon ghost" data-gaddrm="${i}" title="Hapus baris baru">✕</button></td><td class="rn">+</td>${x.columns.map((_, c) => {
     const can = e.columns[c]?.editable;
@@ -3040,6 +3042,8 @@ function qRenderPanel() {
       <tbody id="g-body">${body}${added}${!x.rows.length && !g.added.length ? `<tr><td colspan="${x.columns.length + 2}" class="muted">0 baris.</td></tr>` : ''}</tbody>
     </table></div>` : ''}`;
 
+  $('q-prev')?.addEventListener('click', () => qPage(-1).catch(fail));
+  $('q-next')?.addEventListener('click', () => qPage(1).catch(fail));
   $('q-copy')?.addEventListener('click', () => {
     const clean = (v) => (v == null ? 'NULL' : String(v).replace(/[\t\n\r]/g, ' '));
     const tsv = [x.columns.join('\t'), ...x.rows.map((r) => r.map(clean).join('\t'))].join('\n');
@@ -3069,6 +3073,22 @@ function qRenderPanel() {
     if (ev.key === 'Enter') { ev.preventDefault(); openCellEditor(td); }
     else if (ev.key === 'Backspace' || ev.key === 'Delete') { ev.preventDefault(); gridSet(td, null); }
   });
+}
+
+/* Halaman hasil: jalankan ulang satu statement baca dengan offset (sesi baca terpisah; sesi tab bila transaksi terbuka). */
+async function qPage(dir) {
+  const t = qs, idx = t.resTab, x = t.results[idx];
+  if (!x || t.running) return;
+  const size = x.rows.length || Number(t.max) || 1000;
+  const offset = Math.max(0, (x.offset || 0) + dir * (dir > 0 ? size : Number(t.max) || size));
+  if (!(await gridConfirmDiscard(t))) return;
+  const spec = { session: t.inTx ? t.session : 'grid-' + Q_SESSION, conn_id: t.conn, db: t.db || '', sql: x.full_sql, mode: t.inTx ? 'tx' : 'read', max_rows: Number(t.max) || 1000, offset, confirmed: false };
+  const r = await api('query_run', { spec });
+  const n = r.results?.[0];
+  if (!n || n.error) return fail(n?.error || r.blocked || 'Gagal memuat halaman.');
+  t.results[idx] = { ...n, index: x.index };
+  t.grid = newGrid(idx);
+  if (t === qs && t.resTab === idx) qRenderPanel();
 }
 
 function gridCellValue(td) {
@@ -3171,7 +3191,7 @@ async function gridSave() {
   toast(`${res.applied} perubahan tersimpan ke ${e.table}.`, 'ok');
   // Muat ulang hasil dari server (sesi baca terpisah) agar grid menampilkan data terbaru.
   try {
-    const r = await api('query_run', { spec: { session: 'grid-' + Q_SESSION, conn_id: t.conn, db: t.db || '', sql: x.full_sql, mode: 'read', max_rows: Number(t.max) || 1000, confirmed: false } });
+    const r = await api('query_run', { spec: { session: 'grid-' + Q_SESSION, conn_id: t.conn, db: t.db || '', sql: x.full_sql, mode: 'read', max_rows: Number(t.max) || 1000, offset: x.offset || 0, confirmed: false } });
     if (r.results?.[0]) { t.results[idx] = { ...r.results[0], index: x.index }; }
   } catch (err) { fail('Data tersimpan, tetapi gagal memuat ulang: ' + err); }
   t.grid = { ...newGrid(idx), editing: true };

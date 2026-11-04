@@ -11,6 +11,7 @@ Semua perubahan penting dicatat di sini. Format mengikuti [Keep a Changelog](htt
 - SQL Query: `CALL` procedure yang menghasilkan beberapa result set kini menampilkan **semua** result set (tab `· set 2`, `· set 3`, … hanya baca), tidak hanya yang pertama.
 
 ### Diperbaiki
+- SQL Query: hasil SELECT lebih dari "Maks. baris tampil" (mis. 100) kini bisa dilihat lewat tombol **‹ Sebelumnya / Berikutnya ›**; sebelumnya hanya N baris pertama yang bisa diakses. Nomor baris mengikuti halaman, dan penyimpanan dari grid tetap memuat ulang halaman yang sama.
 - SQL Query: nomor tab tidak lagi terus bertambah — menutup *Query 1* lalu membuka tab baru kembali memberi *Query 1* (nomor terkecil yang kosong).
 
 ## [1.1.0] — 2026-11-04

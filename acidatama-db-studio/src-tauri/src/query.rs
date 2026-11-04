@@ -375,6 +375,9 @@ pub struct RunSpec {
     pub mode: String,
     #[serde(default)]
     pub max_rows: usize,
+    /// Lewati sekian baris pertama hasil (untuk halaman berikutnya); hanya dipakai untuk satu statement baca.
+    #[serde(default)]
+    pub offset: usize,
     #[serde(default)]
     pub confirmed: bool,
     #[serde(default)]
@@ -402,6 +405,8 @@ pub struct StmtResult {
     pub rows: Vec<Vec<Option<String>>>,
     pub truncated: bool,
     pub total_rows: u64,
+    /// Jumlah baris yang dilewati di awal (halaman hasil).
+    pub offset: usize,
     pub affected: u64,
     pub last_insert_id: Option<u64>,
     pub warnings: u16,
@@ -461,7 +466,7 @@ pub(crate) fn preview(s: &str) -> String {
     }
 }
 
-pub(crate) fn exec_one(conn: &mut Conn, sql: &str, max_rows: usize, r: &mut StmtResult) -> Result<(), String> {
+pub(crate) fn exec_one(conn: &mut Conn, sql: &str, offset: usize, max_rows: usize, r: &mut StmtResult) -> Result<(), String> {
     let mut result = conn.query_iter(sql).map_err(db::err)?;
     while let Some(set) = result.iter() {
         let cols: Vec<String> = set.columns().as_ref().iter().map(|c| c.name_str().into_owned()).collect();
@@ -505,7 +510,7 @@ pub(crate) fn exec_one(conn: &mut Conn, sql: &str, max_rows: usize, r: &mut Stmt
         for row in set {
             let row = row.map_err(db::err)?;
             total += 1;
-            if rows.len() < max_rows {
+            if total as usize > offset && rows.len() < max_rows {
                 let ri = rows.len();
                 rows.push(
                     (0..row.len())
@@ -529,9 +534,10 @@ pub(crate) fn exec_one(conn: &mut Conn, sql: &str, max_rows: usize, r: &mut Stmt
                 r.col_meta = meta;
                 r.locked_cells = locked;
                 r.total_rows = total;
-                r.truncated = total as usize > max_rows;
+                r.truncated = total as usize > offset + max_rows;
+                r.offset = offset;
             } else if r.extra_sets.len() < MAX_EXTRA_SETS {
-                r.extra_sets.push(ResultSet { columns: cols, rows, truncated: total as usize > max_rows, total_rows: total });
+                r.extra_sets.push(ResultSet { columns: cols, rows, truncated: total as usize > offset + max_rows, total_rows: total });
             } else {
                 r.sets_omitted += 1;
             }
@@ -665,7 +671,7 @@ pub fn run(spec: &RunSpec) -> Result<RunResult, String> {
         for (i, s) in stmts.iter().enumerate() {
             let mut r = StmtResult { index: i, sql: preview(s), kind: plan[i].1.kind.clone(), full_sql: s.clone(), ..Default::default() };
             let st = Instant::now();
-            if let Err(e) = exec_one(&mut sess.conn, s, max_rows, &mut r) {
+            if let Err(e) = exec_one(&mut sess.conn, s, if stmts.len() == 1 { spec.offset } else { 0 }, max_rows, &mut r) {
                 r.error = Some(e);
             }
             r.ms = st.elapsed().as_millis();
@@ -843,10 +849,12 @@ pub fn history_clear() -> Result<(), String> {
 /// Jalankan + catat ke riwayat (dipanggil dari dispatch).
 pub fn run_logged(spec: &RunSpec) -> Result<RunResult, String> {
     let r = run(spec);
-    let executed = match &r {
-        Ok(x) => !x.needs_confirm && x.blocked.is_none(),
-        Err(_) => true,
-    };
+    let executed = spec.offset == 0
+        && match &r {
+            // halaman berikutnya bukan eksekusi baru → tidak masuk riwayat
+            Ok(x) => !x.needs_confirm && x.blocked.is_none(),
+            Err(_) => true,
+        };
     if executed {
         let (ok, ms, summary) = match &r {
             Ok(x) => {
