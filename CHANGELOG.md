@@ -8,11 +8,17 @@ Semua perubahan penting dicatat di sini. Format mengikuti [Keep a Changelog](htt
 - **Jalankan & pratinjau Function / Procedure** di DB Designer (tab **▶ Jalankan**): form parameter otomatis dari `information_schema.PARAMETERS` (IN/OUT/INOUT, tombol NULL), hasil semua result set dalam tab, nilai parameter OUT/INOUT, salin SQL/hasil, dan **Buka di SQL Query**. Mode **Baca saja** (default) menjalankan di sesi `READ ONLY` lalu ROLLBACK, dan menolak routine (termasuk procedure yang dipanggilnya) yang bisa mengubah sesi menjadi READ WRITE. Mode **Auto-commit** wajib konfirmasi yang diperiksa backend. Nilai parameter dikirim sebagai literal, bukan ekspresi SQL. Setiap eksekusi tercatat di riwayat query.
 - SQL Query: `CALL` procedure yang menghasilkan beberapa result set kini menampilkan **semua** result set (tab `· set 2`, `· set 3`, … hanya baca), tidak hanya yang pertama.
 
+## [1.1.0] — 2026-11-04
+
+### Ditambahkan
+- Tab query ganda di SQL Query, explorer database di sisi kiri, dan saran otomatis (nama tabel/kolom) saat mengetik. Kontribusi aldomarcelino.
+
 ### Diubah
 - Bar navigasi atas lebih ringkas: Audit Upgrade, Clone Database, Transfer Kustom, dan Laporan digabung dalam submenu **Migrasi** (bisa dibuka dengan klik atau keyboard ↓ / Esc). Pintasan ⌘5–⌘8 tetap berlaku.
 - Explorer database memberi ruang lebih untuk daftar tabel: setelah database dipilih, daftar database diciutkan menjadi satu baris pemilih (klik atau ⌘⇧D untuk ganti database, Esc untuk menutup). Tab Tabel/View/Fungsi/Proc kini satu baris, kotak cari bersebelahan dengan tombol **+ Tabel**, dan baris daftar lebih rapat.
 
 ### Diperbaiki
+- Memuat ulang daftar tabel tidak lagi mengosongkan cache view/fungsi/procedure di explorer.
 - Menyembunyikan explorer database (tombol panel di kiri atas / ⌘B) tidak lagi menjepit konten halaman ke kolom selebar 0. Tombolnya kini berikon panel sidebar dan menunjukkan status tampil/tersembunyi.
 
 ## [1.0.0] — 2026-11-03
