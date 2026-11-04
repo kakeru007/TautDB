@@ -225,6 +225,16 @@ function gotoHelp(section) {
 }
 
 $$('.nav').forEach((b) => b.addEventListener('click', () => go(b.dataset.view)));
+
+/* Tombol ☰ / ⌘B: sembunyikan/tampilkan explorer database (di jendela sempit tampil melayang). */
+function explorerToggle() {
+  const app = document.querySelector('.app');
+  if (matchMedia('(max-width: 900px)').matches) { app.classList.toggle('explorer-open'); return; }
+  app.classList.toggle('no-explorer');
+  ls.set('explorer.hidden', app.classList.contains('no-explorer'));
+}
+if (ls.get('explorer.hidden', false)) document.querySelector('.app').classList.add('no-explorer');
+$('explorer-toggle').addEventListener('click', explorerToggle);
 document.addEventListener('click', (e) => {
   const h = e.target.closest('[data-goto-help]');
   if (h) { e.preventDefault(); gotoHelp(h.dataset.gotoHelp); return; }
@@ -238,10 +248,13 @@ document.addEventListener('keydown', (e) => {
   if (!$('lock').hidden) { e.preventDefault(); return; }
   if (e.ctrlKey && e.key.toLowerCase() === 'l') { e.preventDefault(); lockNow(); return; }
   if (e.key === ',') { e.preventDefault(); go('settings'); return; }
+  if (e.key.toLowerCase() === 'b' && !e.shiftKey && !e.altKey) { e.preventDefault(); explorerToggle(); return; }
   if (/^[1-9]$/.test(e.key)) { e.preventDefault(); go(VIEWS[Number(e.key) - 1]); }
   else if (e.key.toLowerCase() === 's' && currentView === 'designer') { e.preventDefault(); if (ds.obj) dsObjSave(); else if (ds.design) dsSave(); }
   else if (e.key.toLowerCase() === 's' && currentView === 'query') { e.preventDefault(); qSave(false).catch(fail); }
   else if (e.key === 'Enter' && currentView === 'query') { e.preventDefault(); qRun(e.shiftKey); }
+  else if (e.key.toLowerCase() === 't' && !e.shiftKey && currentView === 'query') { e.preventDefault(); qNewTab(); }
+  else if (e.shiftKey && (e.code === 'BracketLeft' || e.code === 'BracketRight') && currentView === 'query') { e.preventDefault(); qCycle(e.code === 'BracketRight' ? 1 : -1); }
   else if (e.key === 'Enter' && currentView === 'transfer' && !$('tr-options-card').hidden) { e.preventDefault(); $('tr-preview').click(); }
 });
 
@@ -291,6 +304,7 @@ async function loadConns() {
   conns = await api('list_connections');
   renderConnList();
   fillConnSelects();
+  dsEnter().catch(() => {});   // explorer database di sidebar selalu tampil
 }
 
 const tlsMode = (c) => c.tls_mode || (c.tls ? 'insecure' : 'off');
@@ -433,7 +447,7 @@ $('conn-delete').onclick = async () => {
 };
 
 /* ------------------------------------------------------------- Cache daftar DB & tabel */
-const cache = { dbs: {}, tables: {} };
+const cache = { dbs: {}, tables: {}, cols: {} };
 async function getDbs(connId, force = false) {
   if (!connId) return [];
   if (force || !cache.dbs[connId]) cache.dbs[connId] = await api('list_databases', { connId });
@@ -442,6 +456,8 @@ async function getDbs(connId, force = false) {
 async function getTables(connId, dbName, force = false) {
   if (!connId || !dbName) return [];
   const k = connId + '|' + dbName;
+  // Daftar view/fungsi/prosedur dipertahankan: explorer merendernya langsung dari cache dan tidak memuat ulang sendiri.
+  if (force) sqlCacheDrop(connId, dbName, { keepObjs: true });
   if (force || !cache.tables[k]) cache.tables[k] = await api('list_tables', { connId, dbName });
   return cache.tables[k];
 }
@@ -1003,7 +1019,7 @@ async function dsEnter() {
   const sel = $('ds-conn');
   if (!sel.value && conns.length === 1) { sel.value = conns[0].id; syncCombo(sel); }
   if (sel.value && sel.value !== ds.conn) await dsConnChanged();
-  else if (!sel.value) $('ds-dbs').innerHTML = `<div class="empty">${conns.length ? 'Pilih koneksi di kanan atas.' : 'Belum ada koneksi. <a data-view-link="conn">Tambah →</a>'}</div>`;
+  else if (!sel.value) $('ds-dbs').innerHTML = `<div class="empty">${conns.length ? 'Pilih koneksi di atas.' : 'Belum ada koneksi. <a data-view-link="conn">Tambah →</a>'}</div>`;
 }
 
 $('ds-conn').addEventListener('change', async () => {
@@ -1079,7 +1095,15 @@ $('ds-tables').addEventListener('click', (e) => {
   if (ob) dsOpenObject(ob.dataset.kind, ob.dataset.obj).catch(fail);
 });
 
+/* Explorer ada di semua halaman: buka halaman Designer dulu sebelum menampilkan tabel/objek. */
+async function dsShow() {
+  if (currentView !== 'designer') await go('designer');
+  document.querySelector('.app').classList.remove('explorer-open');
+  return currentView === 'designer';
+}
+
 async function dsOpenTable(name) {
+  if (!(await dsShow())) return;
   if (name === ds.table && ds.design && !ds.obj) return;
   if (!(await dsConfirmDiscard())) return;
   $('ds-editor').innerHTML = '<div class="card muted">Memuat struktur tabel…</div>';
@@ -1098,6 +1122,7 @@ function dsEmptyEditor() {
 }
 
 $('ds-new-table').onclick = async () => {
+  if (!(await dsShow())) return;
   if (ds.kind !== 'TABLE') return dsNewObject(ds.kind).catch(fail);
   if (!(await dsConfirmDiscard())) return;
   ds.obj = null;
@@ -1638,7 +1663,7 @@ function hlSql(src) {
   return out;
 }
 
-function sqlEditor(host, { value = '', onChange = () => {}, onRun = null, onRunAll = null, onSave = null, height = 260 } = {}) {
+function sqlEditor(host, { value = '', onChange = () => {}, onRun = null, onRunAll = null, onSave = null, height = 260, complete = null } = {}) {
   host.innerHTML = `<div class="sqled" style="--ed-h:${height}px"><div class="sqled-gutter"></div><div class="sqled-area"><pre class="sqled-hl" aria-hidden="true"></pre><textarea class="sqled-ta" spellcheck="false" autocapitalize="off" autocomplete="off" autocorrect="off" wrap="off"></textarea></div></div>`;
   const ta = host.querySelector('textarea'), hl = host.querySelector('.sqled-hl'), gut = host.querySelector('.sqled-gutter');
   let lines = -1, raf = 0;
@@ -1652,6 +1677,100 @@ function sqlEditor(host, { value = '', onChange = () => {}, onRun = null, onRunA
   const changed = () => { cancelAnimationFrame(raf); raf = requestAnimationFrame(paint); onChange(ta.value); };
   // Sisipkan teks lewat execCommand agar Undo (⌘Z) tetap berfungsi.
   const insert = (text) => { if (!document.execCommand('insertText', false, text)) { ta.setRangeText(text, ta.selectionStart, ta.selectionEnd, 'end'); } changed(); };
+  // ---- Saran (autocomplete) ----
+  let pop = null, ac = null, acTok = 0, acQuiet = false;
+  const acClose = () => { acTok++; ac = null; if (pop) pop.hidden = true; };
+  const caretXY = (idx) => {
+    const v = ta.value, l0 = v.lastIndexOf('\n', idx - 1) + 1;
+    const line = (v.slice(0, l0).match(/\n/g) || []).length;
+    let col = 0;
+    for (const ch of v.slice(l0, idx)) col = ch === '\t' ? col + 2 - (col % 2) : col + 1;
+    const cs = getComputedStyle(ta), r = ta.getBoundingClientRect();
+    const lh = parseFloat(cs.lineHeight) || 19;
+    return { x: r.left + parseFloat(cs.paddingLeft) + col * monoCharW(cs) - ta.scrollLeft, y: r.top + parseFloat(cs.paddingTop) + line * lh - ta.scrollTop, lh };
+  };
+  const acSel = (n) => {
+    if (!ac) return;
+    const len = ac.items.length;
+    ac.sel = ((n % len) + len) % len;
+    $$('.ac-item', pop).forEach((el, i) => el.classList.toggle('active', i === ac.sel));
+    pop.querySelector('.ac-item.active')?.scrollIntoView({ block: 'nearest' });
+  };
+  const acAccept = (it) => {
+    if (!it || !ac) return;
+    const start = ac.start, end = ta.selectionStart;
+    acClose();
+    ta.focus();
+    ta.setSelectionRange(start, end);
+    acQuiet = true;
+    try { insert(it.insert); } finally { acQuiet = false; }
+    if (it.back) { const p = ta.selectionStart - it.back; ta.setSelectionRange(p, p); }
+  };
+  const acRender = () => {
+    if (!pop) {
+      pop = document.createElement('div');
+      pop.className = 'sqled-ac';
+      pop.setAttribute('role', 'listbox');
+      document.body.appendChild(pop);
+      pop.addEventListener('mousedown', (e) => { e.preventDefault(); const it = e.target.closest('[data-i]'); if (it && ac) acAccept(ac.items[Number(it.dataset.i)]); });
+    }
+    pop.innerHTML = ac.items.map((it, i) => `<div class="ac-item ${i === ac.sel ? 'active' : ''}" data-i="${i}" role="option"><span class="ac-k ac-${it.kind}">${AC_ICON[it.kind]}</span><span class="ac-l">${acMark(it.label, ac.prefix)}</span><span class="ac-d">${esc(it.detail || AC_KIND[it.kind])}</span></div>`).join('')
+      + '<div class="ac-foot">↵ / Tab pilih · ↑↓ pindah · Esc tutup</div>';
+    pop.hidden = false;
+    const { x, y, lh } = caretXY(ac.start);
+    const ph = pop.offsetHeight, below = y + lh + 2;
+    pop.style.top = Math.max(8, below + ph > window.innerHeight - 8 && y - ph - 2 > 8 ? y - ph - 2 : below) + 'px';
+    pop.style.left = Math.max(8, Math.min(x - 30, window.innerWidth - pop.offsetWidth - 8)) + 'px';
+  };
+  const acUpdate = async (force) => {
+    if (!complete || (!force && ls.get('ed.suggest', true) === false)) return acClose();
+    const pos = ta.selectionStart;
+    if (pos !== ta.selectionEnd) return acClose();
+    const before = ta.value.slice(0, pos);
+    const prefix = before.match(/[A-Za-z0-9_$]*$/)[0];
+    if (/^\d/.test(prefix)) return acClose();
+    const start = pos - prefix.length;
+    const qm = before.slice(0, start).match(/(?:(`[^`]+`|[A-Za-z_][\w$]*)\.)?(`[^`]+`|[A-Za-z_][\w$]*)\.$/);
+    if (!force && !prefix && !qm) return acClose();
+    const tok = ++acTok;
+    const unq = (s) => (s ? s.replace(/^`|`$/g, '') : null);
+    let items;
+    try { items = await complete({ text: ta.value, pos, start, prefix, qual: qm ? [unq(qm[1]), unq(qm[2])] : null }); } catch { items = []; }
+    if (tok !== acTok || document.activeElement !== ta || ta.selectionStart !== pos) return;
+    if (!items.length || (!force && items.length === 1 && items[0].insert.toLowerCase() === prefix.toLowerCase())) return acClose();
+    ac = { items, sel: 0, start, prefix };
+    acRender();
+  };
+  const acOnInput = (e) => {
+    if (!complete || acQuiet) return;
+    const d = e.inputType === 'insertText' ? e.data : null;
+    if (d && d.length === 1 && /[A-Za-z0-9_$.]/.test(d)) acUpdate(false);   // ketik biasa, bukan tempel
+    else if (ac && e.inputType === 'deleteContentBackward') acUpdate(false);
+    else acClose();
+  };
+  // true = tombol sudah ditangani oleh popup saran
+  const acKey = (e) => {
+    if (complete && ((e.ctrlKey && e.code === 'Space') || (e.altKey && e.key === 'Escape'))) { e.preventDefault(); acUpdate(true); return true; }
+    if (!ac) return false;
+    const plain = !e.metaKey && !e.ctrlKey && !e.altKey && !e.shiftKey;
+    if (plain && (e.key === 'ArrowDown' || e.key === 'ArrowUp')) { e.preventDefault(); acSel(ac.sel + (e.key === 'ArrowDown' ? 1 : -1)); return true; }
+    if (plain && (e.key === 'PageDown' || e.key === 'PageUp')) { e.preventDefault(); acSel(Math.max(0, Math.min(ac.items.length - 1, ac.sel + (e.key === 'PageDown' ? 8 : -8)))); return true; }
+    if (plain && (e.key === 'Enter' || e.key === 'Tab')) {
+      const it = ac.items[ac.sel];
+      if (e.key === 'Enter' && it.insert.toLowerCase() === ac.prefix.toLowerCase()) { acClose(); return false; }   // sudah lengkap: Enter = baris baru
+      e.preventDefault();
+      acAccept(it);
+      return true;
+    }
+    if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); acClose(); return true; }
+    if (e.metaKey || ['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(e.key)) acClose();
+    return false;
+  };
+  ta.addEventListener('blur', acClose);
+  ta.addEventListener('mousedown', acClose);
+  ta.addEventListener('scroll', () => ac && acClose());
+  document.addEventListener('scroll', (e) => { if (ac && e.target !== pop) acClose(); }, true);
+  window.addEventListener('resize', () => ac && acClose());
   const lineBounds = () => {
     const v = ta.value, a = v.lastIndexOf('\n', ta.selectionStart - 1) + 1;
     let b = v.indexOf('\n', Math.max(ta.selectionEnd - (ta.selectionEnd > ta.selectionStart && v[ta.selectionEnd - 1] === '\n' ? 1 : 0), ta.selectionStart));
@@ -1666,9 +1785,10 @@ function sqlEditor(host, { value = '', onChange = () => {}, onRun = null, onRunA
     insert(out);
     ta.setSelectionRange(a, a + out.length);
   };
-  ta.addEventListener('input', changed);
+  ta.addEventListener('input', (e) => { changed(); acOnInput(e); });
   ta.addEventListener('scroll', sync);
   ta.addEventListener('keydown', (e) => {
+    if (acKey(e)) return;
     if (e.metaKey && e.key === 'Enter') { e.preventDefault(); e.stopPropagation(); (e.shiftKey ? onRunAll : onRun)?.(); return; }
     if (e.metaKey && e.key.toLowerCase() === 's' && onSave) { e.preventDefault(); e.stopPropagation(); onSave(); return; }
     if (e.metaKey && e.key === '/') {
@@ -1696,8 +1816,157 @@ function sqlEditor(host, { value = '', onChange = () => {}, onRun = null, onRunA
     set value(v) { ta.value = v; paint(); },
     selection: () => ta.value.slice(ta.selectionStart, ta.selectionEnd),
     focus: () => ta.focus(),
+    closeSuggest: acClose,
     textarea: ta,
   };
+}
+
+/* ---------- Saran SQL (autocomplete) ---------- */
+const SQL_FUNCS = `ABS AVG CAST CEIL CHAR_LENGTH COALESCE CONCAT CONCAT_WS CONVERT COUNT CURDATE CURRENT_TIMESTAMP CURTIME DATE DATEDIFF DATE_ADD DATE_FORMAT DATE_SUB DAY DAYNAME DENSE_RANK FIELD FIND_IN_SET FLOOR FORMAT FROM_UNIXTIME GREATEST GROUP_CONCAT HEX HOUR IF IFNULL INSTR JSON_ARRAY JSON_CONTAINS JSON_EXTRACT JSON_OBJECT JSON_UNQUOTE LAG LAST_DAY LAST_INSERT_ID LEAD LEAST LEFT LENGTH LOCATE LOWER LPAD LTRIM MAX MD5 MIN MINUTE MOD MONTH MONTHNAME NOW NULLIF RAND RANK REGEXP_REPLACE REPLACE REVERSE RIGHT ROUND ROW_NUMBER RPAD RTRIM SHA2 SIGN SUBSTRING SUBSTRING_INDEX SUM STR_TO_DATE TIMESTAMPDIFF TIME_FORMAT TRIM TRUNCATE UNIX_TIMESTAMP UPPER UUID WEEK YEAR`.split(/\s+/);
+const SQL_PHRASES = ['ORDER BY', 'GROUP BY', 'LEFT JOIN', 'INNER JOIN', 'RIGHT JOIN', 'CROSS JOIN', 'INSERT INTO', 'DELETE FROM', 'IS NULL', 'IS NOT NULL', 'NOT NULL', 'NOT IN', 'NOT EXISTS', 'UNION ALL', 'PRIMARY KEY', 'FOREIGN KEY', 'ON DUPLICATE KEY UPDATE', 'CREATE TABLE', 'ALTER TABLE', 'DROP TABLE', 'SHOW TABLES', 'SHOW CREATE TABLE', 'SHOW COLUMNS FROM', 'SELECT * FROM', 'SELECT COUNT(*) FROM'];
+const AC_KIND = { kw: 'kata kunci', fn: 'fungsi', db: 'database', tbl: 'tabel', view: 'view', col: 'kolom', alias: 'alias' };
+const AC_ICON = { kw: 'K', fn: 'ƒ', db: 'D', tbl: 'T', view: 'V', col: 'C', alias: 'A' };
+const AC_NOT_ALIAS = new Set('WHERE ON USING JOIN LEFT RIGHT INNER OUTER CROSS NATURAL STRAIGHT_JOIN SET VALUES VALUE SELECT GROUP ORDER LIMIT HAVING UNION FOR LOCK PARTITION USE FORCE IGNORE WINDOW RETURNING INTO FROM'.split(' '));
+const AC_ID = '(`(?:[^`]|``)+`|[A-Za-z_][A-Za-z0-9_$]*)';
+const AC_REF = new RegExp(`\\s*${AC_ID}(?:\\s*\\.\\s*${AC_ID})?(?:\\s+(?:AS\\s+)?${AC_ID})?`, 'iy');
+const SQL_SKIP = /--[^\n]*|#[^\n]*|\/\*[\s\S]*?(?:\*\/|$)|'(?:\\[\s\S]|''|[^'\\])*'?|"(?:\\[\s\S]|""|[^"\\])*"?|`[^`]*`?|;/g;
+
+const _charW = {};
+function monoCharW(cs) {
+  const font = `${cs.fontWeight} ${cs.fontSize} ${cs.fontFamily}`;
+  if (!_charW[font]) { const c = document.createElement('canvas').getContext('2d'); c.font = font; _charW[font] = c.measureText('M'.repeat(20)).width / 20; }
+  return _charW[font];
+}
+function acMark(label, prefix) {
+  const i = prefix ? label.toLowerCase().indexOf(prefix.toLowerCase()) : -1;
+  return i < 0 ? esc(label) : esc(label.slice(0, i)) + '<b>' + esc(label.slice(i, i + prefix.length)) + '</b>' + esc(label.slice(i + prefix.length));
+}
+const sqlIdent = (n) => (/^[A-Za-z_][A-Za-z0-9_$]*$/.test(n) && !SQL_KW.has(n.toUpperCase()) ? n : '`' + n.replace(/`/g, '``') + '`');
+const unqIdent = (x) => (x && x[0] === '`' ? x.slice(1, -1).replace(/``/g, '`') : x);
+
+function getCols(connId, dbName, table) {
+  const k = `${connId}|${dbName}|${table}`;
+  if (!cache.cols[k]) cache.cols[k] = api('list_columns', { connId, dbName, table }).catch(() => { delete cache.cols[k]; return []; });
+  return cache.cols[k];
+}
+/* Buang cache metadata (mis. setelah DDL) agar saran memakai struktur terbaru. dbName null = seluruh koneksi. */
+function sqlCacheDrop(connId, dbName = null, { keepObjs = false } = {}) {
+  const pre = connId + '|' + (dbName != null ? dbName + '|' : '');
+  for (const store of keepObjs ? [cache.cols, cache.tables] : [cache.cols, cache.tables, cache.objs]) for (const k of Object.keys(store || {})) if ((k + '|').startsWith(pre)) delete store[k];
+  if (dbName == null) delete cache.dbs[connId];
+}
+
+/* Statement tempat kursor berada: apakah kursor di dalam komentar/string, dan teks statement dengan komentar & string dikosongkan. */
+function sqlContext(text, pos) {
+  let s = 0, e = text.length, eSet = false, inside = false, m;
+  const re = new RegExp(SQL_SKIP.source, 'g');
+  while ((m = re.exec(text))) {
+    const a = m.index, tk = m[0], b = a + tk.length;
+    if (tk === ';') { if (b <= pos) s = b; else if (!eSet) { e = a; eSet = true; } continue; }
+    if (a >= pos) { if (eSet) break; continue; }
+    const open = tk[0] === '-' || tk[0] === '#' || (tk[0] === '/' ? !tk.endsWith('*/') || tk.length < 4 : tk.length < 2 || tk[tk.length - 1] !== tk[0]);
+    if (pos < b || (pos === b && open)) inside = true;
+  }
+  const clean = text.slice(s, e).replace(new RegExp(SQL_SKIP.source.replace(/\|;$/, ''), 'g'), (t) => (t[0] === '`' ? t : ' '.repeat(t.length)));
+  return { inside, start: s, clean };
+}
+
+/* Tabel yang dirujuk statement (FROM/JOIN/UPDATE/INTO/TABLE) beserta alias-nya. */
+function sqlRefs(clean) {
+  const refs = [], kre = /\b(FROM|JOIN|UPDATE|INTO|TABLE|DESCRIBE)\b/gi;
+  let k;
+  while ((k = kre.exec(clean)) && refs.length < 8) {
+    let at = kre.lastIndex;
+    for (;;) {
+      AC_REF.lastIndex = at;
+      const m = AC_REF.exec(clean);
+      if (!m || (!m[2] && m[1][0] !== '`' && SQL_KW.has(m[1].toUpperCase()))) break;
+      const al = unqIdent(m[3]);
+      refs.push({ db: m[2] ? unqIdent(m[1]) : null, table: unqIdent(m[2] || m[1]), alias: al && !SQL_KW.has(al.toUpperCase()) && !AC_NOT_ALIAS.has(al.toUpperCase()) ? al : null });
+      const comma = /\s*,/y;
+      comma.lastIndex = AC_REF.lastIndex;
+      if (!/^(FROM|UPDATE)$/i.test(k[1]) || !comma.test(clean)) break;
+      at = comma.lastIndex;
+    }
+  }
+  return refs;
+}
+
+function acRank(items, prefix, limit = 60) {
+  const p = prefix.toLowerCase(), seen = new Set(), out = [];
+  for (const it of items) {
+    const m = (it.match ?? it.label).toLowerCase();
+    let score;
+    if (!p) score = 1;
+    else if (m === p) score = 0;
+    else if (m.startsWith(p)) score = 1;
+    else if (m.includes('_' + p) || m.includes(' ' + p)) score = 2;
+    else if (p.length >= 2 && m.includes(p)) score = 3;
+    else continue;
+    const key = it.kind + '|' + it.insert.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push({ ...it, score });
+  }
+  out.sort((a, b) => a.score - b.score || a.rank - b.rank || (p ? a.label.length - b.label.length : 0) || a.idx - b.idx);
+  return out.slice(0, limit);
+}
+
+/* Penyedia saran untuk sqlEditor: kata kunci, fungsi, database, tabel/view, kolom (sesuai tabel di statement), alias. */
+async function sqlComplete(connId, db, { text, pos, start, prefix, qual }) {
+  const cx = sqlContext(text, pos);
+  if (cx.inside) return [];
+  const items = [], L = (s) => (s || '').toLowerCase();
+  const push = (label, kind, rank, o = {}) => items.push({ label, kind, rank, insert: o.insert ?? label, detail: o.detail, back: o.back || 0, match: o.match, idx: items.length });
+  const tablesOf = (d) => (connId && d ? getTables(connId, d).catch(() => []) : Promise.resolve([]));
+  const colsOf = async (ref) => {
+    const d = ref.db || db, t = (await tablesOf(d)).find((x) => L(x.name) === L(ref.table));
+    return t ? (await getCols(connId, d, t.name)).map((c) => ({ ...c, tbl: t.name })) : [];
+  };
+  const pushTables = (list, rank) => list.forEach((t) => push(t.name, t.table_type === 'VIEW' ? 'view' : 'tbl', rank, { insert: sqlIdent(t.name), detail: t.table_type === 'VIEW' ? 'view' : `tabel · ~${fmt(t.rows_estimate)} baris` }));
+  // Kata yang sedang diketik jangan dibaca sebagai nama tabel/alias.
+  const a = start - cx.start, b = pos - cx.start;
+  const refs = sqlRefs(cx.clean.slice(0, a) + ' '.repeat(b - a) + cx.clean.slice(b));
+
+  if (qual) {   // alias.kolom, tabel.kolom, db.tabel(.kolom)
+    const [q1, q2] = qual;
+    const ref = (!q1 && refs.find((r) => r.alias && L(r.alias) === L(q2))) || refs.find((r) => L(r.table) === L(q2) && (!q1 || L(r.db || db) === L(q1))) || { db: q1, table: q2 };
+    const cols = await colsOf(ref);
+    cols.forEach((c) => push(c.name, 'col', 0, { insert: sqlIdent(c.name), detail: c.col_type }));
+    if (!cols.length && !q1 && connId) {
+      const d = (await getDbs(connId).catch(() => [])).find((x) => L(x) === L(q2));
+      if (d) pushTables(await tablesOf(d), 0);
+    }
+    return acRank(items, prefix);
+  }
+
+  const head = cx.clean.slice(0, start - cx.start).replace(/\s+$/, '');
+  const prev = (head.match(/([A-Za-z_]+)$/) || [])[1]?.toUpperCase() || '';
+  const clauses = head.match(/\b(SELECT|FROM|JOIN|WHERE|SET|ON|USING|GROUP|ORDER|HAVING|LIMIT|INTO|VALUES|UPDATE)\b/gi) || [];
+  const clause = (clauses[clauses.length - 1] || '').toUpperCase();
+  const kwCase = (s) => (prefix && prefix === prefix.toLowerCase() ? s.toLowerCase() : s);
+  const dbs = () => (connId ? getDbs(connId).catch(() => []) : Promise.resolve([]));
+
+  if (prev === 'USE' || prev === 'DATABASE') {
+    (await dbs()).forEach((d) => push(d, 'db', 0, { insert: sqlIdent(d) }));
+  } else if (['FROM', 'JOIN', 'UPDATE', 'INTO', 'TABLE', 'DESCRIBE', 'TRUNCATE'].includes(prev) || (head.endsWith(',') && clause === 'FROM')) {
+    pushTables(await tablesOf(db), 0);
+    (await dbs()).forEach((d) => push(d, 'db', 1, { insert: sqlIdent(d) }));
+  } else {
+    const lists = await Promise.all(refs.map(colsOf));
+    const count = {};
+    lists.flat().forEach((c) => { count[L(c.name)] = (count[L(c.name)] || 0) + 1; });
+    refs.forEach((r, i) => lists[i].forEach((c) => {
+      const q = r.alias || r.table, amb = count[L(c.name)] > 1;   // nama kolom ganda → beri awalan alias/tabel
+      push(amb ? `${q}.${c.name}` : c.name, 'col', 0, { insert: amb ? `${sqlIdent(q)}.${sqlIdent(c.name)}` : sqlIdent(c.name), match: c.name, detail: `${c.tbl} · ${c.col_type}` });
+    }));
+    refs.forEach((r) => r.alias && push(r.alias, 'alias', 1, { insert: r.alias, detail: r.table }));
+    SQL_PHRASES.forEach((k) => push(kwCase(k), 'kw', 2));
+    SQL_KW.forEach((k) => push(kwCase(k), 'kw', 2));
+    SQL_FUNCS.forEach((f) => push(kwCase(f) + '()', 'fn', 3, { insert: kwCase(f) + '()', back: 1, match: f }));
+    if (prefix) pushTables(await tablesOf(db), 4);
+  }
+  return acRank(items, prefix);
 }
 
 /* =====================================================================
@@ -1750,6 +2019,7 @@ function dsRenderObjects() {
 }
 
 async function dsOpenObject(kind, name) {
+  if (!(await dsShow())) return;
   if (ds.obj && ds.obj.original === name && ds.obj.kind === kind) return;
   if (!(await dsConfirmDiscard())) return;
   $('ds-editor').innerHTML = '<div class="card muted">Memuat definisi…</div>';
@@ -1804,7 +2074,7 @@ function dsRenderObj() {
   }
   if (o.tab === 'data') { dataView('obj-body', o.original, () => ds.obj === o && o.tab === 'data', () => dsRenderObj()); }
   else {
-    const ed = sqlEditor($('obj-body'), { value: o.sql, height: 420, onChange: (v) => { o.sql = v; dsDirty(); }, onSave: () => dsObjSave() });
+    const ed = sqlEditor($('obj-body'), { value: o.sql, height: 420, onChange: (v) => { o.sql = v; dsDirty(); }, onSave: () => dsObjSave(), complete: (cx) => sqlComplete(ds.conn, ds.db, cx) });
     if (isNew) setTimeout(() => ed.focus(), 30);
   }
   dsDirty();
@@ -1850,34 +2120,138 @@ async function dsObjDrop() {
    SQL Query
    ===================================================================== */
 const Q_SESSION = 'ui-' + Math.random().toString(36).slice(2);
-const qs = { id: null, name: '', base: '', side: 'saved', saved: [], history: [], inTx: false, running: false, editor: null, results: [], resTab: 0 };
+const Q_STARTER = '-- Tulis query di sini, lalu tekan ⌘↵\nSELECT 1;';
+// Daftar query tersimpan/riwayat dipakai bersama; editor, koneksi, mode, sesi & hasil milik tiap tab.
+const qg = { side: 'saved', saved: [], history: [], tabs: [], seq: 0 };
+let qs = null;   // tab aktif
 
-function qInit() {
-  const draft = ls.get('q.draft', null);
-  const starter = '-- Tulis query di sini, lalu tekan ⌘↵\nSELECT 1;';
-  qs.base = starter;
-  qs.editor = sqlEditor($('q-editor'), {
-    value: draft?.sql ?? starter,
+function qAddTab(init = {}) {
+  const key = ++qg.seq;
+  const host = document.createElement('div');
+  host.className = 'q-ed';
+  host.hidden = true;
+  $('q-editor').appendChild(host);
+  const t = {
+    key, host, session: `${Q_SESSION}-${key}`,
+    id: init.id || null, name: init.name || '', base: init.base ?? '',
+    conn: init.conn ?? qs?.conn ?? '', db: init.db ?? qs?.db ?? '',
+    mode: ['read', 'tx', 'auto'].includes(init.mode) ? init.mode : 'read',   // tab baru selalu mulai di mode aman
+    max: String(init.max || qs?.max || '1000'),
+    inTx: false, running: false, results: [], resTab: 0, grid: null, out: null, editor: null,
+  };
+  t.editor = sqlEditor(host, {
+    value: init.sql ?? '',
     height: 280,
-    onChange: qOnChange,
+    onChange: () => qOnChange(t),
     onRun: () => qRun(false),
     onRunAll: () => qRun(true),
     onSave: () => qSave(false).catch(fail),
+    complete: (cx) => sqlComplete(t.conn, t.db, cx),
   });
-  if (draft) { qs.id = draft.id || null; qs.name = draft.name || ''; qs.base = draft.base ?? ''; }
-  const mode = ls.get('q.mode', 'read');
-  $('q-mode').value = ['read', 'tx', 'auto'].includes(mode) ? mode : 'read';
-  qModeClass();
-  qTitle();
+  qg.tabs.push(t);
+  return t;
 }
 
-let qDraftT = 0;
-function qOnChange() {
-  qTitle();
-  clearTimeout(qDraftT);
-  qDraftT = setTimeout(() => ls.set('q.draft', { sql: qs.editor.value, id: qs.id, name: qs.name, base: qs.base }), 400);
+function qInit() {
+  const saved = ls.get('q.tabs', null);
+  let list = Array.isArray(saved?.tabs) && saved.tabs.length ? saved.tabs : null;
+  if (!list) {
+    // Migrasi dari versi satu-editor (q.draft).
+    const d = ls.get('q.draft', null), mode = ls.get('q.mode', 'read');
+    list = [d ? { sql: d.sql, id: d.id, name: d.name, base: d.base ?? '', mode } : { sql: Q_STARTER, base: Q_STARTER, mode }];
+  }
+  list.forEach((x) => qAddTab(x));
+  qActivate(qg.tabs[Math.min(Math.max(Number(saved?.active) || 0, 0), qg.tabs.length - 1)]);
 }
-const qDirty = () => qs.editor && qs.editor.value !== qs.base && !(qs.id === null && !qs.editor.value.trim());
+
+let qPersistT = 0;
+function qPersist() {
+  clearTimeout(qPersistT);
+  qPersistT = setTimeout(() => ls.set('q.tabs', {
+    active: qg.tabs.indexOf(qs),
+    tabs: qg.tabs.map((t) => ({ sql: t.editor.value, id: t.id, name: t.name, base: t.base, conn: t.conn, db: t.db, mode: t.mode, max: t.max })),
+  }), 400);
+}
+
+function qActivate(t) {
+  if (!t) return t;
+  if (qs && qs !== t) qs.host.hidden = true;
+  qs = t;
+  t.host.hidden = false;
+  $('q-mode').value = t.mode;
+  qModeClass();
+  $('q-max').value = t.max;
+  qPaintRunning();
+  $('q-tx').hidden = !t.inTx;
+  qTitle();
+  qPaintOut();
+  qRenderTabs();
+  qRenderSide();
+  qPersist();
+  qApplyConn(t).catch(fail);
+  if (currentView === 'query') setTimeout(() => qs === t && t.editor.focus(), 0);
+  return t;
+}
+const qNewTab = (init = {}) => qActivate(qAddTab(init));
+function qCycle(dir) {
+  const i = qg.tabs.indexOf(qs), n = qg.tabs.length;
+  if (n > 1) qActivate(qg.tabs[(i + dir + n) % n]);
+}
+const qTabLabel = (t) => t.name || `Query ${t.key}`;
+
+// Tab yang belum dipakai (tanpa query tersimpan, belum diubah, belum ada hasil) boleh diisi ulang; selain itu buka tab baru.
+const qPristine = (t) => !t.id && !t.running && !t.inTx && !t.out && !gridPending(t) && (!qDirty(t) || !t.editor.value.trim());
+const qTarget = () => (qPristine(qs) ? qs : qNewTab());
+
+async function qCloseTab(t) {
+  if (t.running) return fail(`Query di tab "${qTabLabel(t)}" masih berjalan — klik Batalkan dulu.`);
+  const msgs = [];
+  if (t.inTx) msgs.push('⚠ <b>Transaksi terbuka</b> akan di-<b>ROLLBACK</b> — perubahan yang belum di-commit dibatalkan.');
+  if (qDirty(t) && t.editor.value.trim()) msgs.push(t.id ? `Perubahan pada <b>${esc(t.name)}</b> belum disimpan.` : 'Query di tab ini belum disimpan.');
+  if (gridPending(t)) msgs.push(`${gridRowsChanged(t)} baris yang diubah di grid belum disimpan.`);
+  if (msgs.length && !(await dialog({ title: `Tutup tab "${qTabLabel(t)}"?`, body: msgs.map((m) => `<p>${m}</p>`).join(''), yes: 'Tutup tab', no: 'Batal', danger: true }))) return;
+  if (t.running || !qg.tabs.includes(t)) return;
+  api('query_close', { session: t.session }).catch(() => {});   // lepas koneksi sesi (ROLLBACK bila transaksi masih terbuka)
+  const i = qg.tabs.indexOf(t);
+  qg.tabs.splice(i, 1);
+  t.host.remove();
+  if (!qg.tabs.length) qAddTab({});
+  if (qs === t) { qs = null; qActivate(qg.tabs[Math.min(i, qg.tabs.length - 1)]); }
+  else { qRenderTabs(); qPersist(); }
+}
+
+function qRenderTabs() {
+  const connName = (id) => conns.find((c) => c.id === id)?.name || '';
+  $('q-tabs').innerHTML = qg.tabs.map((t) => {
+    const where = [connName(t.conn), t.db].filter(Boolean).join(' · ');
+    const st = t.running ? '<span class="dot run" title="Sedang berjalan"></span>' : t.inTx ? '<span class="dot warn" title="Transaksi terbuka"></span>' : '';
+    return `<div class="q-tab ${t === qs ? 'active' : ''}" role="tab" data-qtab="${t.key}" title="${esc(qTabLabel(t) + (where ? '\n' + where : ''))}">
+      ${st}<span class="lbl">${esc(qTabLabel(t))}</span>${t.id && qDirty(t) ? '<span class="q-tab-dirty">●</span>' : ''}
+      <button class="q-tab-x" data-qclose="${t.key}" title="Tutup tab">×</button></div>`;
+  }).join('') + '<button class="q-tab-add" id="q-tab-add" title="Tab baru (⌘T)">＋</button>';
+  $('q-tabs').querySelector('.q-tab.active')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+}
+const qTabByKey = (k) => qg.tabs.find((t) => t.key === Number(k));
+$('q-tabs').addEventListener('click', (e) => {
+  const x = e.target.closest('[data-qclose]');
+  if (x) { e.stopPropagation(); const t = qTabByKey(x.dataset.qclose); if (t) qCloseTab(t).catch(fail); return; }
+  if (e.target.closest('#q-tab-add')) { qNewTab(); return; }
+  const tb = e.target.closest('[data-qtab]');
+  if (tb) { const t = qTabByKey(tb.dataset.qtab); if (t && t !== qs) qActivate(t); }
+});
+$('q-tabs').addEventListener('auxclick', (e) => {   // klik tengah = tutup tab
+  const tb = e.target.closest('[data-qtab]');
+  if (tb && e.button === 1) { e.preventDefault(); const t = qTabByKey(tb.dataset.qtab); if (t) qCloseTab(t).catch(fail); }
+});
+$('q-tabs').addEventListener('dblclick', (e) => { if (e.target === $('q-tabs')) qNewTab(); });
+
+function qOnChange(t) {
+  if (t === qs) qTitle();
+  const d = !!t.id && qDirty(t);
+  if (d !== t._dirty) { t._dirty = d; qRenderTabs(); }
+  qPersist();
+}
+const qDirty = (t = qs) => !!t && t.editor.value !== t.base && !(t.id === null && !t.editor.value.trim());
 function qTitle() {
   $('q-title').textContent = qs.name || 'Query baru (belum disimpan)';
   $('q-dirty').textContent = qs.id && qDirty() ? '● belum disimpan' : '';
@@ -1887,58 +2261,80 @@ function qModeClass() {
   $('q-mode').classList.toggle('mode-auto', m === 'auto');
   $('q-mode').classList.toggle('mode-tx', m === 'tx');
 }
-$('q-mode').addEventListener('change', () => { ls.set('q.mode', $('q-mode').value); qModeClass(); });
-$('q-conn').addEventListener('change', safe(() => fillDbSelect($('q-conn'), $('q-db'))));
+$('q-mode').addEventListener('change', () => { qs.mode = $('q-mode').value; qModeClass(); qPersist(); });
+$('q-max').addEventListener('change', () => { qs.max = $('q-max').value; qPersist(); });
+$('q-conn').addEventListener('change', safe(() => { qs.conn = $('q-conn').value; qs.db = ''; return qApplyConn(qs); }));
+$('q-db').addEventListener('change', () => { qs.db = $('q-db').value; qRenderTabs(); qPersist(); });
+
+/* Samakan pilihan Koneksi/Database di toolbar dengan tab t (abaikan hasil bila tab sudah berganti). */
+async function qApplyConn(t) {
+  if (!conns.length) return;
+  const c = $('q-conn'), d = $('q-db');
+  if (!t.conn || !conns.some((x) => x.id === t.conn)) t.conn = c.value || (conns.find((x) => x.role !== 'source') || conns[0]).id;
+  if (c.value !== t.conn) { c.value = t.conn; syncCombo(c); }
+  const tok = (t.applyTok = (t.applyTok || 0) + 1);
+  const current = () => qs === t && t.applyTok === tok;   // hanya pemanggilan terakhir untuk tab aktif yang dipakai
+  d.disabled = true;
+  let dbs;
+  try { dbs = await getDbs(t.conn); }
+  finally { if (current()) { d.disabled = false; syncCombo(d); } }
+  if (!current()) return;
+  const cc = conns.find((x) => x.id === t.conn);
+  setOptions(d, '<option value="">Pilih database…</option>' + dbs.map((x) => `<option>${esc(x)}</option>`).join(''), t.db || cc?.default_db);
+  t.db = d.value;
+  qRenderTabs();
+  qPersist();
+}
 
 async function qEnter() {
-  if (!$('q-conn').value && conns.length) {
-    $('q-conn').value = (conns.find((c) => c.role !== 'source') || conns[0]).id;
-    syncCombo($('q-conn'));
-    await fillDbSelect($('q-conn'), $('q-db'));
-  }
+  if (!qs) return;
+  await qApplyConn(qs);
   await qLoadSide();
-  qRefreshTx();
+  qRefreshTx(qs);
   setTimeout(() => qs.editor.focus(), 30);
 }
 
 async function qOpenWith(connId, dbName, sql) {
   await go('query');
   if (currentView !== 'query') return;
-  if (qDirty() && qs.editor.value.trim() && !(await dialog({ title: 'Ganti isi editor?', body: '<p>Isi editor saat ini belum disimpan dan akan diganti.</p>', yes: 'Ganti', danger: true }))) return;
+  const t = qTarget();
+  t.id = null; t.name = ''; t.base = '';
+  t.editor.value = sql;
+  qOnChange(t);
   await qSetConnDb(connId, dbName);
-  qs.id = null; qs.name = ''; qs.base = '';
-  qs.editor.value = sql;
-  qOnChange();
-  qRun(true);
+  if (qs === t) qRun(true);
 }
 
 async function qSetConnDb(connId, dbName) {
+  const t = qs;
   if (connId && conns.some((c) => c.id === connId)) {
-    if ($('q-conn').value !== connId) { $('q-conn').value = connId; syncCombo($('q-conn')); ls.set('sel.q-conn', connId); }
-    await fillDbSelect($('q-conn'), $('q-db'));
-    if (dbName && [...$('q-db').options].some((o) => o.value === dbName)) { $('q-db').value = dbName; syncCombo($('q-db')); ls.set('sel.q-db', dbName); }
+    t.conn = connId; t.db = dbName || '';
+    ls.set('sel.q-conn', connId);
+    if (dbName) ls.set('sel.q-db', dbName);
+    await qApplyConn(t);
   }
 }
 
-function qSetRunning(on) {
-  qs.running = on;
+function qPaintRunning() {
+  const on = qs.running;
   $('q-run').disabled = $('q-run-all').disabled = on;
   $('q-run').classList.toggle('busy', on);
   $('q-cancel').hidden = !on;
 }
-function qSetTx(on) { qs.inTx = !!on; $('q-tx').hidden = !qs.inTx; }
-async function qRefreshTx() { try { qSetTx(await api('query_status', { session: Q_SESSION })); } catch { /* abaikan */ } }
+function qSetRunning(t, on) { t.running = on; if (t === qs) qPaintRunning(); qRenderTabs(); }
+function qSetTx(t, on) { t.inTx = !!on; if (t === qs) $('q-tx').hidden = !t.inTx; qRenderTabs(); }
+async function qRefreshTx(t = qs) { try { qSetTx(t, await api('query_status', { session: t.session })); } catch { /* abaikan */ } }
 
 $('q-run').onclick = () => qRun(false);
 $('q-run-all').onclick = () => qRun(true);
-$('q-cancel').onclick = () => { T.core.invoke('query_cancel', { session: Q_SESSION }); toast('Menghentikan query di server…'); };
-$('q-commit').onclick = (e) => busy(e.currentTarget, async () => { await api('query_finish', { session: Q_SESSION, commit: true }); qSetTx(false); toast('Transaksi di-COMMIT — perubahan permanen.', 'ok'); });
-$('q-rollback').onclick = (e) => busy(e.currentTarget, async () => {
-  const warn = await api('query_finish', { session: Q_SESSION, commit: false });
-  qSetTx(false);
+$('q-cancel').onclick = () => { T.core.invoke('query_cancel', { session: qs.session }); toast('Menghentikan query di server…'); };
+$('q-commit').onclick = (e) => { const t = qs; busy(e.currentTarget, async () => { await api('query_finish', { session: t.session, commit: true }); qSetTx(t, false); toast('Transaksi di-COMMIT — perubahan permanen.', 'ok'); }); };
+$('q-rollback').onclick = (e) => { const t = qs; busy(e.currentTarget, async () => {
+  const warn = await api('query_finish', { session: t.session, commit: false });
+  qSetTx(t, false);
   if (warn) { await dialog({ title: 'Rollback tidak sepenuhnya berhasil', body: `<div class="callout err">⚠ ${esc(warn)}</div>`, yes: 'Mengerti', hideNo: true }); }
   else toast('Transaksi di-ROLLBACK — semua perubahan dibatalkan.', 'ok');
-});
+}); };
 
 const KIND_BADGE = { read: ['BACA', 'ok'], use: ['USE', ''], write: ['UBAH DATA', 'warn'], ddl: ['STRUKTUR', 'err'], tx: ['TRANSAKSI', 'info'], other: ['LAINNYA', 'warn'] };
 const kindBadge = (k) => { const [l, c] = KIND_BADGE[k] || [k, '']; return `<span class="badge ${c}">${l}</span>`; };
@@ -1965,48 +2361,62 @@ async function qConfirm(r, mode) {
 }
 
 async function qRun(all) {
-  if (qs.running) return;
-  if (!(await gridConfirmDiscard())) return;
-  const conn = $('q-conn').value;
-  if (!conn) return fail('Pilih koneksi dulu.');
-  const sel = all ? '' : qs.editor.selection();
-  const sql = (sel.trim() ? sel : qs.editor.value).trim();
+  const t = qs;
+  if (!t || t.running) return;
+  if (!(await gridConfirmDiscard(t))) return;
+  if (t === qs) { t.conn = $('q-conn').value; t.db = $('q-db').value; t.mode = $('q-mode').value; t.max = $('q-max').value; }
+  if (!t.conn) return fail('Pilih koneksi dulu.');
+  const sel = all ? '' : t.editor.selection();
+  const sql = (sel.trim() ? sel : t.editor.value).trim();
   if (!sql) return fail('Editor masih kosong.');
-  const spec = { session: Q_SESSION, conn_id: conn, db: $('q-db').value || '', sql, mode: $('q-mode').value, max_rows: Number($('q-max').value) || 1000, confirmed: false };
-  qSetRunning(true);
-  $('q-results').innerHTML = '<div class="card muted">Menjalankan…</div>';
+  const spec = { session: t.session, conn_id: t.conn, db: t.db || '', sql, mode: t.mode, max_rows: Number(t.max) || 1000, confirmed: false };
+  qSetRunning(t, true);
+  qSetOut(t, { html: '<div class="card muted">Menjalankan…</div>' });
   try {
     let r = await api('query_run', { spec });
     if (r.needs_confirm) {
-      qSetRunning(false);
-      if (!(await qConfirm(r, spec.mode))) { $('q-results').innerHTML = '<div class="card muted">Dibatalkan — tidak ada yang dijalankan.</div>'; return; }
+      qSetRunning(t, false);
+      if (t !== qs) qActivate(t);   // konfirmasi selalu ditampilkan bersama tab-nya
+      if (!(await qConfirm(r, spec.mode))) { qSetOut(t, { html: '<div class="card muted">Dibatalkan — tidak ada yang dijalankan.</div>' }); return; }
       spec.confirmed = true;
-      qSetRunning(true);
+      qSetRunning(t, true);
       r = await api('query_run', { spec });
     }
-    qRenderResults(r, !!sel.trim());
-    qSetTx(r.in_tx);
+    qRenderResults(t, r, !!sel.trim());
+    qSetTx(t, r.in_tx);
+    if (r.results?.some((x) => x.kind === 'ddl')) sqlCacheDrop(spec.conn_id);   // struktur berubah → saran memuat ulang metadata
   } catch (e) {
-    $('q-results').innerHTML = `<div class="card"><div class="callout err" style="white-space:pre-wrap">${esc(e)}</div></div>`;
-    qRefreshTx();
+    qSetOut(t, { html: `<div class="card"><div class="callout err" style="white-space:pre-wrap">${esc(e)}</div></div>` });
+    qRefreshTx(t);
   } finally {
-    qSetRunning(false);
-    if (qs.side === 'history') qLoadSide().catch(() => {});
+    qSetRunning(t, false);
+    if (qg.side === 'history') qLoadSide().catch(() => {});
   }
 }
 
-function qRenderResults(r, selection) {
-  if (r.blocked) {
-    $('q-results').innerHTML = `<div class="card"><div class="callout warn" style="white-space:pre-wrap">🔒 ${esc(r.blocked)}</div>
-      ${$('q-mode').value === 'read' ? '<button class="btn small" id="q-to-tx">Ganti ke mode Transaksi</button>' : ''}</div>`;
+function qSetOut(t, out) { t.out = out; if (t === qs) qPaintOut(); }
+function qPaintOut() {
+  const o = qs.out, box = $('q-results');
+  if (!o) box.innerHTML = '';
+  else if (o.html != null) box.innerHTML = o.html;
+  else if (o.blocked != null) {
+    box.innerHTML = `<div class="card"><div class="callout warn" style="white-space:pre-wrap">🔒 ${esc(o.blocked)}</div>
+      ${qs.mode === 'read' ? '<button class="btn small" id="q-to-tx">Ganti ke mode Transaksi</button>' : ''}</div>`;
     $('q-to-tx')?.addEventListener('click', () => { $('q-mode').value = 'tx'; $('q-mode').dispatchEvent(new Event('change')); toast('Mode Transaksi aktif — jalankan lagi.'); });
-    return;
-  }
-  qs.results = r.results;
-  qs.grid = null;
+  } else qPaintResults(o.r, o.selection);
+}
+
+function qRenderResults(t, r, selection) {
+  if (r.blocked) { qSetOut(t, { blocked: r.blocked }); return; }
+  t.results = r.results;
+  t.grid = null;
   const errIdx = r.results.findIndex((x) => x.error);
   const lastSel = r.results.map((x, i) => (x.columns.length ? i : -1)).filter((i) => i >= 0).pop();
-  qs.resTab = errIdx >= 0 ? errIdx : lastSel ?? r.results.length - 1;
+  t.resTab = errIdx >= 0 ? errIdx : lastSel ?? r.results.length - 1;
+  qSetOut(t, { r, selection });
+}
+
+function qPaintResults(r, selection) {
   const errs = r.results.filter((x) => x.error).length;
   $('q-results').innerHTML = `
     <div class="card">
@@ -2023,17 +2433,18 @@ function qRenderResults(r, selection) {
   qRenderPanel();
 }
 
-const gridPending = () => {
-  const g = qs.grid;
+const gridPending = (t = qs) => {
+  const g = t.grid;
   return g ? Object.values(g.edits).reduce((n, r) => n + Object.keys(r).length, 0) + g.del.size + g.added.length : 0;
 };
-const gridRowsChanged = () => {
-  const g = qs.grid;
+const gridRowsChanged = (t = qs) => {
+  const g = t.grid;
   return g ? new Set([...Object.keys(g.edits).filter((r) => Object.keys(g.edits[r]).length), ...g.del]).size + g.added.length : 0;
 };
-async function gridConfirmDiscard() {
-  if (!gridPending()) return true;
-  return dialog({ title: 'Buang perubahan data?', body: `<p>Ada ${gridRowsChanged()} baris yang diubah di grid dan belum disimpan.</p>`, yes: 'Buang perubahan', no: 'Kembali', danger: true });
+async function gridConfirmDiscard(t = qs) {
+  if (!gridPending(t)) return true;
+  if (t !== qs) qActivate(t);
+  return dialog({ title: 'Buang perubahan data?', body: `<p>Ada ${gridRowsChanged(t)} baris yang diubah di grid dan belum disimpan.</p>`, yes: 'Buang perubahan', no: 'Kembali', danger: true });
 }
 const newGrid = (idx) => ({ idx, editing: false, edits: {}, del: new Set(), added: [] });
 
@@ -2188,8 +2599,8 @@ function openCellEditor(td) {
 }
 
 async function gridSave() {
-  const x = qs.results[qs.resTab], g = qs.grid, e = x.edit;
-  if (qs.inTx) return fail('Selesaikan transaksi terbuka (Commit/Rollback) dulu.');
+  const t = qs, idx = t.resTab, x = t.results[idx], g = t.grid, e = x.edit;
+  if (t.inTx) return fail('Selesaikan transaksi terbuka (Commit/Rollback) dulu.');
   const name = (c) => e.columns[c].name;
   const keyOf = (r) => e.key_idx.map((i) => x.rows[r][i]);
   const changes = [];
@@ -2205,7 +2616,7 @@ async function gridSave() {
   }
   for (const r of g.del) changes.push({ op: 'delete', key: keyOf(r) });
   if (!changes.length) return toast('Tidak ada perubahan.');
-  const spec = { conn_id: $('q-conn').value, schema: e.schema, table: e.table, key: e.key, changes, confirmed: false };
+  const spec = { conn_id: t.conn, schema: e.schema, table: e.table, key: e.key, changes, confirmed: false };
   const plan = await api('grid_apply', { spec });
   const risky = g.del.size > 0 || (e.engine && e.engine !== 'InnoDB');
   const ok = await dialog({
@@ -2231,45 +2642,45 @@ async function gridSave() {
   toast(`${res.applied} perubahan tersimpan ke ${e.table}.`, 'ok');
   // Muat ulang hasil dari server (sesi baca terpisah) agar grid menampilkan data terbaru.
   try {
-    const r = await api('query_run', { spec: { session: 'grid-' + Q_SESSION, conn_id: $('q-conn').value, db: $('q-db').value || '', sql: x.full_sql, mode: 'read', max_rows: Number($('q-max').value) || 1000, confirmed: false } });
-    if (r.results?.[0]) { qs.results[qs.resTab] = { ...r.results[0], index: x.index }; }
+    const r = await api('query_run', { spec: { session: 'grid-' + Q_SESSION, conn_id: t.conn, db: t.db || '', sql: x.full_sql, mode: 'read', max_rows: Number(t.max) || 1000, confirmed: false } });
+    if (r.results?.[0]) { t.results[idx] = { ...r.results[0], index: x.index }; }
   } catch (err) { fail('Data tersimpan, tetapi gagal memuat ulang: ' + err); }
-  qs.grid = { ...newGrid(qs.resTab), editing: true };
-  qRenderPanel();
+  t.grid = { ...newGrid(idx), editing: true };
+  if (t === qs && t.resTab === idx) qRenderPanel();
 }
 
 /* ---------- Query tersimpan & riwayat ---------- */
 $('q-side-tabs').addEventListener('click', (e) => {
   const b = e.target.closest('.seg-btn');
   if (!b) return;
-  qs.side = b.dataset.qside;
+  qg.side = b.dataset.qside;
   $$('#q-side-tabs .seg-btn').forEach((x) => x.classList.toggle('active', x === b));
-  $('q-history-clear').hidden = qs.side !== 'history';
-  $('q-filter').placeholder = qs.side === 'saved' ? 'Cari query tersimpan…' : 'Cari di riwayat…';
+  $('q-history-clear').hidden = qg.side !== 'history';
+  $('q-filter').placeholder = qg.side === 'saved' ? 'Cari query tersimpan…' : 'Cari di riwayat…';
   qLoadSide().catch(fail);
 });
 $('q-filter').addEventListener('input', () => qRenderSide());
 
 async function qLoadSide() {
-  if (qs.side === 'saved') qs.saved = await api('query_saved_list');
-  else qs.history = await api('query_history');
+  if (qg.side === 'saved') qg.saved = await api('query_saved_list');
+  else qg.history = await api('query_history');
   qRenderSide();
 }
 
 function qRenderSide() {
   const qv = $('q-filter').value.toLowerCase();
   const connName = (id) => conns.find((c) => c.id === id)?.name || '';
-  if (qs.side === 'saved') {
-    const list = qs.saved.filter((x) => !qv || x.name.toLowerCase().includes(qv) || x.sql.toLowerCase().includes(qv));
+  if (qg.side === 'saved') {
+    const list = qg.saved.filter((x) => !qv || x.name.toLowerCase().includes(qv) || x.sql.toLowerCase().includes(qv));
     $('q-list').innerHTML = list.length ? list.map((x) => `
-      <div class="item ${x.id === qs.id ? 'active' : ''}" data-qid="${esc(x.id)}" title="${esc(x.sql.slice(0, 400))}">
+      <div class="item ${x.id === qs?.id ? 'active' : ''}" data-qid="${esc(x.id)}" title="${esc(x.sql.slice(0, 400))}">
         <span>★</span><div class="grow"><div class="t">${esc(x.name)}</div><div class="s">${esc([connName(x.conn_id), x.db].filter(Boolean).join(' · ') || x.updated)}</div></div>
         <button class="btn icon ghost act" data-qdel="${esc(x.id)}" title="Hapus">🗑</button>
-      </div>`).join('') : `<div class="empty">${qs.saved.length ? 'Tidak ada yang cocok.' : 'Belum ada query tersimpan.<br>Tulis query lalu tekan <b>⌘S</b>.'}</div>`;
+      </div>`).join('') : `<div class="empty">${qg.saved.length ? 'Tidak ada yang cocok.' : 'Belum ada query tersimpan.<br>Tulis query lalu tekan <b>⌘S</b>.'}</div>`;
   } else {
-    const list = qs.history.filter((x) => !qv || x.sql.toLowerCase().includes(qv));
+    const list = qg.history.filter((x) => !qv || x.sql.toLowerCase().includes(qv));
     $('q-list').innerHTML = list.length ? list.map((x, i) => `
-      <div class="item" data-hist="${qs.history.indexOf(x)}" title="${esc(x.sql.slice(0, 400))}">
+      <div class="item" data-hist="${qg.history.indexOf(x)}" title="${esc(x.sql.slice(0, 400))}">
         <span class="${x.ok ? 'hist-ok' : 'hist-err'}">${x.ok ? '✓' : '✕'}</span>
         <div class="grow"><div class="s sql">${esc(x.sql.replace(/\s+/g, ' ').slice(0, 70))}</div><div class="s">${esc(x.at.slice(5, 16))} · ${esc(x.mode)} · ${esc(x.summary)}</div></div>
       </div>`).join('') : '<div class="empty">Riwayat kosong.</div>';
@@ -2285,40 +2696,41 @@ $('q-list').addEventListener('click', (e) => {
   if (h) qLoadHistory(Number(h.dataset.hist)).catch(fail);
 });
 
-async function qConfirmReplace() {
-  if (!qDirty() || !qs.editor.value.trim()) return true;
-  return dialog({ title: 'Ganti isi editor?', body: `<p>${qs.id ? `Perubahan pada <b>${esc(qs.name)}</b>` : 'Query di editor'} belum disimpan dan akan diganti.</p>`, yes: 'Ganti', no: 'Batal', danger: true });
-}
-
 async function qLoadSaved(id) {
-  const x = qs.saved.find((q) => q.id === id);
-  if (!x || !(await qConfirmReplace())) return;
-  qs.id = x.id; qs.name = x.name; qs.base = x.sql;
-  qs.editor.value = x.sql;
-  await qSetConnDb(x.conn_id, x.db);
-  qOnChange();
+  const x = qg.saved.find((q) => q.id === id);
+  if (!x) return;
+  const open = qg.tabs.find((t) => t.id === id);
+  if (open) { qActivate(open); return; }
+  const t = qTarget();
+  t.id = x.id; t.name = x.name; t.base = x.sql;
+  t.editor.value = x.sql;
+  qOnChange(t);
+  qRenderTabs();
   qRenderSide();
-  qs.editor.focus();
+  await qSetConnDb(x.conn_id, x.db);
+  if (qs === t) t.editor.focus();
 }
 
 async function qLoadHistory(i) {
-  const x = qs.history[i];
-  if (!x || !(await qConfirmReplace())) return;
-  qs.id = null; qs.name = ''; qs.base = '';
-  qs.editor.value = x.sql;
+  const x = qg.history[i];
+  if (!x) return;
+  const t = qTarget();
+  t.id = null; t.name = ''; t.base = '';
+  t.editor.value = x.sql;
+  qOnChange(t);
   await qSetConnDb(x.conn_id, x.db);
-  qOnChange();
-  qs.editor.focus();
+  if (qs === t) t.editor.focus();
 }
 
 async function qSave(asNew) {
-  if (!qs.editor) return;
-  if (!qs.editor.value.trim()) return fail('Editor kosong — tidak ada yang disimpan.');
-  let id = asNew ? '' : qs.id || '', name = qs.name;
+  const t = qs;
+  if (!t) return;
+  if (!t.editor.value.trim()) return fail('Editor kosong — tidak ada yang disimpan.');
+  let id = asNew ? '' : t.id || '', name = t.name;
   if (!id) {
     const ok = await dialog({
       title: asNew ? 'Simpan sebagai query baru' : 'Simpan query',
-      body: `<label>Nama query<input id="qs-name" value="${esc(asNew && qs.name ? qs.name + ' (salinan)' : '')}" placeholder="mis. Cek stok minus per gudang"></label>
+      body: `<label>Nama query<input id="qs-name" value="${esc(asNew && t.name ? t.name + ' (salinan)' : '')}" placeholder="mis. Cek stok minus per gudang"></label>
         <p class="hint">Disimpan di Mac ini beserta koneksi &amp; database yang sedang dipilih.</p>`,
       yes: 'Simpan',
     });
@@ -2326,28 +2738,26 @@ async function qSave(asNew) {
     name = $('qs-name').value.trim();
     if (!name) return fail('Nama query wajib diisi.');
   }
-  const saved = await api('query_saved_save', { query: { id, name, sql: qs.editor.value, conn_id: $('q-conn').value, db: $('q-db').value } });
-  qs.id = saved.id; qs.name = saved.name; qs.base = saved.sql;
-  qOnChange();
+  if (t === qs) { t.conn = $('q-conn').value; t.db = $('q-db').value; }
+  const saved = await api('query_saved_save', { query: { id, name, sql: t.editor.value, conn_id: t.conn, db: t.db } });
+  t.id = saved.id; t.name = saved.name; t.base = saved.sql;
+  qOnChange(t);
+  qRenderTabs();
+  if (t === qs) qTitle();
   toast(`Query "${saved.name}" tersimpan.`, 'ok');
-  if (qs.side === 'saved') await qLoadSide();
+  if (qg.side === 'saved') await qLoadSide();
 }
 $('q-save').onclick = () => qSave(false).catch(fail);
 $('q-save-as').onclick = () => qSave(true).catch(fail);
-$('q-new').onclick = async () => {
-  if (!(await qConfirmReplace())) return;
-  qs.id = null; qs.name = ''; qs.base = '';
-  qs.editor.value = '';
-  qOnChange();
-  qRenderSide();
-  qs.editor.focus();
-};
+$('q-new').onclick = () => qNewTab();
 
 async function qDelete(id) {
-  const x = qs.saved.find((q) => q.id === id);
+  const x = qg.saved.find((q) => q.id === id);
   if (!x || !(await dialog({ title: 'Hapus query tersimpan?', body: `<p>Query <b>${esc(x.name)}</b> dihapus dari daftar. Database tidak terpengaruh.</p>`, yes: 'Hapus', danger: true }))) return;
   await api('query_saved_delete', { id });
-  if (qs.id === id) { qs.id = null; qs.name = ''; qs.base = ''; qOnChange(); }
+  for (const t of qg.tabs.filter((t) => t.id === id)) { t.id = null; t.name = ''; t.base = ''; qOnChange(t); }
+  qRenderTabs();
+  if (qs) qTitle();
   await qLoadSide();
 }
 $('q-history-clear').onclick = async () => {
@@ -2425,6 +2835,8 @@ async function renderSettings() {
   $('lock-now').hidden = !st.enabled;
   $('set-dir').textContent = (await api('reports_dir')).replace(/\/reports$/, '');
 }
+$('set-suggest').checked = ls.get('ed.suggest', true) !== false;
+$('set-suggest').addEventListener('change', (e) => { ls.set('ed.suggest', e.target.checked); toast(e.target.checked ? 'Saran otomatis aktif.' : 'Saran otomatis nonaktif — buka manual dengan ⌃Space / ⌥Esc.'); });
 
 async function askPassword(title, reasonHtml) {
   const ok = await dialog({ title, body: `${reasonHtml}<label>Password aplikasi<input type="password" id="ap-cur" autocomplete="off"></label>`, yes: 'Lanjutkan' });
@@ -2533,7 +2945,7 @@ applyTheme(currentTheme(), { save: false });
 /* ------------------------------------------------------------- Init */
 window.addEventListener('error', (e) => fail('Kesalahan tak terduga: ' + e.message));
 window.addEventListener('unhandledrejection', (e) => fail(e.reason));
-window.addEventListener('beforeunload', (e) => { if (isDirty() || qs.inTx) { e.preventDefault(); e.returnValue = ''; } });
+window.addEventListener('beforeunload', (e) => { if (isDirty() || qg.tabs.some((t) => t.inTx)) { e.preventDefault(); e.returnValue = ''; } });
 
 (async function init() {
   $$('select.combo').forEach(enhanceCombo);
@@ -2543,15 +2955,15 @@ window.addEventListener('beforeunload', (e) => { if (isDirty() || qs.inTx) { e.p
     if (lockState.locked) { $('lock').hidden = false; paintLock(); await waitUnlock(); }
   } catch (e) { fail(e); }
   try { await loadConns(); } catch (e) { fail(e); }
+  qInit();
   editConn(null);
   invalidatePreflight();
   const last = ls.get('view');
   if (!conns.length) await go('conn');
   else if (last && VIEWS.includes(last) && last !== 'home') await go(last);
   else renderHome().catch(fail);
-  // Isi ulang pilihan dropdown yang diingat (koneksi → database → tabel).
-  qInit();
-  for (const [c] of [['clone-src'], ['tr-src'], ['tr-tgt'], ['q-conn']]) {
+  // Isi ulang pilihan dropdown yang diingat (koneksi → database → tabel). q-conn diatur oleh tab query.
+  for (const [c] of [['clone-src'], ['tr-src'], ['tr-tgt']]) {
     if ($(c).value) $(c).dispatchEvent(new Event('change'));
   }
   if ($('audit-src').value) $('audit-src').dispatchEvent(new Event('change'));
