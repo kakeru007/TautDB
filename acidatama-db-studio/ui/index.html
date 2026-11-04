@@ -477,7 +477,7 @@
 <section data-help="mulai">
 <h2>1. Mulai cepat</h2>
 <ol class="steps-list">
-  <li><b>Tambah koneksi</b> di menu <a data-view-link="conn">Koneksi</a>: satu untuk server lama (sumber), satu untuk server baru (tujuan). Klik <b>Tes Koneksi</b>, lalu <b>Simpan</b>.</li>
+  <li><b>Tambah koneksi</b> di menu <a data-view-link="conn">Koneksi</a>: satu untuk server lama (sumber), satu untuk server baru (tujuan). Klik <b>Tes Koneksi</b>, lalu <b>Simpan</b>. Hasil tes langsung menunjukkan apakah versi server <b>harus segera di-upgrade</b>; klik <b>ℹ Detail Server</b> untuk rinciannya.</li>
   <li><b>Audit</b> server lama di <a data-view-link="audit">Audit Upgrade</a> untuk melihat apa yang perlu disesuaikan sebelum upgrade.</li>
   <li><b>Pindahkan</b> seluruh database dengan <a data-view-link="clone">Clone Database</a>, atau siapkan tabel baru di <a data-view-link="designer">DB Designer</a>.</li>
   <li><b>Transfer data kustom</b> (tabel lama → tabel baru dengan kolom berbeda) di <a data-view-link="transfer">Transfer Kustom</a>.</li>
@@ -485,6 +485,20 @@
   <li><b>Periksa hasil</b> di <a data-view-link="reports">Laporan</a>. Setiap proses tercatat, termasuk yang gagal.</li>
 </ol>
 <div class="callout">💡 Prinsip aplikasi ini: <b>tidak ada data yang diubah tanpa Anda melihat dan menyetujuinya dulu</b>. Setiap aksi yang berisiko meminta konfirmasi.</div>
+<h3>Alur upgrade versi MariaDB (dilakukan mandiri)</h3>
+<p>Aplikasi ini <b>tidak mengganti versi server</b> — itu butuh akses ke mesin server dan dilakukan admin. Aplikasi merekomendasikan versi tujuan, lalu <b>memindahkan data tanpa rusak</b> dan membuktikan hasilnya identik. Cara yang disarankan adalah <i>side-by-side</i>: server baru berjalan di samping server lama.</p>
+<ol class="steps-list">
+  <li><b>Cek status versi</b> di <a data-view-link="conn">Koneksi</a> → Tes Koneksi / ℹ Detail Server. Status <span class="badge err">KRITIS</span> berarti sudah tidak menerima patch keamanan.</li>
+  <li><b>Backup penuh</b> server lama (mis. <code>mariadb-dump --all-databases --routines --triggers --events</code>) dan simpan di luar server.</li>
+  <li><b>Siapkan server baru</b> versi yang direkomendasikan (mis. MariaDB 11.4 LTS) di mesin/kontainer lain atau port lain. Server lama tetap berjalan.</li>
+  <li><b>Tambah koneksi</b> server baru, lalu jalankan <a data-view-link="audit">Audit Upgrade</a> (sumber = lama, tujuan = baru).</li>
+  <li><b>Pindahkan data</b> dengan <a data-view-link="clone">Clone Database</a>: centang MyISAM → InnoDB, tanggal 0000 → NULL, dan <i>Salin view, routine, trigger &amp; event</i>. Pastikan semua tabel <span class="badge ok">Terverifikasi identik</span>.</li>
+  <li><b>Buat ulang user &amp; GRANT</b> aplikasi di server baru (tidak ikut disalin).</li>
+  <li><b>Uji aplikasi</b> Anda ke server baru.</li>
+  <li><b>Pindah resmi</b>: hentikan penulisan ke server lama, clone ulang ke database tujuan yang kosong, aktifkan event (<code>ALTER EVENT … ENABLE</code>), arahkan aplikasi ke server baru.</li>
+  <li><b>Simpan server lama tanpa diubah</b> sampai server baru stabil — itulah jalur rollback Anda.</li>
+</ol>
+<div class="callout warn">⚠ Lompatan versi jauh (mis. 10.1 → 11.4) tidak didukung secara in-place oleh MariaDB (harus naik satu per satu seri). Memindahkan data ke server baru seperti di atas lebih aman, dan server lama tidak tersentuh.</div>
 </section>
 
 <section data-help="koneksi">
@@ -689,6 +703,8 @@
   <li><b>Transaksi atomik</b>: gagal di baris mana pun → ROLLBACK total.</li>
   <li><b>Zona waktu UTC</b> di kedua sesi: nilai TIMESTAMP tidak bergeser.</li>
   <li><b>Verifikasi checksum</b> per kolom &amp; per baris setelah transfer.</li>
+  <li><b>Batch dibatasi ukuran</b> (separuh <code>max_allowed_packet</code> tujuan): tabel ber-BLOB/TEXT besar tidak gagal di tengah.</li>
+  <li><b>Objek program disalin terakhir</b>: trigger dibuat setelah data masuk sehingga tidak mengubah data yang disalin; event dibuat nonaktif; objek yang sudah ada di tujuan tidak pernah ditimpa.</li>
   <li><b>Konfirmasi eksplisit</b> untuk semua aksi destruktif; backend menolak tanpa konfirmasi.</li>
   <li><b>Batalkan</b> kapan saja: query yang sedang berjalan dihentikan (KILL QUERY) lalu ROLLBACK.</li>
 </ul>
@@ -696,7 +712,7 @@
 
 <section data-help="laporan">
 <h2>11. Laporan</h2>
-<p>Setiap audit, clone, dan transfer menyimpan laporan JSON di <code>~/Library/Application Support/AcidatamaDBStudio/reports/</code>, termasuk SQL yang dijalankan, jumlah baris, checksum, dan error. Gunakan sebagai bukti migrasi.</p>
+<p>Setiap audit, clone (termasuk hasil salin view/routine/trigger/event), dan transfer menyimpan laporan JSON di <code>~/Library/Application Support/AcidatamaDBStudio/reports/</code>, termasuk SQL yang dijalankan, jumlah baris, checksum, dan error. Gunakan sebagai bukti migrasi.</p>
 </section>
 
 <section data-help="masalah">
@@ -711,6 +727,11 @@
 <tr><td>N baris bertanggal 0000-00-00</td><td>Tambah transformasi <i>Tanggal 0000 → NULL</i> dan pastikan kolom tujuan boleh NULL.</td></tr>
 <tr><td>Kolom tujuan NOT NULL belum dipetakan</td><td>Petakan kolom tersebut, beri nilai tetap, atau ubah kolom agar boleh NULL / punya default.</td></tr>
 <tr><td>Duplicate entry ... for key</td><td>Data sudah ada di tujuan: pakai INSERT IGNORE/UPSERT, atau kosongkan tabel tujuan.</td></tr>
+<tr><td>Status versi <span class="badge err">KRITIS</span></td><td>Versi server sudah End Of Life. Ikuti <i>Alur upgrade versi</i> di bagian Mulai cepat.</td></tr>
+<tr><td><code>Got a packet bigger than 'max_allowed_packet'</code></td><td>Satu baris sumber lebih besar dari batas server tujuan. Naikkan <code>max_allowed_packet</code> di server tujuan (mis. <code>SET GLOBAL max_allowed_packet = 1073741824</code>) lalu ulangi.</td></tr>
+<tr><td>Objek <span class="badge warn">PERINGATAN</span> — DEFINER tidak ada</td><td>Objek dibuat atas nama user koneksi. Buat user aslinya di server baru lalu simpan ulang objek lewat DB Designer bila DEFINER harus sama.</td></tr>
+<tr><td>Objek gagal — objek yang dirujuk tidak ada</td><td>View/routine merujuk tabel yang tidak ikut di-clone atau ada di database lain. Clone tabel tersebut dulu, lalu clone ulang (objek yang sudah ada dilewati).</td></tr>
+<tr><td>Event tidak berjalan di server baru</td><td>Sengaja dibuat DISABLE. Setelah pindah: <code>ALTER EVENT nama ENABLE</code> dan pastikan <code>event_scheduler=ON</code>.</td></tr>
 <tr><td>Foreign key gagal dipasang (clone)</td><td>Ada baris anak tanpa induk (data lama MyISAM). Bersihkan data lalu tambahkan FK lewat DB Designer.</td></tr>
 <tr><td>Struktur tabel berubah sejak pratinjau</td><td>Orang lain/aplikasi lain mengubah tabel. Klik Simpan lagi untuk pratinjau baru.</td></tr>
 </table>
