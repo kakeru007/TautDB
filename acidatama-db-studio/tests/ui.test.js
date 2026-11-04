@@ -22,7 +22,13 @@ const step = (m) => console.log('▶ ' + m);
   // — toast dari langkah sebelumnya bisa masih tampil sehingga menghasilkan race.)
   const saved = () => page.waitForFunction(() => document.getElementById('ds-dirty')?.textContent === '', null, { timeout: 15000 });
   const yes = async () => { await page.locator('#dialog-yes').waitFor({ state: 'visible' }); await page.click('#dialog-yes'); };
-  async function pick(id, text) {
+  // Daftar database diciutkan setelah satu dipilih: buka pemilihnya dulu bila tersembunyi.
+async function pickDb(name) {
+  if (!(await page.locator('#ds-db-pane').isVisible())) await page.click('#ds-db-current');
+  await page.locator(`#ds-dbs [data-db="${name}"]`).click();
+  await page.locator(`#ds-db-current[data-db="${name}"]`).waitFor();
+}
+async function pick(id, text) {
     await page.waitForFunction(([id, t]) => [...document.getElementById(id).options].some((o) => o.text.includes(t)), [id, text], { timeout: 15000 });
     const input = page.locator(`#${id}`).locator('xpath=..').locator('input.combo-input');
     await input.click();
@@ -127,7 +133,12 @@ const step = (m) => console.log('▶ ' + m);
   await page.click('#ds-new-db');
   await page.fill('#nd-name', 'ui_test');
   await yes();
-  await page.locator('#ds-dbs .item.active[data-db="ui_test"]').waitFor({ timeout: 10000 });
+  await page.locator('#ds-db-current[data-db="ui_test"]').waitFor({ timeout: 10000 });
+  if (await page.locator('#ds-db-pane').isVisible()) throw new Error('daftar database tidak diciutkan setelah database dipilih');
+  await page.keyboard.press('Meta+Shift+d');
+  await page.locator('#ds-db-filter:focus').waitFor();
+  await page.keyboard.press('Escape');
+  await page.locator('#ds-db-pane').waitFor({ state: 'hidden' });
   await page.click('#ds-new-table');
   await page.fill('#ds-name', 'produk');
   await page.click('#ds-add-col');
@@ -184,7 +195,7 @@ const step = (m) => console.log('▶ ' + m);
 
   step('Designer: buka tabel lama (10.1) & tab-tab');
   await pick('ds-conn', 'Lama 10.1');
-  await page.locator('#ds-dbs [data-db="legacy"]').click();
+  await pickDb('legacy');
   await page.locator('#ds-tables [data-table="pelanggan"]').click();
   await page.locator('#ds-cols').waitFor();
   await page.click('.tab[data-tab=data]');
@@ -195,7 +206,7 @@ const step = (m) => console.log('▶ ' + m);
   step('Designer: View & Fungsi');
   await page.keyboard.press('Meta+3');
   await pick('ds-conn', 'Baru 11.4');
-  await page.locator('#ds-dbs [data-db="ui_test"]').click();
+  await pickDb('ui_test');
   await page.click('#ds-kind [data-kind=VIEW]');
   await page.click('#ds-new-table');
   const ta = page.locator('#obj-body textarea');
