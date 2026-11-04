@@ -484,6 +484,8 @@
 
 <section data-help="mulai">
 <h2>1. Mulai cepat</h2>
+<p><b>Tata letak.</b> Bar menu di atas berisi Beranda, Koneksi, SQL Query, <b>Migrasi ▾</b>, Pengaturan, dan Panduan. Submenu <b>Migrasi</b> mengumpulkan alat untuk alur upgrade: Audit Upgrade, Clone Database, Transfer Kustom, dan Laporan. Klik untuk membuka, atau fokuskan lalu tekan <kbd>↓</kbd>; <kbd>↑</kbd>/<kbd>↓</kbd> pindah item, <kbd>Esc</kbd> atau klik di luar menutupnya. Menu <b>Migrasi</b> ikut tersorot saat salah satu halamannya terbuka, dan <kbd>⌘5</kbd>–<kbd>⌘8</kbd> langsung membuka halamannya. Di jendela sempit menu hanya menampilkan ikon; arahkan kursor untuk melihat namanya.</p>
+<p>Sidebar kiri adalah <b>explorer database</b> (lihat <a data-goto-help="designer">DB Designer</a>). Sembunyikan/tampilkan dengan tombol panel di kiri atas atau <kbd>⌘B</kbd>; bagian kiri ikon terisi saat explorer tampil. Di jendela sempit explorer tampil melayang di atas halaman.</p>
 <ol class="steps-list">
   <li><b>Tambah koneksi</b> di menu <a data-view-link="conn">Koneksi</a>: satu untuk server lama (sumber), satu untuk server baru (tujuan). Klik <b>Tes Koneksi</b>, lalu <b>Simpan</b>.</li>
   <li><b>Audit</b> server lama di <b>Migrasi</b> → <a data-view-link="audit">Audit Upgrade</a> untuk melihat apa yang perlu disesuaikan sebelum upgrade.</li>
@@ -605,7 +607,7 @@
 
 <section data-help="audit">
 <h2>6. Audit Upgrade</h2>
-<p>Pilih server sumber, (opsional) server tujuan, lalu database. Audit hanya membaca. Arti temuan:</p>
+<p>Buka dari <b>Migrasi</b> → <b>Audit Upgrade</b> (<kbd>⌘5</kbd>). Pilih server sumber, (opsional) server tujuan, lalu database. Audit hanya membaca. Arti temuan:</p>
 <table class="doc">
 <tr><th>Kategori</th><th>Arti &amp; tindakan</th></tr>
 <tr><td>versi</td><td>Tujuan lebih lama dari sumber = error (downgrade tidak didukung).</td></tr>
@@ -621,7 +623,7 @@
 
 <section data-help="clone">
 <h2>7. Clone Database</h2>
-<p>Untuk memindahkan seluruh tabel ke server versi baru. Urutan proses per tabel:</p>
+<p>Buka dari <b>Migrasi</b> → <b>Clone Database</b> (<kbd>⌘6</kbd>). Untuk memindahkan seluruh tabel ke server versi baru. Urutan proses per tabel:</p>
 <ol>
   <li>Membaca <code>SHOW CREATE TABLE</code> dan menyesuaikannya (engine, tanggal 0000, row format, charset). Foreign key dilepas sementara.</li>
   <li>Membuat tabel di tujuan. Bila gagal karena <i>error 1075</i> (AUTO_INCREMENT bukan kolom pertama index, umum di tabel eks-MyISAM), otomatis ditambah index <code>idx_auto_&lt;kolom&gt;</code>.</li>
@@ -634,6 +636,7 @@
 
 <section data-help="transfer">
 <h2>8. Transfer Kustom</h2>
+<p>Buka dari <b>Migrasi</b> → <b>Transfer Kustom</b> (<kbd>⌘7</kbd>).</p>
 <ol>
   <li>Pilih tabel <b>asal</b> dan tabel <b>tujuan</b> (bisa beda server). Kolom yang namanya sama otomatis dipetakan.</li>
   <li>Untuk tiap kolom tujuan, pilih <b>Diisi dengan</b>:
@@ -689,6 +692,7 @@
 
 <section data-help="laporan">
 <h2>11. Laporan</h2>
+<p>Buka dari <b>Migrasi</b> → <b>Laporan</b> (<kbd>⌘8</kbd>): daftar laporan bisa dicari dan dimuat ulang, klik satu laporan untuk melihat rinciannya. Laporan terakhir juga tampil di <a data-view-link="home">Beranda</a>.</p>
 <p>Setiap audit, clone, dan transfer menyimpan laporan JSON di <code>~/Library/Application Support/AcidatamaDBStudio/reports/</code>, termasuk SQL yang dijalankan, jumlah baris, checksum, dan error. Gunakan sebagai bukti migrasi.</p>
 </section>
 

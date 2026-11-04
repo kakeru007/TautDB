@@ -4,6 +4,8 @@ Aplikasi desktop macOS (Rust + Tauri 2) untuk **upgrade versi MariaDB** dan **tr
 
 ## Menu
 
+Audit Upgrade, Clone Database, Transfer Kustom, dan Laporan dikelompokkan di submenu **Migrasi** pada bar menu atas.
+
 | Menu | Fungsi |
 | :--- | :--- |
 | **Beranda** | Langkah kerja, status koneksi, laporan terakhir. |
