@@ -945,6 +945,123 @@ fn it_large_blob_batches() {
     tgt.query_drop("DROP DATABASE legacy_blob").unwrap();
 }
 
+// ============================================================================
+// Gabung beberapa database → satu database dengan prefix
+// ============================================================================
+
+fn merge_spec(prefix_a: &str, prefix_b: &str) -> crate::merge::MergeSpec {
+    use crate::merge::{MergeSource, MergeSpec};
+    MergeSpec {
+        src_conn: "src".into(),
+        sources: vec![
+            MergeSource { db: "legacy".into(), prefix: prefix_a.into(), tables: vec![] },
+            MergeSource { db: "legacy_b".into(), prefix: prefix_b.into(), tables: vec![] },
+        ],
+        tgt_conn: "tgt".into(),
+        tgt_db: "merged".into(),
+        convert_innodb: true,
+        fix_zero_dates: true,
+        row_format_dynamic: true,
+        to_utf8mb4: true,
+        existing: "skip".into(),
+        confirm_drop: false,
+        copy_objects: true,
+    }
+}
+
+#[test]
+fn it_merge_with_prefix() {
+    if !enabled() {
+        return;
+    }
+    let (mut src, mut tgt) = setup();
+    let log = |p: transfer::Progress| eprintln!("  [{}] {}", p.stage, p.message);
+    // Database kedua: nama tabel `kota` sama dengan legacy.kota; FK lintas database ke legacy.kota.
+    for q in [
+        "DROP DATABASE IF EXISTS legacy_b",
+        "CREATE DATABASE legacy_b CHARACTER SET utf8mb4",
+        "CREATE TABLE legacy_b.kota (id INT PRIMARY KEY, nama VARCHAR(50) NOT NULL) ENGINE=InnoDB",
+        "INSERT INTO legacy_b.kota VALUES (1,'Bandung'),(2,'Medan'),(3,'Makassar')",
+        "CREATE TABLE legacy_b.catatan (id INT PRIMARY KEY, kota_id INT NOT NULL, asal_id INT NOT NULL, isi TEXT,
+            KEY kota_id (kota_id), KEY asal_id (asal_id),
+            CONSTRAINT fk_catatan_kota FOREIGN KEY (kota_id) REFERENCES kota (id),
+            CONSTRAINT fk_catatan_asal FOREIGN KEY (asal_id) REFERENCES legacy.kota (id)) ENGINE=InnoDB",
+        "INSERT INTO legacy_b.catatan VALUES (1,3,1,'satu'),(2,1,2,'dua')",
+        "CREATE VIEW legacy_b.v_catatan AS SELECT c.id, k.nama, l.nama AS asal FROM legacy_b.catatan c JOIN legacy_b.kota k ON k.id=c.kota_id JOIN legacy.kota l ON l.id=c.asal_id",
+    ] {
+        src.query_drop(q).unwrap_or_else(|e| panic!("seed gagal: {e}\n{q}"));
+    }
+    tgt.query_drop("DROP DATABASE IF EXISTS merged").unwrap();
+
+    // Tanpa prefix: `kota` bentrok → pratinjau & eksekusi diblokir, tujuan tidak disentuh.
+    let p = crate::merge::preflight(&merge_spec("", "")).unwrap();
+    assert!(!p.ok, "bentrok harus terdeteksi");
+    assert!(p.issues.iter().any(|i| i.level == "error" && i.object == "legacy_b.kota"), "{:#?}", p.issues);
+    let r = crate::merge::run(&merge_spec("", ""), "it", &log);
+    assert!(!r.ok && r.tables.is_empty());
+    let exists: Option<String> = tgt.query_first("SELECT SCHEMA_NAME FROM information_schema.SCHEMATA WHERE SCHEMA_NAME='merged'").unwrap();
+    assert_eq!(exists, None, "eksekusi yang diblokir tidak boleh membuat database tujuan");
+
+    // Dengan prefix.
+    let p = crate::merge::preflight(&merge_spec("lg_", "b_")).unwrap();
+    assert!(p.ok, "{:#?}", p.issues);
+    let r = crate::merge::run(&merge_spec("lg_", "b_"), "it", &log);
+    eprintln!("MERGE: {}", r.summary);
+    for t in r.tables.iter().chain(&r.foreign_keys).chain(&r.objects) {
+        eprintln!("  {} ({}) {} {} {}", t.table, t.source, t.status, t.verdict, t.message);
+    }
+    assert!(r.ok, "{:#?}", r.issues);
+    let mut names: Vec<&str> = r.tables.iter().map(|t| t.table.as_str()).collect();
+    names.sort();
+    assert_eq!(names, ["b_catatan", "b_kota", "lg_alamat", "lg_kota", "lg_pelanggan"]);
+    assert!(r.tables.iter().all(|t| t.verdict == "TERVERIFIKASI"), "semua tabel harus identik");
+    assert_eq!(r.foreign_keys.len(), 3);
+    assert!(r.foreign_keys.iter().all(|f| f.status == "ok"), "{:#?}", r.foreign_keys);
+    // FK merujuk tabel berprefix di database tujuan, termasuk rujukan lintas database.
+    let refs: Vec<(String, String)> = tgt
+        .query("SELECT CONSTRAINT_NAME, REFERENCED_TABLE_NAME FROM information_schema.REFERENTIAL_CONSTRAINTS WHERE CONSTRAINT_SCHEMA='merged' ORDER BY 1")
+        .unwrap();
+    assert_eq!(
+        refs,
+        vec![
+            ("b_fk_catatan_asal".to_string(), "lg_kota".to_string()),
+            ("b_fk_catatan_kota".to_string(), "b_kota".to_string()),
+            ("lg_fk_alamat_kota".to_string(), "lg_kota".to_string()),
+        ]
+    );
+
+    // Objek: view berprefix dan merujuk tabel berprefix; trigger di tabel berprefix.
+    let st = |name: &str| r.objects.iter().find(|o| o.table == name).map(|o| o.status.clone()).unwrap_or_default();
+    for n in ["lg_v_alamat", "lg_a_ringkas", "lg_f_pajak", "lg_trg_kota", "b_v_catatan"] {
+        assert_eq!(st(n), "ok", "objek {n}");
+    }
+    // p_hitung (FROM kota) & ev_bersih (DELETE FROM alamat) menyebut tabel tanpa prefix → peringatan.
+    assert_eq!(st("lg_p_hitung"), "peringatan");
+    assert_eq!(st("lg_ev_bersih"), "peringatan");
+    let n: i64 = tgt.query_first("SELECT n FROM merged.lg_a_ringkas").unwrap().unwrap();
+    assert_eq!(n, 3);
+    let asal: String = tgt.query_first("SELECT asal FROM merged.b_v_catatan WHERE id=2").unwrap().unwrap();
+    assert_eq!(asal, "Surabaya", "view lintas database harus merujuk lg_kota");
+    let trg: String = tgt
+        .query_first(
+            "SELECT EVENT_OBJECT_TABLE FROM information_schema.TRIGGERS WHERE TRIGGER_SCHEMA='merged' AND TRIGGER_NAME='lg_trg_kota'",
+        )
+        .unwrap()
+        .unwrap();
+    assert_eq!(trg, "lg_kota");
+    let view_sql: String = tgt
+        .query_first("SELECT VIEW_DEFINITION FROM information_schema.VIEWS WHERE TABLE_SCHEMA='merged' AND TABLE_NAME='b_v_catatan'")
+        .unwrap()
+        .unwrap();
+    assert!(!view_sql.contains("`legacy"), "view masih merujuk database sumber: {view_sql}");
+
+    // Jalankan ulang: semua dilewati, tidak ada yang ditimpa.
+    let r2 = crate::merge::run(&merge_spec("lg_", "b_"), "it", &log);
+    assert!(r2.tables.iter().all(|t| t.status == "dilewati"), "{:#?}", r2.tables);
+    assert!(r2.objects.iter().all(|t| t.status == "dilewati"), "{:#?}", r2.objects);
+    // Database `legacy_b` dibiarkan untuk uji UI (Gabung).
+}
+
 #[test]
 fn it_server_detail() {
     if !enabled() {

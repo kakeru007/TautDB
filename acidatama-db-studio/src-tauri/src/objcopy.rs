@@ -13,7 +13,7 @@ use crate::clone::TableResult;
 use crate::db::{self, fq, q, row_strings};
 use mysql::prelude::*;
 use mysql::{Conn, Row};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 /// Lepas klausa `DEFINER=...` dari header CREATE (view/routine/trigger/event).
 pub fn strip_definer(sql: &str) -> String {
@@ -112,16 +112,68 @@ fn names(conn: &mut Conn, sql: &str, db: &str) -> Vec<Vec<Option<String>>> {
     conn.exec::<Row, _, _>(sql, (db,)).map(|r| r.iter().map(row_strings).collect()).unwrap_or_default()
 }
 
+/// Penggantian nama saat menggabungkan beberapa database ke satu database (fitur Gabung).
+pub struct Rename<'a> {
+    /// Prefix objek dari database sumber yang sedang disalin.
+    pub prefix: &'a str,
+    /// Prefix tiap database sumber yang ikut digabung — rujukan `db`.`objek` ke database ini ditulis ulang.
+    pub prefixes: &'a HashMap<String, String>,
+    /// Nama tabel/view/routine database sumber (huruf kecil) untuk mendeteksi rujukan tanpa kualifikasi.
+    pub local_names: &'a HashSet<String>,
+}
+
 struct Obj {
     kind: &'static str,
     name: String,
     sql: String,
     sql_mode: Option<String>,
     time_zone: Option<String>,
+    /// `db`.`nama` asal bila nama tujuan berbeda.
+    source: String,
+    /// Catatan dari penggantian nama (mis. rujukan tabel tanpa prefix di badan objek).
+    note: String,
+}
+
+impl Obj {
+    fn new(kind: &'static str, name: String, sql: String, sql_mode: Option<String>, time_zone: Option<String>) -> Self {
+        Obj { kind, name, sql, sql_mode, time_zone, source: String::new(), note: String::new() }
+    }
 }
 
 fn result(o: &Obj, status: &str, message: impl Into<String>, ddl: &str) -> TableResult {
-    TableResult { table: o.name.clone(), status: status.into(), message: message.into(), rows: 0, verdict: o.kind.into(), ddl: ddl.into() }
+    TableResult {
+        table: o.name.clone(),
+        status: status.into(),
+        message: message.into(),
+        verdict: o.kind.into(),
+        ddl: ddl.into(),
+        source: o.source.clone(),
+        ..Default::default()
+    }
+}
+
+/// Terapkan prefix ke nama objek & rujukan di definisinya. Gagal bila header tidak dikenali / nama terlalu panjang.
+fn apply_rename(o: &mut Obj, rn: &Rename, src_db: &str, tgt_db: &str) -> Result<(), String> {
+    let new_name = format!("{}{}", rn.prefix, o.name);
+    if new_name.chars().count() > 64 {
+        return Err(format!("Nama tujuan `{new_name}` lebih dari 64 karakter."));
+    }
+    let (sql, body_from) = crate::merge::rename_and_retarget(o.kind, &o.sql, rn.prefix, rn.prefixes, tgt_db)?;
+    if o.kind != "VIEW" && !rn.prefix.is_empty() {
+        // SHOW CREATE VIEW selalu menulis `db`.`tabel`; badan routine/trigger/event bisa memakai nama polos.
+        let refs = crate::merge::unqualified_refs(&sql, body_from, rn.local_names);
+        if !refs.is_empty() {
+            o.note = format!(
+                "Badan objek menyebut nama tanpa prefix ({}) — tidak diubah otomatis; periksa & sesuaikan dengan nama baru ({}…). ",
+                refs.join(", "),
+                rn.prefix
+            );
+        }
+    }
+    o.source = format!("{src_db}.{}", o.name);
+    o.name = new_name;
+    o.sql = sql;
+    Ok(())
 }
 
 /// Baca definisi semua objek program di `src_db`. Urutan: view, function, procedure, trigger, event.
@@ -132,9 +184,9 @@ fn read_objects(src: &mut Conn, src_db: &str, errors: &mut Vec<TableResult>) -> 
             table: name.into(),
             status: "gagal".into(),
             message: format!("Definisi tidak bisa dibaca dari sumber: {e}"),
-            rows: 0,
             verdict: kind.into(),
-            ddl: String::new(),
+            source: format!("{src_db}.{name}"),
+            ..Default::default()
         })
     };
 
@@ -142,7 +194,7 @@ fn read_objects(src: &mut Conn, src_db: &str, errors: &mut Vec<TableResult>) -> 
         let name = r[0].clone().unwrap_or_default();
         match src.query_first::<Row, _>(format!("SHOW CREATE VIEW {}", fq(src_db, &name))) {
             Ok(Some(row)) => match row_strings(&row).get(1).cloned().flatten() {
-                Some(sql) => out.push(Obj { kind: "VIEW", name, sql, sql_mode: None, time_zone: None }),
+                Some(sql) => out.push(Obj::new("VIEW", name, sql, None, None)),
                 None => push_err("VIEW", &name, "definisi kosong (hak akses kurang)".into()),
             },
             Ok(None) => push_err("VIEW", &name, "tidak ditemukan".into()),
@@ -159,13 +211,13 @@ fn read_objects(src: &mut Conn, src_db: &str, errors: &mut Vec<TableResult>) -> 
                 Ok(Some(row)) => {
                     let s = row_strings(&row);
                     match s.get(2).cloned().flatten() {
-                        Some(def) => out.push(Obj {
-                            kind: if kind == "FUNCTION" { "FUNCTION" } else { "PROCEDURE" },
+                        Some(def) => out.push(Obj::new(
+                            if kind == "FUNCTION" { "FUNCTION" } else { "PROCEDURE" },
                             name,
-                            sql: def,
-                            sql_mode: s.get(1).cloned().flatten(),
-                            time_zone: None,
-                        }),
+                            def,
+                            s.get(1).cloned().flatten(),
+                            None,
+                        )),
                         None => push_err(
                             if kind == "FUNCTION" { "FUNCTION" } else { "PROCEDURE" },
                             &name,
@@ -197,7 +249,7 @@ fn read_objects(src: &mut Conn, src_db: &str, errors: &mut Vec<TableResult>) -> 
             Ok(Some(row)) => {
                 let s = row_strings(&row);
                 match s.get(2).cloned().flatten() {
-                    Some(def) => out.push(Obj { kind: "TRIGGER", name, sql: def, sql_mode: s.get(1).cloned().flatten(), time_zone: None }),
+                    Some(def) => out.push(Obj::new("TRIGGER", name, def, s.get(1).cloned().flatten(), None)),
                     None => push_err("TRIGGER", &name, "definisi kosong".into()),
                 }
             }
@@ -211,13 +263,7 @@ fn read_objects(src: &mut Conn, src_db: &str, errors: &mut Vec<TableResult>) -> 
             Ok(Some(row)) => {
                 let s = row_strings(&row);
                 match s.get(3).cloned().flatten() {
-                    Some(def) => out.push(Obj {
-                        kind: "EVENT",
-                        name,
-                        sql: def,
-                        sql_mode: s.get(1).cloned().flatten(),
-                        time_zone: s.get(2).cloned().flatten(),
-                    }),
+                    Some(def) => out.push(Obj::new("EVENT", name, def, s.get(1).cloned().flatten(), s.get(2).cloned().flatten())),
                     None => push_err("EVENT", &name, "definisi kosong".into()),
                 }
             }
@@ -283,9 +329,30 @@ fn exec_with_mode(tgt: &mut Conn, o: &Obj, sql: &str) -> Result<(), String> {
 }
 
 /// Salin semua objek program `src_db` → `tgt_db`. Sesi `tgt` harus sudah `USE tgt_db`.
-pub fn copy_all(src: &mut Conn, tgt: &mut Conn, src_db: &str, tgt_db: &str, progress: &dyn Fn(String)) -> Vec<TableResult> {
+/// `rename` (fitur Gabung): nama objek diberi prefix dan rujukan ke database sumber ditulis ulang.
+pub fn copy_all(
+    src: &mut Conn,
+    tgt: &mut Conn,
+    src_db: &str,
+    tgt_db: &str,
+    rename: Option<&Rename>,
+    progress: &dyn Fn(String),
+) -> Vec<TableResult> {
     let mut results = Vec::new();
-    let objs = read_objects(src, src_db, &mut results);
+    let mut objs = read_objects(src, src_db, &mut results);
+    if let Some(rn) = rename {
+        let mut ok = Vec::with_capacity(objs.len());
+        for mut o in objs {
+            match apply_rename(&mut o, rn, src_db, tgt_db) {
+                Ok(()) => ok.push(o),
+                Err(e) => {
+                    o.source = format!("{src_db}.{}", o.name);
+                    results.push(result(&o, "gagal", e, &o.sql));
+                }
+            }
+        }
+        objs = ok;
+    }
     if objs.is_empty() {
         return results;
     }
@@ -313,7 +380,7 @@ pub fn copy_all(src: &mut Conn, tgt: &mut Conn, src_db: &str, tgt_db: &str, prog
         let before = pending.len();
         for o in pending {
             progress(format!("{} {} ({}/{})", o.kind, o.name, results.len() + 1, total));
-            let base = if o.kind == "VIEW" { retarget_db(&o.sql, src_db, tgt_db) } else { o.sql.clone() };
+            let base = if o.kind == "VIEW" && rename.is_none() { retarget_db(&o.sql, src_db, tgt_db) } else { o.sql.clone() };
             let base = if o.kind == "EVENT" { disable_event(&base) } else { base };
             let def = definer_of(&base);
             let definer_missing =
@@ -343,7 +410,7 @@ pub fn copy_all(src: &mut Conn, tgt: &mut Conn, src_db: &str, tgt_db: &str, prog
             }
             match r {
                 Ok(()) => {
-                    let mut msg = note;
+                    let mut msg = format!("{note}{}", o.note);
                     if o.kind == "EVENT" {
                         if !sql.contains("PRESERVE DISABLE") {
                             let _ = tgt.query_drop(format!("ALTER EVENT {} DISABLE", fq(tgt_db, &o.name)));
@@ -352,7 +419,7 @@ pub fn copy_all(src: &mut Conn, tgt: &mut Conn, src_db: &str, tgt_db: &str, prog
                     } else if msg.is_empty() {
                         msg = "Dibuat.".into();
                     }
-                    let status = if msg.contains("DEFINER") { "peringatan" } else { "ok" };
+                    let status = if msg.contains("DEFINER") || !o.note.is_empty() { "peringatan" } else { "ok" };
                     results.push(result(&o, status, msg.trim(), &sql));
                 }
                 Err(e) => {

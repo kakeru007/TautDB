@@ -200,7 +200,8 @@ function checklist(el, items, { placeholder = 'Cari…', emptyText = 'Tidak ada 
 
 /* ------------------------------------------------------------- Navigasi */
 let currentView = 'home';
-const VIEWS = ['home', 'conn', 'designer', 'query', 'audit', 'clone', 'transfer', 'reports', 'help', 'settings'];
+// Urutan = pintasan ⌘1…⌘9; view sesudah indeks 9 tidak punya pintasan angka.
+const VIEWS = ['home', 'conn', 'designer', 'query', 'audit', 'clone', 'transfer', 'reports', 'help', 'settings', 'merge'];
 
 async function go(view) {
   if (view === currentView) return;
@@ -807,10 +808,13 @@ const verdictLabel = {
 function renderClone(r, target) {
   const st = (s) => s === 'ok' ? 'ok' : s === 'dilewati' ? 'info' : s === 'peringatan' ? 'warn' : 'err';
   const objs = r.objects || [];
+  const what = r.kind === 'merge' ? 'Penggabungan' : 'Clone';
+  // Gabung: tampilkan asal objek di bawah nama tujuannya.
+  const nm = (t) => `${esc(t.table)}${t.source ? `<div class="hint">dari ${esc(t.source)}</div>` : ''}`;
   target.innerHTML = `
     <div class="card">
       <div class="verdict ${r.ok ? 'ok' : 'err'}">
-        <div class="big">${r.ok ? '✓ Clone selesai' : 'Clone selesai dengan masalah'}</div>
+        <div class="big">${r.ok ? `✓ ${what} selesai` : `${what} selesai dengan masalah`}</div>
         <div class="detail">${esc(r.summary)} · ${dur(r.duration_ms)}</div>
       </div>
       ${r.issues.length ? issuesView(r.issues) : ''}
@@ -818,7 +822,7 @@ function renderClone(r, target) {
       <div class="table-wrap"><table>
         <thead><tr><th>Tabel</th><th>Status</th><th>Baris</th><th>Verifikasi</th><th>Keterangan</th></tr></thead>
         <tbody>${r.tables.map((t) => `<tr>
-          <td class="mono">${esc(t.table)}</td>
+          <td class="mono">${nm(t)}</td>
           <td><span class="badge ${st(t.status)}">${esc(t.status.toUpperCase())}</span></td>
           <td class="num">${fmt(t.rows)}</td>
           <td>${t.verdict ? `<span class="badge ${verdictClass(t.verdict)}">${esc(verdictLabel[t.verdict] || t.verdict)}</span>` : ''}</td>
@@ -834,13 +838,167 @@ function renderClone(r, target) {
       ${objs.length ? `<h3>View, routine, trigger &amp; event</h3>
       <div class="table-wrap"><table>
         <thead><tr><th>Jenis</th><th>Nama</th><th>Status</th><th>Keterangan</th></tr></thead>
-        <tbody>${objs.map((t) => `<tr><td><span class="badge">${esc(t.verdict)}</span></td><td class="mono">${esc(t.table)}</td>
+        <tbody>${objs.map((t) => `<tr><td><span class="badge">${esc(t.verdict)}</span></td><td class="mono">${nm(t)}</td>
           <td><span class="badge ${st(t.status)}">${esc(t.status.toUpperCase())}</span></td>
           <td class="small" style="white-space:pre-wrap" title="${esc(t.ddl)}">${esc(t.message)}</td></tr>`).join('')}</tbody>
       </table></div>` : ''}
       <p class="hint" style="margin-top:10px">Laporan: <span class="mono">${esc(r.report_path || '-')}</span></p>
     </div>`;
 }
+
+/* ------------------------------------------------------------- Gabung database */
+// Per database: { on, prefix, edited } — prefix yang diubah manual tidak ditimpa saran otomatis.
+const mg = { dbs: [], rows: {} };
+const SYSTEM_DBS = ['information_schema', 'performance_schema', 'mysql', 'sys'];
+
+/** Saran prefix seperti skrip CLI: database "induk" (mis. `iac`) tanpa prefix, `iac_hrd` → `hrd_`, lainnya `nama_`. */
+function mergeDefaultPrefix(db, selected) {
+  const clean = (s) => s.replace(/[^A-Za-z0-9_$]/g, '_');
+  const base = selected.filter((b) => b !== db && db.startsWith(b + '_')).sort((x, y) => y.length - x.length)[0];
+  if (base) return clean(db.slice(base.length + 1)) + '_';
+  if (selected.some((o) => o !== db && o.startsWith(db + '_'))) return '';
+  return clean(db) + '_';
+}
+
+function mergeSelected() { return mg.dbs.filter((d) => mg.rows[d]?.on); }
+
+function mergeRender() {
+  const el = $('merge-dbs');
+  if (!mg.dbs.length) { el.innerHTML = '<div class="muted small pad">Pilih koneksi sumber dulu.</div>'; return; }
+  const sel = mergeSelected();
+  for (const d of sel) if (!mg.rows[d].edited) mg.rows[d].prefix = mergeDefaultPrefix(d, sel);
+  const qv = (el.querySelector('.cl-head input')?.value || '').toLowerCase();
+  if (!el.querySelector('.cl-head')) {
+    el.innerHTML = `<div class="cl-head"><input placeholder="Cari database…"><span class="cl-count"></span></div><div class="cl-body"></div>`;
+    el.querySelector('.cl-head input').addEventListener('input', mergeRender);
+  }
+  const vis = mg.dbs.filter((d) => !qv || d.toLowerCase().includes(qv));
+  el.querySelector('.cl-body').innerHTML = vis.map((d) => {
+    const r = mg.rows[d];
+    return `<div class="merge-row" data-db="${esc(d)}">
+      <label class="check" title="${esc(d)}"><input type="checkbox" ${r.on ? 'checked' : ''}> ${esc(d)}</label>
+      <input class="merge-prefix mono" value="${esc(r.on ? r.prefix : '')}" placeholder="${r.on ? '(tanpa prefix)' : ''}" ${r.on ? '' : 'disabled'} aria-label="Prefix untuk ${esc(d)}">
+    </div>`;
+  }).join('') || '<div class="muted small pad">Tidak ada database.</div>';
+  el.querySelector('.cl-count').textContent = `${fmt(sel.length)} dari ${fmt(mg.dbs.length)} database dipilih`;
+  $('merge-plan').innerHTML = '';
+}
+
+$('merge-dbs').addEventListener('change', (e) => {
+  const row = e.target.closest('.merge-row');
+  if (!row || e.target.type !== 'checkbox') return;
+  const r = mg.rows[row.dataset.db];
+  r.on = e.target.checked;
+  if (!r.on) r.edited = false;
+  mergeRender();
+});
+$('merge-dbs').addEventListener('input', (e) => {
+  if (!e.target.classList.contains('merge-prefix')) return;
+  const r = mg.rows[e.target.closest('.merge-row').dataset.db];
+  r.prefix = e.target.value.trim();
+  r.edited = true;
+  $('merge-plan').innerHTML = '';
+});
+
+$('merge-src').addEventListener('change', safe(async () => {
+  mg.dbs = [];
+  mg.rows = {};
+  $('merge-dbs').innerHTML = '';
+  if ($('merge-src').value) {
+    $('merge-dbs').innerHTML = '<div class="muted small pad">Memuat database…</div>';
+    mg.dbs = (await getDbs($('merge-src').value)).filter((d) => !SYSTEM_DBS.includes(d.toLowerCase()));
+    for (const d of mg.dbs) mg.rows[d] = { on: false, prefix: '', edited: false };
+    $('merge-dbs').innerHTML = '';
+  }
+  mergeRender();
+}));
+
+function mergeSpec() {
+  return {
+    src_conn: $('merge-src').value,
+    sources: mergeSelected().map((db) => ({ db, prefix: mg.rows[db].prefix, tables: [] })),
+    tgt_conn: $('merge-tgt').value, tgt_db: $('merge-tgt-db').value.trim(),
+    convert_innodb: $('merge-innodb').checked, fix_zero_dates: $('merge-zero').checked,
+    row_format_dynamic: $('merge-dynamic').checked, to_utf8mb4: $('merge-utf8mb4').checked,
+    existing: $('merge-existing').value, confirm_drop: false,
+    copy_objects: $('merge-objects').checked,
+  };
+}
+
+function mergeCheck(spec) {
+  if (!spec.src_conn) throw 'Pilih koneksi sumber.';
+  if (spec.sources.length < 1) throw 'Centang minimal satu database sumber.';
+  if (!spec.tgt_conn || !spec.tgt_db) throw 'Pilih koneksi tujuan & isi nama database tujuan.';
+  if (spec.src_conn === spec.tgt_conn && spec.sources.some((s) => s.db === spec.tgt_db)) throw 'Database tujuan tidak boleh salah satu database sumber di server yang sama.';
+  const bad = spec.sources.find((s) => !/^[A-Za-z0-9_$]*$/.test(s.prefix));
+  if (bad) throw `Prefix "${bad.prefix}" untuk ${bad.db} hanya boleh huruf, angka, _ atau $.`;
+}
+
+function renderMergePlan(p, target) {
+  const act = { buat: ['ok', 'BUAT'], lewati: ['info', 'LEWATI'], drop: ['err', 'DROP & BUAT'], bentrok: ['err', 'BENTROK'] };
+  // Bentrok dulu agar terlihat walau daftarnya panjang.
+  const items = [...p.items].sort((a, b) => (a.action === 'bentrok' ? 0 : 1) - (b.action === 'bentrok' ? 0 : 1));
+  const n = (k) => p.items.filter((i) => i.kind === 'TABLE' && i.action === k).length;
+  target.innerHTML = `
+    <div class="card">
+      <div class="verdict ${p.ok ? 'ok' : 'err'}">
+        <div class="big">${p.ok ? '✓ Pemetaan siap' : 'Ada bentrok — perbaiki prefix dulu'}</div>
+        <div class="detail">${fmt(p.items.length)} objek · tabel: ${fmt(n('buat'))} dibuat, ${fmt(n('lewati'))} dilewati, ${fmt(n('drop'))} di-DROP, ${fmt(n('bentrok'))} bentrok</div>
+      </div>
+      ${p.issues.length ? issuesView(p.issues) : ''}
+      <h3>Pemetaan nama</h3>
+      <div class="table-wrap" style="max-height:360px"><table>
+        <thead><tr><th>Jenis</th><th>Asal</th><th>Nama tujuan</th><th>Aksi</th></tr></thead>
+        <tbody>${items.map((i) => `<tr><td><span class="badge">${esc(i.kind)}</span></td>
+          <td class="mono">${esc(i.src_db)}.${esc(i.name)}</td><td class="mono">${esc(i.tgt_name)}</td>
+          <td><span class="badge ${act[i.action]?.[0] || ''}">${esc(act[i.action]?.[1] || i.action)}</span></td></tr>`).join('')
+          || '<tr><td colspan="4" class="muted">Tidak ada objek.</td></tr>'}</tbody>
+      </table></div>
+    </div>`;
+}
+
+$('merge-preview').onclick = (e) => busy(e.currentTarget, async () => {
+  const spec = mergeSpec();
+  mergeCheck(spec);
+  $('merge-result').innerHTML = '';
+  renderMergePlan(await api('preflight_merge', { spec }), $('merge-plan'));
+});
+
+$('merge-run').onclick = async () => {
+  const spec = mergeSpec();
+  try { mergeCheck(spec); } catch (e) { return fail(e); }
+  let plan;
+  try { plan = await api('preflight_merge', { spec }); } catch (e) { return fail(e); }
+  renderMergePlan(plan, $('merge-plan'));
+  if (!plan.ok) return fail('Ada bentrok nama atau nama terlalu panjang — lihat pratinjau, lalu ubah prefix.');
+  const src = conns.find((c) => c.id === spec.src_conn), tgt = conns.find((c) => c.id === spec.tgt_conn);
+  const drop = spec.existing === 'drop';
+  const tables = plan.items.filter((i) => i.kind === 'TABLE');
+  const ok = await dialog({
+    title: 'Mulai gabung database?',
+    body: `<ul>
+      <li>Dari <b>${esc(src.name)}</b> · ${spec.sources.map((s) => `<span class="mono">${esc(s.db)}</span> → <span class="mono">${esc(s.prefix || '(tanpa prefix)')}</span>`).join(', ')} <span class="badge ok">hanya dibaca</span></li>
+      <li>Ke <b>${esc(tgt.name)}</b> · <span class="mono">${esc(spec.tgt_db)}</span></li>
+      <li>${fmt(tables.length)} tabel · tiap tabel 1 transaksi + verifikasi checksum · FK dipasang setelah semua data masuk</li>
+      ${spec.copy_objects ? '<li>View, routine, trigger &amp; event diberi prefix dan disalin setelah data selesai (event dibuat nonaktif)</li>' : ''}
+      ${drop ? '<li class="danger-text"><b>Tabel bernama sama di tujuan akan di-DROP (dihapus permanen).</b></li>' : '<li>Tabel yang sudah ada di tujuan dilewati.</li>'}
+    </ul>`,
+    ack: drop ? `Saya paham tabel di ${spec.tgt_db} yang bernama sama akan dihapus permanen.` : null,
+    yes: 'Mulai Gabung', danger: drop,
+  });
+  if (!ok) return;
+  spec.confirm_drop = drop;
+  showProgress('Gabung database…');
+  try {
+    const r = await api('run_merge', { spec });
+    $('merge-plan').innerHTML = '';
+    renderClone(r, $('merge-result'));
+    delete cache.dbs[spec.tgt_conn];
+    dropTableCache(spec.tgt_conn, spec.tgt_db);
+    toast(r.ok ? 'Penggabungan selesai.' : 'Penggabungan selesai dengan masalah — lihat hasil.', r.ok ? 'ok' : 'err');
+  } catch (e) { fail(e); }
+  finally { hideProgress(); }
+};
 
 /* ------------------------------------------------------------- Transfer kustom */
 const tr = { srcCols: [], tgtCols: [], map: {} };
@@ -1114,10 +1272,11 @@ function renderTransferReport(r, target) {
 
 /* ------------------------------------------------------------- Laporan */
 const reportKind = (f) => {
-  const k = f.startsWith('transfer_') ? ['TRANSFER', 'acc'] : f.startsWith('clone_') ? ['CLONE', 'ok'] : f.startsWith('audit_') ? ['AUDIT', 'info'] : ['', ''];
+  const k = f.startsWith('transfer_') ? ['TRANSFER', 'acc'] : f.startsWith('clone_') ? ['CLONE', 'ok']
+    : f.startsWith('merge_') ? ['GABUNG', 'ok'] : f.startsWith('audit_') ? ['AUDIT', 'info'] : ['', ''];
   return `<span class="badge ${k[1]}">${k[0]}</span>`;
 };
-const reportName = (f) => f.replace(/^(transfer|clone|audit)_/, '').replace(/\.json$/, '');
+const reportName = (f) => f.replace(/^(transfer|clone|merge|audit)_/, '').replace(/\.json$/, '');
 let reportsAll = [];
 
 async function loadReports() {
@@ -1143,7 +1302,7 @@ async function openReport(file) {
   const r = await api('read_report', { file });
   const view = $('report-view');
   if (r.kind === 'transfer') renderTransferReport(r, view);
-  else if (r.kind === 'clone') renderClone(r, view);
+  else if (r.kind === 'clone' || r.kind === 'merge') renderClone(r, view);
   else if (r.kind === 'audit') renderAudit(r, view);
   else view.innerHTML = `<div class="card"><pre>${esc(JSON.stringify(r, null, 2))}</pre></div>`;
 }
@@ -3333,7 +3492,7 @@ window.addEventListener('beforeunload', (e) => { if (isDirty() || qg.tabs.some((
   else if (last && VIEWS.includes(last) && last !== 'home') await go(last);
   else renderHome().catch(fail);
   // Isi ulang pilihan dropdown yang diingat (koneksi → database → tabel). q-conn diatur oleh tab query.
-  for (const [c] of [['clone-src'], ['tr-src'], ['tr-tgt']]) {
+  for (const [c] of [['clone-src'], ['merge-src'], ['tr-src'], ['tr-tgt']]) {
     if ($(c).value) $(c).dispatchEvent(new Event('change'));
   }
   if ($('audit-src').value) $('audit-src').dispatchEvent(new Event('change'));
