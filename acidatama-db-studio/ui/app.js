@@ -456,7 +456,8 @@ async function getDbs(connId, force = false) {
 async function getTables(connId, dbName, force = false) {
   if (!connId || !dbName) return [];
   const k = connId + '|' + dbName;
-  if (force) sqlCacheDrop(connId, dbName);
+  // Daftar view/fungsi/prosedur dipertahankan: explorer merendernya langsung dari cache dan tidak memuat ulang sendiri.
+  if (force) sqlCacheDrop(connId, dbName, { keepObjs: true });
   if (force || !cache.tables[k]) cache.tables[k] = await api('list_tables', { connId, dbName });
   return cache.tables[k];
 }
@@ -1849,9 +1850,9 @@ function getCols(connId, dbName, table) {
   return cache.cols[k];
 }
 /* Buang cache metadata (mis. setelah DDL) agar saran memakai struktur terbaru. dbName null = seluruh koneksi. */
-function sqlCacheDrop(connId, dbName = null) {
+function sqlCacheDrop(connId, dbName = null, { keepObjs = false } = {}) {
   const pre = connId + '|' + (dbName != null ? dbName + '|' : '');
-  for (const store of [cache.cols, cache.tables, cache.objs]) for (const k of Object.keys(store || {})) if ((k + '|').startsWith(pre)) delete store[k];
+  for (const store of keepObjs ? [cache.cols, cache.tables] : [cache.cols, cache.tables, cache.objs]) for (const k of Object.keys(store || {})) if ((k + '|').startsWith(pre)) delete store[k];
   if (dbName == null) delete cache.dbs[connId];
 }
 
