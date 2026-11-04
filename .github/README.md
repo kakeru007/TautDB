@@ -6,6 +6,8 @@
 
 ## Fitur
 
+Audit Upgrade, Clone Database, Transfer Kustom, dan Laporan dikelompokkan di submenu **Migrasi** pada bar menu atas.
+
 | Menu | Fungsi |
 | :--- | :--- |
 | **Koneksi** | Profil server; password di macOS Keychain; TLS dengan verifikasi sertifikat. |
