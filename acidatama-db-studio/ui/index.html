@@ -30,40 +30,58 @@
   </defs>
 </svg>
 <div class="app">
-  <aside class="sidebar">
-    <div class="brand">
+  <header class="topbar">
+    <button class="btn icon ghost explorer-toggle" id="explorer-toggle" title="Tampilkan/sembunyikan explorer database (⌘B)" aria-controls="explorer">☰</button>
+    <div class="brand" title="ACIDATAMA DB STUDIO · MariaDB toolkit&#10;🔒 Password di macOS Keychain&#10;🛡 Strict mode &amp; verifikasi checksum">
       <svg class="logo" role="img" aria-label="Logo ACIDATAMA DB STUDIO"><use href="#logo-db"/></svg>
       <div>
         <div class="brand-kicker">ACIDATAMA</div>
         <div class="wordmark"><span class="g">DB</span> STUDIO</div>
-        <div class="tagline" title="Designer · Query · Upgrade · Transfer"><i class="g"></i><i class="o"></i>MARIADB TOOLKIT</div>
       </div>
     </div>
     <nav>
-      <div class="nav-group">Mulai</div>
-      <button class="nav active" data-view="home"><span class="ico">⌂</span>Beranda<kbd>⌘1</kbd></button>
-      <button class="nav" data-view="conn"><span class="ico">⛁</span>Koneksi<kbd>⌘2</kbd></button>
-      <div class="nav-group">Alat</div>
-      <button class="nav" data-view="designer"><span class="ico">▦</span>DB Designer<kbd>⌘3</kbd></button>
-      <button class="nav" data-view="query"><span class="ico">⌨</span>SQL Query<kbd>⌘4</kbd></button>
-      <button class="nav" data-view="audit"><span class="ico">✓</span>Audit Upgrade<kbd>⌘5</kbd></button>
-      <button class="nav" data-view="clone"><span class="ico">⇉</span>Clone Database<kbd>⌘6</kbd></button>
-      <button class="nav" data-view="transfer"><span class="ico">⇄</span>Transfer Kustom<kbd>⌘7</kbd></button>
-      <div class="nav-group">Lainnya</div>
-      <button class="nav" data-view="reports"><span class="ico">☰</span>Laporan<kbd>⌘8</kbd></button>
-      <button class="nav" data-view="settings"><span class="ico">⚙</span>Pengaturan<kbd>⌘,</kbd></button>
-      <button class="nav" data-view="help"><span class="ico">?</span>Panduan<kbd>⌘9</kbd></button>
+      <button class="nav active" data-view="home" title="Beranda (⌘1)"><span class="ico">⌂</span><span class="lbl">Beranda</span></button>
+      <button class="nav" data-view="conn" title="Koneksi (⌘2)"><span class="ico">⛁</span><span class="lbl">Koneksi</span></button>
+      <span class="nav-sep" aria-hidden="true"></span>
+      <button class="nav" data-view="query" title="SQL Query (⌘4)"><span class="ico">⌨</span><span class="lbl">SQL Query</span></button>
+      <button class="nav" data-view="audit" title="Audit Upgrade (⌘5)"><span class="ico">✓</span><span class="lbl">Audit Upgrade</span></button>
+      <button class="nav" data-view="clone" title="Clone Database (⌘6)"><span class="ico">⇉</span><span class="lbl">Clone Database</span></button>
+      <button class="nav" data-view="transfer" title="Transfer Kustom (⌘7)"><span class="ico">⇄</span><span class="lbl">Transfer Kustom</span></button>
+      <span class="nav-sep" aria-hidden="true"></span>
+      <button class="nav" data-view="reports" title="Laporan (⌘8)"><span class="ico">☰</span><span class="lbl">Laporan</span></button>
+      <button class="nav" data-view="settings" title="Pengaturan (⌘,)"><span class="ico">⚙</span><span class="lbl">Pengaturan</span></button>
+      <button class="nav" data-view="help" title="Panduan (⌘9)"><span class="ico">?</span><span class="lbl">Panduan</span></button>
     </nav>
-    <div class="sidebar-foot small muted">
+    <div class="topbar-end">
+      <button class="btn small ghost lock-btn" id="lock-now" hidden title="Kunci sekarang (⌃⌘L)">🔒 Kunci</button>
       <div class="seg theme-seg" title="Tema tampilan">
         <button class="seg-btn" data-theme-set="light" title="Terang">☀︎</button>
         <button class="seg-btn" data-theme-set="dark" title="Gelap">☾</button>
         <button class="seg-btn" data-theme-set="system" title="Ikuti sistem macOS">◐</button>
       </div>
-      <button class="btn small ghost lock-btn" id="lock-now" hidden title="⌃⌘L">🔒 Kunci sekarang</button>
-      <div>🔒 Password di macOS Keychain</div>
-      <div>🛡 Strict mode &amp; verifikasi checksum</div>
     </div>
+  </header>
+
+  <aside class="explorer ds-tree" id="explorer" aria-label="Explorer database">
+    <label class="ds-conn">Koneksi<select id="ds-conn" class="conn-select combo"></select></label>
+    <div class="tree-head">
+      <b>Database</b>
+      <button class="btn small" id="ds-new-db" title="Buat database baru">+ Database</button>
+    </div>
+    <input class="filter" id="ds-db-filter" placeholder="Cari database…">
+    <div id="ds-dbs" class="item-list compact"></div>
+    <div id="ds-tables-head" hidden>
+      <div class="tree-head"><b id="ds-tables-title">Isi database</b>
+        <button class="btn small primary" id="ds-new-table">+ Tabel</button></div>
+      <div class="seg" id="ds-kind">
+        <button class="seg-btn active" data-kind="TABLE">Tabel</button>
+        <button class="seg-btn" data-kind="VIEW">View</button>
+        <button class="seg-btn" data-kind="FUNCTION">Fungsi</button>
+        <button class="seg-btn" data-kind="PROCEDURE">Prosedur</button>
+      </div>
+    </div>
+    <input class="filter" id="ds-table-filter" placeholder="Cari…" hidden>
+    <div id="ds-tables" class="item-list compact"></div>
   </aside>
 
   <main id="main">
@@ -161,29 +179,8 @@
           <h1>DB Designer <button class="help-btn" data-goto-help="designer" title="Bantuan">?</button></h1>
           <p class="muted">Buat &amp; ubah database, tabel, kolom, index, dan foreign key. Setiap perubahan ditampilkan sebagai SQL sebelum dijalankan.</p>
         </div>
-        <label class="inline-label">Koneksi <select id="ds-conn" class="conn-select combo"></select></label>
       </header>
       <div class="designer">
-        <div class="ds-tree card">
-          <div class="tree-head">
-            <b>Database</b>
-            <button class="btn small" id="ds-new-db" title="Buat database baru">+ Database</button>
-          </div>
-          <input class="filter" id="ds-db-filter" placeholder="Cari database…">
-          <div id="ds-dbs" class="item-list compact"></div>
-          <div id="ds-tables-head" hidden>
-            <div class="tree-head"><b id="ds-tables-title">Isi database</b>
-              <button class="btn small primary" id="ds-new-table">+ Tabel</button></div>
-            <div class="seg" id="ds-kind">
-              <button class="seg-btn active" data-kind="TABLE">Tabel</button>
-              <button class="seg-btn" data-kind="VIEW">View</button>
-              <button class="seg-btn" data-kind="FUNCTION">Fungsi</button>
-              <button class="seg-btn" data-kind="PROCEDURE">Prosedur</button>
-            </div>
-          </div>
-          <input class="filter" id="ds-table-filter" placeholder="Cari…" hidden>
-          <div id="ds-tables" class="item-list compact"></div>
-        </div>
         <div class="ds-editor" id="ds-editor">
           <div class="card empty-state">
             <div class="big-ico">▦</div>
@@ -213,6 +210,7 @@
           <div class="actions tight" style="margin-top:8px"><button class="btn small ghost" id="q-history-clear" hidden>Hapus semua riwayat</button></div>
         </div>
         <div class="q-main">
+          <div class="q-tabs" id="q-tabs" role="tablist" title="Klik dua kali area kosong untuk tab baru"></div>
           <div class="card q-toolbar">
             <div class="q-row">
               <label>Koneksi<select id="q-conn" class="conn-select combo"></select></label>
@@ -233,7 +231,7 @@
               <button class="btn" id="q-run-all" title="⇧⌘↵">Jalankan semua <kbd>⇧⌘↵</kbd></button>
               <button class="btn danger" id="q-cancel" hidden>■ Batalkan</button>
               <span class="sep-v"></span>
-              <button class="btn ghost" id="q-new" title="Query baru">＋ Baru</button>
+              <button class="btn ghost" id="q-new" title="Tab query baru (⌘T)">＋ Tab baru</button>
               <button class="btn" id="q-save" title="⌘S">Simpan <kbd>⌘S</kbd></button>
               <button class="btn ghost" id="q-save-as">Simpan sebagai…</button>
               <span class="spacer"></span>
@@ -426,6 +424,8 @@
           <button class="seg-btn" data-theme-set="system">◐ Ikuti sistem</button>
         </div>
         <p class="hint" id="theme-hint"></p>
+        <label class="check" style="margin-top:14px"><input type="checkbox" id="set-suggest"> Saran otomatis saat mengetik SQL (tabel, kolom, kata kunci, fungsi)</label>
+        <p class="hint">Bila dimatikan, saran tetap bisa dibuka manual dengan <kbd>⌃Space</kbd> atau <kbd>⌥Esc</kbd>.</p>
       </div>
       <div class="card">
         <h2>🔒 Kunci aplikasi</h2>
@@ -439,7 +439,7 @@
             </select>
           </label>
         </div>
-        <p class="hint">Saat terkunci, seluruh perintah ke database ditolak oleh aplikasi (bukan hanya disembunyikan). Kunci manual: <kbd>⌃⌘L</kbd> atau tombol di bawah sidebar.</p>
+        <p class="hint">Saat terkunci, seluruh perintah ke database ditolak oleh aplikasi (bukan hanya disembunyikan). Kunci manual: <kbd>⌃⌘L</kbd> atau tombol 🔒 Kunci di bar atas.</p>
       </div>
       <div class="card">
         <h2>🔑 Password aplikasi <span class="hint">(opsional)</span></h2>
@@ -501,7 +501,7 @@
 
 <section data-help="designer">
 <h2>3. DB Designer</h2>
-<p>Seperti designer di Navicat: pilih koneksi di kanan atas, lalu database di panel kiri.</p>
+<p>Seperti designer di Navicat: <b>explorer database</b> selalu ada di sidebar kiri di semua halaman. Pilih koneksi di bagian atasnya, lalu database, lalu klik tabel/objek — halaman Designer terbuka otomatis. Sembunyikan/tampilkan explorer dengan tombol ☰ atau <kbd>⌘B</kbd>.</p>
 <h3>Database</h3>
 <ul>
   <li><b>+ Database</b>: isi nama dan collation (disarankan <code>utf8mb4_unicode_ci</code>).</li>
@@ -544,6 +544,23 @@
   <li>Beberapa statement dipisah <code>;</code>. Untuk procedure/trigger bisa memakai <code>DELIMITER $$</code> seperti di klien MySQL.</li>
   <li>Hasil setiap statement tampil di tab terpisah (maks. baris tampil bisa diatur). <b>Salin</b> menyalin hasil sebagai tabel (bisa ditempel ke Excel).</li>
 </ol>
+<h3>Saran saat mengetik</h3>
+<ul>
+  <li>Saat Anda mengetik, muncul daftar saran: <b>kolom</b> dari tabel yang ada di statement (FROM/JOIN/UPDATE), <b>tabel/view</b> setelah FROM/JOIN/INTO/UPDATE, <b>database</b> setelah USE, serta <b>kata kunci</b> dan <b>fungsi</b> SQL.</li>
+  <li>Ketik <code>alias.</code> atau <code>tabel.</code> untuk melihat kolomnya, dan <code>database.</code> untuk melihat tabelnya.</li>
+  <li><kbd>↑</kbd>/<kbd>↓</kbd> memilih, <kbd>↵</kbd> atau <kbd>Tab</kbd> memasukkan, <kbd>Esc</kbd> menutup. Buka manual dengan <kbd>⌃Space</kbd> atau <kbd>⌥Esc</kbd>.</li>
+  <li>Nama kolom yang sama di beberapa tabel otomatis diberi awalan alias. Nama yang perlu dikutip otomatis diberi <code>`backtick`</code>.</li>
+  <li>Daftar tabel/kolom dimuat dari server sekali lalu disimpan sementara; diperbarui otomatis setelah perintah struktur (CREATE/ALTER/DROP). Bisa dimatikan di <a data-view-link="settings">Pengaturan</a>.</li>
+</ul>
+<h3>Banyak tab query</h3>
+<ul>
+  <li>Klik <b>＋</b> di baris tab (atau <kbd>⌘T</kbd>) untuk membuka tab baru. Pindah tab dengan klik atau <kbd>⇧⌘[</kbd> / <kbd>⇧⌘]</kbd>; tutup dengan <b>×</b> atau klik tengah.</li>
+  <li>Setiap tab punya <b>koneksi, database, mode, editor, dan hasil sendiri</b>. Tab baru selalu mulai di mode <b>Baca saja</b>.</li>
+  <li>Setiap tab memakai <b>sesi server terpisah</b>: transaksi yang terbuka di satu tab tidak memengaruhi tab lain. Titik kuning pada tab = transaksi terbuka, titik biru = query sedang berjalan.</li>
+  <li>Menutup tab dengan transaksi terbuka akan <b>me-ROLLBACK</b> transaksi itu (diminta konfirmasi dulu).</li>
+  <li>Membuka query tersimpan yang sudah terbuka akan berpindah ke tab-nya; query lain dibuka di tab kosong atau tab baru, jadi isi tab yang sedang dikerjakan tidak tertimpa.</li>
+  <li>Isi semua tab diingat dan dipulihkan saat aplikasi dibuka lagi (transaksi tidak ikut dipulihkan).</li>
+</ul>
 <table class="doc">
 <tr><th>Mode</th><th>Perilaku</th></tr>
 <tr><td>🔒 Baca saja</td><td>Hanya SELECT, SHOW, DESCRIBE, EXPLAIN, WITH, USE. Dijalankan dalam transaksi <code>READ ONLY</code> lalu dibatalkan — tidak mungkin mengubah data. Mode default.</td></tr>
@@ -569,7 +586,7 @@
 <ul>
   <li>Aktifkan di <a data-view-link="settings">Pengaturan</a>. Aplikasi terkunci saat dibuka, saat tidak aktif selama waktu yang dipilih, atau saat Anda menekan <kbd>⌃⌘L</kbd>.</li>
   <li>Buka kunci dengan <b>sidik jari (Touch ID)</b>. Bila Touch ID belum diatur di Mac, macOS meminta <b>password login Mac</b>.</li>
-  <li><b>Tema</b>: Terang, Gelap, atau Ikuti sistem — di Pengaturan, tombol ☀︎ ☾ ◐ di bawah sidebar, atau <kbd>⇧⌘T</kbd>.</li>
+  <li><b>Tema</b>: Terang, Gelap, atau Ikuti sistem — di Pengaturan, tombol ☀︎ ☾ ◐ di kanan bar atas, atau <kbd>⇧⌘T</kbd>.</li>
   <li><b>Password aplikasi</b> (opsional) sebagai alternatif. 5 kali salah → jeda 30 detik, berlipat hingga 15 menit.</li>
   <li>Menonaktifkan kunci atau mengubah password butuh verifikasi ulang.</li>
 </ul>
@@ -684,12 +701,16 @@
 <section data-help="pintasan">
 <h2>13. Pintasan keyboard</h2>
 <table class="doc">
+<tr><td><kbd>⌘B</kbd></td><td>Sembunyikan/tampilkan explorer database (sidebar kiri)</td></tr>
 <tr><td><kbd>⌘1</kbd> … <kbd>⌘9</kbd>, <kbd>⌘,</kbd></td><td>Pindah menu · Pengaturan</td></tr>
 <tr><td><kbd>⌃⌘L</kbd></td><td>Kunci aplikasi sekarang</td></tr>
 <tr><td><kbd>⇧⌘T</kbd></td><td>Ganti tema: terang → gelap → ikuti sistem</td></tr>
 <tr><td><kbd>⌘S</kbd></td><td>Simpan tabel/objek di DB Designer, simpan query di SQL Query</td></tr>
 <tr><td><kbd>⌘↵</kbd></td><td>Jalankan query (pilihan/semua) · Validasi Penuh di Transfer Kustom</td></tr>
 <tr><td><kbd>⇧⌘↵</kbd></td><td>Jalankan semua statement di editor</td></tr>
+<tr><td><kbd>⌘T</kbd></td><td>Tab query baru (di SQL Query)</td></tr>
+<tr><td><kbd>⌃Space</kbd> / <kbd>⌥Esc</kbd></td><td>Tampilkan saran (tabel, kolom, kata kunci) di editor SQL</td></tr>
+<tr><td><kbd>⇧⌘[</kbd> / <kbd>⇧⌘]</kbd></td><td>Tab query sebelumnya / berikutnya</td></tr>
 <tr><td><kbd>⌘/</kbd></td><td>Jadikan/batalkan komentar baris di editor SQL</td></tr>
 <tr><td><kbd>Tab</kbd></td><td>Indentasi di editor SQL</td></tr>
 <tr><td><kbd>Esc</kbd></td><td>Tutup dialog / daftar pilihan</td></tr>
