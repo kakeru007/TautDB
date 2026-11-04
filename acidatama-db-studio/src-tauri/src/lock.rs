@@ -263,7 +263,8 @@ pub fn set_password(new_password: Option<String>, current: Option<String>) -> Re
                 return Err("Password aplikasi minimal 8 karakter.".into());
             }
             let mut salt = [0u8; 16];
-            rand::RngCore::fill_bytes(&mut rand::rngs::OsRng, &mut salt);
+            // Salt dari generator acak sistem operasi; kegagalannya dilaporkan, bukan panik.
+            rand::TryRngCore::try_fill_bytes(&mut rand::rngs::OsRng, &mut salt).map_err(|e| format!("Gagal membuat salt acak: {e}"))?;
             let hash = hash_password(&pw, &salt, ITER);
             store::secret_set(SECRET, &format!("pbkdf2-sha256${ITER}${}${}", hex(&salt), hex(&hash)))?;
         }
@@ -280,6 +281,14 @@ pub fn set_password(new_password: Option<String>, current: Option<String>) -> Re
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Vektor jawaban PBKDF2-HMAC-SHA256 resmi (RFC 7914 §11 / uji standar). Memastikan hash password aplikasi
+    /// yang SUDAH tersimpan tetap cocok setelah crate `pbkdf2`/`sha2` dinaikkan versinya.
+    #[test]
+    fn pbkdf2_known_answers() {
+        assert_eq!(hex(&hash_password("password", b"salt", 1)), "120fb6cffcf8b32c43e7225256c4f837a86548c92ccc35480805987cb70be17b");
+        assert_eq!(hex(&hash_password("password", b"salt", 4096)), "c5e478d59288c841aa530db6845c4c8d962893a001ce4e11a4963873aa98134a");
+    }
 
     #[test]
     fn password_hash_roundtrip() {
