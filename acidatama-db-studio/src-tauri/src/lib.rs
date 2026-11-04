@@ -11,6 +11,7 @@ pub mod grid;
 mod it_tests;
 pub mod lifecycle;
 pub mod lock;
+pub mod merge;
 pub mod objcopy;
 pub mod objects;
 pub mod query;
@@ -88,6 +89,10 @@ pub mod api {
         let _g = BusyGuard::acquire()?;
         Ok(clone::run(&spec, "clone", emit))
     }
+    pub fn run_merge(spec: merge::MergeSpec, emit: &dyn Fn(transfer::Progress)) -> Result<clone::CloneReport, String> {
+        let _g = BusyGuard::acquire()?;
+        Ok(merge::run(&spec, "merge", emit))
+    }
     pub fn cancel_job() {
         transfer::CANCEL.store(true, Ordering::SeqCst);
         std::thread::spawn(db::kill_running);
@@ -129,6 +134,8 @@ pub fn dispatch(cmd: &str, a: &JsonValue, emit: &dyn Fn(transfer::Progress)) -> 
         "preflight_transfer" => ok(transfer::preflight(&arg(a, "spec")?, arg(a, "deep")?)),
         "run_transfer" => ok(api::run_transfer(arg(a, "spec")?, emit)),
         "run_clone" => ok(api::run_clone(arg(a, "spec")?, emit)),
+        "preflight_merge" => ok(merge::preflight(&arg(a, "spec")?)),
+        "run_merge" => ok(api::run_merge(arg(a, "spec")?, emit)),
         "cancel_job" => {
             api::cancel_job();
             Ok(JsonValue::Null)

@@ -438,6 +438,36 @@ async function pick(id, text) {
   if (!(await page.locator('#clone-result').innerText()).includes('trg_kota')) throw 'objek program tidak tampil di hasil clone';
   await shot('08-clone');
 
+  // Database `legacy_b` disiapkan oleh integration test it_merge_with_prefix (berisi tabel `kota` juga).
+  step('Gabung database dengan prefix');
+  await page.click('#nav-migrasi .nav-parent');
+  await page.locator('#nav-migrasi-menu [data-view=merge]').click();
+  await pick('merge-src', 'Lama 10.1');
+  await page.locator('#merge-dbs .merge-row[data-db="legacy_b"]').waitFor();
+  await page.locator('#merge-dbs .merge-row[data-db="legacy"] input[type=checkbox]').check();
+  await page.locator('#merge-dbs .merge-row[data-db="legacy_b"] input[type=checkbox]').check();
+  // Saran otomatis: `legacy` = induk (tanpa prefix), `legacy_b` → `b_`.
+  const pfx = async (db) => page.locator(`#merge-dbs .merge-row[data-db="${db}"] input.merge-prefix`).inputValue();
+  if ((await pfx('legacy')) !== '' || (await pfx('legacy_b')) !== 'b_') throw `saran prefix salah: "${await pfx('legacy')}" / "${await pfx('legacy_b')}"`;
+  await page.fill('#merge-tgt-db', 'merged_ui');
+  await pick('merge-tgt', 'Baru 11.4');
+  // Prefix dikosongkan → `kota` bentrok, pratinjau menolak.
+  await page.fill('#merge-dbs .merge-row[data-db="legacy_b"] input.merge-prefix', '');
+  await page.click('#merge-preview');
+  await page.locator('#merge-plan .verdict.err').waitFor({ timeout: 15000 });
+  if (!(await page.locator('#merge-plan').innerText()).includes('BENTROK')) throw 'bentrok nama tidak ditampilkan';
+  await page.fill('#merge-dbs .merge-row[data-db="legacy_b"] input.merge-prefix', 'b_');
+  await page.click('#merge-preview');
+  await page.locator('#merge-plan .verdict.ok').waitFor({ timeout: 15000 });
+  await shot('08b-merge-plan');
+  await page.click('#merge-run');
+  await yes();
+  await page.locator('#merge-result .verdict').waitFor({ timeout: 60000 });
+  const mergeTxt = await page.locator('#merge-result').innerText();
+  console.log(await page.locator('#merge-result .verdict').innerText());
+  for (const n of ['b_kota', 'b_catatan', 'dari legacy_b.kota']) if (!mergeTxt.includes(n)) throw `hasil gabung tidak memuat ${n}`;
+  await shot('08c-merge');
+
   step('Transfer kustom multi-kolom');
   await page.keyboard.press('Meta+7');
   await pick('tr-src', 'Lama 10.1');

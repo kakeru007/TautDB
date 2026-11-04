@@ -232,6 +232,12 @@ label.check { flex-direction: row; align-items: center; gap: 7px; font-weight: 4
 .cl-item { padding: 3px 4px; border-radius: 5px; font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .cl-item:hover { background: var(--hover); }
 .cl-item .hint { margin-left: 4px; }
+/* Gabung: baris database + input prefix */
+.merge-row { display: flex; align-items: center; gap: 8px; padding: 2px 4px; border-radius: 5px; font-size: 12px; min-width: 0; }
+.merge-row:hover { background: var(--hover); }
+.merge-row .check { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.merge-row input.merge-prefix { width: 110px; flex: none; padding: 2px 6px; font-size: 12px; }
+.merge-row input.merge-prefix:disabled { opacity: .45; }
 
 /* ---------- List ---------- */
 .item-list { display: flex; flex-direction: column; gap: 1px; }

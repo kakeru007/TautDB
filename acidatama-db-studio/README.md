@@ -4,7 +4,7 @@ Aplikasi desktop macOS (Rust + Tauri 2) untuk **upgrade versi MariaDB** dan **tr
 
 ## Menu
 
-Audit Upgrade, Clone Database, Transfer Kustom, dan Laporan dikelompokkan di submenu **Migrasi** pada bar menu atas.
+Audit Upgrade, Clone Database, Gabung Database, Transfer Kustom, dan Laporan dikelompokkan di submenu **Migrasi** pada bar menu atas.
 
 | Menu | Fungsi |
 | :--- | :--- |
@@ -16,9 +16,10 @@ Audit Upgrade, Clone Database, Transfer Kustom, dan Laporan dikelompokkan di sub
 | **Pengaturan** | **Kunci aplikasi**: Touch ID (atau password login Mac bila Touch ID belum diatur) lewat LocalAuthentication, password aplikasi opsional (PBKDF2 di Keychain, jeda bertingkat bila salah), kunci otomatis saat tidak aktif, ⌃⌘L. Saat terkunci backend menolak semua perintah. |
 | **Audit Upgrade** | Hanya membaca. Memeriksa engine non-InnoDB, tanggal `0000-00-00`, tabel tanpa PK, reserved word versi baru, DEFINER yatim, charset lama, versi tujuan < sumber, dan jumlah view/routine/trigger/event. |
 | **Clone Database** | Menyalin struktur & data semua tabel ke server versi baru. Opsional: MyISAM→InnoDB, tanggal 0000→NULL, `ROW_FORMAT=DYNAMIC`, utf8mb4, serta salin view/routine/trigger/event (setelah data; event dibuat DISABLE). Tiap tabel ditransfer dalam 1 transaksi lalu diverifikasi. Foreign key dipasang **setelah** semua data masuk sehingga server ikut memvalidasi integritas referensial. |
+| **Gabung Database** | Menyatukan beberapa database menjadi satu database dengan **prefix per database sumber** (mis. `iac_hrd.peg` → `iac.hrd_peg`). Prefix disarankan otomatis (database induk tanpa prefix, `iac_hrd` → `hrd_`) dan bisa diubah. **Pratinjau pemetaan** memblokir eksekusi bila ada bentrok nama, nama > 64 karakter, atau tabrakan tabel/view di tujuan. Tabel diproses seperti Clone (1 transaksi + verifikasi checksum); nama constraint & tabel rujukan FK ikut diberi prefix, termasuk FK antar-database yang digabung. View & trigger diberi prefix dan rujukan `` `db`.`objek` `` ditulis ulang; badan routine/trigger/event yang menyebut tabel tanpa nama database ditandai PERINGATAN. |
 | **Transfer Kustom** | Tabel asal → tabel tujuan. Per kolom tujuan bisa diisi dari 1 kolom, **gabungan beberapa kolom** (`CONCAT_WS` dengan pemisah), nilai tetap, atau NULL, ditambah transformasi (TRIM, kosong→NULL, tanggal 0000→NULL, hapus HTML, upper/lower). Ada filter WHERE, limit, dan mode INSERT / INSERT IGNORE / UPSERT. |
 | **Panduan** | Panduan lengkap di dalam aplikasi (tombol ? di setiap halaman). |
-| **Laporan** | Setiap audit/clone/transfer (termasuk yang gagal) tersimpan sebagai JSON di `~/Library/Application Support/AcidatamaDBStudio/reports/`. |
+| **Laporan** | Setiap audit/clone/gabung/transfer (termasuk yang gagal) tersimpan sebagai JSON di `~/Library/Application Support/AcidatamaDBStudio/reports/`. |
 
 ## Jaminan keamanan data
 
@@ -66,7 +67,7 @@ ADS_IT=1 ADS_SRC=127.0.0.1:3391 ADS_TGT=127.0.0.1:3392 ADS_PW=testpw cargo test 
 
 Test TLS (`it_tls_modes`) butuh `ADS_TLS_DIR` berisi `ca.pem`/`other-ca.pem` dan dua server MariaDB ber-TLS di port 3393 (sertifikat untuk 127.0.0.1) & 3394 (sertifikat untuk nama host lain).
 
-Integration test (`src/it_tests.rs`) mencakup audit, clone MyISAM/latin1 dengan zero date + BLOB + FK, transfer multi-kolom, pemblokiran data yang akan terpotong atau NULL, ROLLBACK atomik saat duplikat di tengah transfer, deteksi perubahan data oleh trigger di tujuan, INSERT IGNORE, salin view/routine/trigger/event (dependensi, DEFINER yatim, event DISABLE), BLOB ±40 MB melewati `max_allowed_packet`, dan detail server/siklus hidup versi. Test ini memakai registry koneksi di memori dan folder temp, jadi tidak menyentuh Keychain.
+Integration test (`src/it_tests.rs`) mencakup audit, clone MyISAM/latin1 dengan zero date + BLOB + FK, transfer multi-kolom, pemblokiran data yang akan terpotong atau NULL, ROLLBACK atomik saat duplikat di tengah transfer, deteksi perubahan data oleh trigger di tujuan, INSERT IGNORE, salin view/routine/trigger/event (dependensi, DEFINER yatim, event DISABLE), gabung dua database dengan prefix (bentrok nama memblokir, FK lintas database, view/trigger berprefix), BLOB ±40 MB melewati `max_allowed_packet`, dan detail server/siklus hidup versi. Test ini memakai registry koneksi di memori dan folder temp, jadi tidak menyentuh Keychain.
 
 ## Struktur kode (`src-tauri/src/`)
 
@@ -81,6 +82,7 @@ Integration test (`src/it_tests.rs`) mencakup audit, clone MyISAM/latin1 dengan 
 - `audit.rs` — audit kompatibilitas upgrade.
 - `transfer.rs` — pemetaan → SQL, preflight/analisis, eksekusi batch, verifikasi checksum.
 - `clone.rs` — penyesuaian DDL (FK dilepas lalu dipasang ulang) dan clone per tabel.
-- `objcopy.rs` — salin view/routine/trigger/event setelah data.
+- `objcopy.rs` — salin view/routine/trigger/event setelah data (opsional dengan prefix nama).
+- `merge.rs` — gabung beberapa database ke satu database: pemetaan prefix, deteksi bentrok, penulisan ulang nama di DDL/FK/view/trigger.
 - `lifecycle.rs` — tabel EOL/LTS MariaDB & MySQL dan penilaian urgensi upgrade.
 - `serverinfo.rs` — detail server untuk panel Koneksi.

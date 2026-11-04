@@ -9,6 +9,7 @@ use crate::db::{self, fq, q};
 use crate::store;
 use crate::transfer::{self, Issue, Mapping, Progress, Report, TransferSpec};
 use mysql::prelude::*;
+use mysql::Conn;
 use serde::{Deserialize, Serialize};
 use std::sync::atomic::Ordering;
 use std::time::Instant;
@@ -41,7 +42,7 @@ pub struct CloneSpec {
     pub copy_objects: bool,
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, Default)]
 pub struct TableResult {
     pub table: String,
     pub status: String,
@@ -49,6 +50,9 @@ pub struct TableResult {
     pub rows: u64,
     pub verdict: String,
     pub ddl: String,
+    /// Asal objek (`db`.`nama`) bila nama tujuan berbeda — dipakai fitur Gabung.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub source: String,
 }
 
 #[derive(Debug, Clone, Serialize, Default)]
@@ -179,19 +183,29 @@ pub fn add_auto_inc_key(ddl: &str) -> Option<String> {
 }
 
 pub fn run(spec: &CloneSpec, job: &str, progress: &dyn Fn(Progress)) -> CloneReport {
-    let now = chrono::Local::now();
-    let mut rep = CloneReport {
-        id: format!("{}_{}", now.format("%Y%m%d_%H%M%S"), spec.tgt_db),
-        kind: "clone".into(),
-        started: now.format("%Y-%m-%d %H:%M:%S").to_string(),
-        source: spec.src_db.clone(),
-        target: spec.tgt_db.clone(),
-        ..Default::default()
-    };
+    let mut rep = new_report("clone", &spec.src_db, &spec.tgt_db);
     let t0 = Instant::now();
     if let Err(e) = run_inner(spec, job, progress, &mut rep) {
         rep.issues.push(Issue::new("error", "clone", &spec.tgt_db, e));
     }
+    finalize(&mut rep, t0);
+    rep
+}
+
+pub(crate) fn new_report(kind: &str, source: &str, target: &str) -> CloneReport {
+    let now = chrono::Local::now();
+    CloneReport {
+        id: format!("{}_{}", now.format("%Y%m%d_%H%M%S"), target),
+        kind: kind.into(),
+        started: now.format("%Y-%m-%d %H:%M:%S").to_string(),
+        source: source.into(),
+        target: target.into(),
+        ..Default::default()
+    }
+}
+
+/// Hitung status & ringkasan, lalu simpan laporan (dipakai Clone dan Gabung).
+pub(crate) fn finalize(rep: &mut CloneReport, t0: Instant) {
     let failed = rep.tables.iter().filter(|t| t.status == "gagal").count()
         + rep.foreign_keys.iter().filter(|t| t.status == "gagal").count()
         + rep.objects.iter().filter(|t| t.status == "gagal").count();
@@ -219,8 +233,114 @@ pub fn run(spec: &CloneSpec, job: &str, progress: &dyn Fn(Progress)) -> CloneRep
     );
     rep.duration_ms = t0.elapsed().as_millis();
     rep.finished = chrono::Local::now().format("%Y-%m-%d %H:%M:%S").to_string();
-    rep.report_path = store::save_report("clone", &rep.id, &rep);
-    rep
+    rep.report_path = store::save_report(&rep.kind.clone(), &rep.id, rep);
+}
+
+/// DROP tabel tujuan (foreign_key_checks dimatikan hanya selama DROP).
+pub(crate) fn drop_target_table(tgt: &mut Conn, tgt_db: &str, table: &str) -> Result<(), String> {
+    let _ = tgt.query_drop("SET SESSION foreign_key_checks = 0");
+    let r = tgt.query_drop(format!("DROP TABLE {}", fq(tgt_db, table)));
+    let _ = tgt.query_drop("SET SESSION foreign_key_checks = 1");
+    r.map_err(|e| format!("Gagal DROP tabel lama: {e}"))
+}
+
+/// Tabel sumber → tabel tujuan untuk `create_and_copy`.
+pub(crate) struct TableCopy<'a> {
+    pub src_conn: &'a str,
+    pub src_db: &'a str,
+    pub src_table: &'a str,
+    pub tgt_conn: &'a str,
+    pub tgt_db: &'a str,
+    pub tgt_table: &'a str,
+    pub fix_zero_dates: bool,
+}
+
+/// CREATE tabel tujuan dari DDL yang sudah disesuaikan (dengan perbaikan error 1075), lalu salin
+/// data identitas (semua kolom non-generated) dalam satu transaksi + verifikasi checksum.
+/// Hasil ditulis ke `res`. Mengembalikan `true` bila tabel berhasil dibuat (FK boleh dipasang).
+pub(crate) fn create_and_copy(
+    tgt: &mut Conn,
+    c: &TableCopy,
+    ddl: String,
+    res: &mut TableResult,
+    job: &str,
+    label: &str,
+    progress: &dyn Fn(Progress),
+) -> Result<bool, String> {
+    let mut new_ddl = ddl;
+    let mut created = tgt.query_drop(&new_ddl);
+    if let Err(e) = &created {
+        if e.to_string().contains("1075") {
+            if let Some(fixed) = add_auto_inc_key(&new_ddl) {
+                created = tgt.query_drop(&fixed);
+                if created.is_ok() {
+                    res.message.push_str("Ditambahkan index idx_auto_* untuk kolom AUTO_INCREMENT (syarat InnoDB). ");
+                    new_ddl = fixed;
+                }
+            }
+        }
+    }
+    res.ddl = new_ddl;
+    if let Err(e) = created {
+        res.status = "gagal".into();
+        res.message.push_str(&format!("CREATE TABLE gagal: {e}"));
+        return Ok(false);
+    }
+
+    // Transfer identitas: semua kolom non-generated dengan nama sama.
+    let tcols = db::columns(tgt, c.tgt_db, c.tgt_table)?;
+    let mappings: Vec<Mapping> = tcols
+        .iter()
+        .filter(|col| !col.is_generated())
+        .map(|col| Mapping {
+            target: col.name.clone(),
+            mode: "column".into(),
+            sources: vec![col.name.clone()],
+            separator: String::new(),
+            constant: String::new(),
+            transforms: if c.fix_zero_dates && col.class == "date" && col.nullable { vec!["zero_date_null".into()] } else { vec![] },
+        })
+        .collect();
+    let tspec = TransferSpec {
+        src_conn: c.src_conn.into(),
+        src_db: c.src_db.into(),
+        src_table: c.src_table.into(),
+        tgt_conn: c.tgt_conn.into(),
+        tgt_db: c.tgt_db.into(),
+        tgt_table: c.tgt_table.into(),
+        where_clause: String::new(),
+        write_mode: "INSERT".into(),
+        truncate_first: false,
+        confirm_overwrite: false,
+        atomic: true,
+        batch_size: 1000,
+        limit: 0,
+        mappings,
+    };
+    let sub = |p: Progress| {
+        progress(Progress {
+            job: job.into(),
+            stage: "data".into(),
+            done: p.done,
+            total: p.total,
+            message: format!("{label} — {}", p.message),
+        })
+    };
+    let r: Report = transfer::execute(&tspec, job, &sub);
+    res.rows = r.rows_written;
+    res.verdict = r.verdict.clone();
+    if let Some(e) = &r.error {
+        res.status = "gagal".into();
+        res.message.push_str(e);
+        // Tampilkan temuan validasi yang memblokir.
+        let errs: Vec<String> = r.issues.iter().filter(|x| x.level == "error").map(|x| format!("{}: {}", x.object, x.message)).collect();
+        if !errs.is_empty() {
+            res.message.push_str(&format!("\n{}", errs.join("\n")));
+        }
+    } else {
+        res.message.push_str(&r.verdict_detail);
+    }
+    Ok(true)
 }
 
 fn run_inner(spec: &CloneSpec, job: &str, progress: &dyn Fn(Progress), rep: &mut CloneReport) -> Result<(), String> {
@@ -258,23 +378,13 @@ fn run_inner(spec: &CloneSpec, job: &str, progress: &dyn Fn(Progress), rep: &mut
             total,
             message: format!("[{}/{}] {}", i + 1, total, table),
         });
-        let mut res = TableResult {
-            table: table.clone(),
-            status: "ok".into(),
-            message: String::new(),
-            rows: 0,
-            verdict: String::new(),
-            ddl: String::new(),
-        };
+        let mut res = TableResult { table: table.clone(), status: "ok".into(), ..Default::default() };
 
         if existing.contains(table) {
             if spec.existing == "drop" {
-                let _ = tgt.query_drop("SET SESSION foreign_key_checks = 0");
-                let r = tgt.query_drop(format!("DROP TABLE {}", fq(&spec.tgt_db, table)));
-                let _ = tgt.query_drop("SET SESSION foreign_key_checks = 1");
-                if let Err(e) = r {
+                if let Err(e) = drop_target_table(&mut tgt, &spec.tgt_db, table) {
                     res.status = "gagal".into();
-                    res.message = format!("Gagal DROP tabel lama: {e}");
+                    res.message = e;
                     rep.tables.push(res);
                     continue;
                 }
@@ -288,83 +398,21 @@ fn run_inner(spec: &CloneSpec, job: &str, progress: &dyn Fn(Progress), rep: &mut
 
         let ddl: Option<(String, String)> = src.query_first(format!("SHOW CREATE TABLE {}", fq(&spec.src_db, table))).map_err(db::err)?;
         let Some((_, ddl)) = ddl else { continue };
-        let (mut new_ddl, fks) = adapt_ddl(&ddl, spec);
-        let mut created = tgt.query_drop(&new_ddl);
-        if let Err(e) = &created {
-            if e.to_string().contains("1075") {
-                if let Some(fixed) = add_auto_inc_key(&new_ddl) {
-                    created = tgt.query_drop(&fixed);
-                    if created.is_ok() {
-                        res.message = "Ditambahkan index idx_auto_* untuk kolom AUTO_INCREMENT (syarat InnoDB). ".into();
-                        new_ddl = fixed;
-                    }
-                }
-            }
-        }
-        res.ddl = new_ddl.clone();
-        if let Err(e) = created {
-            res.status = "gagal".into();
-            res.message = format!("CREATE TABLE gagal: {e}");
-            rep.tables.push(res);
-            continue;
-        }
-        for fk in fks {
-            pending_fks.push((table.clone(), fk));
-        }
-
-        // Transfer identitas: semua kolom non-generated dengan nama sama.
-        let tcols = db::columns(&mut tgt, &spec.tgt_db, table)?;
-        let mappings: Vec<Mapping> = tcols
-            .iter()
-            .filter(|c| !c.is_generated())
-            .map(|c| Mapping {
-                target: c.name.clone(),
-                mode: "column".into(),
-                sources: vec![c.name.clone()],
-                separator: String::new(),
-                constant: String::new(),
-                transforms: if spec.fix_zero_dates && c.class == "date" && c.nullable { vec!["zero_date_null".into()] } else { vec![] },
-            })
-            .collect();
-        let tspec = TransferSpec {
-            src_conn: spec.src_conn.clone(),
-            src_db: spec.src_db.clone(),
-            src_table: table.clone(),
-            tgt_conn: spec.tgt_conn.clone(),
-            tgt_db: spec.tgt_db.clone(),
-            tgt_table: table.clone(),
-            where_clause: String::new(),
-            write_mode: "INSERT".into(),
-            truncate_first: false,
-            confirm_overwrite: false,
-            atomic: true,
-            batch_size: 1000,
-            limit: 0,
-            mappings,
+        let (new_ddl, fks) = adapt_ddl(&ddl, spec);
+        let c = TableCopy {
+            src_conn: &spec.src_conn,
+            src_db: &spec.src_db,
+            src_table: table,
+            tgt_conn: &spec.tgt_conn,
+            tgt_db: &spec.tgt_db,
+            tgt_table: table,
+            fix_zero_dates: spec.fix_zero_dates,
         };
-        let sub = |p: Progress| {
-            progress(Progress {
-                job: job.into(),
-                stage: "data".into(),
-                done: p.done,
-                total: p.total,
-                message: format!("[{}/{}] {} — {}", i + 1, total, table, p.message),
-            })
-        };
-        let r: Report = transfer::execute(&tspec, job, &sub);
-        res.rows = r.rows_written;
-        res.verdict = r.verdict.clone();
-        if let Some(e) = &r.error {
-            res.status = "gagal".into();
-            res.message = e.clone();
-            // Tampilkan temuan validasi yang memblokir.
-            let errs: Vec<String> =
-                r.issues.iter().filter(|x| x.level == "error").map(|x| format!("{}: {}", x.object, x.message)).collect();
-            if !errs.is_empty() {
-                res.message.push_str(&format!("\n{}", errs.join("\n")));
+        let label = format!("[{}/{}] {}", i + 1, total, table);
+        if create_and_copy(&mut tgt, &c, new_ddl, &mut res, job, &label, progress)? {
+            for fk in fks {
+                pending_fks.push((table.clone(), fk));
             }
-        } else {
-            res.message.push_str(&r.verdict_detail);
         }
         rep.tables.push(res);
     }
@@ -378,14 +426,7 @@ fn run_inner(spec: &CloneSpec, job: &str, progress: &dyn Fn(Progress), rep: &mut
             Ok(_) => ("ok", "Terpasang & seluruh data lolos validasi referensial.".to_string()),
             Err(e) => ("gagal", format!("{e}. Kemungkinan ada baris anak yatim (data lama MyISAM tanpa FK) — periksa sebelum dipasang.")),
         };
-        rep.foreign_keys.push(TableResult {
-            table: table.clone(),
-            status: status.into(),
-            message,
-            rows: 0,
-            verdict: String::new(),
-            ddl: sql,
-        });
+        rep.foreign_keys.push(TableResult { table: table.clone(), status: status.into(), message, ddl: sql, ..Default::default() });
     }
     // Objek program terakhir: trigger tidak boleh menyala saat data dimuat, view butuh tabelnya.
     if spec.copy_objects {
@@ -394,7 +435,7 @@ fn run_inner(spec: &CloneSpec, job: &str, progress: &dyn Fn(Progress), rep: &mut
         }
         let emit =
             |m: String| progress(Progress { job: job.into(), stage: "objek".into(), done: 0, total: 0, message: format!("Objek: {m}") });
-        rep.objects = crate::objcopy::copy_all(&mut src, &mut tgt, &spec.src_db, &spec.tgt_db, &emit);
+        rep.objects = crate::objcopy::copy_all(&mut src, &mut tgt, &spec.src_db, &spec.tgt_db, None, &emit);
     }
     progress(Progress { job: job.into(), stage: "selesai".into(), done: total, total, message: "Selesai".into() });
     Ok(())
