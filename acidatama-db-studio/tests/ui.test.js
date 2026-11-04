@@ -343,6 +343,22 @@ async function pick(id, text) {
   await page.locator('#q-tabs .q-tab').nth(1).locator('[data-qclose]').click();
   await yes();                                                                  // query belum disimpan → konfirmasi
   await page.waitForFunction(() => document.querySelectorAll('#q-tabs .q-tab').length === 1, null, { timeout: 5000 });
+  // Penomoran memakai nomor kosong terkecil + ganti nama tab
+  const firstLbl = (await page.locator('#q-tabs .q-tab .lbl').first().innerText()).trim();
+  await page.keyboard.press('Meta+t');
+  await page.locator('#q-tabs .q-tab').nth(1).waitFor({ timeout: 5000 });
+  await page.locator('#q-tabs .q-tab').nth(1).locator('[data-qclose]').click();
+  await page.waitForFunction(() => document.querySelectorAll('#q-tabs .q-tab').length === 1, null, { timeout: 5000 });
+  await page.keyboard.press('Meta+t');
+  await page.locator('#q-tabs .q-tab').nth(1).waitFor({ timeout: 5000 });
+  if ((await page.locator('#q-tabs .q-tab .lbl').nth(1).innerText()).trim() !== 'Query 2') throw 'nomor tab tidak dipakai ulang';
+  await page.locator('#q-tabs .q-tab').nth(1).dblclick();
+  await page.fill('#qr-name', 'Laporan stok');
+  await yes();
+  await page.locator('#q-tabs .q-tab .lbl', { hasText: 'Laporan stok' }).waitFor({ timeout: 5000 });
+  await page.locator('#q-tabs .q-tab').nth(1).locator('[data-qclose]').click();
+  await page.waitForFunction(() => document.querySelectorAll('#q-tabs .q-tab').length === 1, null, { timeout: 5000 });
+  if ((await page.locator('#q-tabs .q-tab .lbl').first().innerText()).trim() !== firstLbl) throw 'tab pertama berubah';
 
   step('SQL Query: saran saat mengetik (tabel & kolom)');
   await ed.fill('');
