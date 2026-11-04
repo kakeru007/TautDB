@@ -351,6 +351,348 @@ pub fn drop(conn_id: &str, db_name: &str, kind: &str, name: &str, confirm: &str)
     Ok(sql)
 }
 
+// --------------------------------------------------------------------------
+// Jalankan & pratinjau Function / Procedure
+// --------------------------------------------------------------------------
+
+#[derive(Debug, Clone, Serialize, PartialEq)]
+pub struct Param {
+    pub pos: u32,
+    /// "IN" | "OUT" | "INOUT" (function: selalu "IN")
+    pub mode: String,
+    pub name: String,
+    pub dtype: String,
+}
+
+/// Parameter routine dari information_schema.PARAMETERS (posisi 0 = nilai kembali function, dilewati).
+pub fn params(conn_id: &str, db_name: &str, kind: &str, name: &str) -> Result<Vec<Param>, String> {
+    let kind = check_routine(kind)?;
+    let c = store::get(conn_id)?;
+    let mut conn = db::pooled(&c)?;
+    read_params(&mut conn, db_name, kind, name)
+}
+
+fn read_params(conn: &mut impl Queryable, db_name: &str, kind: &str, name: &str) -> Result<Vec<Param>, String> {
+    let rows: Vec<Row> = conn
+        .exec(
+            "SELECT ORDINAL_POSITION, IFNULL(PARAMETER_MODE,''), IFNULL(PARAMETER_NAME,''), IFNULL(DTD_IDENTIFIER,'') \
+             FROM information_schema.PARAMETERS \
+             WHERE SPECIFIC_SCHEMA = ? AND SPECIFIC_NAME = ? AND ROUTINE_TYPE = ? AND ORDINAL_POSITION > 0 \
+             ORDER BY ORDINAL_POSITION",
+            (db_name, name, kind),
+        )
+        .map_err(db::err)?;
+    Ok(rows
+        .iter()
+        .map(|r| {
+            let s = row_strings(r);
+            let mode = s[1].clone().unwrap_or_default().to_uppercase();
+            Param {
+                pos: s[0].as_deref().and_then(|x| x.parse().ok()).unwrap_or(0),
+                mode: if mode.is_empty() { "IN".into() } else { mode },
+                name: s[2].clone().unwrap_or_default(),
+                dtype: s[3].clone().unwrap_or_default(),
+            }
+        })
+        .collect())
+}
+
+fn check_routine(kind: &str) -> Result<&'static str, String> {
+    match check_kind(kind)? {
+        "VIEW" => Err("View tidak dijalankan — buka tab Data untuk melihat isinya.".into()),
+        k => Ok(k),
+    }
+}
+
+/// Variabel user untuk parameter OUT/INOUT ke-`pos`.
+fn out_var(pos: u32) -> String {
+    format!("@__ads_p{pos}")
+}
+
+/// Susun statement pemanggilan: (statement sebelum CALL, statement utama, SELECT nilai OUT/INOUT).
+/// Nilai argumen selalu dikirim sebagai literal string (atau NULL) — bukan ekspresi SQL — sehingga
+/// hasilnya tepat satu statement pemanggilan dan tidak bisa disisipi statement lain.
+pub fn build_call(
+    db_name: &str,
+    kind: &str,
+    name: &str,
+    params: &[Param],
+    args: &[Option<String>],
+) -> Result<(Vec<String>, String, Option<String>), String> {
+    let kind = check_routine(kind)?;
+    if args.len() != params.len() {
+        return Err(format!(
+            "Jumlah argumen ({}) tidak sama dengan jumlah parameter ({}). Muat ulang daftar parameter.",
+            args.len(),
+            params.len()
+        ));
+    }
+    let val = |a: &Option<String>| a.as_deref().map(db::lit).unwrap_or_else(|| "NULL".into());
+    let target = db::fq(db_name, name);
+    if kind == "FUNCTION" {
+        let list: Vec<String> = args.iter().map(val).collect();
+        return Ok((Vec::new(), format!("SELECT {target}({}) AS {}", list.join(", "), q(name)), None));
+    }
+    let mut pre = Vec::new();
+    let mut list = Vec::new();
+    let mut outs = Vec::new();
+    for (p, a) in params.iter().zip(args) {
+        match p.mode.as_str() {
+            "OUT" | "INOUT" => {
+                let v = out_var(p.pos);
+                // OUT pun di-reset agar tidak menampilkan sisa nilai lama.
+                pre.push(format!("SET {v} = {}", if p.mode == "INOUT" { val(a) } else { "NULL".into() }));
+                outs.push(format!("{v} AS {}", q(if p.name.is_empty() { "out" } else { &p.name })));
+                list.push(v);
+            }
+            _ => list.push(val(a)),
+        }
+    }
+    let after = if outs.is_empty() { None } else { Some(format!("SELECT {}", outs.join(", "))) };
+    Ok((pre, format!("CALL {target}({})", list.join(", ")), after))
+}
+
+/// Token huruf/angka (huruf besar) dari SELURUH teks — termasuk isi string & komentar, agar SQL dinamis
+/// (`PREPARE s FROM '…'`) ikut terperiksa.
+fn raw_tokens(def: &str) -> Vec<String> {
+    def.split(|c: char| !(c.is_alphanumeric() || c == '_')).filter(|t| !t.is_empty()).map(|t| t.to_uppercase()).collect()
+}
+
+/// Alasan routine tidak boleh dijalankan di mode "Baca saja": perintah yang bisa mengubah sesi
+/// menjadi READ WRITE (setelah COMMIT di dalam procedure) dan dengan begitu lolos dari proteksi.
+pub fn read_only_violation(def: &str) -> Option<String> {
+    let t = raw_tokens(def);
+    if let Some(x) = t.iter().find(|x| matches!(x.as_str(), "TX_READ_ONLY" | "TRANSACTION_READ_ONLY")) {
+        return Some(format!("mengubah variabel {}", x.to_lowercase()));
+    }
+    if t.windows(2).any(|w| w[0] == "READ" && w[1] == "WRITE") {
+        return Some("berisi READ WRITE (mengubah mode transaksi)".into());
+    }
+    None
+}
+
+/// Procedure yang dipanggil (CALL) di dalam definisi — termasuk di dalam string SQL dinamis.
+pub fn called_procs(def: &str) -> Vec<(Option<String>, String)> {
+    let b = def.as_bytes();
+    let up = def.to_uppercase();
+    let ub = up.as_bytes();
+    let mut out = Vec::new();
+    let mut i = 0;
+    while let Some(off) = up[i..].find("CALL") {
+        let at = i + off;
+        i = at + 4;
+        let before_ok = at == 0 || !(ub[at - 1].is_ascii_alphanumeric() || ub[at - 1] == b'_' || ub[at - 1] == b'`');
+        let after_ok = i < ub.len() && (ub[i] as char).is_whitespace();
+        if !before_ok || !after_ok {
+            continue;
+        }
+        let mut j = i;
+        while j < b.len() && (b[j] as char).is_whitespace() {
+            j += 1;
+        }
+        // Nama: segmen `ber backtick` atau kata, dipisah titik.
+        let mut parts = Vec::new();
+        loop {
+            let mut part = String::new();
+            if j < b.len() && b[j] == b'`' {
+                j += 1;
+                while j < b.len() {
+                    if b[j] == b'`' {
+                        if b.get(j + 1) == Some(&b'`') {
+                            part.push('`');
+                            j += 2;
+                            continue;
+                        }
+                        j += 1;
+                        break;
+                    }
+                    let ch = def[j..].chars().next().unwrap();
+                    part.push(ch);
+                    j += ch.len_utf8();
+                }
+            } else {
+                while j < b.len() && (b[j].is_ascii_alphanumeric() || b[j] == b'_' || b[j] == b'$' || b[j] >= 0x80) {
+                    let ch = def[j..].chars().next().unwrap();
+                    part.push(ch);
+                    j += ch.len_utf8();
+                }
+            }
+            if part.is_empty() {
+                break;
+            }
+            parts.push(part);
+            if j < b.len() && b[j] == b'.' {
+                j += 1;
+                continue;
+            }
+            break;
+        }
+        match parts.len() {
+            1 => out.push((None, parts.remove(0))),
+            2 => {
+                let n = parts.pop().unwrap();
+                out.push((parts.pop(), n));
+            }
+            _ => {}
+        }
+        i = j.max(i);
+    }
+    out.sort();
+    out.dedup();
+    out
+}
+
+/// Periksa routine (dan procedure yang dipanggilnya, sampai 8 tingkat) untuk mode "Baca saja".
+fn check_read_only(conn: &mut impl Queryable, db_name: &str, kind: &str, name: &str) -> Result<(), String> {
+    let mut todo = vec![(db_name.to_string(), kind.to_string(), name.to_string(), 0usize)];
+    let mut seen = std::collections::HashSet::new();
+    while let Some((d, k, n, depth)) = todo.pop() {
+        if !seen.insert((d.to_lowercase(), k.clone(), n.to_lowercase())) {
+            continue;
+        }
+        let label = if depth == 0 { format!("{k} {n}") } else { format!("procedure {d}.{n} (dipanggil di dalamnya)") };
+        if depth > 8 {
+            return Err(format!("Rantai pemanggilan procedure terlalu dalam di {label}."));
+        }
+        let r: Option<Row> = conn
+            .query_first(format!("SHOW CREATE {k} {}", db::fq(&d, &n)))
+            .map_err(|e| format!("Definisi {label} tidak bisa diperiksa: {}", db::err(e)))?;
+        let def = r.and_then(|r| row_strings(&r).get(2).cloned().flatten()).ok_or_else(|| {
+            format!("Definisi {label} tidak bisa dibaca (butuh hak SELECT pada mysql.proc atau menjadi DEFINER), jadi tidak bisa dipastikan aman.")
+        })?;
+        if let Some(why) = read_only_violation(&def) {
+            return Err(format!("{label} {why}."));
+        }
+        for (cd, cn) in called_procs(&def) {
+            todo.push((cd.unwrap_or_else(|| d.clone()), "PROCEDURE".into(), cn, depth + 1));
+        }
+    }
+    Ok(())
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct RoutineRunSpec {
+    /// Sesi untuk pembatalan (`query_cancel`).
+    pub session: String,
+    pub conn_id: String,
+    pub db: String,
+    pub kind: String,
+    pub name: String,
+    /// Nilai per parameter sesuai urutan; None = NULL. Nilai untuk parameter OUT diabaikan.
+    #[serde(default)]
+    pub args: Vec<Option<String>>,
+    /// "read" (sesi READ ONLY lalu ROLLBACK) | "auto" (auto-commit, wajib `confirmed`)
+    pub mode: String,
+    #[serde(default)]
+    pub max_rows: usize,
+    #[serde(default)]
+    pub confirmed: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Default)]
+pub struct RoutineRunResult {
+    /// Semua statement yang (akan) dijalankan, untuk ditampilkan/disalin.
+    pub sql: String,
+    pub needs_confirm: bool,
+    /// Mode "Baca saja" ditolak sebelum menyentuh data (alasan).
+    pub blocked: Option<String>,
+    pub result: Option<crate::query::StmtResult>,
+    /// Nilai parameter OUT/INOUT setelah CALL: (nama, nilai).
+    pub outs: Vec<(String, Option<String>)>,
+    pub ms: u128,
+}
+
+pub fn run(spec: &RoutineRunSpec) -> Result<RoutineRunResult, String> {
+    let kind = check_routine(&spec.kind)?;
+    let mode = spec.mode.as_str();
+    if !matches!(mode, "read" | "auto") {
+        return Err(format!("Mode '{mode}' tidak dikenal."));
+    }
+    let cfg = store::get(&spec.conn_id)?;
+    let params = {
+        let mut pc = db::pooled(&cfg)?;
+        read_params(&mut pc, &spec.db, kind, &spec.name)?
+    };
+    let (pre, call, after) = build_call(&spec.db, kind, &spec.name, &params, &spec.args)?;
+    let mut all: Vec<String> = pre.clone();
+    all.push(call.clone());
+    all.extend(after.clone());
+    let mut out = RoutineRunResult { sql: all.join(";\n") + ";", ..Default::default() };
+    if mode == "auto" && !spec.confirmed {
+        out.needs_confirm = true;
+        return Ok(out);
+    }
+
+    let _guard = crate::query::claim(&spec.session)?;
+    // Koneksi khusus (bukan pool) agar pengaturan sesi READ ONLY tidak terbawa ke pekerjaan lain.
+    let mut conn = db::connect(&cfg, Some(&spec.db))?;
+    if mode == "read" {
+        if let Err(why) = check_read_only(&mut conn, &spec.db, kind, &spec.name) {
+            out.blocked = Some(format!(
+                "Tidak dijalankan di mode \"Baca saja\": {why}\n\nPeriksa definisinya, lalu jalankan dengan mode \"Auto-commit\" bila memang ingin menjalankannya."
+            ));
+            return Ok(out);
+        }
+    }
+    db::enforce_strict(&mut conn)?;
+    crate::query::track(&spec.session, &cfg, conn.connection_id());
+    let max_rows = if spec.max_rows == 0 { 1000 } else { spec.max_rows.min(50_000) };
+    let t0 = std::time::Instant::now();
+    let res = (|| -> Result<crate::query::StmtResult, String> {
+        if mode == "read" {
+            // Semua transaksi berikutnya di sesi ini juga READ ONLY: COMMIT di dalam procedure
+            // tidak membuka jalan untuk menulis.
+            conn.query_drop("SET SESSION TRANSACTION READ ONLY").map_err(db::err)?;
+            conn.query_drop("START TRANSACTION READ ONLY").map_err(db::err)?;
+        }
+        for s in &pre {
+            conn.query_drop(s).map_err(db::err)?;
+        }
+        let mut r = crate::query::StmtResult {
+            sql: crate::query::preview(&call),
+            kind: if mode == "read" { "read".into() } else { "write".into() },
+            full_sql: call.clone(),
+            edit_reason: Some("Hanya baca: hasil function/procedure tidak bisa diedit langsung.".into()),
+            ..Default::default()
+        };
+        let st = std::time::Instant::now();
+        if let Err(e) = crate::query::exec_one(&mut conn, &call, max_rows, &mut r) {
+            r.error = Some(e);
+        }
+        r.ms = st.elapsed().as_millis();
+        if r.error.is_none() {
+            if let Some(a) = &after {
+                let row: Option<Row> = conn.query_first(a).map_err(db::err)?;
+                if let Some(row) = row {
+                    let names = row.columns_ref().iter().map(|c| c.name_str().into_owned()).collect::<Vec<_>>();
+                    out.outs = names.into_iter().zip(row_strings(&row)).collect();
+                }
+            }
+        }
+        Ok(r)
+    })();
+    if mode == "read" {
+        let _ = conn.query_drop("ROLLBACK");
+    }
+    out.ms = t0.elapsed().as_millis();
+    let r = res?;
+    crate::query::history_add(crate::query::HistoryItem {
+        sql: out.sql.chars().take(20000).collect(),
+        conn_id: spec.conn_id.clone(),
+        db: spec.db.clone(),
+        mode: spec.mode.clone(),
+        at: chrono::Local::now().format("%Y-%m-%d %H:%M:%S").to_string(),
+        ok: r.error.is_none(),
+        ms: out.ms,
+        summary: match &r.error {
+            Some(e) => e.lines().next().unwrap_or("").to_string(),
+            None => format!("{kind} {}", spec.name),
+        },
+    });
+    out.result = Some(r);
+    Ok(out)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -386,5 +728,41 @@ mod tests {
         assert!(prepare_sql(&spec(s, "PROCEDURE", false), true).is_err(), "jenis tidak cocok harus ditolak");
         assert!(prepare_sql(&spec("DROP VIEW x", "VIEW", false), true).is_err());
         assert!(prepare_sql(&spec("CREATE VIEW v AS SELECT 1; DROP TABLE t", "VIEW", false), true).is_err());
+    }
+
+    fn p(pos: u32, mode: &str, name: &str) -> Param {
+        Param { pos, mode: mode.into(), name: name.into(), dtype: "int(11)".into() }
+    }
+
+    #[test]
+    fn build_call_function_and_procedure() {
+        let (pre, call, after) =
+            build_call("app", "FUNCTION", "f`x", &[p(1, "IN", "a"), p(2, "IN", "b")], &[Some("O'Brien\\".into()), None]).unwrap();
+        assert!(pre.is_empty() && after.is_none());
+        assert_eq!(call, "SELECT `app`.`f``x`('O''Brien\\\\', NULL) AS `f``x`");
+
+        let ps = [p(1, "IN", "a"), p(2, "OUT", "b"), p(3, "INOUT", "c")];
+        let (pre, call, after) =
+            build_call("app", "PROCEDURE", "sp", &ps, &[Some("5".into()), Some("diabaikan".into()), Some("x".into())]).unwrap();
+        assert_eq!(pre, vec!["SET @__ads_p2 = NULL", "SET @__ads_p3 = 'x'"]);
+        assert_eq!(call, "CALL `app`.`sp`('5', @__ads_p2, @__ads_p3)");
+        assert_eq!(after.as_deref(), Some("SELECT @__ads_p2 AS `b`, @__ads_p3 AS `c`"));
+        // Nilai berisi statement lain tetap menjadi literal.
+        let (_, call, _) = build_call("app", "PROCEDURE", "sp", &[p(1, "IN", "a")], &[Some("1'); DROP TABLE t; --".into())]).unwrap();
+        assert_eq!(crate::query::split_sql(&call).len(), 1, "{call}");
+        assert!(build_call("app", "PROCEDURE", "sp", &ps, &[None]).is_err(), "jumlah argumen salah");
+        assert!(build_call("app", "VIEW", "v", &[], &[]).is_err());
+    }
+
+    #[test]
+    fn read_only_scan() {
+        assert!(read_only_violation("CREATE PROCEDURE p() BEGIN SELECT * FROM t WHERE note = 'read'; END").is_none());
+        assert!(read_only_violation("BEGIN COMMIT; SET SESSION TRANSACTION READ WRITE; INSERT INTO t VALUES (1); END").is_some());
+        assert!(read_only_violation("BEGIN COMMIT; SET SESSION tx_read_only = 0; END").is_some());
+        assert!(read_only_violation("BEGIN SET @s = 'SET @@transaction_read_only=0'; PREPARE x FROM @s; END").is_some(), "SQL dinamis");
+        assert_eq!(
+            called_procs("BEGIN CALL sub(1); call `lain`.`p``2`(); SET @s='CALL dyn()'; -- recall x\n SELECT 1 AS `call`; END"),
+            vec![(None, "dyn".to_string()), (None, "sub".to_string()), (Some("lain".to_string()), "p`2".to_string())]
+        );
     }
 }

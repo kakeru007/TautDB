@@ -5,13 +5,8 @@ Semua perubahan penting dicatat di sini. Format mengikuti [Keep a Changelog](htt
 ## [Belum dirilis]
 
 ### Ditambahkan
-- Koneksi: penilaian siklus hidup versi server setelah Tes Koneksi — status *kritis / segera / disarankan / direkomendasikan*, skor urgensi 0–100, tanggal End Of Life, dan rekomendasi versi tujuan (MariaDB 11.4 LTS / MySQL 8.4 LTS).
-- Koneksi: tombol **Detail Server** — lama aktif, ukuran & isi tiap database (tabel, non-InnoDB, view, routine, trigger, event), engine, variabel penting, temuan kesiapan, dan langkah upgrade mandiri.
-- Clone Database: opsi **Salin view, routine, trigger & event** (default aktif). Dibuat setelah data terverifikasi, urut dependensi, dengan `sql_mode` asli; rujukan nama database sumber diganti; event dibuat DISABLE; DEFINER yang tidak ada di tujuan dilepas dan ditandai peringatan.
-
-### Diperbaiki
-- Transfer/clone tabel ber-BLOB/TEXT besar gagal karena satu batch INSERT melebihi `max_allowed_packet`: batch kini juga dibatasi ukuran byte (separuh `max_allowed_packet` tujuan).
-- Konversi MyISAM → InnoDB pada tabel berpartisi: engine tiap partisi ikut dikonversi.
+- **Jalankan & pratinjau Function / Procedure** di DB Designer (tab **▶ Jalankan**): form parameter otomatis dari `information_schema.PARAMETERS` (IN/OUT/INOUT, tombol NULL), hasil semua result set dalam tab, nilai parameter OUT/INOUT, salin SQL/hasil, dan **Buka di SQL Query**. Mode **Baca saja** (default) menjalankan di sesi `READ ONLY` lalu ROLLBACK, dan menolak routine (termasuk procedure yang dipanggilnya) yang bisa mengubah sesi menjadi READ WRITE. Mode **Auto-commit** wajib konfirmasi yang diperiksa backend. Nilai parameter dikirim sebagai literal, bukan ekspresi SQL. Setiap eksekusi tercatat di riwayat query.
+- SQL Query: `CALL` procedure yang menghasilkan beberapa result set kini menampilkan **semua** result set (tab `· set 2`, `· set 3`, … hanya baca), tidak hanya yang pertama.
 
 ## [1.1.0] — 2026-11-04
 

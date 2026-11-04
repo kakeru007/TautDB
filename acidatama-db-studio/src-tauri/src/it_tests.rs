@@ -648,6 +648,58 @@ fn query_and_objects(conn: &str, label: &str) {
     save("p_hitung", &psql.replace("p_hitung", "p_kali"), "PROCEDURE").unwrap();
     let names: Vec<String> = objects::list(conn, "qtest").unwrap().into_iter().map(|o| o.name).collect();
     assert!(names.contains(&"p_kali".to_string()) && !names.contains(&"p_hitung".to_string()), "[{label}] {names:?}");
+    // Jalankan & pratinjau routine: beberapa result set + OUT/INOUT, mode baca saja aman.
+    qrun(
+        &s,
+        conn,
+        "DELIMITER $$\nCREATE PROCEDURE p_multi(IN a INT, OUT b INT, INOUT c VARCHAR(20))\nBEGIN\n  SELECT a AS x;\n  SELECT 'dua' AS y, 2 AS z;\n  SET b = a * 10;\n  SET c = CONCAT(c, '!');\nEND$$\nCREATE PROCEDURE p_tulis()\nBEGIN\n  INSERT INTO t (id, v) VALUES (99, 'x');\nEND$$\nCREATE PROCEDURE p_lolos()\nBEGIN\n  COMMIT;\n  SET SESSION TRANSACTION READ WRITE;\n  INSERT INTO t (id, v) VALUES (98, 'x');\nEND$$\nCREATE PROCEDURE p_bungkus()\nBEGIN\n  CALL p_lolos();\nEND$$\nDELIMITER ;",
+        "auto",
+        true,
+    );
+    // Editor query: CALL menampilkan semua result set.
+    let r = qrun(&s, conn, "CALL p_multi(4, @b, @c)", "auto", true);
+    assert_eq!(r.results[0].rows[0][0].as_deref(), Some("4"), "[{label}]");
+    assert_eq!(r.results[0].extra_sets.len(), 1, "[{label}] {:?}", r.results[0]);
+    assert_eq!(r.results[0].extra_sets[0].columns, vec!["y", "z"]);
+    let ps = objects::params(conn, "qtest", "PROCEDURE", "p_multi").unwrap();
+    assert_eq!(ps.iter().map(|p| p.mode.as_str()).collect::<Vec<_>>(), vec!["IN", "OUT", "INOUT"], "[{label}]");
+    let rrun = |name: &str, kind: &str, args: Vec<Option<String>>, mode: &str, confirmed: bool| {
+        objects::run(&objects::RoutineRunSpec {
+            session: format!("it-rt-{label}"),
+            conn_id: conn.into(),
+            db: "qtest".into(),
+            kind: kind.into(),
+            name: name.into(),
+            args,
+            mode: mode.into(),
+            max_rows: 100,
+            confirmed,
+        })
+        .unwrap()
+    };
+    let r = rrun("p_multi", "PROCEDURE", vec![Some("7".into()), None, Some("hai".into())], "read", false);
+    let res = r.result.as_ref().unwrap();
+    assert!(res.error.is_none(), "[{label}] {res:?}");
+    assert_eq!(res.rows[0][0].as_deref(), Some("7"));
+    assert_eq!(res.extra_sets[0].rows[0], vec![Some("dua".to_string()), Some("2".to_string())]);
+    assert_eq!(r.outs, vec![("b".to_string(), Some("70".to_string())), ("c".to_string(), Some("hai!".to_string()))], "[{label}]");
+    let r = rrun("f_dobel", "FUNCTION", vec![Some("5".into())], "read", false);
+    assert_eq!(r.result.unwrap().rows[0][0].as_deref(), Some("15"), "[{label}]");
+    // Baca saja: tulisan ditolak server; procedure yang bisa lolos dari READ ONLY ditolak sebelum dijalankan.
+    let r = rrun("p_tulis", "PROCEDURE", vec![], "read", false);
+    assert!(r.result.unwrap().error.unwrap_or_default().contains("READ ONLY"), "[{label}]");
+    assert!(rrun("p_lolos", "PROCEDURE", vec![], "read", false).blocked.is_some(), "[{label}]");
+    assert!(rrun("p_bungkus", "PROCEDURE", vec![], "read", false).blocked.is_some(), "[{label}] procedure bersarang");
+    let n: i64 = m.query_first("SELECT COUNT(*) FROM qtest.t WHERE id IN (98, 99)").unwrap().unwrap();
+    assert_eq!(n, 0, "[{label}] mode baca saja tidak boleh menulis");
+    // Auto-commit wajib konfirmasi dari backend.
+    let r = rrun("p_tulis", "PROCEDURE", vec![], "auto", false);
+    assert!(r.needs_confirm && r.result.is_none());
+    let r = rrun("p_tulis", "PROCEDURE", vec![], "auto", true);
+    assert!(r.result.unwrap().error.is_none(), "[{label}]");
+    let n: i64 = m.query_first("SELECT COUNT(*) FROM qtest.t WHERE id = 99").unwrap().unwrap();
+    assert_eq!(n, 1, "[{label}] auto-commit menulis");
+
     assert!(objects::drop(conn, "qtest", "VIEW", "v_t", "salah").is_err());
     objects::drop(conn, "qtest", "VIEW", "v_t", "v_t").unwrap();
     query::close(&s);

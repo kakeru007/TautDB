@@ -306,6 +306,7 @@ document.addEventListener('keydown', (e) => {
   if (e.key.toLowerCase() === 'b' && !e.shiftKey && !e.altKey) { e.preventDefault(); explorerToggle(); return; }
   if (e.key.toLowerCase() === 'd' && e.shiftKey && !e.altKey && ds.db) { e.preventDefault(); dsDbSwitch(); return; }
   if (/^[1-9]$/.test(e.key)) { e.preventDefault(); go(VIEWS[Number(e.key) - 1]); }
+  else if (e.key === 'Enter' && currentView === 'designer' && ds.obj?.tab === 'run' && $('rt-run')) { e.preventDefault(); rtRun(ds.obj); }
   else if (e.key.toLowerCase() === 's' && currentView === 'designer') { e.preventDefault(); if (ds.obj) dsObjSave(); else if (ds.design) dsSave(); }
   else if (e.key.toLowerCase() === 's' && currentView === 'query') { e.preventDefault(); qSave(false).catch(fail); }
   else if (e.key === 'Enter' && currentView === 'query') { e.preventDefault(); qRun(e.shiftKey); }
@@ -2242,7 +2243,9 @@ function dsRenderObj() {
         <button class="btn primary" id="obj-save">${isNew ? 'Buat' : 'Simpan'} <kbd>⌘S</kbd></button>
       </div>
       ${i ? `<div class="obj-meta">${i.detail ? `<span>${esc(i.detail)}</span>` : ''}${i.definer ? `<span>DEFINER ${esc(i.definer)}</span>` : ''}${i.modified ? `<span>Diubah ${esc(i.modified)}</span>` : ''}${i.comment ? `<span>${esc(i.comment)}</span>` : ''}</div>` : ''}
-      ${o.kind === 'VIEW' && !isNew ? `<div class="tabs"><button class="tab ${o.tab === 'def' ? 'active' : ''}" data-otab="def">Definisi</button><button class="tab ${o.tab === 'data' ? 'active' : ''}" data-otab="data">Data</button></div>` : ''}
+      ${!isNew ? `<div class="tabs"><button class="tab ${o.tab === 'def' ? 'active' : ''}" data-otab="def">Definisi</button>${o.kind === 'VIEW'
+        ? `<button class="tab ${o.tab === 'data' ? 'active' : ''}" data-otab="data">Data</button>`
+        : `<button class="tab ${o.tab === 'run' ? 'active' : ''}" data-otab="run" id="obj-tab-run">▶ Jalankan</button>`}</div>` : ''}
       <div id="obj-body"></div>
       <div id="obj-msg"></div>
       ${o.tab === 'def' ? `<p class="hint" style="margin-top:8px">Tulis definisi lengkap <code>CREATE ${o.kind} …</code> — tanpa DELIMITER. Disimpan dengan <code>CREATE OR REPLACE</code>: bila definisi salah, objek lama tetap utuh.</p>` : ''}
@@ -2258,6 +2261,7 @@ function dsRenderObj() {
     };
   }
   if (o.tab === 'data') { dataView('obj-body', o.original, () => ds.obj === o && o.tab === 'data', () => dsRenderObj()); }
+  else if (o.tab === 'run') { rtRender(o).catch((e) => { if ($('obj-body')) $('obj-body').innerHTML = `<div class="callout err">${esc(e)}</div>`; }); }
   else {
     const ed = sqlEditor($('obj-body'), { value: o.sql, height: 420, onChange: (v) => { o.sql = v; dsDirty(); }, onSave: () => dsObjSave(), complete: (cx) => sqlComplete(ds.conn, ds.db, cx) });
     if (isNew) setTimeout(() => ed.focus(), 30);
@@ -2282,6 +2286,140 @@ async function dsObjSave() {
   } catch (e) {
     $('obj-msg').innerHTML = `<div class="callout err" style="white-space:pre-wrap"><b>Tidak disimpan.</b> ${esc(e)}${/DEFINER|SUPER|SET USER|denied/i.test(String(e)) ? '\n\nTips: centang "Hapus DEFINER" lalu simpan lagi.' : ''}</div>`;
   } finally { if (btn.isConnected) { btn.disabled = false; btn.classList.remove('busy'); } }
+}
+
+/* ---------- Jalankan & pratinjau function / procedure ---------- */
+const RT_SESSION = 'rt-' + Math.random().toString(36).slice(2);
+
+/* Tabel hasil hanya-baca (dipakai runner routine). */
+function roTable(columns, rows) {
+  const num = numericCols(columns, rows);
+  return `<div class="table-wrap data"><table class="data-table">
+    <thead><tr><th class="rn">#</th>${columns.map((c, i) => `<th class="${num[i] ? 'num' : ''}">${esc(c)}</th>`).join('')}</tr></thead>
+    <tbody>${rows.map((r, i) => `<tr><td class="rn">${i + 1}</td>${r.map((v, c) => dataCell(v, num[c])).join('')}</tr>`).join('') || `<tr><td colspan="${columns.length + 1}" class="muted">0 baris.</td></tr>`}</tbody>
+  </table></div>`;
+}
+
+async function rtRender(o) {
+  const body = $('obj-body');
+  if (!o.params) {
+    body.innerHTML = '<div class="muted">Memuat parameter…</div>';
+    o.params = await api('routine_params', { connId: ds.conn, dbName: ds.db, kind: o.kind, name: o.original });
+    o.args = o.params.map(() => ({ v: '', isNull: false }));
+    o.rtMode = o.rtMode || 'read';
+    if (ds.obj !== o || o.tab !== 'run') return;
+  }
+  const inputs = o.params.map((p, i) => {
+    const a = o.args[i], out = p.mode === 'OUT';
+    return `<tr>
+      <td><span class="badge ${p.mode === 'IN' ? '' : 'info'}">${p.mode}</span></td>
+      <td class="mono">${esc(p.name)}</td>
+      <td class="mono muted small">${esc(p.dtype)}</td>
+      <td>${out ? '<span class="muted small">(keluaran — ditampilkan setelah dijalankan)</span>'
+        : `<input type="text" class="mono" data-rt-arg="${i}" value="${esc(a.v)}" ${a.isNull ? 'disabled' : ''} placeholder="nilai" style="width:100%">`}</td>
+      <td>${out ? '' : `<label class="check small"><input type="checkbox" data-rt-null="${i}" ${a.isNull ? 'checked' : ''}> NULL</label>`}</td>
+    </tr>`;
+  }).join('');
+  body.innerHTML = `
+    ${isDirty() ? '<div class="callout warn">Definisi diubah tetapi belum disimpan — yang dijalankan adalah versi yang tersimpan di server.</div>' : ''}
+    ${o.params.length ? `<div class="table-wrap"><table>
+      <thead><tr><th>Mode</th><th>Parameter</th><th>Tipe</th><th>Nilai</th><th></th></tr></thead>
+      <tbody>${inputs}</tbody></table></div>
+      <p class="hint">Nilai dikirim sebagai literal (teks/angka/tanggal seperti <code>2024-01-31</code>), bukan ekspresi SQL.</p>`
+      : `<p class="muted">${esc(KIND_LABEL[o.kind])} ini tidak memiliki parameter.</p>`}
+    <div class="data-bar">
+      <label class="inline-label small">Mode
+        <select id="rt-mode" class="slim-select">
+          <option value="read" ${o.rtMode === 'read' ? 'selected' : ''}>🔒 Baca saja (aman, di-ROLLBACK)</option>
+          <option value="auto" ${o.rtMode === 'auto' ? 'selected' : ''}>⚡ Auto-commit (perubahan permanen)</option>
+        </select></label>
+      <label class="inline-label small muted">maks baris
+        <select id="rt-max" class="slim-select">${[100, 1000, 5000].map((n) => `<option ${n === (o.rtMax || 1000) ? 'selected' : ''}>${n}</option>`).join('')}</select></label>
+      <span class="spacer"></span>
+      <button class="btn small ghost" id="rt-cancel" hidden>■ Hentikan</button>
+      <button class="btn primary" id="rt-run">▶ Jalankan <kbd>⌘↵</kbd></button>
+    </div>
+    <div id="rt-out"></div>`;
+  $$('[data-rt-arg]', body).forEach((el) => el.oninput = () => { o.args[el.dataset.rtArg].v = el.value; });
+  $$('[data-rt-null]', body).forEach((el) => el.onchange = () => { o.args[el.dataset.rtNull].isNull = el.checked; rtRender(o); });
+  $('rt-mode').onchange = (e) => { o.rtMode = e.target.value; };
+  $('rt-max').onchange = (e) => { o.rtMax = Number(e.target.value); };
+  $('rt-run').onclick = () => rtRun(o);
+  $('rt-cancel').onclick = () => { T.core.invoke('query_cancel', { session: RT_SESSION }); toast('Menghentikan di server…'); };
+  if (o.rtOut) rtPaintOut(o);
+}
+
+async function rtRun(o) {
+  if (o.rtRunning) return;
+  const spec = { session: RT_SESSION, conn_id: ds.conn, db: ds.db, kind: o.kind, name: o.original,
+    args: o.params.map((p, i) => (p.mode === 'OUT' || o.args[i].isNull ? null : o.args[i].v)),
+    mode: o.rtMode, max_rows: o.rtMax || 1000, confirmed: false };
+  const setBusy = (on) => {
+    o.rtRunning = on;
+    const b = $('rt-run'), c = $('rt-cancel');
+    if (b) { b.disabled = on; b.classList.toggle('busy', on); }
+    if (c) c.hidden = !on;
+  };
+  setBusy(true);
+  try {
+    let r = await api('routine_run', { spec });
+    if (r.needs_confirm) {
+      setBusy(false);
+      const ok = await dialog({
+        title: `Jalankan ${KIND_LABEL[o.kind].toLowerCase()} ${o.original} dengan auto-commit?`, wide: true,
+        body: `<div class="callout err">⚡ Mode <b>Auto-commit</b>: semua perubahan yang dilakukan routine ini <b>langsung permanen</b> dan tidak bisa dibatalkan.</div><pre>${esc(r.sql)}</pre>`,
+        ack: 'Saya sudah memeriksa routine ini dan memahami akibatnya.', yes: 'Jalankan', danger: true,
+      });
+      if (!ok) return;
+      spec.confirmed = true;
+      setBusy(true);
+      r = await api('routine_run', { spec });
+    }
+    o.rtOut = { r, set: 0 };
+  } catch (e) {
+    o.rtOut = { error: String(e) };
+  } finally {
+    setBusy(false);
+    if (ds.obj === o && o.tab === 'run' && $('rt-out')) rtPaintOut(o);
+  }
+}
+
+function rtPaintOut(o) {
+  const box = $('rt-out'), out = o.rtOut;
+  if (!box || !out) return;
+  if (out.error) { box.innerHTML = `<div class="callout err" style="white-space:pre-wrap">${esc(out.error)}</div>`; return; }
+  const r = out.r;
+  if (r.blocked) {
+    box.innerHTML = `<div class="callout warn" style="white-space:pre-wrap">🔒 ${esc(r.blocked)}</div>`;
+    return;
+  }
+  const x = r.result;
+  const sets = x.columns.length ? [{ columns: x.columns, rows: x.rows, total_rows: x.total_rows, truncated: x.truncated }, ...x.extra_sets] : x.extra_sets;
+  const cur = sets[out.set] || sets[0];
+  const meta = [`<span>${dur(r.ms)}</span>`];
+  if (!x.error && !sets.length) meta.push(`<span><b>${fmt(x.affected)}</b> baris terpengaruh</span>`);
+  if (x.warnings) meta.push(`<span class="badge warn">${x.warnings} warning</span>`);
+  if (x.sets_omitted) meta.push(`<span class="badge warn">${x.sets_omitted} result set lain tidak ditampilkan</span>`);
+  box.innerHTML = `
+    <div class="res-sql" title="${esc(r.sql)}">${esc(r.sql)}</div>
+    <div class="res-meta">${x.error ? '<span class="badge err">error</span>' : '<span class="badge ok">berhasil</span>'} ${meta.join(' · ')}
+      <span class="spacer"></span>
+      <button class="btn small" id="rt-copy-sql">Salin SQL</button>
+      <button class="btn small" id="rt-open-query" title="Buka pemanggilan ini di SQL Query">⌨ Buka di SQL Query</button>
+      ${cur ? '<button class="btn small" id="rt-copy">Salin hasil</button>' : ''}</div>
+    ${x.error ? `<div class="callout err" style="white-space:pre-wrap">${esc(x.error)}</div>` : ''}
+    ${r.outs.length ? `<div class="small" style="margin:10px 0 4px"><b>Parameter keluaran</b></div>${roTable(r.outs.map(([n]) => n), [r.outs.map(([, v]) => v)])}` : ''}
+    ${sets.length > 1 ? `<div class="tabs res-tabs">${sets.map((s, i) => `<button class="tab ${i === out.set ? 'active' : ''}" data-rtset="${i}">Result ${i + 1}<span class="cnt">${fmt(s.total_rows)}</span></button>`).join('')}</div>` : ''}
+    ${cur ? `<div class="res-meta small"><span><b>${fmt(cur.total_rows)}</b> baris${cur.truncated ? ` <span class="badge warn">ditampilkan ${fmt(cur.rows.length)} pertama</span>` : ''}</span></div>${roTable(cur.columns, cur.rows)}` : ''}
+    ${!x.error && !sets.length && !r.outs.length ? '<div class="muted">Selesai — routine tidak mengembalikan data.</div>' : ''}`;
+  $$('[data-rtset]', box).forEach((b) => b.onclick = () => { out.set = Number(b.dataset.rtset); rtPaintOut(o); });
+  $('rt-copy-sql').onclick = () => navigator.clipboard.writeText(r.sql).then(() => toast('SQL disalin.'), () => fail('Gagal menyalin.'));
+  $('rt-open-query').onclick = () => qOpenWith(ds.conn, ds.db, r.sql).catch(fail);
+  $('rt-copy')?.addEventListener('click', () => {
+    const clean = (v) => (v == null ? 'NULL' : String(v).replace(/[\t\n\r]/g, ' '));
+    const tsv = [cur.columns.join('\t'), ...cur.rows.map((row) => row.map(clean).join('\t'))].join('\n');
+    navigator.clipboard.writeText(tsv).then(() => toast(`${fmt(cur.rows.length)} baris disalin.`), () => fail('Gagal menyalin.'));
+  });
 }
 
 async function dsObjDrop() {
@@ -2593,6 +2731,16 @@ function qPaintOut() {
 
 function qRenderResults(t, r, selection) {
   if (r.blocked) { qSetOut(t, { blocked: r.blocked }); return; }
+  // CALL dengan beberapa result set: tiap result set tambahan jadi tab sendiri (hanya baca).
+  const flat = [];
+  for (const x of r.results) {
+    flat.push(x.extra_sets?.length ? { ...x, set_no: 1 } : x);
+    (x.extra_sets || []).forEach((s, k) => flat.push({
+      ...x, ...s, set_no: k + 2, extra_sets: [], edit: null, locked_cells: [], affected: 0, last_insert_id: null, warnings: 0, info: '',
+      edit_reason: 'Hanya baca: result set tambahan dari CALL',
+    }));
+  }
+  r = { ...r, results: flat };
   t.results = r.results;
   t.grid = null;
   const errIdx = r.results.findIndex((x) => x.error);
@@ -2606,12 +2754,12 @@ function qPaintResults(r, selection) {
   $('q-results').innerHTML = `
     <div class="card">
       <div class="res-meta">
-        <b>${r.results.length} statement ${selection ? '(teks terpilih)' : ''}</b> · ${dur(r.total_ms)}
+        <b>${r.results.filter((x) => (x.set_no || 1) === 1).length} statement ${selection ? '(teks terpilih)' : ''}</b> · ${dur(r.total_ms)}
         ${errs ? `<span class="badge err">${errs} error</span>` : '<span class="badge ok">berhasil</span>'}
         ${r.not_run ? `<span class="badge warn">${r.not_run} statement berikutnya tidak dijalankan</span>` : ''}
         ${r.in_tx ? '<span class="badge warn">transaksi terbuka</span>' : ''}
       </div>
-      <div class="tabs res-tabs">${r.results.map((x, i) => `<button class="tab ${i === qs.resTab ? 'active' : ''}" data-res="${i}" title="${esc(x.sql)}"><span class="dot ${x.error ? 'err' : 'ok'}"></span>${i + 1}. ${esc(x.sql.split(' ')[0].toUpperCase())}${x.columns.length ? `<span class="cnt">${fmt(x.total_rows)}</span>` : ''}</button>`).join('')}</div>
+      <div class="tabs res-tabs">${r.results.map((x, i) => `<button class="tab ${i === qs.resTab ? 'active' : ''}" data-res="${i}" title="${esc(x.sql)}"><span class="dot ${x.error ? 'err' : 'ok'}"></span>${x.index + 1}. ${esc(x.sql.split(' ')[0].toUpperCase())}${x.set_no ? ` · set ${x.set_no}` : ''}${x.columns.length ? `<span class="cnt">${fmt(x.total_rows)}</span>` : ''}</button>`).join('')}</div>
       <div id="q-res-panel"></div>
     </div>`;
   $$('[data-res]', $('q-results')).forEach((b) => b.onclick = async () => { if (!(await gridConfirmDiscard())) return; qs.grid = null; qs.resTab = Number(b.dataset.res); $$('[data-res]', $('q-results')).forEach((x) => x.classList.toggle('active', x === b)); qRenderPanel(); });
@@ -2645,6 +2793,7 @@ function qRenderPanel() {
   if (x.last_insert_id) meta.push(`<span>ID terakhir: <b>${x.last_insert_id}</b></span>`);
   if (x.warnings) meta.push(`<span class="badge warn">${x.warnings} warning</span>`);
   if (x.info) meta.push(`<span class="muted">${esc(x.info)}</span>`);
+  if (x.sets_omitted) meta.push(`<span class="badge warn">${x.sets_omitted} result set lain tidak ditampilkan</span>`);
 
   let bar = '';
   if (x.columns.length) {

@@ -191,6 +191,13 @@ pub fn dispatch(cmd: &str, a: &JsonValue, emit: &dyn Fn(transfer::Progress)) -> 
             &arg::<String>(a, "name")?,
         )),
         "object_save" => ok(objects::save(&arg(a, "spec")?)),
+        "routine_params" => ok(objects::params(
+            &arg::<String>(a, "connId")?,
+            &arg::<String>(a, "dbName")?,
+            &arg::<String>(a, "kind")?,
+            &arg::<String>(a, "name")?,
+        )),
+        "routine_run" => ok(objects::run(&arg(a, "spec")?)),
         "object_drop" => ok(objects::drop(
             &arg::<String>(a, "connId")?,
             &arg::<String>(a, "dbName")?,

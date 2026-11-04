@@ -487,6 +487,8 @@
 
 <section data-help="mulai">
 <h2>1. Mulai cepat</h2>
+<p><b>Tata letak.</b> Bar menu di atas berisi Beranda, Koneksi, SQL Query, <b>Migrasi ▾</b>, Pengaturan, dan Panduan. Submenu <b>Migrasi</b> mengumpulkan alat untuk alur upgrade: Audit Upgrade, Clone Database, Transfer Kustom, dan Laporan. Klik untuk membuka, atau fokuskan lalu tekan <kbd>↓</kbd>; <kbd>↑</kbd>/<kbd>↓</kbd> pindah item, <kbd>Esc</kbd> atau klik di luar menutupnya. Menu <b>Migrasi</b> ikut tersorot saat salah satu halamannya terbuka, dan <kbd>⌘5</kbd>–<kbd>⌘8</kbd> langsung membuka halamannya. Di jendela sempit menu hanya menampilkan ikon; arahkan kursor untuk melihat namanya.</p>
+<p>Sidebar kiri adalah <b>explorer database</b> (lihat <a data-goto-help="designer">DB Designer</a>). Sembunyikan/tampilkan dengan tombol panel di kiri atas atau <kbd>⌘B</kbd>; bagian kiri ikon terisi saat explorer tampil. Di jendela sempit explorer tampil melayang di atas halaman.</p>
 <ol class="steps-list">
   <li><b>Tambah koneksi</b> di menu <a data-view-link="conn">Koneksi</a>: satu untuk server lama (sumber), satu untuk server baru (tujuan). Klik <b>Tes Koneksi</b>, lalu <b>Simpan</b>. Hasil tes langsung menunjukkan apakah versi server <b>harus segera di-upgrade</b>; klik <b>ℹ Detail Server</b> untuk rinciannya.</li>
   <li><b>Audit</b> server lama di <b>Migrasi</b> → <a data-view-link="audit">Audit Upgrade</a> untuk melihat apa yang perlu disesuaikan sebelum upgrade.</li>
@@ -565,13 +567,23 @@
 </ol>
 <h3>View, Fungsi &amp; Prosedur</h3>
 <ul>
-  <li>Pilih tab <b>View</b>, <b>Fungsi</b>, atau <b>Prosedur</b> di panel kiri. Klik objek untuk melihat &amp; mengedit definisinya; <b>+ View / + Fungsi / + Prosedur</b> membuat dari templat.</li>
+  <li>Pilih tab <b>View</b>, <b>Fungsi</b>, atau <b>Proc</b> (prosedur) di panel kiri. Klik objek untuk melihat &amp; mengedit definisinya; <b>+ View / + Fungsi / + Prosedur</b> membuat dari templat.</li>
   <li>Edit definisi lengkap (<code>CREATE … VIEW / FUNCTION / PROCEDURE</code>). Tidak perlu <code>DELIMITER</code>.</li>
   <li><b>Simpan</b> memakai <code>CREATE OR REPLACE</code>: bila definisi baru salah, server menolak dan <b>objek lama tetap utuh</b>.</li>
   <li>Mengganti nama di definisi = buat objek baru lalu hapus yang lama (hanya bila pembuatan berhasil).</li>
   <li><b>Hapus DEFINER</b>: centang bila Anda tidak punya hak membuat objek atas nama user lain; objek akan dimiliki user koneksi Anda.</li>
   <li>View punya tab <b>Data</b> untuk melihat hasilnya.</li>
 </ul>
+<h3>Menjalankan Fungsi &amp; Prosedur</h3>
+<ul>
+  <li>Buka fungsi/prosedur, pilih tab <b>▶ Jalankan</b>. Parameter dibaca dari server: isi nilai untuk parameter <b>IN</b>/<b>INOUT</b> (centang <b>NULL</b> untuk NULL); parameter <b>OUT</b> diisi oleh prosedur.</li>
+  <li>Klik <b>Jalankan</b> atau tekan <kbd>⌘↵</kbd>. Hasil menampilkan SQL yang dijalankan, semua result set (tab <b>Result 1, 2, …</b>), dan nilai parameter OUT/INOUT. <b>Buka di SQL Query</b> menyalin pemanggilan itu ke editor.</li>
+  <li><b>Maks baris</b> membatasi baris yang ditampilkan per result set (sisanya tetap dihitung). <b>Hentikan</b> membatalkan eksekusi yang sedang berjalan di server. Setiap eksekusi tercatat di tab <b>Riwayat</b> SQL Query.</li>
+  <li>Nilai dikirim sebagai <b>literal</b> (mis. <code>42</code>, <code>2024-01-31</code>, <code>teks</code>), bukan ekspresi SQL — <code>NOW()</code> akan dikirim sebagai teks.</li>
+  <li>Yang dijalankan adalah versi yang <b>tersimpan di server</b>; simpan dulu bila definisi baru diubah.</li>
+</ul>
+<div class="callout">🔒 Mode <b>Baca saja</b> (default) menjalankan routine di sesi <code>READ ONLY</code> lalu ROLLBACK: INSERT/UPDATE/DELETE/DDL di dalamnya ditolak server, data tidak berubah. Routine (atau prosedur yang dipanggilnya) yang mengubah mode transaksi (<code>READ WRITE</code>, <code>tx_read_only</code>) tidak dijalankan di mode ini.</div>
+<div class="callout warn">⚡ Mode <b>Auto-commit</b> menjalankan routine apa adanya: semua perubahannya <b>langsung permanen</b>. Aplikasi meminta konfirmasi dulu. Untuk mencoba perubahan dengan Rollback, pakai <b>Buka di SQL Query</b> dengan mode <b>Transaksi</b>.</div>
 <div class="callout">🛡 Sesi designer selalu <b>strict mode</b>: perubahan yang akan memotong data (mis. VARCHAR(100) → VARCHAR(5) padahal ada teks 30 karakter) <b>ditolak server</b>, data tetap utuh.</div>
 <div class="callout warn">⚠ Perintah struktur (DDL) di MariaDB tidak bisa di-ROLLBACK. Bila ada beberapa perintah dan salah satunya gagal, perintah sebelumnya sudah berlaku. Hasil eksekusi menunjukkan perintah mana yang sudah dan belum dijalankan.</div>
 </section>
@@ -581,7 +593,7 @@
 <ol>
   <li>Pilih <b>Koneksi</b> &amp; <b>Database</b>, tulis query, tekan <kbd>⌘↵</kbd>. Bila ada teks yang dipilih, hanya bagian itu yang dijalankan; <kbd>⇧⌘↵</kbd> menjalankan semua.</li>
   <li>Beberapa statement dipisah <code>;</code>. Untuk procedure/trigger bisa memakai <code>DELIMITER $$</code> seperti di klien MySQL.</li>
-  <li>Hasil setiap statement tampil di tab terpisah (maks. baris tampil bisa diatur). <b>Salin</b> menyalin hasil sebagai tabel (bisa ditempel ke Excel).</li>
+  <li>Hasil setiap statement tampil di tab terpisah (maks. baris tampil bisa diatur). <code>CALL</code> yang menghasilkan beberapa result set ditampilkan sebagai tab <b>· set 2</b>, <b>· set 3</b>, … (hanya baca). <b>Salin</b> menyalin hasil sebagai tabel (bisa ditempel ke Excel).</li>
 </ol>
 <h3>Saran saat mengetik</h3>
 <ul>
@@ -633,7 +645,7 @@
 
 <section data-help="audit">
 <h2>6. Audit Upgrade</h2>
-<p>Pilih server sumber, (opsional) server tujuan, lalu database. Audit hanya membaca. Arti temuan:</p>
+<p>Buka dari <b>Migrasi</b> → <b>Audit Upgrade</b> (<kbd>⌘5</kbd>). Pilih server sumber, (opsional) server tujuan, lalu database. Audit hanya membaca. Arti temuan:</p>
 <table class="doc">
 <tr><th>Kategori</th><th>Arti &amp; tindakan</th></tr>
 <tr><td>versi</td><td>Tujuan lebih lama dari sumber = error (downgrade tidak didukung).</td></tr>
@@ -649,7 +661,7 @@
 
 <section data-help="clone">
 <h2>7. Clone Database</h2>
-<p>Untuk memindahkan seluruh tabel ke server versi baru. Urutan proses per tabel:</p>
+<p>Buka dari <b>Migrasi</b> → <b>Clone Database</b> (<kbd>⌘6</kbd>). Untuk memindahkan seluruh tabel ke server versi baru. Urutan proses per tabel:</p>
 <ol>
   <li>Membaca <code>SHOW CREATE TABLE</code> dan menyesuaikannya (engine, tanggal 0000, row format, charset). Foreign key dilepas sementara.</li>
   <li>Membuat tabel di tujuan. Bila gagal karena <i>error 1075</i> (AUTO_INCREMENT bukan kolom pertama index, umum di tabel eks-MyISAM), otomatis ditambah index <code>idx_auto_&lt;kolom&gt;</code>.</li>
@@ -666,6 +678,7 @@
 
 <section data-help="transfer">
 <h2>8. Transfer Kustom</h2>
+<p>Buka dari <b>Migrasi</b> → <b>Transfer Kustom</b> (<kbd>⌘7</kbd>).</p>
 <ol>
   <li>Pilih tabel <b>asal</b> dan tabel <b>tujuan</b> (bisa beda server). Kolom yang namanya sama otomatis dipetakan.</li>
   <li>Untuk tiap kolom tujuan, pilih <b>Diisi dengan</b>:
@@ -723,7 +736,8 @@
 
 <section data-help="laporan">
 <h2>11. Laporan</h2>
-<p>Setiap audit, clone (termasuk hasil salin view/routine/trigger/event), dan transfer menyimpan laporan JSON di <code>~/Library/Application Support/AcidatamaDBStudio/reports/</code>, termasuk SQL yang dijalankan, jumlah baris, checksum, dan error. Gunakan sebagai bukti migrasi.</p>
+<p>Buka dari <b>Migrasi</b> → <b>Laporan</b> (<kbd>⌘8</kbd>): daftar laporan bisa dicari dan dimuat ulang, klik satu laporan untuk melihat rinciannya. Laporan terakhir juga tampil di <a data-view-link="home">Beranda</a>.</p>
+<p>Setiap audit, clone, dan transfer menyimpan laporan JSON di <code>~/Library/Application Support/AcidatamaDBStudio/reports/</code>, termasuk SQL yang dijalankan, jumlah baris, checksum, dan error. Gunakan sebagai bukti migrasi.</p>
 </section>
 
 <section data-help="masalah">
@@ -757,7 +771,7 @@
 <tr><td><kbd>⌃⌘L</kbd></td><td>Kunci aplikasi sekarang</td></tr>
 <tr><td><kbd>⇧⌘T</kbd></td><td>Ganti tema: terang → gelap → ikuti sistem</td></tr>
 <tr><td><kbd>⌘S</kbd></td><td>Simpan tabel/objek di DB Designer, simpan query di SQL Query</td></tr>
-<tr><td><kbd>⌘↵</kbd></td><td>Jalankan query (pilihan/semua) · Validasi Penuh di Transfer Kustom</td></tr>
+<tr><td><kbd>⌘↵</kbd></td><td>Jalankan query (pilihan/semua) · Jalankan fungsi/prosedur di tab <b>▶ Jalankan</b> (DB Designer) · Validasi Penuh di Transfer Kustom</td></tr>
 <tr><td><kbd>⇧⌘↵</kbd></td><td>Jalankan semua statement di editor</td></tr>
 <tr><td><kbd>⌘T</kbd></td><td>Tab query baru (di SQL Query)</td></tr>
 <tr><td><kbd>⌃Space</kbd> / <kbd>⌥Esc</kbd></td><td>Tampilkan saran (tabel, kolom, kata kunci) di editor SQL</td></tr>
