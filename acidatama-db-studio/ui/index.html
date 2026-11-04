@@ -42,13 +42,18 @@
     <nav>
       <button class="nav active" data-view="home" title="Beranda (⌘1)"><span class="ico">⌂</span><span class="lbl">Beranda</span></button>
       <button class="nav" data-view="conn" title="Koneksi (⌘2)"><span class="ico">⛁</span><span class="lbl">Koneksi</span></button>
-      <span class="nav-sep" aria-hidden="true"></span>
       <button class="nav" data-view="query" title="SQL Query (⌘4)"><span class="ico">⌨</span><span class="lbl">SQL Query</span></button>
-      <button class="nav" data-view="audit" title="Audit Upgrade (⌘5)"><span class="ico">✓</span><span class="lbl">Audit Upgrade</span></button>
-      <button class="nav" data-view="clone" title="Clone Database (⌘6)"><span class="ico">⇉</span><span class="lbl">Clone Database</span></button>
-      <button class="nav" data-view="transfer" title="Transfer Kustom (⌘7)"><span class="ico">⇄</span><span class="lbl">Transfer Kustom</span></button>
+      <div class="nav-group" id="nav-migrasi">
+        <button class="nav nav-parent" aria-haspopup="menu" aria-expanded="false" aria-controls="nav-migrasi-menu" title="Migrasi: audit, clone, transfer, laporan"><span class="ico">⇄</span><span class="lbl">Migrasi</span><span class="caret" aria-hidden="true">▾</span></button>
+        <div class="nav-menu" id="nav-migrasi-menu" role="menu" hidden>
+          <button class="nav" role="menuitem" data-view="audit"><span class="ico">✓</span><span class="lbl">Audit Upgrade</span><kbd>⌘5</kbd></button>
+          <button class="nav" role="menuitem" data-view="clone"><span class="ico">⇉</span><span class="lbl">Clone Database</span><kbd>⌘6</kbd></button>
+          <button class="nav" role="menuitem" data-view="transfer"><span class="ico">⇆</span><span class="lbl">Transfer Kustom</span><kbd>⌘7</kbd></button>
+          <span class="nav-menu-sep" aria-hidden="true"></span>
+          <button class="nav" role="menuitem" data-view="reports"><span class="ico">☰</span><span class="lbl">Laporan</span><kbd>⌘8</kbd></button>
+        </div>
+      </div>
       <span class="nav-sep" aria-hidden="true"></span>
-      <button class="nav" data-view="reports" title="Laporan (⌘8)"><span class="ico">☰</span><span class="lbl">Laporan</span></button>
       <button class="nav" data-view="settings" title="Pengaturan (⌘,)"><span class="ico">⚙</span><span class="lbl">Pengaturan</span></button>
       <button class="nav" data-view="help" title="Panduan (⌘9)"><span class="ico">?</span><span class="lbl">Panduan</span></button>
     </nav>
@@ -475,11 +480,11 @@
 <h2>1. Mulai cepat</h2>
 <ol class="steps-list">
   <li><b>Tambah koneksi</b> di menu <a data-view-link="conn">Koneksi</a>: satu untuk server lama (sumber), satu untuk server baru (tujuan). Klik <b>Tes Koneksi</b>, lalu <b>Simpan</b>.</li>
-  <li><b>Audit</b> server lama di <a data-view-link="audit">Audit Upgrade</a> untuk melihat apa yang perlu disesuaikan sebelum upgrade.</li>
-  <li><b>Pindahkan</b> seluruh database dengan <a data-view-link="clone">Clone Database</a>, atau siapkan tabel baru di <a data-view-link="designer">DB Designer</a>.</li>
-  <li><b>Transfer data kustom</b> (tabel lama → tabel baru dengan kolom berbeda) di <a data-view-link="transfer">Transfer Kustom</a>.</li>
+  <li><b>Audit</b> server lama di <b>Migrasi</b> → <a data-view-link="audit">Audit Upgrade</a> untuk melihat apa yang perlu disesuaikan sebelum upgrade.</li>
+  <li><b>Pindahkan</b> seluruh database dengan <b>Migrasi</b> → <a data-view-link="clone">Clone Database</a>, atau siapkan tabel baru di <a data-view-link="designer">DB Designer</a>.</li>
+  <li><b>Transfer data kustom</b> (tabel lama → tabel baru dengan kolom berbeda) di <b>Migrasi</b> → <a data-view-link="transfer">Transfer Kustom</a>.</li>
   <li><b>Jalankan query sendiri</b> di <a data-view-link="query">SQL Query</a> — mode baca saja secara default.</li>
-  <li><b>Periksa hasil</b> di <a data-view-link="reports">Laporan</a>. Setiap proses tercatat, termasuk yang gagal.</li>
+  <li><b>Periksa hasil</b> di <b>Migrasi</b> → <a data-view-link="reports">Laporan</a>. Setiap proses tercatat, termasuk yang gagal.</li>
 </ol>
 <div class="callout">💡 Prinsip aplikasi ini: <b>tidak ada data yang diubah tanpa Anda melihat dan menyetujuinya dulu</b>. Setiap aksi yang berisiko meminta konfirmasi.</div>
 </section>
@@ -702,7 +707,7 @@
 <h2>13. Pintasan keyboard</h2>
 <table class="doc">
 <tr><td><kbd>⌘B</kbd></td><td>Sembunyikan/tampilkan explorer database (sidebar kiri)</td></tr>
-<tr><td><kbd>⌘1</kbd> … <kbd>⌘9</kbd>, <kbd>⌘,</kbd></td><td>Pindah menu · Pengaturan</td></tr>
+<tr><td><kbd>⌘1</kbd> … <kbd>⌘9</kbd>, <kbd>⌘,</kbd></td><td>Pindah menu (termasuk item di submenu <b>Migrasi</b>) · Pengaturan</td></tr>
 <tr><td><kbd>⌃⌘L</kbd></td><td>Kunci aplikasi sekarang</td></tr>
 <tr><td><kbd>⇧⌘T</kbd></td><td>Ganti tema: terang → gelap → ikuti sistem</td></tr>
 <tr><td><kbd>⌘S</kbd></td><td>Simpan tabel/objek di DB Designer, simpan query di SQL Query</td></tr>

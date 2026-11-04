@@ -206,7 +206,9 @@ async function go(view) {
   if (view === currentView) return;
   if (currentView === 'designer' && !(await dsConfirmDiscard())) return;
   currentView = view;
-  $$('.nav').forEach((x) => x.classList.toggle('active', x.dataset.view === view));
+  $$('.nav[data-view]').forEach((x) => x.classList.toggle('active', x.dataset.view === view));
+  $$('.nav-group').forEach((g) => g.querySelector('.nav-parent').classList.toggle('active', !!g.querySelector('.nav-menu .nav.active')));
+  navMenuClose();
   $$('.view').forEach((v) => v.classList.toggle('active', v.id === 'view-' + view));
   $('main').scrollTop = 0;
   ls.set('view', view);
@@ -224,7 +226,43 @@ function gotoHelp(section) {
   });
 }
 
-$$('.nav').forEach((b) => b.addEventListener('click', () => go(b.dataset.view)));
+$$('.nav[data-view]').forEach((b) => b.addEventListener('click', () => { navMenuClose(); go(b.dataset.view); }));
+
+/* Submenu navigasi: klik untuk buka/tutup, ↑/↓ pindah item, Esc atau klik di luar untuk menutup. */
+function navMenuClose(focusParent = false) {
+  $$('.nav-group').forEach((g) => {
+    const p = g.querySelector('.nav-parent');
+    if (p.getAttribute('aria-expanded') !== 'true') return;
+    p.setAttribute('aria-expanded', 'false');
+    g.querySelector('.nav-menu').hidden = true;
+    if (focusParent) p.focus();
+  });
+}
+$$('.nav-group').forEach((g) => {
+  const parent = g.querySelector('.nav-parent');
+  const menu = g.querySelector('.nav-menu');
+  const items = () => [...menu.querySelectorAll('.nav')];
+  const open = (focus) => {
+    navMenuClose();
+    parent.setAttribute('aria-expanded', 'true');
+    menu.hidden = false;
+    if (focus) (menu.querySelector('.nav.active') || items()[0]).focus();
+  };
+  parent.addEventListener('click', () => (menu.hidden ? open(false) : navMenuClose()));
+  parent.addEventListener('keydown', (e) => {
+    if (e.key === 'ArrowDown' || e.key === 'Enter' || e.key === ' ') { e.preventDefault(); open(true); }
+  });
+  menu.addEventListener('keydown', (e) => {
+    const list = items();
+    const i = list.indexOf(document.activeElement);
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+      e.preventDefault();
+      list[(i + (e.key === 'ArrowDown' ? 1 : -1) + list.length) % list.length].focus();
+    } else if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); navMenuClose(true); }
+    else if (e.key === 'Tab') navMenuClose();
+  });
+});
+document.addEventListener('click', (e) => { if (!e.target.closest('.nav-group')) navMenuClose(); });
 
 /* Tombol ☰ / ⌘B: sembunyikan/tampilkan explorer database (di jendela sempit tampil melayang). */
 function explorerToggle() {
