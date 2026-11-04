@@ -22,7 +22,13 @@ const step = (m) => console.log('▶ ' + m);
   // — toast dari langkah sebelumnya bisa masih tampil sehingga menghasilkan race.)
   const saved = () => page.waitForFunction(() => document.getElementById('ds-dirty')?.textContent === '', null, { timeout: 15000 });
   const yes = async () => { await page.locator('#dialog-yes').waitFor({ state: 'visible' }); await page.click('#dialog-yes'); };
-  async function pick(id, text) {
+  // Daftar database diciutkan setelah satu dipilih: buka pemilihnya dulu bila tersembunyi.
+async function pickDb(name) {
+  if (!(await page.locator('#ds-db-pane').isVisible())) await page.click('#ds-db-current');
+  await page.locator(`#ds-dbs [data-db="${name}"]`).click();
+  await page.locator(`#ds-db-current[data-db="${name}"]`).waitFor();
+}
+async function pick(id, text) {
     await page.waitForFunction(([id, t]) => [...document.getElementById(id).options].some((o) => o.text.includes(t)), [id, text], { timeout: 15000 });
     const input = page.locator(`#${id}`).locator('xpath=..').locator('input.combo-input');
     await input.click();
@@ -33,6 +39,40 @@ const step = (m) => console.log('▶ ' + m);
 
   await page.goto('http://127.0.0.1:1430/');
   await page.waitForTimeout(500);
+
+  step('Navigasi: submenu Migrasi');
+  const migParent = page.locator('#nav-migrasi .nav-parent');
+  const migMenu = page.locator('#nav-migrasi-menu');
+  await migParent.click();
+  await migMenu.waitFor({ state: 'visible' });
+  if ((await migParent.getAttribute('aria-expanded')) !== 'true') throw new Error('aria-expanded submenu tidak true');
+  await shot('00-nav-submenu');
+  await page.mouse.click(700, 500);   // klik di luar menutup submenu
+  await migMenu.waitFor({ state: 'hidden' });
+  await migParent.click();
+  await migMenu.locator('[data-view=clone]').click();
+  await migMenu.waitFor({ state: 'hidden' });
+  if (!(await page.locator('#view-clone').evaluate((e) => e.classList.contains('active')))) throw new Error('view Clone tidak aktif');
+  if (!(await migParent.evaluate((e) => e.classList.contains('active')))) throw new Error('induk Migrasi tidak ditandai aktif');
+  await migParent.press('ArrowDown');   // keyboard: buka + fokus item aktif, Esc menutup & kembali ke induk
+  await migMenu.waitFor({ state: 'visible' });
+  if ((await page.evaluate(() => document.activeElement?.dataset.view)) !== 'clone') throw new Error('fokus submenu bukan item aktif');
+  await page.keyboard.press('Escape');
+  await migMenu.waitFor({ state: 'hidden' });
+  await page.keyboard.press('Meta+1');
+  if (await migParent.evaluate((e) => e.classList.contains('active'))) throw new Error('induk Migrasi masih aktif di Beranda');
+
+  step('Explorer: sembunyikan/tampilkan tidak menjepit konten');
+  const mainW = () => page.locator('#main').evaluate((e) => e.getBoundingClientRect().width);
+  const wShown = await mainW();
+  await page.click('#explorer-toggle');
+  await page.locator('#explorer').waitFor({ state: 'hidden' });
+  if ((await page.getAttribute('#explorer-toggle', 'aria-pressed')) !== 'false') throw new Error('tombol explorer tidak berstatus tersembunyi');
+  if ((await mainW()) < wShown + 200) throw new Error('konten tidak melebar saat explorer disembunyikan: ' + (await mainW()));
+  await shot('00-explorer-hidden');
+  await page.keyboard.press('Meta+b');
+  await page.locator('#explorer').waitFor({ state: 'visible' });
+  if (Math.abs((await mainW()) - wShown) > 1) throw new Error('lebar konten tidak kembali setelah explorer ditampilkan');
 
   step('Koneksi: tambah sumber 10.1 & tujuan 11.4');
   await page.keyboard.press('Meta+2');
@@ -104,7 +144,12 @@ const step = (m) => console.log('▶ ' + m);
   await page.click('#ds-new-db');
   await page.fill('#nd-name', 'ui_test');
   await yes();
-  await page.locator('#ds-dbs .item.active[data-db="ui_test"]').waitFor({ timeout: 10000 });
+  await page.locator('#ds-db-current[data-db="ui_test"]').waitFor({ timeout: 10000 });
+  if (await page.locator('#ds-db-pane').isVisible()) throw new Error('daftar database tidak diciutkan setelah database dipilih');
+  await page.keyboard.press('Meta+Shift+d');
+  await page.locator('#ds-db-filter:focus').waitFor();
+  await page.keyboard.press('Escape');
+  await page.locator('#ds-db-pane').waitFor({ state: 'hidden' });
   await page.click('#ds-new-table');
   await page.fill('#ds-name', 'produk');
   await page.click('#ds-add-col');
@@ -161,7 +206,7 @@ const step = (m) => console.log('▶ ' + m);
 
   step('Designer: buka tabel lama (10.1) & tab-tab');
   await pick('ds-conn', 'Lama 10.1');
-  await page.locator('#ds-dbs [data-db="legacy"]').click();
+  await pickDb('legacy');
   await page.locator('#ds-tables [data-table="pelanggan"]').click();
   await page.locator('#ds-cols').waitFor();
   await page.click('.tab[data-tab=data]');
@@ -172,7 +217,7 @@ const step = (m) => console.log('▶ ' + m);
   step('Designer: View & Fungsi');
   await page.keyboard.press('Meta+3');
   await pick('ds-conn', 'Baru 11.4');
-  await page.locator('#ds-dbs [data-db="ui_test"]').click();
+  await pickDb('ui_test');
   await page.click('#ds-kind [data-kind=VIEW]');
   await page.click('#ds-new-table');
   const ta = page.locator('#obj-body textarea');

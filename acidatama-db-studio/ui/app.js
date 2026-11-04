@@ -206,7 +206,9 @@ async function go(view) {
   if (view === currentView) return;
   if (currentView === 'designer' && !(await dsConfirmDiscard())) return;
   currentView = view;
-  $$('.nav').forEach((x) => x.classList.toggle('active', x.dataset.view === view));
+  $$('.nav[data-view]').forEach((x) => x.classList.toggle('active', x.dataset.view === view));
+  $$('.nav-group').forEach((g) => g.querySelector('.nav-parent').classList.toggle('active', !!g.querySelector('.nav-menu .nav.active')));
+  navMenuClose();
   $$('.view').forEach((v) => v.classList.toggle('active', v.id === 'view-' + view));
   $('main').scrollTop = 0;
   ls.set('view', view);
@@ -224,17 +226,70 @@ function gotoHelp(section) {
   });
 }
 
-$$('.nav').forEach((b) => b.addEventListener('click', () => go(b.dataset.view)));
+$$('.nav[data-view]').forEach((b) => b.addEventListener('click', () => { navMenuClose(); go(b.dataset.view); }));
+
+/* Submenu navigasi: klik untuk buka/tutup, ↑/↓ pindah item, Esc atau klik di luar untuk menutup. */
+function navMenuClose(focusParent = false) {
+  $$('.nav-group').forEach((g) => {
+    const p = g.querySelector('.nav-parent');
+    if (p.getAttribute('aria-expanded') !== 'true') return;
+    p.setAttribute('aria-expanded', 'false');
+    g.querySelector('.nav-menu').hidden = true;
+    if (focusParent) p.focus();
+  });
+}
+$$('.nav-group').forEach((g) => {
+  const parent = g.querySelector('.nav-parent');
+  const menu = g.querySelector('.nav-menu');
+  const items = () => [...menu.querySelectorAll('.nav')];
+  const open = (focus) => {
+    navMenuClose();
+    parent.setAttribute('aria-expanded', 'true');
+    menu.hidden = false;
+    if (focus) (menu.querySelector('.nav.active') || items()[0]).focus();
+  };
+  parent.addEventListener('click', () => (menu.hidden ? open(false) : navMenuClose()));
+  parent.addEventListener('keydown', (e) => {
+    if (e.key === 'ArrowDown' || e.key === 'Enter' || e.key === ' ') { e.preventDefault(); open(true); }
+  });
+  menu.addEventListener('keydown', (e) => {
+    const list = items();
+    const i = list.indexOf(document.activeElement);
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+      e.preventDefault();
+      list[(i + (e.key === 'ArrowDown' ? 1 : -1) + list.length) % list.length].focus();
+    } else if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); navMenuClose(true); }
+    else if (e.key === 'Tab') navMenuClose();
+  });
+});
+document.addEventListener('click', (e) => { if (!e.target.closest('.nav-group')) navMenuClose(); });
 
 /* Tombol ☰ / ⌘B: sembunyikan/tampilkan explorer database (di jendela sempit tampil melayang). */
+const explorerNarrow = matchMedia('(max-width: 900px)');
+function explorerShown() {
+  const app = document.querySelector('.app');
+  return explorerNarrow.matches ? app.classList.contains('explorer-open') : !app.classList.contains('no-explorer');
+}
+/* Samakan status tombol dengan explorer: ikon panel terisi = explorer tampil. */
+function explorerSync() {
+  const on = explorerShown();
+  const b = $('explorer-toggle');
+  b.setAttribute('aria-pressed', String(on));
+  b.title = (on ? 'Sembunyikan' : 'Tampilkan') + ' explorer database (⌘B)';
+}
 function explorerToggle() {
   const app = document.querySelector('.app');
-  if (matchMedia('(max-width: 900px)').matches) { app.classList.toggle('explorer-open'); return; }
-  app.classList.toggle('no-explorer');
-  ls.set('explorer.hidden', app.classList.contains('no-explorer'));
+  if (explorerNarrow.matches) app.classList.toggle('explorer-open');
+  else {
+    app.classList.toggle('no-explorer');
+    ls.set('explorer.hidden', app.classList.contains('no-explorer'));
+  }
+  explorerSync();
 }
 if (ls.get('explorer.hidden', false)) document.querySelector('.app').classList.add('no-explorer');
 $('explorer-toggle').addEventListener('click', explorerToggle);
+explorerNarrow.addEventListener('change', explorerSync);
+explorerSync();
 document.addEventListener('click', (e) => {
   const h = e.target.closest('[data-goto-help]');
   if (h) { e.preventDefault(); gotoHelp(h.dataset.gotoHelp); return; }
@@ -249,6 +304,7 @@ document.addEventListener('keydown', (e) => {
   if (e.ctrlKey && e.key.toLowerCase() === 'l') { e.preventDefault(); lockNow(); return; }
   if (e.key === ',') { e.preventDefault(); go('settings'); return; }
   if (e.key.toLowerCase() === 'b' && !e.shiftKey && !e.altKey) { e.preventDefault(); explorerToggle(); return; }
+  if (e.key.toLowerCase() === 'd' && e.shiftKey && !e.altKey && ds.db) { e.preventDefault(); dsDbSwitch(); return; }
   if (/^[1-9]$/.test(e.key)) { e.preventDefault(); go(VIEWS[Number(e.key) - 1]); }
   else if (e.key.toLowerCase() === 's' && currentView === 'designer') { e.preventDefault(); if (ds.obj) dsObjSave(); else if (ds.design) dsSave(); }
   else if (e.key.toLowerCase() === 's' && currentView === 'query') { e.preventDefault(); qSave(false).catch(fail); }
@@ -1094,7 +1150,7 @@ async function openReport(file) {
 /* =====================================================================
    DB Designer
    ===================================================================== */
-const ds = { conn: '', db: '', table: null, meta: null, design: null, base: null, tab: 'cols', dataOffset: 0, refCols: {}, metaCache: {}, kind: 'TABLE', obj: null };
+const ds = { conn: '', db: '', table: null, meta: null, design: null, base: null, tab: 'cols', dataOffset: 0, refCols: {}, metaCache: {}, kind: 'TABLE', obj: null, dbOpen: true };
 const NUMERIC = ['TINYINT', 'SMALLINT', 'MEDIUMINT', 'INT', 'INTEGER', 'BIGINT', 'DECIMAL', 'NUMERIC', 'FLOAT', 'DOUBLE', 'REAL'];
 const DATETIME = ['TIMESTAMP', 'DATETIME'];
 const TYPE_GROUPS = [
@@ -1130,7 +1186,8 @@ $('ds-conn').addEventListener('change', async () => {
 async function dsConnChanged() {
   ds.conn = $('ds-conn').value;
   ds.db = ''; ds.table = null; ds.design = null; ds.base = null; ds.refCols = {}; ds.obj = null;
-  $('ds-tables').innerHTML = ''; $('ds-tables-head').hidden = $('ds-table-filter').hidden = true;
+  $('ds-tables').innerHTML = ''; $('ds-tables-head').hidden = true;
+  dsDbPane(false);
   dsEmptyEditor();
   if (!ds.conn) return;
   $('ds-dbs').innerHTML = '<div class="empty">Memuat…</div>';
@@ -1153,6 +1210,31 @@ function dsRenderDbs() {
     </div>`).join('') : '<div class="empty">Tidak ada database.</div>';
 }
 $('ds-db-filter').addEventListener('input', dsRenderDbs);
+$('ds-db-filter').addEventListener('keydown', (e) => {
+  if (e.key === 'Escape' && ds.db) { e.preventDefault(); e.stopPropagation(); dsDbPane(false); }
+  else if (e.key === 'Enter') { const it = $('ds-dbs').querySelector('[data-db]'); if (it) { e.preventDefault(); dsSelectDb(it.dataset.db).catch(fail); } }
+});
+
+/* Setelah database dipilih, daftar database diciutkan jadi satu baris pemilih agar daftar tabel
+   mendapat hampir seluruh tinggi explorer. Klik baris itu (atau ⌘⇧D) untuk membukanya lagi. */
+function dsDbPane(open) {
+  ds.dbOpen = !ds.db || open;
+  const cur = $('ds-db-current');
+  cur.hidden = !ds.db;
+  cur.dataset.db = ds.db || '';
+  cur.setAttribute('aria-expanded', String(ds.dbOpen));
+  $('ds-db-current-name').textContent = ds.db || '';
+  $('ds-db-pane').hidden = !ds.dbOpen;
+  if (ds.dbOpen && ds.db && open) setTimeout(() => { const f = $('ds-db-filter'); f.focus(); f.select(); }, 0);
+  else if (!ds.dbOpen && $('ds-db-filter').value) { $('ds-db-filter').value = ''; dsRenderDbs(); }
+}
+$('ds-db-current').addEventListener('click', () => dsDbPane(!ds.dbOpen));
+/* ⌘⇧D: tampilkan explorer bila tersembunyi, lalu buka pemilih database dengan fokus di kotak cari. */
+function dsDbSwitch() {
+  const app = document.querySelector('.app');
+  if (explorerNarrow.matches ? !app.classList.contains('explorer-open') : app.classList.contains('no-explorer')) explorerToggle();
+  dsDbPane(true);
+}
 $('ds-dbs').addEventListener('click', (e) => {
   const drop = e.target.closest('[data-drop-db]');
   if (drop) { e.stopPropagation(); dsDropDb(drop.dataset.dropDb).catch(fail); return; }
@@ -1166,8 +1248,8 @@ async function dsSelectDb(dbName, force = false) {
   ds.db = dbName;
   ds.refCols = {};
   dsRenderDbs();
-  $('ds-tables-head').hidden = $('ds-table-filter').hidden = false;
-  $('ds-tables-title').textContent = dbName;
+  dsDbPane(false);
+  $('ds-tables-head').hidden = false;
   $('ds-tables').innerHTML = '<div class="empty">Memuat…</div>';
   await Promise.all([getTables(ds.conn, dbName, force), getObjs(ds.conn, dbName, force)]);
   dsRenderTables();
@@ -1199,6 +1281,7 @@ $('ds-tables').addEventListener('click', (e) => {
 async function dsShow() {
   if (currentView !== 'designer') await go('designer');
   document.querySelector('.app').classList.remove('explorer-open');
+  explorerSync();
   return currentView === 'designer';
 }
 
@@ -1276,7 +1359,7 @@ async function dsDropDb(name) {
   if (!ok) return;
   await api('drop_database', { connId: ds.conn, name, confirm: name });
   toast(`Database ${name} dihapus.`, 'ok');
-  if (ds.db === name) { ds.db = ''; ds.table = null; ds.design = null; ds.base = null; ds.obj = null; $('ds-tables').innerHTML = ''; $('ds-tables-head').hidden = $('ds-table-filter').hidden = true; dsEmptyEditor(); }
+  if (ds.db === name) { ds.db = ''; ds.table = null; ds.design = null; ds.base = null; ds.obj = null; $('ds-tables').innerHTML = ''; $('ds-tables-head').hidden = true; dsDbPane(false); dsEmptyEditor(); }
   dropTableCache(ds.conn, name);
   await getDbs(ds.conn, true);
   dsRenderDbs();
@@ -2074,6 +2157,7 @@ async function sqlComplete(connId, db, { text, pos, start, prefix, qual }) {
    ===================================================================== */
 cache.objs = {};
 const KIND_LABEL = { TABLE: 'Tabel', VIEW: 'View', FUNCTION: 'Fungsi', PROCEDURE: 'Prosedur' };
+const KIND_SHORT = { ...KIND_LABEL, PROCEDURE: 'Proc' };   /* segmen explorer: muat dalam satu baris */
 const OBJ_TEMPLATE = {
   VIEW: (t) => `CREATE VIEW \`v_baru\` AS\nSELECT\n  *\nFROM ${qid(t || 'nama_tabel')}`,
   FUNCTION: () => 'CREATE FUNCTION `fn_baru`(p_nilai INT)\nRETURNS INT\nDETERMINISTIC\nBEGIN\n  -- tulis logika di sini\n  RETURN p_nilai * 2;\nEND',
@@ -2094,9 +2178,10 @@ function dsKindCounts() {
   objs.forEach((o) => n[o.kind]++);
   $$('#ds-kind .seg-btn').forEach((b) => {
     b.classList.toggle('active', b.dataset.kind === ds.kind);
-    b.innerHTML = `${KIND_LABEL[b.dataset.kind]}<span class="cnt">${n[b.dataset.kind]}</span>`;
+    b.innerHTML = `${KIND_SHORT[b.dataset.kind]}<span class="cnt">${n[b.dataset.kind]}</span>`;
   });
-  $('ds-new-table').textContent = '+ ' + KIND_LABEL[ds.kind];
+  $('ds-new-table').textContent = '+ ' + KIND_SHORT[ds.kind];
+  $('ds-new-table').title = `Buat ${KIND_LABEL[ds.kind].toLowerCase()} baru`;
   $('ds-table-filter').placeholder = `Cari ${KIND_LABEL[ds.kind].toLowerCase()}…`;
 }
 

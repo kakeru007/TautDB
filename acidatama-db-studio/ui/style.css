@@ -107,22 +107,36 @@ kbd { font: 10.5px var(--mono); border: 1px solid var(--line); border-bottom-wid
 .brand-kicker { font-size: 8px; font-weight: 700; letter-spacing: .16em; color: var(--muted); }
 .wordmark { font-weight: 850; font-size: 15px; line-height: 1.05; letter-spacing: -.01em; color: var(--text); white-space: nowrap; }
 .wordmark .g { color: var(--brand-green); }
-nav { display: flex; align-items: center; gap: 2px; flex: 1; min-width: 0; overflow-x: auto; scrollbar-width: none; }
-nav::-webkit-scrollbar { display: none; }
+nav { display: flex; align-items: center; gap: 2px; flex: 1; min-width: 0; }
 .nav-sep { flex: none; width: 1px; height: 20px; background: var(--line); margin: 0 6px; }
 .nav { all: unset; flex: none; display: flex; gap: 7px; align-items: center; padding: 6px 10px; border-radius: 7px; cursor: default; color: var(--text); white-space: nowrap; font-size: 13px; }
 .nav:hover { background: color-mix(in srgb, var(--accent) 9%, transparent); }
 .nav.active { background: var(--accent-bg); color: #fff; }
 .nav:focus-visible { outline: 2px solid var(--accent); }
+/* Submenu: grup menu yang saling berkaitan (mis. Migrasi). */
+.nav-group { position: relative; flex: none; }
+.nav-parent .caret { font-size: 10px; opacity: .7; margin-left: -2px; }
+.nav-parent[aria-expanded="true"]:not(.active) { background: color-mix(in srgb, var(--accent) 9%, transparent); }
+.nav-menu { position: absolute; top: calc(100% + 6px); left: 0; z-index: 60; min-width: 210px; display: flex; flex-direction: column; gap: 1px; padding: 5px; background: var(--panel); border: 1px solid var(--line); border-radius: 10px; box-shadow: 0 10px 28px rgba(0, 0, 0, .18); }
+.nav-menu[hidden] { display: none !important; }
+.nav-menu .nav { padding: 7px 10px; }
+.nav-menu .nav .lbl { display: inline !important; flex: 1; }
+.nav-menu .nav kbd { margin-left: 12px; }
+.nav-menu .nav.active kbd { color: #fff; border-color: rgba(255, 255, 255, .45); background: transparent; }
+.nav-menu-sep { height: 1px; background: var(--line); margin: 4px 6px; }
 .ico { width: 16px; text-align: center; opacity: .85; }
-.explorer-toggle { flex: none; font-size: 15px; }
+.explorer-toggle { flex: none; display: inline-flex; align-items: center; justify-content: center; width: 30px; height: 28px; padding: 0; }
+.sidebar-ico { width: 16px; height: 16px; display: block; }
+.explorer-toggle .pane { opacity: 0; transition: opacity .12s; }
+.explorer-toggle[aria-pressed="true"] .pane { opacity: .55; }
 .topbar-end { display: flex; align-items: center; gap: 8px; flex: none; }
 /* Jendela sempit: menu hanya ikon (label menu aktif tetap tampil, nama lengkap di tooltip). */
 @media (max-width: 1320px) { .nav:not(.active) .lbl { display: none; } .nav { padding: 6px 9px; } }
 @media (max-width: 860px) { .brand > div { display: none; } }
 
 /* ---------- Main ---------- */
-main { overflow: auto; padding: 22px 26px 60px; }
+/* Posisi grid eksplisit: saat explorer disembunyikan (display:none), main tidak boleh pindah ke kolom explorer yang lebarnya 0. */
+main { grid-column: 2; grid-row: 2; overflow: auto; padding: 22px 26px 60px; }
 .view { display: none; max-width: 1280px; animation: fade .15s ease; }
 .view.view-full { max-width: none; }
 .view.active { display: block; }
@@ -314,12 +328,31 @@ pre { font-family: var(--mono); font-size: 11.5px; background: var(--bg); border
 #ds-dbs { max-height: 240px; overflow: auto; margin-bottom: 8px; }
 .ds-editor { min-width: 0; }
 /* Explorer database: sidebar tetap di semua halaman; daftar di dalamnya menggulung sendiri. */
-.explorer { position: static; max-height: none; min-height: 0; margin: 0; padding: 12px 10px; background: var(--side); border-right: 1px solid var(--line); display: flex; flex-direction: column; overflow: hidden; }
+.explorer { grid-column: 1; grid-row: 2; position: static; max-height: none; min-height: 0; margin: 0; padding: 12px 10px; background: var(--side); border-right: 1px solid var(--line); display: flex; flex-direction: column; overflow: hidden; }
 .explorer > * { flex: none; }
-.explorer #ds-dbs { flex: 0 1 auto; max-height: 38%; min-height: 64px; }
+.explorer #ds-db-pane { display: flex; flex-direction: column; min-height: 0; flex: 0 1 auto; max-height: 50%; }
+.explorer #ds-db-pane[hidden] { display: none; }
+.explorer #ds-db-pane > * { flex: none; }
+.explorer #ds-dbs { flex: 0 1 auto; max-height: none; min-height: 64px; overflow: auto; }
 .explorer #ds-tables-head[hidden] ~ #ds-tables { display: none; }
-.explorer:has(#ds-tables-head[hidden]) #ds-dbs { max-height: none; flex: 1 1 auto; }   /* belum pilih database → daftar database memenuhi panel */
+.explorer:has(#ds-tables-head[hidden]) #ds-db-pane { max-height: none; flex: 1 1 auto; }   /* belum pilih database → daftar database memenuhi panel */
 .explorer #ds-tables { flex: 1 1 0; min-height: 0; overflow: auto; }
+/* Pemilih database (pengganti daftar database setelah satu dipilih) */
+.db-current { all: unset; box-sizing: border-box; display: flex; align-items: center; gap: 8px; width: 100%; padding: 6px 10px; margin: 0 0 8px; border: 1px solid var(--line); border-radius: 8px; background: var(--panel); cursor: default; font-weight: 600; font-size: 13px; }
+.db-current:hover { background: var(--hover); }
+.db-current:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.db-current .name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: var(--mono); }
+.db-current .chev { color: var(--muted); font-size: 11px; transition: transform .12s; }
+.db-current[aria-expanded="true"] { border-color: var(--accent); }
+.db-current[aria-expanded="true"] .chev { transform: rotate(180deg); }
+.explorer #ds-db-pane:not([hidden]) + #ds-tables-head:not([hidden]) { border-top: 1px solid var(--line); padding-top: 8px; margin-top: 4px; }
+.ds-search-row { display: flex; gap: 6px; align-items: center; margin-bottom: 6px; }
+.ds-search-row .filter { flex: 1; min-width: 0; margin: 0; }
+.ds-search-row .btn { flex: none; white-space: nowrap; }
+/* Baris daftar explorer lebih rapat: lebih banyak tabel terlihat tanpa menggulung. */
+.explorer .compact .item { padding: 3px 8px; min-height: 24px; box-sizing: border-box; gap: 6px; }
+.explorer .compact .item .act { padding: 0 5px; font-size: 11px; line-height: 16px; }
+.explorer .compact .item > span:first-child { font-size: 12px; }
 .designer { display: block; }
 .ds-toolbar { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-bottom: 12px; }
 .ds-toolbar .name { max-width: 300px; font-weight: 600; font-family: var(--mono); }
@@ -392,7 +425,7 @@ table.doc td:first-child { white-space: nowrap; font-weight: 520; }
 @media (max-width: 900px) {
   .split, .grid2, .grid3, .designer, .help-layout { grid-template-columns: 1fr; }
   .ds-tree, .help-toc { position: static; max-height: none; }
-  .app:not(.explorer-open) { grid-template-columns: 0 minmax(0, 1fr); }
+  .app, .app.no-explorer { grid-template-columns: 0 minmax(0, 1fr); }   /* explorer melayang, tidak memakan kolom */
   .app:not(.explorer-open) .explorer { display: none; }
   .app.explorer-open .explorer { position: fixed; z-index: 30; top: var(--topbar-h); bottom: 0; left: 0; width: var(--explorer-w); box-shadow: var(--shadow, 0 8px 24px rgba(0,0,0,.25)); }
 }
@@ -485,9 +518,9 @@ td.rn, th.rn { color: var(--muted); text-align: right; width: 1%; font-variant-n
   .query-layout { grid-template-columns: 1fr; }
   .q-side { position: static; max-height: none; }
 }
-/* Tab jenis objek di panel Designer: 2×2 agar selalu muat (lebar panel tetap). */
-#ds-kind { display: grid; grid-template-columns: 1fr 1fr; }
-#ds-kind .seg-btn { overflow: hidden; text-overflow: ellipsis; display: flex; justify-content: center; align-items: baseline; gap: 4px; }
+/* Tab jenis objek di explorer: satu baris (label pendek, jumlah objek kecil di sampingnya). */
+#ds-kind { display: flex; }
+#ds-kind .seg-btn { min-width: 0; padding: 4px 3px; overflow: hidden; text-overflow: ellipsis; display: flex; justify-content: center; align-items: baseline; gap: 3px; font-size: 11.5px; }
 #ds-kind .seg-btn .cnt { margin-left: 0; font-variant-numeric: tabular-nums; }
 
 /* ---------- Layar kunci ---------- */

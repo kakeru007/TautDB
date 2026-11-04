@@ -58,6 +58,17 @@ TLS: `ConnConfig.tls_mode` is `off|verify|verify_ca|insecure` (+ optional `tls_c
 
 ## Workflow (GitHub)
 
+**Rule for every fix or new feature (Claude must follow this, in order):**
+
+1. **Branch first, never on `main`.** `git switch main && git pull`, then `git switch -c <prefix>/<topic>` with `feat/` (feature), `fix/` (bug), `refactor/`/`chore/` (cleanup, CI, deps), `docs/`. One topic per branch. If the change depends on an unmerged branch, branch from that branch instead and target the PR at it (stacked PR); say so to the user.
+2. **Don't mix topics.** If the working tree has unrelated changes or the current branch is for another topic, stop and ask before continuing.
+3. **Implement + test.** Behavior changes get new/updated tests (unit, integration, or `tests/ui.test.js`). Write paths must keep the data-safety invariants below.
+4. **Update docs in the same branch** when behavior changes: in-app Panduan (`ui/index.html`), README, and an entry under `## [Belum dirilis]` in `CHANGELOG.md` (Ditambahkan / Diubah / Diperbaiki).
+5. **Local checks before commit:** `cargo fmt`, `cargo clippy --all-targets -- -D warnings`, `cargo test --lib`, `node --check ui/*.js` (UI changes). Run integration/E2E when the touched area is covered by them and the containers are available; otherwise say they were not run.
+6. **Commit** small, imperative, ≤ 72-char first line, Indonesian (e.g. `Perbaiki …`, `Tambah …`).
+7. **Push and open a PR** with `gh pr create` filled from `.github/PULL_REQUEST_TEMPLATE.md` (Ringkasan, Jenis perubahan, Cara menguji, checklist, Keamanan data). Use `--draft` if not ready.
+8. **Never merge or push to `main` yourself.** The user squash-merges after CI is green and review; report the PR link and CI status.
+
 - Work on `feat/…`, `fix/…`, `chore/…` branches and open a PR using the template; squash-merge after CI is green (CONTRIBUTING.md). `.github/rulesets/main.json` holds the main-branch protection, to be applied once the plan allows rulesets on private repos.
 - CI (`.github/workflows/ci.yml`, ubuntu): fmt, clippy `-D warnings`, `node --check`, then unit + integration tests against MariaDB 10.1.38/11.4 service containers, TLS servers generated in-job, and the Playwright E2E.
 - Release (`.github/workflows/release.yml`, macOS): push tag `vX.Y.Z` matching `version` in both `Cargo.toml` and `tauri.conf.json` → draft GitHub Release with the .dmg. Update CHANGELOG.md in the release PR.
