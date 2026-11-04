@@ -107,13 +107,23 @@ kbd { font: 10.5px var(--mono); border: 1px solid var(--line); border-bottom-wid
 .brand-kicker { font-size: 8px; font-weight: 700; letter-spacing: .16em; color: var(--muted); }
 .wordmark { font-weight: 850; font-size: 15px; line-height: 1.05; letter-spacing: -.01em; color: var(--text); white-space: nowrap; }
 .wordmark .g { color: var(--brand-green); }
-nav { display: flex; align-items: center; gap: 2px; flex: 1; min-width: 0; overflow-x: auto; scrollbar-width: none; }
-nav::-webkit-scrollbar { display: none; }
+nav { display: flex; align-items: center; gap: 2px; flex: 1; min-width: 0; }
 .nav-sep { flex: none; width: 1px; height: 20px; background: var(--line); margin: 0 6px; }
 .nav { all: unset; flex: none; display: flex; gap: 7px; align-items: center; padding: 6px 10px; border-radius: 7px; cursor: default; color: var(--text); white-space: nowrap; font-size: 13px; }
 .nav:hover { background: color-mix(in srgb, var(--accent) 9%, transparent); }
 .nav.active { background: var(--accent-bg); color: #fff; }
 .nav:focus-visible { outline: 2px solid var(--accent); }
+/* Submenu: grup menu yang saling berkaitan (mis. Migrasi). */
+.nav-group { position: relative; flex: none; }
+.nav-parent .caret { font-size: 10px; opacity: .7; margin-left: -2px; }
+.nav-parent[aria-expanded="true"]:not(.active) { background: color-mix(in srgb, var(--accent) 9%, transparent); }
+.nav-menu { position: absolute; top: calc(100% + 6px); left: 0; z-index: 60; min-width: 210px; display: flex; flex-direction: column; gap: 1px; padding: 5px; background: var(--panel); border: 1px solid var(--line); border-radius: 10px; box-shadow: 0 10px 28px rgba(0, 0, 0, .18); }
+.nav-menu[hidden] { display: none !important; }
+.nav-menu .nav { padding: 7px 10px; }
+.nav-menu .nav .lbl { display: inline !important; flex: 1; }
+.nav-menu .nav kbd { margin-left: 12px; }
+.nav-menu .nav.active kbd { color: #fff; border-color: rgba(255, 255, 255, .45); background: transparent; }
+.nav-menu-sep { height: 1px; background: var(--line); margin: 4px 6px; }
 .ico { width: 16px; text-align: center; opacity: .85; }
 .explorer-toggle { flex: none; font-size: 15px; }
 .topbar-end { display: flex; align-items: center; gap: 8px; flex: none; }

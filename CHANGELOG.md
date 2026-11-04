@@ -4,6 +4,9 @@ Semua perubahan penting dicatat di sini. Format mengikuti [Keep a Changelog](htt
 
 ## [Belum dirilis]
 
+### Diubah
+- Bar navigasi atas lebih ringkas: Audit Upgrade, Clone Database, Transfer Kustom, dan Laporan digabung dalam submenu **Migrasi** (bisa dibuka dengan klik atau keyboard ↓ / Esc). Pintasan ⌘5–⌘8 tetap berlaku.
+
 ## [1.0.0] — 2026-11-03
 
 Rilis pertama ACIDATAMA DB STUDIO.

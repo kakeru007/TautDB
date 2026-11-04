@@ -34,6 +34,28 @@ const step = (m) => console.log('▶ ' + m);
   await page.goto('http://127.0.0.1:1430/');
   await page.waitForTimeout(500);
 
+  step('Navigasi: submenu Migrasi');
+  const migParent = page.locator('#nav-migrasi .nav-parent');
+  const migMenu = page.locator('#nav-migrasi-menu');
+  await migParent.click();
+  await migMenu.waitFor({ state: 'visible' });
+  if ((await migParent.getAttribute('aria-expanded')) !== 'true') throw new Error('aria-expanded submenu tidak true');
+  await shot('00-nav-submenu');
+  await page.mouse.click(700, 500);   // klik di luar menutup submenu
+  await migMenu.waitFor({ state: 'hidden' });
+  await migParent.click();
+  await migMenu.locator('[data-view=clone]').click();
+  await migMenu.waitFor({ state: 'hidden' });
+  if (!(await page.locator('#view-clone').evaluate((e) => e.classList.contains('active')))) throw new Error('view Clone tidak aktif');
+  if (!(await migParent.evaluate((e) => e.classList.contains('active')))) throw new Error('induk Migrasi tidak ditandai aktif');
+  await migParent.press('ArrowDown');   // keyboard: buka + fokus item aktif, Esc menutup & kembali ke induk
+  await migMenu.waitFor({ state: 'visible' });
+  if ((await page.evaluate(() => document.activeElement?.dataset.view)) !== 'clone') throw new Error('fokus submenu bukan item aktif');
+  await page.keyboard.press('Escape');
+  await migMenu.waitFor({ state: 'hidden' });
+  await page.keyboard.press('Meta+1');
+  if (await migParent.evaluate((e) => e.classList.contains('active'))) throw new Error('induk Migrasi masih aktif di Beranda');
+
   step('Koneksi: tambah sumber 10.1 & tujuan 11.4');
   await page.keyboard.press('Meta+2');
   for (const [name, port, role] of [['Lama 10.1', '3391', 'source'], ['Baru 11.4', '3392', 'target']]) {
