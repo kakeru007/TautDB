@@ -2448,6 +2448,13 @@ const Q_STARTER = '-- Tulis query di sini, lalu tekan ⌘↵\nSELECT 1;';
 const qg = { side: 'saved', saved: [], history: [], tabs: [], seq: 0 };
 let qs = null;   // tab aktif
 
+function qFreeNum(want) {
+  const used = new Set(qg.tabs.map((t) => t.num));
+  if (want > 0 && !used.has(want)) return want;
+  let n = 1;
+  while (used.has(n)) n++;
+  return n;
+}
 function qAddTab(init = {}) {
   const key = ++qg.seq;
   const host = document.createElement('div');
@@ -2456,6 +2463,8 @@ function qAddTab(init = {}) {
   $('q-editor').appendChild(host);
   const t = {
     key, host, session: `${Q_SESSION}-${key}`,
+    num: qFreeNum(Number(init.num)),   // nomor "Query N": pakai nomor terkecil yang kosong, bukan terus bertambah
+    label: init.label || '',           // nama tab buatan pengguna (tab yang belum disimpan)
     id: init.id || null, name: init.name || '', base: init.base ?? '',
     conn: init.conn ?? qs?.conn ?? '', db: init.db ?? qs?.db ?? '',
     mode: ['read', 'tx', 'auto'].includes(init.mode) ? init.mode : 'read',   // tab baru selalu mulai di mode aman
@@ -2492,7 +2501,7 @@ function qPersist() {
   clearTimeout(qPersistT);
   qPersistT = setTimeout(() => ls.set('q.tabs', {
     active: qg.tabs.indexOf(qs),
-    tabs: qg.tabs.map((t) => ({ sql: t.editor.value, id: t.id, name: t.name, base: t.base, conn: t.conn, db: t.db, mode: t.mode, max: t.max })),
+    tabs: qg.tabs.map((t) => ({ sql: t.editor.value, num: t.num, label: t.label, id: t.id, name: t.name, base: t.base, conn: t.conn, db: t.db, mode: t.mode, max: t.max })),
   }), 400);
 }
 
@@ -2520,7 +2529,7 @@ function qCycle(dir) {
   const i = qg.tabs.indexOf(qs), n = qg.tabs.length;
   if (n > 1) qActivate(qg.tabs[(i + dir + n) % n]);
 }
-const qTabLabel = (t) => t.name || `Query ${t.key}`;
+const qTabLabel = (t) => t.name || t.label || `Query ${t.num}`;
 
 // Tab yang belum dipakai (tanpa query tersimpan, belum diubah, belum ada hasil) boleh diisi ulang; selain itu buka tab baru.
 const qPristine = (t) => !t.id && !t.running && !t.inTx && !t.out && !gridPending(t) && (!qDirty(t) || !t.editor.value.trim());
@@ -2566,7 +2575,34 @@ $('q-tabs').addEventListener('auxclick', (e) => {   // klik tengah = tutup tab
   const tb = e.target.closest('[data-qtab]');
   if (tb && e.button === 1) { e.preventDefault(); const t = qTabByKey(tb.dataset.qtab); if (t) qCloseTab(t).catch(fail); }
 });
-$('q-tabs').addEventListener('dblclick', (e) => { if (e.target === $('q-tabs')) qNewTab(); });
+$('q-tabs').addEventListener('dblclick', (e) => {
+  if (e.target === $('q-tabs')) return void qNewTab();
+  const tb = e.target.closest('[data-qtab]');
+  if (tb && !e.target.closest('[data-qclose]')) { const t = qTabByKey(tb.dataset.qtab); if (t) qRename(t).catch(fail); }
+});
+
+/* Ganti nama tab. Tab yang sudah tersimpan ikut mengganti nama query tersimpannya (isi tersimpan tidak disentuh). */
+async function qRename(t) {
+  const ok = await dialog({
+    title: 'Ganti nama tab',
+    body: `<label>Nama tab<input id="qr-name" value="${esc(t.name || t.label)}" placeholder="Query ${t.num}" maxlength="80"></label>
+      <p class="hint">${t.id ? 'Query ini sudah tersimpan — nama di daftar "Tersimpan" ikut berubah.' : 'Kosongkan untuk kembali ke nama otomatis. Klik Simpan agar query bisa dimuat lagi nanti.'}</p>`,
+    yes: 'Simpan nama',
+  });
+  if (!ok || !qg.tabs.includes(t)) return;
+  const name = $('qr-name').value.trim();
+  if (t.id) {
+    if (!name) return fail('Nama query tersimpan tidak boleh kosong.');
+    const cur = (await api('query_saved_list')).find((q) => q.id === t.id);
+    if (!cur) return fail('Query tersimpan tidak ditemukan.');
+    const saved = await api('query_saved_save', { query: { id: cur.id, name, sql: cur.sql, conn_id: cur.conn_id, db: cur.db } });
+    t.name = saved.name;
+    if (qg.side === 'saved') await qLoadSide();
+  } else t.label = name;
+  qRenderTabs();
+  if (t === qs) qTitle();
+  qPersist();
+}
 
 function qOnChange(t) {
   if (t === qs) qTitle();
@@ -2576,7 +2612,7 @@ function qOnChange(t) {
 }
 const qDirty = (t = qs) => !!t && t.editor.value !== t.base && !(t.id === null && !t.editor.value.trim());
 function qTitle() {
-  $('q-title').textContent = qs.name || 'Query baru (belum disimpan)';
+  $('q-title').textContent = qs.name || (qs.label ? `${qs.label} (belum disimpan)` : 'Query baru (belum disimpan)');
   $('q-dirty').textContent = qs.id && qDirty() ? '● belum disimpan' : '';
 }
 function qModeClass() {
@@ -3064,7 +3100,7 @@ async function qSave(asNew) {
   if (!id) {
     const ok = await dialog({
       title: asNew ? 'Simpan sebagai query baru' : 'Simpan query',
-      body: `<label>Nama query<input id="qs-name" value="${esc(asNew && t.name ? t.name + ' (salinan)' : '')}" placeholder="mis. Cek stok minus per gudang"></label>
+      body: `<label>Nama query<input id="qs-name" value="${esc(asNew && t.name ? t.name + ' (salinan)' : t.label)}" placeholder="mis. Cek stok minus per gudang"></label>
         <p class="hint">Disimpan di Mac ini beserta koneksi &amp; database yang sedang dipilih.</p>`,
       yes: 'Simpan',
     });

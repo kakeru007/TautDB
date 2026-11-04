@@ -5,8 +5,12 @@ Semua perubahan penting dicatat di sini. Format mengikuti [Keep a Changelog](htt
 ## [Belum dirilis]
 
 ### Ditambahkan
+- SQL Query: **ganti nama tab** dengan klik dua kali tab. Tab yang sudah tersimpan ikut mengganti nama query tersimpannya; nama tab yang belum disimpan ikut tersimpan di sesi dan dipakai sebagai nama default saat klik Simpan.
 - **Jalankan & pratinjau Function / Procedure** di DB Designer (tab **▶ Jalankan**): form parameter otomatis dari `information_schema.PARAMETERS` (IN/OUT/INOUT, tombol NULL), hasil semua result set dalam tab, nilai parameter OUT/INOUT, salin SQL/hasil, dan **Buka di SQL Query**. Mode **Baca saja** (default) menjalankan di sesi `READ ONLY` lalu ROLLBACK, dan menolak routine (termasuk procedure yang dipanggilnya) yang bisa mengubah sesi menjadi READ WRITE. Mode **Auto-commit** wajib konfirmasi yang diperiksa backend. Nilai parameter dikirim sebagai literal, bukan ekspresi SQL. Setiap eksekusi tercatat di riwayat query.
 - SQL Query: `CALL` procedure yang menghasilkan beberapa result set kini menampilkan **semua** result set (tab `· set 2`, `· set 3`, … hanya baca), tidak hanya yang pertama.
+
+### Diperbaiki
+- SQL Query: nomor tab tidak lagi terus bertambah — menutup *Query 1* lalu membuka tab baru kembali memberi *Query 1* (nomor terkecil yang kosong).
 
 ## [1.1.0] — 2026-11-04
 

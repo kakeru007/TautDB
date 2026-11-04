@@ -223,7 +223,7 @@
           <div class="actions tight" style="margin-top:8px"><button class="btn small ghost" id="q-history-clear" hidden>Hapus semua riwayat</button></div>
         </div>
         <div class="q-main">
-          <div class="q-tabs" id="q-tabs" role="tablist" title="Klik dua kali area kosong untuk tab baru"></div>
+          <div class="q-tabs" id="q-tabs" role="tablist" title="Klik dua kali area kosong untuk tab baru, klik dua kali sebuah tab untuk mengganti namanya"></div>
           <div class="card q-toolbar">
             <div class="q-row">
               <label>Koneksi<select id="q-conn" class="conn-select combo"></select></label>
@@ -605,7 +605,7 @@
 </ul>
 <h3>Banyak tab query</h3>
 <ul>
-  <li>Klik <b>＋</b> di baris tab (atau <kbd>⌘T</kbd>) untuk membuka tab baru. Pindah tab dengan klik atau <kbd>⇧⌘[</kbd> / <kbd>⇧⌘]</kbd>; tutup dengan <b>×</b> atau klik tengah.</li>
+  <li>Klik <b>＋</b> di baris tab (atau <kbd>⌘T</kbd>) untuk membuka tab baru. Pindah tab dengan klik atau <kbd>⇧⌘[</kbd> / <kbd>⇧⌘]</kbd>; tutup dengan <b>×</b> atau klik tengah. Nomor tab otomatis memakai nomor terkecil yang kosong (menutup <i>Query 1</i> lalu membuka tab baru tetap memberi <i>Query 1</i>). <b>Klik dua kali tab</b> untuk mengganti namanya; klik <b>Simpan</b> agar query tersimpan di Mac ini dan bisa dimuat lagi dari daftar <b>Tersimpan</b> di sisi kiri (mengganti nama tab yang sudah tersimpan ikut mengganti nama query tersimpannya).</li>
   <li>Setiap tab punya <b>koneksi, database, mode, editor, dan hasil sendiri</b>. Tab baru selalu mulai di mode <b>Baca saja</b>.</li>
   <li>Setiap tab memakai <b>sesi server terpisah</b>: transaksi yang terbuka di satu tab tidak memengaruhi tab lain. Titik kuning pada tab = transaksi terbuka, titik biru = query sedang berjalan.</li>
   <li>Menutup tab dengan transaksi terbuka akan <b>me-ROLLBACK</b> transaksi itu (diminta konfirmasi dulu).</li>
