@@ -56,6 +56,18 @@ const step = (m) => console.log('▶ ' + m);
   await page.keyboard.press('Meta+1');
   if (await migParent.evaluate((e) => e.classList.contains('active'))) throw new Error('induk Migrasi masih aktif di Beranda');
 
+  step('Explorer: sembunyikan/tampilkan tidak menjepit konten');
+  const mainW = () => page.locator('#main').evaluate((e) => e.getBoundingClientRect().width);
+  const wShown = await mainW();
+  await page.click('#explorer-toggle');
+  await page.locator('#explorer').waitFor({ state: 'hidden' });
+  if ((await page.getAttribute('#explorer-toggle', 'aria-pressed')) !== 'false') throw new Error('tombol explorer tidak berstatus tersembunyi');
+  if ((await mainW()) < wShown + 200) throw new Error('konten tidak melebar saat explorer disembunyikan: ' + (await mainW()));
+  await shot('00-explorer-hidden');
+  await page.keyboard.press('Meta+b');
+  await page.locator('#explorer').waitFor({ state: 'visible' });
+  if (Math.abs((await mainW()) - wShown) > 1) throw new Error('lebar konten tidak kembali setelah explorer ditampilkan');
+
   step('Koneksi: tambah sumber 10.1 & tujuan 11.4');
   await page.keyboard.press('Meta+2');
   for (const [name, port, role] of [['Lama 10.1', '3391', 'source'], ['Baru 11.4', '3392', 'target']]) {

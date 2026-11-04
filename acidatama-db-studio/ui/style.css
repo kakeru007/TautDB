@@ -125,14 +125,18 @@ nav { display: flex; align-items: center; gap: 2px; flex: 1; min-width: 0; }
 .nav-menu .nav.active kbd { color: #fff; border-color: rgba(255, 255, 255, .45); background: transparent; }
 .nav-menu-sep { height: 1px; background: var(--line); margin: 4px 6px; }
 .ico { width: 16px; text-align: center; opacity: .85; }
-.explorer-toggle { flex: none; font-size: 15px; }
+.explorer-toggle { flex: none; display: inline-flex; align-items: center; justify-content: center; width: 30px; height: 28px; padding: 0; }
+.sidebar-ico { width: 16px; height: 16px; display: block; }
+.explorer-toggle .pane { opacity: 0; transition: opacity .12s; }
+.explorer-toggle[aria-pressed="true"] .pane { opacity: .55; }
 .topbar-end { display: flex; align-items: center; gap: 8px; flex: none; }
 /* Jendela sempit: menu hanya ikon (label menu aktif tetap tampil, nama lengkap di tooltip). */
 @media (max-width: 1320px) { .nav:not(.active) .lbl { display: none; } .nav { padding: 6px 9px; } }
 @media (max-width: 860px) { .brand > div { display: none; } }
 
 /* ---------- Main ---------- */
-main { overflow: auto; padding: 22px 26px 60px; }
+/* Posisi grid eksplisit: saat explorer disembunyikan (display:none), main tidak boleh pindah ke kolom explorer yang lebarnya 0. */
+main { grid-column: 2; grid-row: 2; overflow: auto; padding: 22px 26px 60px; }
 .view { display: none; max-width: 1280px; animation: fade .15s ease; }
 .view.view-full { max-width: none; }
 .view.active { display: block; }
@@ -324,7 +328,7 @@ pre { font-family: var(--mono); font-size: 11.5px; background: var(--bg); border
 #ds-dbs { max-height: 240px; overflow: auto; margin-bottom: 8px; }
 .ds-editor { min-width: 0; }
 /* Explorer database: sidebar tetap di semua halaman; daftar di dalamnya menggulung sendiri. */
-.explorer { position: static; max-height: none; min-height: 0; margin: 0; padding: 12px 10px; background: var(--side); border-right: 1px solid var(--line); display: flex; flex-direction: column; overflow: hidden; }
+.explorer { grid-column: 1; grid-row: 2; position: static; max-height: none; min-height: 0; margin: 0; padding: 12px 10px; background: var(--side); border-right: 1px solid var(--line); display: flex; flex-direction: column; overflow: hidden; }
 .explorer > * { flex: none; }
 .explorer #ds-dbs { flex: 0 1 auto; max-height: 38%; min-height: 64px; }
 .explorer #ds-tables-head[hidden] ~ #ds-tables { display: none; }
@@ -402,7 +406,7 @@ table.doc td:first-child { white-space: nowrap; font-weight: 520; }
 @media (max-width: 900px) {
   .split, .grid2, .grid3, .designer, .help-layout { grid-template-columns: 1fr; }
   .ds-tree, .help-toc { position: static; max-height: none; }
-  .app:not(.explorer-open) { grid-template-columns: 0 minmax(0, 1fr); }
+  .app, .app.no-explorer { grid-template-columns: 0 minmax(0, 1fr); }   /* explorer melayang, tidak memakan kolom */
   .app:not(.explorer-open) .explorer { display: none; }
   .app.explorer-open .explorer { position: fixed; z-index: 30; top: var(--topbar-h); bottom: 0; left: 0; width: var(--explorer-w); box-shadow: var(--shadow, 0 8px 24px rgba(0,0,0,.25)); }
 }

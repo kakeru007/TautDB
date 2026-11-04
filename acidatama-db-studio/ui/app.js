@@ -265,14 +265,31 @@ $$('.nav-group').forEach((g) => {
 document.addEventListener('click', (e) => { if (!e.target.closest('.nav-group')) navMenuClose(); });
 
 /* Tombol ☰ / ⌘B: sembunyikan/tampilkan explorer database (di jendela sempit tampil melayang). */
+const explorerNarrow = matchMedia('(max-width: 900px)');
+function explorerShown() {
+  const app = document.querySelector('.app');
+  return explorerNarrow.matches ? app.classList.contains('explorer-open') : !app.classList.contains('no-explorer');
+}
+/* Samakan status tombol dengan explorer: ikon panel terisi = explorer tampil. */
+function explorerSync() {
+  const on = explorerShown();
+  const b = $('explorer-toggle');
+  b.setAttribute('aria-pressed', String(on));
+  b.title = (on ? 'Sembunyikan' : 'Tampilkan') + ' explorer database (⌘B)';
+}
 function explorerToggle() {
   const app = document.querySelector('.app');
-  if (matchMedia('(max-width: 900px)').matches) { app.classList.toggle('explorer-open'); return; }
-  app.classList.toggle('no-explorer');
-  ls.set('explorer.hidden', app.classList.contains('no-explorer'));
+  if (explorerNarrow.matches) app.classList.toggle('explorer-open');
+  else {
+    app.classList.toggle('no-explorer');
+    ls.set('explorer.hidden', app.classList.contains('no-explorer'));
+  }
+  explorerSync();
 }
 if (ls.get('explorer.hidden', false)) document.querySelector('.app').classList.add('no-explorer');
 $('explorer-toggle').addEventListener('click', explorerToggle);
+explorerNarrow.addEventListener('change', explorerSync);
+explorerSync();
 document.addEventListener('click', (e) => {
   const h = e.target.closest('[data-goto-help]');
   if (h) { e.preventDefault(); gotoHelp(h.dataset.gotoHelp); return; }
@@ -1137,6 +1154,7 @@ $('ds-tables').addEventListener('click', (e) => {
 async function dsShow() {
   if (currentView !== 'designer') await go('designer');
   document.querySelector('.app').classList.remove('explorer-open');
+  explorerSync();
   return currentView === 'designer';
 }
 
