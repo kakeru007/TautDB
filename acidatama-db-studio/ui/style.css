@@ -330,10 +330,29 @@ pre { font-family: var(--mono); font-size: 11.5px; background: var(--bg); border
 /* Explorer database: sidebar tetap di semua halaman; daftar di dalamnya menggulung sendiri. */
 .explorer { grid-column: 1; grid-row: 2; position: static; max-height: none; min-height: 0; margin: 0; padding: 12px 10px; background: var(--side); border-right: 1px solid var(--line); display: flex; flex-direction: column; overflow: hidden; }
 .explorer > * { flex: none; }
-.explorer #ds-dbs { flex: 0 1 auto; max-height: 38%; min-height: 64px; }
+.explorer #ds-db-pane { display: flex; flex-direction: column; min-height: 0; flex: 0 1 auto; max-height: 50%; }
+.explorer #ds-db-pane[hidden] { display: none; }
+.explorer #ds-db-pane > * { flex: none; }
+.explorer #ds-dbs { flex: 0 1 auto; max-height: none; min-height: 64px; overflow: auto; }
 .explorer #ds-tables-head[hidden] ~ #ds-tables { display: none; }
-.explorer:has(#ds-tables-head[hidden]) #ds-dbs { max-height: none; flex: 1 1 auto; }   /* belum pilih database → daftar database memenuhi panel */
+.explorer:has(#ds-tables-head[hidden]) #ds-db-pane { max-height: none; flex: 1 1 auto; }   /* belum pilih database → daftar database memenuhi panel */
 .explorer #ds-tables { flex: 1 1 0; min-height: 0; overflow: auto; }
+/* Pemilih database (pengganti daftar database setelah satu dipilih) */
+.db-current { all: unset; box-sizing: border-box; display: flex; align-items: center; gap: 8px; width: 100%; padding: 6px 10px; margin: 0 0 8px; border: 1px solid var(--line); border-radius: 8px; background: var(--panel); cursor: default; font-weight: 600; font-size: 13px; }
+.db-current:hover { background: var(--hover); }
+.db-current:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.db-current .name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: var(--mono); }
+.db-current .chev { color: var(--muted); font-size: 11px; transition: transform .12s; }
+.db-current[aria-expanded="true"] { border-color: var(--accent); }
+.db-current[aria-expanded="true"] .chev { transform: rotate(180deg); }
+.explorer #ds-db-pane:not([hidden]) + #ds-tables-head:not([hidden]) { border-top: 1px solid var(--line); padding-top: 8px; margin-top: 4px; }
+.ds-search-row { display: flex; gap: 6px; align-items: center; margin-bottom: 6px; }
+.ds-search-row .filter { flex: 1; min-width: 0; margin: 0; }
+.ds-search-row .btn { flex: none; white-space: nowrap; }
+/* Baris daftar explorer lebih rapat: lebih banyak tabel terlihat tanpa menggulung. */
+.explorer .compact .item { padding: 3px 8px; min-height: 24px; box-sizing: border-box; gap: 6px; }
+.explorer .compact .item .act { padding: 0 5px; font-size: 11px; line-height: 16px; }
+.explorer .compact .item > span:first-child { font-size: 12px; }
 .designer { display: block; }
 .ds-toolbar { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-bottom: 12px; }
 .ds-toolbar .name { max-width: 300px; font-weight: 600; font-family: var(--mono); }
@@ -499,9 +518,9 @@ td.rn, th.rn { color: var(--muted); text-align: right; width: 1%; font-variant-n
   .query-layout { grid-template-columns: 1fr; }
   .q-side { position: static; max-height: none; }
 }
-/* Tab jenis objek di panel Designer: 2×2 agar selalu muat (lebar panel tetap). */
-#ds-kind { display: grid; grid-template-columns: 1fr 1fr; }
-#ds-kind .seg-btn { overflow: hidden; text-overflow: ellipsis; display: flex; justify-content: center; align-items: baseline; gap: 4px; }
+/* Tab jenis objek di explorer: satu baris (label pendek, jumlah objek kecil di sampingnya). */
+#ds-kind { display: flex; }
+#ds-kind .seg-btn { min-width: 0; padding: 4px 3px; overflow: hidden; text-overflow: ellipsis; display: flex; justify-content: center; align-items: baseline; gap: 3px; font-size: 11.5px; }
 #ds-kind .seg-btn .cnt { margin-left: 0; font-variant-numeric: tabular-nums; }
 
 /* ---------- Layar kunci ---------- */

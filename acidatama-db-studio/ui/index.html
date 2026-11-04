@@ -69,23 +69,29 @@
 
   <aside class="explorer ds-tree" id="explorer" aria-label="Explorer database">
     <label class="ds-conn">Koneksi<select id="ds-conn" class="conn-select combo"></select></label>
-    <div class="tree-head">
-      <b>Database</b>
-      <button class="btn small" id="ds-new-db" title="Buat database baru">+ Database</button>
+    <button class="db-current" id="ds-db-current" hidden aria-expanded="false" title="Ganti database (⌘⇧D)">
+      <span>🗄</span><span class="name" id="ds-db-current-name"></span><span class="chev">▾</span>
+    </button>
+    <div id="ds-db-pane">
+      <div class="tree-head">
+        <b>Database</b>
+        <button class="btn small" id="ds-new-db" title="Buat database baru">+ Database</button>
+      </div>
+      <input class="filter" id="ds-db-filter" placeholder="Cari database…">
+      <div id="ds-dbs" class="item-list compact"></div>
     </div>
-    <input class="filter" id="ds-db-filter" placeholder="Cari database…">
-    <div id="ds-dbs" class="item-list compact"></div>
     <div id="ds-tables-head" hidden>
-      <div class="tree-head"><b id="ds-tables-title">Isi database</b>
-        <button class="btn small primary" id="ds-new-table">+ Tabel</button></div>
       <div class="seg" id="ds-kind">
-        <button class="seg-btn active" data-kind="TABLE">Tabel</button>
-        <button class="seg-btn" data-kind="VIEW">View</button>
-        <button class="seg-btn" data-kind="FUNCTION">Fungsi</button>
-        <button class="seg-btn" data-kind="PROCEDURE">Prosedur</button>
+        <button class="seg-btn active" data-kind="TABLE" title="Tabel">Tabel</button>
+        <button class="seg-btn" data-kind="VIEW" title="View">View</button>
+        <button class="seg-btn" data-kind="FUNCTION" title="Fungsi">Fungsi</button>
+        <button class="seg-btn" data-kind="PROCEDURE" title="Prosedur">Proc</button>
+      </div>
+      <div class="ds-search-row">
+        <input class="filter" id="ds-table-filter" placeholder="Cari…">
+        <button class="btn small primary" id="ds-new-table">+ Tabel</button>
       </div>
     </div>
-    <input class="filter" id="ds-table-filter" placeholder="Cari…" hidden>
     <div id="ds-tables" class="item-list compact"></div>
   </aside>
 
@@ -506,7 +512,7 @@
 
 <section data-help="designer">
 <h2>3. DB Designer</h2>
-<p>Seperti designer di Navicat: <b>explorer database</b> selalu ada di sidebar kiri di semua halaman. Pilih koneksi di bagian atasnya, lalu database, lalu klik tabel/objek — halaman Designer terbuka otomatis. Sembunyikan/tampilkan explorer dengan tombol ☰ atau <kbd>⌘B</kbd>.</p>
+<p>Seperti designer di Navicat: <b>explorer database</b> selalu ada di sidebar kiri di semua halaman. Pilih koneksi di bagian atasnya, lalu database, lalu klik tabel/objek — halaman Designer terbuka otomatis. Setelah database dipilih, daftar database diciutkan menjadi satu baris berisi nama database agar daftar tabel mendapat ruang penuh — klik baris itu (atau <kbd>⌘⇧D</kbd>) untuk ganti database, lalu ketik nama dan tekan <kbd>Enter</kbd>; <kbd>Esc</kbd> menutupnya lagi. Sembunyikan/tampilkan explorer dengan tombol panel di kiri atas atau <kbd>⌘B</kbd>.</p>
 <h3>Database</h3>
 <ul>
   <li><b>+ Database</b>: isi nama dan collation (disarankan <code>utf8mb4_unicode_ci</code>).</li>
@@ -707,6 +713,7 @@
 <h2>13. Pintasan keyboard</h2>
 <table class="doc">
 <tr><td><kbd>⌘B</kbd></td><td>Sembunyikan/tampilkan explorer database (sidebar kiri)</td></tr>
+<tr><td><kbd>⌘⇧D</kbd></td><td>Ganti database di explorer (buka pemilih database & kotak cari)</td></tr>
 <tr><td><kbd>⌘1</kbd> … <kbd>⌘9</kbd>, <kbd>⌘,</kbd></td><td>Pindah menu (termasuk item di submenu <b>Migrasi</b>) · Pengaturan</td></tr>
 <tr><td><kbd>⌃⌘L</kbd></td><td>Kunci aplikasi sekarang</td></tr>
 <tr><td><kbd>⇧⌘T</kbd></td><td>Ganti tema: terang → gelap → ikuti sistem</td></tr>
