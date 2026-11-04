@@ -190,7 +190,7 @@ const step = (m) => console.log('▶ ' + m);
   await pick('q-conn', 'Lama 10.1');
   await pick('q-db', 'legacy');
   await page.selectOption('#q-mode', 'read');
-  const ed = page.locator('#q-editor textarea');
+  const ed = page.locator('#q-editor .q-ed:not([hidden]) textarea');   // editor tab aktif
   await ed.fill('SELECT id, nama_depan FROM pelanggan ORDER BY id LIMIT 5;\nSHOW TABLES;');
   await ed.press('Meta+Enter');
   await page.locator('#q-res-panel table').waitFor({ timeout: 15000 });
@@ -263,6 +263,34 @@ const step = (m) => console.log('▶ ' + m);
   await ed.fill('SELECT a.id, k.nama FROM alamat a JOIN kota k ON k.id = a.kota_id');
   await ed.press('Meta+Enter');
   await page.locator('#q-res-panel .grid-bar').getByText('JOIN').waitFor({ timeout: 15000 });
+
+  step('SQL Query: multi tab (sesi, mode & hasil terpisah)');
+  await page.keyboard.press('Meta+t');
+  await page.locator('#q-tabs .q-tab').nth(1).waitFor({ timeout: 5000 });
+  if ((await page.locator('#q-tabs .q-tab.active').innerText()).trim() === '') throw 'tab baru tidak aktif';
+  if (await page.inputValue('#q-mode') !== 'read') throw 'tab baru harus mulai di mode baca';
+  await ed.fill('SELECT 42 AS jawaban');
+  await ed.press('Meta+Enter');
+  await page.locator('#q-res-panel table').getByText('jawaban').waitFor({ timeout: 15000 });
+  await shot('19b-query-multi-tab');
+  await page.locator('#q-tabs .q-tab').first().click();
+  await page.locator('#q-res-panel .grid-bar').getByText('JOIN').waitFor({ timeout: 5000 });   // hasil tab 1 tetap ada
+  if (!(await ed.inputValue()).includes('JOIN')) throw 'isi editor tab 1 hilang';
+  await page.locator('#q-tabs .q-tab').nth(1).locator('[data-qclose]').click();
+  await yes();                                                                  // query belum disimpan → konfirmasi
+  await page.waitForFunction(() => document.querySelectorAll('#q-tabs .q-tab').length === 1, null, { timeout: 5000 });
+
+  step('SQL Query: saran saat mengetik (tabel & kolom)');
+  await ed.fill('');
+  await ed.pressSequentially('SELECT * FROM alam');
+  await page.locator('.sqled-ac:not([hidden]) .ac-item', { hasText: 'alamat' }).first().waitFor({ timeout: 10000 });
+  await page.keyboard.press('Enter');
+  if (!(await ed.inputValue()).endsWith('FROM alamat')) throw 'saran tabel tidak dimasukkan: ' + (await ed.inputValue());
+  await ed.pressSequentially(' a WHERE a.');
+  await page.locator('.sqled-ac:not([hidden]) .ac-item', { hasText: 'jalan' }).waitFor({ timeout: 10000 });
+  await shot('19c-query-saran');
+  await page.keyboard.press('Escape');
+  await page.locator('.sqled-ac').waitFor({ state: 'hidden', timeout: 5000 });
 
   step('Kunci aplikasi: password, kunci, tolak salah, buka');
   await page.keyboard.press('Meta+,');
