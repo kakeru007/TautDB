@@ -576,6 +576,19 @@ fn insert_sql(spec: &TransferSpec, cols: &[String], n: usize) -> String {
     sql
 }
 
+/// Perkiraan ukuran nilai di paket protokol (biner + overhead kecil).
+fn value_size(v: &Value) -> usize {
+    match v {
+        Value::Bytes(b) => b.len() + 9,
+        _ => 9,
+    }
+}
+
+/// Anggaran byte per batch: separuh max_allowed_packet (sisa untuk overhead), maks 64 MB.
+fn batch_byte_budget(max_packet: u64) -> usize {
+    ((max_packet / 2).clamp(64 * 1024, 64 * 1024 * 1024)) as usize
+}
+
 fn run(spec: &TransferSpec, job: &str, progress: &dyn Fn(Progress), rep: &mut Report) -> Result<(), String> {
     let emit = |stage: &str, done: u64, total: u64, msg: String| {
         progress(Progress { job: job.into(), stage: stage.into(), done, total, message: msg })
@@ -635,9 +648,14 @@ fn run(spec: &TransferSpec, job: &str, progress: &dyn Fn(Progress), rep: &mut Re
 
     let cols: Vec<String> = p.plans.iter().map(|x| x.target.name.clone()).collect();
     let per_batch = spec.batch_size.clamp(1, 5000).min((60000 / cols.len()).max(1));
+    // Batas ukuran per batch: satu INSERT tidak boleh melebihi max_allowed_packet server tujuan
+    // (tabel ber-BLOB/TEXT besar akan gagal "packet too large" bila hanya dibatasi jumlah baris).
+    let max_packet: u64 = tgt.query_first("SELECT @@max_allowed_packet").ok().flatten().unwrap_or(4 * 1024 * 1024);
+    let byte_budget = batch_byte_budget(max_packet);
     let full_sql = insert_sql(spec, &cols, per_batch);
     let mut buf: Vec<Value> = Vec::with_capacity(per_batch * cols.len());
     let mut buffered = 0usize;
+    let mut buffered_bytes = 0usize;
     let mut stream_err: Option<String> = None;
 
     emit("transfer", 0, an.total, "Menulis data...".into());
@@ -670,15 +688,18 @@ fn run(spec: &TransferSpec, job: &str, progress: &dyn Fn(Progress), rep: &mut Re
                     break;
                 }
             };
-            buf.extend(row.unwrap());
+            let vals = row.unwrap();
+            buffered_bytes += vals.iter().map(value_size).sum::<usize>();
+            buf.extend(vals);
             buffered += 1;
             rep.rows_read += 1;
-            if buffered == per_batch {
+            if buffered == per_batch || buffered_bytes >= byte_budget {
                 if let Err(e) = flush(&mut buf, buffered, rep, &mut tgt) {
                     stream_err = Some(e);
                     break;
                 }
                 buffered = 0;
+                buffered_bytes = 0;
                 emit("transfer", rep.rows_read, an.total, format!("{} / {} baris", rep.rows_read, an.total));
             }
         }
@@ -818,6 +839,14 @@ mod tests {
         let (e, c) = build_expr(&map, &m).unwrap();
         assert_eq!(e, "NULLIF(TRIM(CONCAT_WS(' ', `first`, `last`)), '')");
         assert_eq!(c, "str");
+    }
+
+    #[test]
+    fn batch_budget_respects_packet() {
+        assert_eq!(batch_byte_budget(16 * 1024 * 1024), 8 * 1024 * 1024);
+        assert_eq!(batch_byte_budget(1024), 64 * 1024);
+        assert_eq!(batch_byte_budget(1 << 30), 64 * 1024 * 1024);
+        assert_eq!(value_size(&Value::Bytes(vec![0; 100])), 109);
     }
 
     #[test]

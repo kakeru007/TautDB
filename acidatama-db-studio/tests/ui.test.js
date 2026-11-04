@@ -92,6 +92,17 @@ async function pick(id, text) {
   await page.waitForTimeout(300); if ((await page.locator('#conn-list .item').count()) !== 2) throw 'koneksi tidak tersimpan 2';
   await shot('01-koneksi');
 
+  step('Koneksi: detail server & rekomendasi upgrade');
+  await page.locator('#conn-list .item', { hasText: 'Lama 10.1' }).click();
+  await page.click('#conn-detail-btn');
+  await page.locator('#conn-detail .life.err').waitFor({ timeout: 20000 });
+  const det = await page.locator('#conn-detail').innerText();
+  if (!det.includes('KRITIS') || !det.includes('11.4') || !det.includes('legacy')) throw 'detail server 10.1 tidak lengkap: ' + det.slice(0, 400);
+  await shot('01c-detail-server');
+  await page.locator('#conn-list .item', { hasText: 'Baru 11.4' }).click();
+  await page.click('#conn-test');
+  await page.locator('#conn-test-result .life.ok').waitFor({ timeout: 15000 });
+
   step('Koneksi gagal menampilkan petunjuk');
   await page.click('#conn-new');
   await page.fill('#conn-form [name=name]', 'Salah');
@@ -408,6 +419,7 @@ async function pick(id, text) {
   await page.locator('#clone-result .verdict').waitFor({ timeout: 60000 });
   const cloneTxt = await page.locator('#clone-result .verdict').innerText();
   console.log(cloneTxt);
+  if (!(await page.locator('#clone-result').innerText()).includes('trg_kota')) throw 'objek program tidak tampil di hasil clone';
   await shot('08-clone');
 
   step('Transfer kustom multi-kolom');

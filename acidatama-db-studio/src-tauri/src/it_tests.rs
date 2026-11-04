@@ -71,6 +71,15 @@ fn setup() -> (mysql::Conn, mysql::Conn) {
             CONSTRAINT fk_alamat_kota FOREIGN KEY (kota_id) REFERENCES kota (id)
          ) ENGINE=InnoDB",
         "INSERT INTO alamat VALUES (1,1,'Jl. Sudirman'),(2,2,'Jl. Tunjungan'),(3,1,'Jl. Thamrin')",
+        // Objek program (dibuat setelah data). `a_ringkas` bergantung pada view `v_alamat` yang urut namanya
+        // lebih belakang -> menguji pembuatan ulang sesuai dependensi. `v_yatim` memakai DEFINER yang tidak ada.
+        "CREATE VIEW v_alamat AS SELECT a.id, k.nama FROM alamat a JOIN kota k ON k.id = a.kota_id",
+        "CREATE VIEW a_ringkas AS SELECT COUNT(*) AS n FROM v_alamat",
+        "CREATE DEFINER=`hilang`@`%` SQL SECURITY INVOKER VIEW v_yatim AS SELECT 1 AS x",
+        "CREATE FUNCTION f_pajak(x DECIMAL(12,2)) RETURNS DECIMAL(12,2) DETERMINISTIC RETURN x * 0.11",
+        "CREATE PROCEDURE p_hitung(OUT n INT) BEGIN SELECT COUNT(*) INTO n FROM kota; END",
+        "CREATE TRIGGER trg_kota BEFORE INSERT ON kota FOR EACH ROW SET NEW.nama = UPPER(NEW.nama)",
+        "CREATE EVENT ev_bersih ON SCHEDULE EVERY 1 DAY DO DELETE FROM alamat WHERE id < 0",
     ] {
         src.query_drop(q).unwrap_or_else(|e| panic!("seed gagal: {e}\n{q}"));
     }
@@ -102,6 +111,7 @@ fn clone_spec() -> CloneSpec {
         to_utf8mb4: true,
         existing: "skip".into(),
         confirm_drop: false,
+        copy_objects: true,
     }
 }
 
@@ -162,6 +172,33 @@ fn it_full_flow() {
     assert_eq!(r.foreign_keys.len(), 1);
     assert_eq!(r.foreign_keys[0].status, "ok");
 
+    // Objek program ikut tersalin, rujukan `legacy`. diganti ke `legacy_new`.
+    for o in &r.objects {
+        eprintln!("  OBJ {} {} {} {}", o.verdict, o.table, o.status, o.message);
+    }
+    let st = |name: &str| r.objects.iter().find(|o| o.table == name).map(|o| o.status.clone()).unwrap_or_default();
+    for n in ["v_alamat", "a_ringkas", "f_pajak", "p_hitung", "trg_kota", "ev_bersih"] {
+        assert_eq!(st(n), "ok", "objek {n}");
+    }
+    assert_eq!(st("v_yatim"), "peringatan", "DEFINER yang tidak ada dilepas");
+    let n: i64 = tgt.query_first("SELECT n FROM legacy_new.a_ringkas").unwrap().unwrap();
+    assert_eq!(n, 3);
+    let pajak: String = tgt.query_first("SELECT CAST(legacy_new.f_pajak(100) AS CHAR)").unwrap().unwrap();
+    assert_eq!(pajak, "11.00");
+    let view_sql: String = tgt
+        .query_first("SELECT VIEW_DEFINITION FROM information_schema.VIEWS WHERE TABLE_SCHEMA='legacy_new' AND TABLE_NAME='v_alamat'")
+        .unwrap()
+        .unwrap();
+    assert!(!view_sql.contains("`legacy`."), "view masih merujuk database sumber: {view_sql}");
+    let ev: String = tgt
+        .query_first("SELECT STATUS FROM information_schema.EVENTS WHERE EVENT_SCHEMA='legacy_new' AND EVENT_NAME='ev_bersih'")
+        .unwrap()
+        .unwrap();
+    assert_eq!(ev, "DISABLED", "event harus nonaktif agar tidak berjalan ganda");
+    // Trigger aktif di tujuan, dan tidak mengubah data saat clone (data sudah dimuat sebelum trigger dibuat).
+    let kota: String = tgt.query_first("SELECT nama FROM legacy_new.kota WHERE id=1").unwrap().unwrap();
+    assert_eq!(kota, "Jakarta");
+
     let engine: String = tgt
         .query_first("SELECT ENGINE FROM information_schema.TABLES WHERE TABLE_SCHEMA='legacy_new' AND TABLE_NAME='pelanggan'")
         .unwrap()
@@ -184,6 +221,7 @@ fn it_full_flow() {
     // Clone ulang: tabel yang sudah ada dilewati (tidak ditimpa).
     let r2 = clone::run(&clone_spec(), "it", &log);
     assert!(r2.tables.iter().all(|t| t.status == "dilewati"));
+    assert!(r2.objects.iter().all(|t| t.status == "dilewati"), "{:#?}", r2.objects);
 
     // ---------- 2. Transfer kustom multi-kolom ----------
     tgt.query_drop(
@@ -872,4 +910,64 @@ fn it_tls_modes() {
     // Profil lama `tls: true` diperlakukan sebagai "insecure" (perilaku sebelumnya), bukan diam-diam berubah.
     let legacy = ConnConfig { tls: true, ..Default::default() };
     assert_eq!(legacy.tls_effective(), "insecure");
+}
+
+// ============================================================================
+// BLOB besar (batas max_allowed_packet) & detail server
+// ============================================================================
+
+#[test]
+fn it_large_blob_batches() {
+    if !enabled() {
+        return;
+    }
+    let (mut src, mut tgt) = setup();
+    let log = |p: transfer::Progress| eprintln!("  [{}] {}", p.stage, p.message);
+    src.query_drop("CREATE TABLE legacy.berkas (id INT PRIMARY KEY, isi LONGBLOB NOT NULL) ENGINE=InnoDB").unwrap();
+    // 200 baris x 200 KB = ±40 MB: satu batch 1000 baris akan melebihi max_allowed_packet (16 MB).
+    for i in 0..200 {
+        src.exec_drop("INSERT INTO legacy.berkas VALUES (?, REPEAT(CHAR(?), 204800))", (i, i % 256)).unwrap();
+    }
+    let packet: u64 = tgt.query_first("SELECT @@max_allowed_packet").unwrap().unwrap();
+    assert!(packet < 200 * 204_800, "uji ini butuh max_allowed_packet tujuan < 40 MB (sekarang {packet})");
+    tgt.query_drop("DROP DATABASE IF EXISTS legacy_blob").unwrap();
+    let mut s = clone_spec();
+    s.tgt_db = "legacy_blob".into();
+    s.tables = vec!["berkas".into()];
+    s.copy_objects = false;
+    let r = clone::run(&s, "it", &log);
+    for t in &r.tables {
+        eprintln!("  {} {} {} rows={} {}", t.table, t.status, t.verdict, t.rows, t.message);
+    }
+    assert!(r.ok, "{:#?}", r);
+    assert_eq!(r.tables[0].rows, 200);
+    assert_eq!(r.tables[0].verdict, "TERVERIFIKASI");
+    tgt.query_drop("DROP DATABASE legacy_blob").unwrap();
+}
+
+#[test]
+fn it_server_detail() {
+    if !enabled() {
+        return;
+    }
+    let _ = setup();
+    let d = crate::serverinfo::detail("src").unwrap();
+    eprintln!("SRC: {} {} urgensi {} — {}", d.info.version, d.lifecycle.status, d.lifecycle.urgency, d.lifecycle.headline);
+    assert_eq!(d.lifecycle.series, "10.1");
+    assert_eq!(d.lifecycle.status, "kritis");
+    assert!(d.upgrade_needed);
+    assert!(!d.upgrade_steps.is_empty());
+    let legacy = d.databases.iter().find(|x| x.name == "legacy").expect("database legacy");
+    assert_eq!(legacy.tables, 3);
+    assert_eq!(legacy.views, 3);
+    assert_eq!((legacy.routines, legacy.triggers, legacy.events), (2, 1, 1));
+    assert_eq!(legacy.non_innodb, 1);
+    assert_eq!(legacy.charset, "latin1");
+    assert!(d.findings.iter().any(|f| f.category == "versi" && f.level == "error"));
+    assert!(d.variables.contains_key("innodb_version"));
+
+    let t = crate::serverinfo::detail("tgt").unwrap();
+    eprintln!("TGT: {} {} — {}", t.info.version, t.lifecycle.status, t.lifecycle.headline);
+    assert_eq!(t.lifecycle.status, "terbaru");
+    assert!(!t.upgrade_needed);
 }
