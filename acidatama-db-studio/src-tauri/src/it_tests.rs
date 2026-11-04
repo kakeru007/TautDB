@@ -43,7 +43,10 @@ fn setup() -> (mysql::Conn, mysql::Conn) {
     // Data lama ala MariaDB 10.1: MyISAM, latin1, zero date, HTML, biner, angka dalam teks.
     for q in [
         "SET SESSION sql_mode = ''",
+        // `legacy_b` (it_merge_with_prefix, dipakai juga E2E) punya FK ke legacy.kota: DROP tanpa cek FK.
+        "SET SESSION foreign_key_checks = 0",
         "DROP DATABASE IF EXISTS legacy",
+        "SET SESSION foreign_key_checks = 1",
         "CREATE DATABASE legacy CHARACTER SET latin1",
         "USE legacy",
         "CREATE TABLE pelanggan (
