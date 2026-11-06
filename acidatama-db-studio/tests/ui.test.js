@@ -570,13 +570,15 @@ async function pick(id, text) {
   await row('religion').locator('button[data-k=vm-fetch]').click();
   const vmRows = row('religion').locator('.vm-row');
   await vmRows.first().waitFor();
-  if ((await vmRows.count()) !== 5) throw `daftar nilai asal harus 5 baris (I, K+'k ' digabung, H, 7, kosong), ada ${await vmRows.count()}`;
+  // "Nilai kosong → NULL" aktif otomatis (kolom tujuan boleh NULL): '' tidak perlu dipetakan.
+  if (!(await row('religion').locator('input[data-k=vm-empty-null]').isChecked())) throw 'opsi kosong → NULL harus aktif otomatis';
+  if ((await vmRows.count()) !== 4) throw `daftar nilai asal harus 4 baris (I, K+'k ' digabung, H, 7), ada ${await vmRows.count()}`;
   // Nilai tujuan masih kosong → ditolak di UI sebelum dikirim ke server.
   await page.evaluate(() => document.querySelectorAll('.toast').forEach((t) => t.remove()));
   await page.click('#tr-preview');
   await page.locator('.toast.err').first().waitFor({ timeout: 5000 });
   const enumMap = { I: 'islam', K: 'kristen', H: 'hindu', 7: 'lainnya' };
-  for (let i = 0; i < 5; i++) {
+  for (let i = 0; i < 4; i++) {
     const r = vmRows.nth(i);
     const from = await r.locator('.vm-from').inputValue();
     if (from === '') { await r.locator('input[data-k=vm-null]').check(); continue; }
@@ -617,7 +619,12 @@ async function pick(id, text) {
   // Baris dengan resign DAN phk terisi memblokir (default), lengkap dengan contoh.
   if (!(await page.locator('#tr-run').isDisabled())) throw 'baris dengan lebih dari satu kolom terisi harus memblokir';
   if (!(await page.locator('#tr-result').innerText()).includes('lebih dari satu kolom terisi')) throw 'temuan kolom terisi tidak ditampilkan';
-  for (const target of ['exit_type', 'exit_date']) await row(target).locator('select[data-k=ff-conflict]').selectOption('first');
+  // Panel bentrok: baris 6 (tgk + tph) tampil dengan nama kolom; akui tph (PHK) untuk exit_type & exit_date sekaligus.
+  const picks = page.locator('#tr-result select.ff-pick');
+  if ((await picks.count()) !== 1) throw `panel bentrok harus 1 kombinasi (tgk + tph), ada ${await picks.count()}`;
+  if (!(await page.locator('#tr-result').innerText()).includes('id=6, tgk=2019-01-01, tph=2019-02-02')) throw 'contoh baris bentrok tanpa nama kolom';
+  await picks.first().selectOption('tph');
+  if ((await row('exit_date').locator('.chip', { hasText: 'tph' }).count()) !== 1) throw 'aturan bentrok tidak ikut ke exit_date';
   await page.click('#tr-preview');
   await page.waitForTimeout(500);
   await page.locator('#tr-result .verdict').waitFor({ timeout: 30000 });

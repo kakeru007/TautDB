@@ -1067,6 +1067,20 @@ fn it_transfer_lookup() {
         tgt.query("SELECT p.id, c.kode_wil, c.kode FROM app.pegawai p JOIN app.cabang c ON c.id = p.cabang_id ORDER BY p.id").unwrap();
     assert_eq!(rows, vec![(1, "JK".into(), "02".into()), (2, "SB".into(), "01".into()), (3, "JK".into(), "01".into())]);
 
+    // 6b. Nilai kosong/spasi: tanpa opsi → "tidak ketemu" (blokir); dengan "kosong → NULL" lolos, nilai salah tetap memblokir.
+    src.query_drop("CREATE TABLE legacy.alamat_kosong (id INT PRIMARY KEY, kota VARCHAR(50) NULL) ENGINE=InnoDB").unwrap();
+    src.query_drop("INSERT INTO legacy.alamat_kosong VALUES (1,'Jakarta'),(2,''),(3,'   ')").unwrap();
+    let mk_empty = |empty: bool| {
+        let mut l = lookup_map("kota_id", &["kota"], &[("tgt", "kotas", &["nama"], "id")], "");
+        l.empty_as_null = empty;
+        TransferSpec { src_table: "alamat_kosong".into(), ..spec("alamats", vec![map("id", "column", &["id"], &[]), l]) }
+    };
+    assert!(!transfer::preflight(&mk_empty(false), true).unwrap().can_run);
+    let pf = transfer::preflight(&mk_empty(true), true).unwrap();
+    assert!(pf.can_run, "{:#?}", pf.issues);
+    src.query_drop("INSERT INTO legacy.alamat_kosong VALUES (4,'Bogor')").unwrap();
+    assert!(!transfer::preflight(&mk_empty(true), true).unwrap().can_run, "nilai yang salah tetap memblokir");
+
     // 7. Kolom hasil tujuan harus PRIMARY/UNIQUE satu kolom.
     let bad = child(vec![lookup_map("kota_id", &["kota"], &[("tgt", "cabang", &["kode"], "kode_wil")], "null")]);
     assert!(transfer::preflight(&bad, false).err().unwrap_or_default().contains("PRIMARY KEY atau UNIQUE"));
@@ -1144,6 +1158,14 @@ fn it_transfer_gantinilai() {
     let r = transfer::execute(&mk("", ""), "it", &log);
     assert!(r.error.is_some());
     assert_eq!(db::count_rows(&mut tgt, "app", "pegawai2").unwrap(), 0);
+
+    // 1b. "Nilai kosong → NULL": '' tidak perlu didaftarkan dan tidak lagi memblokir (mode blokir tetap aktif).
+    let mut empty = mk("", "");
+    for m in empty.mappings.iter_mut().filter(|m| m.target == "religion") {
+        m.empty_as_null = true;
+    }
+    let pf = transfer::preflight(&empty, true).unwrap();
+    assert!(pf.can_run, "{:#?}", pf.issues);
 
     // 2. Isi NULL: '' → NULL; 'k ' cocok dengan 'K' (spasi & huruf diabaikan); terverifikasi.
     let r = transfer::execute(&mk("null", ""), "it", &log);
@@ -1259,10 +1281,13 @@ fn it_transfer_firstfilled() {
     assert!(!pf.can_run, "{:#?}", pf.issues);
     let issue = pf.issues.iter().find(|i| i.level == "error" && i.category == "kolom-terisi").expect("temuan kolom-terisi");
     assert!(
-        issue.message.contains("1 baris punya lebih dari satu kolom terisi") && issue.message.contains("2019-01-01 | 2019-02-02"),
+        issue.message.contains("1 baris terisi bersamaan di tgk + tph") && issue.message.contains("[id=6, tgk=2019-01-01, tph=2019-02-02]"),
         "{}",
         issue.message
     );
+    assert_eq!(pf.ff_conflicts.len(), 2, "satu per kolom tujuan");
+    let c = &pf.ff_conflicts[0];
+    assert_eq!((c.cols.clone(), c.rows, c.pick.clone()), (vec!["tgk".to_string(), "tph".to_string()], 1, None));
     assert!(transfer::execute(&mk("pegawai_keluar", ""), "it", &log).error.is_some());
     assert_eq!(db::count_rows(&mut tgt, "app", "pegawai_keluar").unwrap(), 0);
 
@@ -1282,6 +1307,21 @@ fn it_transfer_firstfilled() {
             (6, s("resigned"), s("2019-01-01")),
         ]
     );
+
+    // 2b. Pilih kolom yang diakui untuk kombinasi tgk+tph: tph (PHK) menang di baris 6; baris lain tidak berubah.
+    tgt.query_drop("DELETE FROM app.pegawai_keluar").unwrap();
+    let mut rule = mk("pegawai_keluar", "");
+    for m in rule.mappings.iter_mut().filter(|m| m.mode == "firstfilled") {
+        m.conflict_rules = vec![crate::transfer::ConflictRule { cols: vec!["tph".into(), "tgk".into()], pick: "tph".into() }];
+    }
+    let pf = transfer::preflight(&rule, true).unwrap();
+    assert!(pf.can_run, "{:#?}", pf.issues);
+    assert!(pf.ff_conflicts.iter().all(|c| c.pick.as_deref() == Some("tph")));
+    let r = transfer::execute(&rule, "it", &log);
+    assert_eq!(r.verdict, "TERVERIFIKASI", "{:#?}", r);
+    let got = rows(&mut tgt);
+    assert_eq!(got[5], (6, s("terminated"), s("2019-02-02")));
+    assert_eq!(got[0], (1, s("resigned"), s("2020-03-01")));
 
     // 3. Kolom tujuan exit_type NOT NULL: baris 4 (tidak ada yang terisi) → NULL ditolak sebelum menulis.
     let pf = transfer::preflight(&mk("pegawai_keluar2", "first"), true).unwrap();
