@@ -753,6 +753,7 @@
     </ul>
   </li>
   <li><b>Transformasi</b> (dijalankan berurutan): hapus spasi tepi, teks kosong → NULL, tanggal 0000 → NULL, hapus tag HTML, huruf besar/kecil, hapus selain angka (mis. NIK yang berisi titik/spasi).</li>
+  <li><b>&gt; N karakter → NULL</b> (kolom tujuan teks yang boleh NULL): nilai yang lebih panjang dari kolom tujuan diisi NULL alih-alih memblokir transfer. Nilai tidak pernah dipotong. Validasi Penuh menampilkan peringatan berisi jumlah dan contoh barisnya; perbaiki baris itu di sumber lalu migrasikan ulang kolomnya.</li>
   <li>Klik <b>Validasi Penuh</b> (⌘↵). Seluruh data sumber dianalisis; tombol <b>Jalankan</b> hanya aktif bila tidak ada error.</li>
 </ol>
 <table class="doc">
