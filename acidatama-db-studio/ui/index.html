@@ -778,6 +778,7 @@
 <tr><th>Opsi</th><th>Penjelasan</th></tr>
 <tr><td>Abaikan spasi tepi &amp; huruf besar/kecil</td><td>Default. <code>' jakarta '</code> cocok dengan <code>Jakarta</code>.</td></tr>
 <tr><td>Persis</td><td>Harus sama byte demi byte.</td></tr>
+<tr><td>Nilai kosong → NULL</td><td>Teks kosong atau spasi di kolom asal (termasuk kunci gabungan yang semuanya kosong) dianggap NULL, bukan "tidak ketemu". Kode lain yang tidak ketemu (mis. <code>kw/2</code>) tetap mengikuti pilihan di bawah. Aktif otomatis bila kolom tujuan boleh NULL.</td></tr>
 <tr><td>Bila tidak ketemu: Blokir</td><td>Default. Validasi Penuh menampilkan jumlah &amp; contoh nilai yang tidak ketemu, dan transfer tidak bisa dijalankan.</td></tr>
 <tr><td>Bila tidak ketemu: Isi NULL</td><td>Nilai yang tidak ketemu diisi NULL (hanya untuk kolom tujuan yang boleh NULL) dan dicatat sebagai peringatan.</td></tr>
 </table>
@@ -797,7 +798,8 @@
   <li><b><code>exit_date</code></b>: pilih <b>Pilih kolom terisi pertama</b>, tambahkan <code>tgk</code>, <code>tgp</code>, <code>tph</code> berurutan, hasil <b>Nilai kolom yang terisi</b>. Hasilnya tanggal dari kolom pertama yang terisi.</li>
   <li><b><code>exit_type</code></b>: pilih mode yang sama dengan kolom yang sama, hasil <b>Label kolom yang terisi</b>, lalu isi label tiap kolom (<code>tgk</code> → <code>resigned</code>, <code>tgp</code> → <code>retired</code>, <code>tph</code> → <code>terminated</code>).</li>
   <li>Urutan kolom adalah <b>prioritas</b>; tombol ▲ menaikkannya. Kolom dianggap kosong bila NULL, teks kosong/spasi, atau tanggal <code>0000-00-00</code>. Angka 0 <i>tidak</i> dianggap kosong.</li>
-  <li><b>Bila lebih dari satu kolom terisi</b>: <b>Blokir transfer</b> (default; Validasi Penuh menampilkan jumlah baris dan contoh nilainya) atau <b>Pakai yang pertama</b> (dicatat sebagai peringatan). Pilih opsi yang sama di kedua kolom tujuan.</li>
+  <li><b>Bila lebih dari satu kolom terisi</b>: <b>Blokir transfer</b> (default) atau <b>Pakai yang pertama</b> (dicatat sebagai peringatan). Pilihan ini otomatis sama untuk semua kolom tujuan yang memakai kolom asal yang sama (mis. <code>exit_type</code> dan <code>exit_date</code>).</li>
+  <li><b>Pilih kolom yang diakui</b>: Validasi Penuh menampilkan tabel <i>Baris dengan lebih dari satu kolom terisi</i>, per kombinasi (mis. <code>tgk + tgp</code>), dengan jumlah baris dan contoh berisi kunci primer serta nama kolomnya (<code>id=12, tgk=2012-02-09, tgp=2012-02-09</code>). Pilih kolom yang diakui untuk kombinasi itu (mis. <code>tgp</code> → pensiun), lalu jalankan Validasi Penuh lagi. Aturan tampil sebagai chip di pemetaan dan berlaku hanya bila <i>persis</i> kolom-kolom itu yang terisi.</li>
   <li>Baris yang semua kolomnya kosong menghasilkan NULL (mis. pegawai yang belum keluar). Bila kolom tujuan NOT NULL, Validasi Penuh melaporkannya sebagai error.</li>
 </ol>
 <p>Kolom asal boleh teks, angka, atau tanggal (tidak untuk biner/JSON). Aplikasi tidak mengecek apakah label sesuai enum di kode Anda; periksa ejaannya. Hasil diverifikasi checksum seperti kolom biasa.</p>

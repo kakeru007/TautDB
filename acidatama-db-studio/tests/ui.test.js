@@ -617,7 +617,12 @@ async function pick(id, text) {
   // Baris dengan resign DAN phk terisi memblokir (default), lengkap dengan contoh.
   if (!(await page.locator('#tr-run').isDisabled())) throw 'baris dengan lebih dari satu kolom terisi harus memblokir';
   if (!(await page.locator('#tr-result').innerText()).includes('lebih dari satu kolom terisi')) throw 'temuan kolom terisi tidak ditampilkan';
-  for (const target of ['exit_type', 'exit_date']) await row(target).locator('select[data-k=ff-conflict]').selectOption('first');
+  // Panel bentrok: baris 6 (tgk + tph) tampil dengan nama kolom; akui tph (PHK) untuk exit_type & exit_date sekaligus.
+  const picks = page.locator('#tr-result select.ff-pick');
+  if ((await picks.count()) !== 1) throw `panel bentrok harus 1 kombinasi (tgk + tph), ada ${await picks.count()}`;
+  if (!(await page.locator('#tr-result').innerText()).includes('id=6, tgk=2019-01-01, tph=2019-02-02')) throw 'contoh baris bentrok tanpa nama kolom';
+  await picks.first().selectOption('tph');
+  if ((await row('exit_date').locator('.chip', { hasText: 'tph' }).count()) !== 1) throw 'aturan bentrok tidak ikut ke exit_date';
   await page.click('#tr-preview');
   await page.waitForTimeout(500);
   await page.locator('#tr-result .verdict').waitFor({ timeout: 30000 });
