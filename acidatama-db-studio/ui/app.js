@@ -1002,7 +1002,7 @@ $('merge-run').onclick = async () => {
 
 /* ------------------------------------------------------------- Transfer kustom */
 // lkTables/lkCols: daftar tabel & kolom untuk langkah lookup, per sisi ('src' | 'tgt').
-const tr = { srcCols: [], tgtCols: [], map: {}, lkTables: { src: [], tgt: [] }, lkCols: {}, lkLoading: new Set() };
+const tr = { srcCols: [], tgtCols: [], map: {}, lkTables: { src: [], tgt: [] }, lkCols: {}, lkLoading: new Set(), vmCounts: {} };
 const TRANSFORMS = [
   ['trim', 'Hapus spasi tepi (TRIM)'],
   ['null_if_empty', 'Teks kosong → NULL'],
@@ -1040,6 +1040,7 @@ async function trLoadCols() {
   const [ts, tt] = await Promise.all([getTables($('tr-src').value, $('tr-src-db').value), getTables($('tr-tgt').value, $('tr-tgt-db').value)]);
   tr.lkTables = { src: ts.map((t) => t.name), tgt: tt.map((t) => t.name) };
   tr.lkCols = {};
+  tr.vmCounts = {};
   const saved = ls.get(mapKey());
   tr.map = {};
   if (saved) {
@@ -1157,6 +1158,78 @@ function lkCell(m, idx, t) {
     </div></div>`;
 }
 
+/* ---- Ganti nilai: kode lama → nilai baru tanpa tabel acuan (mis. kode agama → 'islam') ---- */
+const enumMembers = (ct) => {
+  const m = /^enum\((.*)\)$/i.exec(ct || '');
+  return m ? [...m[1].matchAll(/'((?:[^']|'')*)'/g)].map((x) => x[1].replace(/''/g, "'")) : null;
+};
+
+function vmCell(m, idx, t) {
+  m.value_map ||= [];
+  m.match_mode ||= 'loose';
+  m.on_missing ||= 'error';
+  const a = `data-i="${idx}"`;
+  const counts = tr.vmCounts[t.name] || {};
+  const members = enumMembers(t.col_type);
+  const rows = m.value_map.map((e, j) => {
+    const d = `${a} data-j="${j}"`;
+    const c = counts[e.from];
+    return `<div class="vm-row">
+      <input class="vm-from mono" ${d} data-k="vm-from" value="${esc(e.from)}" placeholder="nilai asal" title="${e.from === '' ? 'Nilai kosong' : ''}">
+      <span class="hint">→</span>
+      <input class="vm-to mono ${e.to === '' ? 'vm-empty' : ''}" ${d} data-k="vm-to" value="${esc(e.to ?? '')}" ${e.to === null ? 'disabled' : ''} placeholder="${e.to === null ? 'NULL' : 'nilai tujuan'}" ${members ? `list="vm-dl-${idx}"` : ''}>
+      <label class="check small"><input type="checkbox" ${d} data-k="vm-null" ${e.to === null ? 'checked' : ''}> NULL</label>
+      <span class="vm-count">${c != null ? fmt(c) + ' baris' : ''}</span>
+      <button class="btn small ghost" ${d} data-k="vm-rm" title="Hapus baris">✕</button></div>`;
+  }).join('');
+  return `<div class="lk">
+    <div class="inline"><span class="hint">Kolom asal</span>
+      <select ${a} data-k="vm-src">${srcOptions(m.sources[0])}</select>
+      <button class="btn small" ${a} data-k="vm-fetch" title="Daftar nilai yang dipakai di tabel asal beserta jumlah barisnya">Ambil nilai dari data</button></div>
+    ${members ? `<datalist id="vm-dl-${idx}">${members.map((x) => `<option value="${esc(x)}"></option>`).join('')}</datalist>` : ''}
+    <div class="vm-rows">${rows || '<span class="muted small">Belum ada pasangan nilai. Klik “Ambil nilai dari data” atau “+ baris”.</span>'}</div>
+    <div><button class="btn small ghost" ${a} data-k="vm-add">+ baris</button></div>
+    <div class="inline lk-opts">
+      <span class="hint">Pencocokan</span>
+      <select ${a} data-k="vm-match">
+        <option value="loose" ${m.match_mode !== 'exact' ? 'selected' : ''}>Abaikan spasi tepi &amp; huruf besar/kecil</option>
+        <option value="exact" ${m.match_mode === 'exact' ? 'selected' : ''}>Persis</option></select>
+      <span class="hint">Nilai tak terdaftar</span>
+      <select ${a} data-k="vm-missing">
+        <option value="error" ${m.on_missing === 'error' ? 'selected' : ''}>Blokir transfer</option>
+        <option value="null" ${m.on_missing === 'null' ? 'selected' : ''} ${t.nullable ? '' : 'disabled title="Kolom tujuan NOT NULL"'}>Isi NULL</option>
+        <option value="keep" ${m.on_missing === 'keep' ? 'selected' : ''}>Biarkan apa adanya</option></select>
+    </div></div>`;
+}
+
+async function vmFetch(m, name) {
+  if (!m.sources[0]) throw 'Pilih kolom asal dulu.';
+  const r = await api('distinct_values', {
+    connId: $('tr-src').value, dbName: $('tr-src-db').value, table: $('tr-src-table').value, column: m.sources[0], limit: 200,
+  });
+  const have = new Set(m.value_map.map((e) => e.from));
+  const counts = {};
+  let nulls = 0;
+  for (const v of r.values) {
+    if (v.value == null) { nulls = v.count; continue; }
+    counts[v.value] = v.count;
+    if (!have.has(v.value)) m.value_map.push({ from: v.value, to: '' });
+  }
+  tr.vmCounts[name] = counts;
+  renderMapping();
+  toast(`${fmt(r.values.length - (nulls ? 1 : 0))} nilai berbeda diambil${nulls ? ` (+ ${fmt(nulls)} baris NULL, tidak perlu dipetakan)` : ''}. Isi nilai tujuan tiap baris.`);
+  if (r.truncated) toast('Ada lebih dari 200 nilai berbeda — hanya 200 teratas yang ditampilkan.', 'err');
+}
+
+/** Pemetaan ganti nilai yang masih berisi nilai tujuan kosong (belum diisi) tidak boleh dijalankan diam-diam. */
+function vmCheck() {
+  for (const [target, m] of Object.entries(tr.map)) {
+    if (m.mode !== 'valuemap') continue;
+    const e = m.value_map.find((x) => x.to === '');
+    if (e) throw `Kolom ${target}: nilai tujuan untuk "${e.from === '' ? '(kosong)' : e.from}" belum diisi. Isi nilainya, atau centang NULL.`;
+  }
+}
+
 const isRequired = (t) => !t.nullable && t.default == null && !/auto_increment/i.test(t.extra) && !/GENERATED|VIRTUAL|PERSISTENT|STORED/i.test(t.extra);
 
 function renderMapping() {
@@ -1186,8 +1259,9 @@ function renderMapping() {
     } else if (m.mode === 'constant') srcCell = `<input data-i="${idx}" data-k="const" value="${esc(m.constant)}" placeholder="nilai yang sama untuk semua baris">`;
     else if (m.mode === 'null') srcCell = '<span class="muted">NULL</span>';
     else if (m.mode === 'lookup') srcCell = lkCell(m, idx, t);
+    else if (m.mode === 'valuemap') srcCell = vmCell(m, idx, t);
     else srcCell = `<span class="muted small">${required ? '⚠ wajib diisi — pilih sumber data' : 'tidak diisi (pakai default kolom)'}</span>`;
-    const tfCell = isMapped && m.mode !== 'null' && m.mode !== 'lookup' ? `<details class="tf"><summary>${m.transforms.length ? m.transforms.length + ' aktif' : '+ tambah'} ▾</summary>
+    const tfCell = isMapped && m.mode !== 'null' && m.mode !== 'lookup' && m.mode !== 'valuemap' ? `<details class="tf"><summary>${m.transforms.length ? m.transforms.length + ' aktif' : '+ tambah'} ▾</summary>
       ${TRANSFORMS.map(([k, l]) => `<label class="check"><input type="checkbox" data-i="${idx}" data-k="tf" value="${k}" ${m.transforms.includes(k) ? 'checked' : ''}> ${l}</label>`).join('')}</details>` : '';
     return `<tr class="${isMapped ? '' : 'unmapped'} ${required ? 'required' : ''}" data-name="${esc(t.name)}">
       <td><div class="colname">${esc(t.name)}</div><div class="coltype">${esc(t.col_type)}</div><div>${badges}</div></td>
@@ -1198,6 +1272,7 @@ function renderMapping() {
         <option value="constant" ${m.mode === 'constant' ? 'selected' : ''}>Nilai tetap</option>
         <option value="null" ${m.mode === 'null' ? 'selected' : ''}>NULL</option>
         <option value="lookup" ${m.mode === 'lookup' ? 'selected' : ''}>Lookup (cari id/nilai)</option>
+        <option value="valuemap" ${m.mode === 'valuemap' ? 'selected' : ''}>Ganti nilai (kode → nilai)</option>
       </select>`}</td>
       <td>${srcCell}</td>
       <td>${tfCell}</td></tr>`;
@@ -1221,7 +1296,23 @@ $('tr-mapping').addEventListener('change', (e) => {
       m.lookup = [lkStep()];
       lkSuggest(m, name);
     }
+    if (m.mode === 'valuemap' && prev !== 'valuemap') {
+      m.transforms = [];
+      m.sources = m.sources.slice(0, 1);
+      m.value_map = [];
+      m.match_mode = 'loose';
+      m.on_missing = 'error';
+    }
     if (!m.mode) delete tr.map[name];
+  } else if (k.startsWith('vm-')) {
+    const j = Number(el.dataset.j);
+    if (k === 'vm-src') { m.sources = el.value ? [el.value] : []; delete tr.vmCounts[name]; }
+    else if (k === 'vm-from') { m.value_map[j].from = el.value; saveMap(); invalidatePreflight(); return; }
+    else if (k === 'vm-to') { m.value_map[j].to = el.value; saveMap(); invalidatePreflight(); el.classList.toggle('vm-empty', el.value === ''); return; }
+    else if (k === 'vm-null') m.value_map[j].to = el.checked ? null : '';
+    else if (k === 'vm-match') m.match_mode = el.value;
+    else if (k === 'vm-missing') m.on_missing = el.value;
+    else return;
   } else if (k.startsWith('lk-')) {
     const s = m.lookup?.[Number(el.dataset.j)];
     if (k === 'lk-side') Object.assign(s, lkStep(el.value, '', s.match_cols.length));
@@ -1251,6 +1342,9 @@ $('tr-mapping').addEventListener('click', (e) => {
   if (el.dataset.k === 'rm') m.sources.splice(Number(el.dataset.j), 1);
   else if (el.dataset.k === 'lk-addstep') m.lookup.push(lkStep('tgt'));
   else if (el.dataset.k === 'lk-rmstep') m.lookup.splice(1, 1);
+  else if (el.dataset.k === 'vm-add') m.value_map.push({ from: '', to: '' });
+  else if (el.dataset.k === 'vm-rm') m.value_map.splice(Number(el.dataset.j), 1);
+  else if (el.dataset.k === 'vm-fetch') { busy(el, () => vmFetch(m, tr.tgtCols[el.dataset.i].name)); return; }
   else return;
   renderMapping();
 });
@@ -1282,6 +1376,7 @@ async function preflight(deep, btn) {
   await busy(btn, async () => {
     const spec = buildSpec();
     if (!spec.mappings.length) throw 'Belum ada kolom yang dipetakan.';
+    vmCheck();
     if (deep) showProgress('Validasi penuh…', 'Menganalisis seluruh data sumber (NULL, panjang, tanggal 0000, angka)…');
     let r;
     try { r = await api('preflight_transfer', { spec: { ...spec, confirm_overwrite: spec.truncate_first }, deep }); }
@@ -1317,6 +1412,7 @@ $('tr-preview-fast').onclick = (e) => preflight(false, e.currentTarget);
 $('tr-preview').onclick = (e) => preflight(true, e.currentTarget);
 
 $('tr-run').onclick = async () => {
+  try { vmCheck(); } catch (e) { return fail(e); }
   const spec = buildSpec();
   if (!lastPreflight || lastPreflight.spec !== JSON.stringify(spec)) { invalidatePreflight(); return fail('Pengaturan berubah sejak validasi — validasi ulang dulu.'); }
   const modeText = { INSERT: 'INSERT (gagal bila duplikat)', INSERT_IGNORE: 'INSERT IGNORE (duplikat dilewati)', UPSERT: 'UPSERT (perbarui bila kunci sama)' }[spec.write_mode];
