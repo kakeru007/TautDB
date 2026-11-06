@@ -537,7 +537,8 @@ async function pick(id, text) {
   // Saran gaya Laravel: kota_id → tabel kotas di DB tujuan, kolom asal `kota`.
   const lkTable = await row('kota_id').locator('select[data-k=lk-table]').inputValue();
   if (lkTable !== 'kotas') throw `saran tabel lookup salah: ${lkTable}`;
-  if (!(await row('kota_id').innerText()).includes('1.kota')) throw 'saran kolom asal lookup tidak terisi';
+  // (innerText chip menyisipkan baris baru antar elemen flex, jadi cek lewat locator)
+  if ((await row('kota_id').locator('.lk .chip').filter({ hasText: /\bkota\b/ }).count()) !== 1) throw 'saran kolom asal lookup tidak terisi';
   await row('kota_id').locator('select[data-k=lk-mcol] option[value=nama]').waitFor({ state: 'attached' });
   await row('kota_id').locator('select[data-k=lk-mcol]').selectOption('nama');
   await page.click('#tr-preview');
