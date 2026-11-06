@@ -5,6 +5,9 @@ Semua perubahan penting dicatat di sini. Format mengikuti [Keep a Changelog](htt
 ## [Belum dirilis]
 
 ### Ditambahkan
+- Transfer Kustom, **Ganti nilai**: opsi **Nilai kosong → NULL**, aktif otomatis bila kolom tujuan boleh NULL. Teks kosong tidak perlu didaftarkan dan tidak lagi memblokir.
+- Transfer Kustom: transformasi **Hapus selain angka** (mis. NIK yang berisi titik/spasi).
+- Transfer Kustom, **Lookup**: "Nilai kosong → NULL" juga aktif untuk pemetaan yang tersimpan sebelum opsi itu ada (bila kolom tujuan boleh NULL). Kolom asal/pencocok yang dipilih dua kali (mis. `code+code`) ditolak dengan pesan yang jelas.
 - Transfer Kustom, **Pilih kolom terisi pertama**: tabel *Baris dengan lebih dari satu kolom terisi* di Validasi Penuh, per kombinasi kolom (mis. `tgk + tgp`), dengan jumlah baris dan contoh berisi kunci primer serta nama kolom (`id=12, tgk=2012-02-09, tgp=2012-02-09`). Untuk tiap kombinasi bisa dipilih kolom yang diakui; pilihan berlaku sekaligus untuk semua kolom tujuan bersumber sama (mis. `exit_type` dan `exit_date`).
 - Transfer Kustom, **Lookup**: opsi **Nilai kosong → NULL**, sehingga teks kosong/spasi tidak lagi dianggap "tidak ketemu", sedangkan kode lain yang tidak ada tetap memblokir. Aktif otomatis untuk kolom tujuan yang boleh NULL.
 - Transfer Kustom: mode pemetaan **Pilih kolom terisi pertama** untuk menyatukan beberapa kolom lama menjadi satu kolom baru (mis. kolom tanggal `tgk`/`tgp`/`tph` → `exit_date` dan `exit_type` bernilai `resigned`/`retired`/`terminated`). Urutan kolom adalah prioritas; hasilnya bisa nilai kolom yang terisi atau label yang Anda tetapkan per kolom. NULL, teks kosong/spasi, dan tanggal `0000-00-00` dianggap kosong. Baris dengan lebih dari satu kolom terisi memblokir transfer (default, dengan jumlah dan contoh) atau memakai kolom pertama. Hasil diverifikasi checksum seperti kolom biasa.

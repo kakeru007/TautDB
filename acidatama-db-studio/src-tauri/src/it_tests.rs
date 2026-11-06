@@ -1159,6 +1159,14 @@ fn it_transfer_gantinilai() {
     assert!(r.error.is_some());
     assert_eq!(db::count_rows(&mut tgt, "app", "pegawai2").unwrap(), 0);
 
+    // 1b. "Nilai kosong → NULL": '' tidak perlu didaftarkan dan tidak lagi memblokir (mode blokir tetap aktif).
+    let mut empty = mk("", "");
+    for m in empty.mappings.iter_mut().filter(|m| m.target == "religion") {
+        m.empty_as_null = true;
+    }
+    let pf = transfer::preflight(&empty, true).unwrap();
+    assert!(pf.can_run, "{:#?}", pf.issues);
+
     // 2. Isi NULL: '' → NULL; 'k ' cocok dengan 'K' (spasi & huruf diabaikan); terverifikasi.
     let r = transfer::execute(&mk("null", ""), "it", &log);
     assert_eq!(r.verdict, "TERVERIFIKASI", "{:#?}", r);

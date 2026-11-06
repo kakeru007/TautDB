@@ -60,7 +60,7 @@ pub struct Mapping {
     pub separator: String,
     #[serde(default)]
     pub constant: String,
-    /// Diterapkan berurutan: trim, null_if_empty, zero_date_null, upper, lower, strip_html
+    /// Diterapkan berurutan: trim, null_if_empty, zero_date_null, upper, lower, strip_html, digits_only
     #[serde(default)]
     pub transforms: Vec<String>,
     /// Mode "lookup": 1–2 langkah pencarian; langkah di database tujuan hanya boleh terakhir.
@@ -82,7 +82,7 @@ pub struct Mapping {
     /// Mode "firstfilled": kolom yang diakui untuk kombinasi kolom yang terisi bersamaan.
     #[serde(default)]
     pub conflict_rules: Vec<ConflictRule>,
-    /// Mode "lookup": nilai asal kosong (teks kosong/spasi) diperlakukan sebagai NULL, bukan "tidak ketemu".
+    /// Mode "lookup" & "valuemap": nilai asal kosong (teks kosong/spasi) diperlakukan sebagai NULL, bukan "tidak ketemu".
     #[serde(default)]
     pub empty_as_null: bool,
 }
@@ -281,6 +281,10 @@ fn build_expr(m: &Mapping, src: &HashMap<String, ColInfo>) -> Result<(String, St
             "strip_html" => {
                 class = "str".into();
                 format!("REGEXP_REPLACE({e}, '<[^>]*>', '')")
+            }
+            "digits_only" => {
+                class = "str".into();
+                format!("REGEXP_REPLACE({e}, '[^0-9]', '')")
             }
             other => return Err(format!("Transformasi '{other}' tidak dikenal.")),
         };
@@ -493,7 +497,8 @@ pub fn valuemap_sql(m: &Mapping, src: &HashMap<String, ColInfo>) -> Result<(Stri
             return Err(format!("Kolom tujuan '{col}': nilai asal '{}' terdaftar lebih dari sekali.", e.from));
         }
     }
-    let src_q = q(&c.name);
+    // Nilai kosong/spasi → NULL: tidak perlu didaftarkan dan tidak dihitung "belum terdaftar".
+    let src_q = if m.empty_as_null { format!("IF(TRIM(CAST({c} AS CHAR)) = '', NULL, {c})", c = q(&c.name)) } else { q(&c.name) };
     let key = lookup_norm(&src_q, loose);
     let known: Vec<String> = m.value_map.iter().map(|e| lookup_norm(&lit(&e.from), loose)).collect();
     let arms: String = m
@@ -642,6 +647,20 @@ pub fn lookup_sql(m: &Mapping, n: &mut usize, src_db: &str, tgt_db: &str) -> Res
         .iter()
         .map(|s| if m.empty_as_null { format!("IF(TRIM(CAST({c} AS CHAR)) = '', NULL, {c})", c = q(s)) } else { q(s) })
         .collect();
+    let mut uniq = HashSet::new();
+    if let Some(d) = m.sources.iter().find(|s| !uniq.insert(s.as_str())) {
+        return Err(format!("Kolom tujuan '{col}': kolom asal '{d}' dipilih lebih dari sekali untuk kunci lookup."));
+    }
+    for (i, st) in m.lookup.iter().enumerate() {
+        let mut u = HashSet::new();
+        if let Some(d) = st.match_cols.iter().find(|c| !c.is_empty() && !u.insert(c.as_str())) {
+            return Err(format!(
+                "Kolom tujuan '{col}', langkah {}: kolom pencocok '{d}' dipilih lebih dari sekali ({}). Pilih kolom yang berbeda untuk tiap bagian kunci.",
+                i + 1,
+                st.match_cols.join("+")
+            ));
+        }
+    }
     let mut out = LookupSql { expr: String::new(), joins: String::new(), src_steps: vec![], tgt: None };
     for (i, st) in m.lookup.iter().enumerate() {
         let want = if i == 0 { m.sources.len() } else { 1 };
@@ -1956,5 +1975,33 @@ mod tests {
         m.empty_as_null = true;
         let ls = lookup_sql(&m, &mut 0, "s", "t").unwrap();
         assert_eq!(ls.expr, lookup_norm("IF(TRIM(CAST(`kota` AS CHAR)) = '', NULL, `kota`)", true));
+    }
+
+    #[test]
+    fn valuemap_empty_digits_and_duplicate_keys() {
+        let mut src = HashMap::new();
+        src.insert("agama".to_string(), col("agama", "str"));
+        let mut m = vm(&["agama"], &[("I", Some("islam"))]);
+        m.empty_as_null = true;
+        let (e, v) = valuemap_sql(&m, &src).unwrap();
+        let eff = "IF(TRIM(CAST(`agama` AS CHAR)) = '', NULL, `agama`)";
+        assert!(e.starts_with(&format!("CASE {} WHEN", lookup_norm(eff, true))), "{e}");
+        assert_eq!(v.src, eff);
+
+        let mut s2 = HashMap::new();
+        s2.insert("ktp".to_string(), col("ktp", "str"));
+        let t = Mapping {
+            target: "ktp_number".into(),
+            mode: "column".into(),
+            sources: vec!["ktp".into()],
+            transforms: vec!["digits_only".into()],
+            ..Default::default()
+        };
+        assert_eq!(build_expr(&t, &s2).unwrap().0, "REGEXP_REPLACE(`ktp`, '[^0-9]', '')");
+
+        let dup = lk(&["a", "b"], vec![step("tgt", "departments", &["code", "code"], "id")]);
+        assert!(lookup_sql(&dup, &mut 0, "s", "t").err().unwrap_or_default().contains("'code' dipilih lebih dari sekali"));
+        let dup_src = lk(&["a", "a"], vec![step("tgt", "departments", &["x", "y"], "id")]);
+        assert!(lookup_sql(&dup_src, &mut 0, "s", "t").err().unwrap_or_default().contains("kolom asal 'a'"));
     }
 }

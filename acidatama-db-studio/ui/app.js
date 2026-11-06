@@ -1010,6 +1010,7 @@ const TRANSFORMS = [
   ['strip_html', 'Hapus tag HTML'],
   ['upper', 'HURUF BESAR'],
   ['lower', 'huruf kecil'],
+  ['digits_only', 'Hapus selain angka (mis. NIK)'],
 ];
 
 $('tr-src').addEventListener('change', safe(async () => { await fillDbSelect($('tr-src'), $('tr-src-db')); await trDbChanged('src'); }));
@@ -1115,6 +1116,7 @@ async function lkLoadCols(side, table) {
 
 function lkCell(m, idx, t) {
   lkNormalize(m);
+  if (m.empty_as_null === undefined) m.empty_as_null = !!t.nullable;
   const a = `data-i="${idx}"`;
   const chips = `<div class="chips"><span class="hint">Kolom asal</span>${m.sources.map((s, j) => `<span class="chip"><span class="ord">${j + 1}.</span>${esc(s)}<button ${a} data-k="rm" data-j="${j}" title="Hapus">✕</button></span>`).join('')}
     <select ${a} data-k="add" style="max-width:170px">${srcOptions('', m.sources.length ? '+ kunci gabungan' : '+ pilih kolom asal')}</select></div>`;
@@ -1167,6 +1169,7 @@ const enumMembers = (ct) => {
 
 function vmCell(m, idx, t) {
   m.value_map ||= [];
+  if (m.empty_as_null === undefined) m.empty_as_null = !!t.nullable;
   m.match_mode ||= 'loose';
   m.on_missing ||= 'error';
   const a = `data-i="${idx}"`;
@@ -1195,6 +1198,7 @@ function vmCell(m, idx, t) {
       <select ${a} data-k="vm-match">
         <option value="loose" ${m.match_mode !== 'exact' ? 'selected' : ''}>Abaikan spasi tepi &amp; huruf besar/kecil</option>
         <option value="exact" ${m.match_mode === 'exact' ? 'selected' : ''}>Persis</option></select>
+      <label class="check small" title="Teks kosong/spasi di kolom asal menjadi NULL tanpa perlu didaftarkan."><input type="checkbox" ${a} data-k="vm-empty-null" ${m.empty_as_null ? 'checked' : ''} ${t.nullable ? '' : 'disabled title="Kolom tujuan NOT NULL"'}> Nilai kosong → NULL</label>
       <span class="hint">Nilai tak terdaftar</span>
       <select ${a} data-k="vm-missing">
         <option value="error" ${m.on_missing === 'error' ? 'selected' : ''}>Blokir transfer</option>
@@ -1215,6 +1219,7 @@ async function vmFetch(m, name) {
   let nulls = 0, merged = 0;
   for (const v of r.values) {
     if (v.value == null) { nulls = v.count; continue; }
+    if (m.empty_as_null && v.value.trim() === '') { nulls += v.count; continue; }
     let e = byKey.get(norm(v.value));
     if (e) { if (e.from !== v.value && counts[e.from] != null) merged++; }
     else { e = { from: v.value, to: '' }; m.value_map.push(e); byKey.set(norm(v.value), e); }
@@ -1222,7 +1227,7 @@ async function vmFetch(m, name) {
   }
   tr.vmCounts[name] = counts;
   renderMapping();
-  toast(`${fmt(m.value_map.length)} nilai diambil${nulls ? ` (+ ${fmt(nulls)} baris NULL, tidak perlu dipetakan)` : ''}${merged ? `; ${fmt(merged)} nilai digabung karena hanya beda spasi/huruf` : ''}. Isi nilai tujuan tiap baris.`);
+  toast(`${fmt(m.value_map.length)} nilai diambil${nulls ? ` (+ ${fmt(nulls)} baris NULL/kosong, tidak perlu dipetakan)` : ''}${merged ? `; ${fmt(merged)} nilai digabung karena hanya beda spasi/huruf` : ''}. Isi nilai tujuan tiap baris.`);
   if (r.truncated) toast('Ada lebih dari 200 nilai berbeda — hanya 200 teratas yang ditampilkan.', 'err');
 }
 
@@ -1436,6 +1441,10 @@ $('tr-mapping').addEventListener('change', (e) => {
     else if (k === 'vm-null') m.value_map[j].to = el.checked ? null : '';
     else if (k === 'vm-match') m.match_mode = el.value;
     else if (k === 'vm-missing') m.on_missing = el.value;
+    else if (k === 'vm-empty-null') {
+      m.empty_as_null = el.checked;
+      if (el.checked) m.value_map = m.value_map.filter((e) => e.from.trim() !== '');
+    }
     else return;
   } else if (k.startsWith('lk-')) {
     const s = m.lookup?.[Number(el.dataset.j)];

@@ -752,7 +752,7 @@
       <li><b>Lewati</b>: kolom tidak diisi (server memakai default kolom).</li>
     </ul>
   </li>
-  <li><b>Transformasi</b> (dijalankan berurutan): hapus spasi tepi, teks kosong → NULL, tanggal 0000 → NULL, hapus tag HTML, huruf besar/kecil.</li>
+  <li><b>Transformasi</b> (dijalankan berurutan): hapus spasi tepi, teks kosong → NULL, tanggal 0000 → NULL, hapus tag HTML, huruf besar/kecil, hapus selain angka (mis. NIK yang berisi titik/spasi).</li>
   <li>Klik <b>Validasi Penuh</b> (⌘↵). Seluruh data sumber dianalisis; tombol <b>Jalankan</b> hanya aktif bila tidak ada error.</li>
 </ol>
 <table class="doc">
@@ -778,7 +778,7 @@
 <tr><th>Opsi</th><th>Penjelasan</th></tr>
 <tr><td>Abaikan spasi tepi &amp; huruf besar/kecil</td><td>Default. <code>' jakarta '</code> cocok dengan <code>Jakarta</code>.</td></tr>
 <tr><td>Persis</td><td>Harus sama byte demi byte.</td></tr>
-<tr><td>Nilai kosong → NULL</td><td>Teks kosong atau spasi di kolom asal (termasuk kunci gabungan yang semuanya kosong) dianggap NULL, bukan "tidak ketemu". Kode lain yang tidak ketemu (mis. <code>kw/2</code>) tetap mengikuti pilihan di bawah. Aktif otomatis bila kolom tujuan boleh NULL.</td></tr>
+<tr><td>Nilai kosong → NULL</td><td>Teks kosong atau spasi di kolom asal (termasuk kunci gabungan yang semuanya kosong) dianggap NULL, bukan "tidak ketemu". Kode lain yang tidak ketemu (mis. <code>kw/2</code>) tetap mengikuti pilihan di bawah. Aktif otomatis bila kolom tujuan boleh NULL, termasuk untuk pemetaan yang tersimpan sebelumnya. Kolom pencocok yang dipilih dua kali (mis. <code>code+code</code>) ditolak.</td></tr>
 <tr><td>Bila tidak ketemu: Blokir</td><td>Default. Validasi Penuh menampilkan jumlah &amp; contoh nilai yang tidak ketemu, dan transfer tidak bisa dijalankan.</td></tr>
 <tr><td>Bila tidak ketemu: Isi NULL</td><td>Nilai yang tidak ketemu diisi NULL (hanya untuk kolom tujuan yang boleh NULL) dan dicatat sebagai peringatan.</td></tr>
 </table>
@@ -788,6 +788,7 @@
 <ol>
   <li>Pilih <b>Ganti nilai (kode → nilai)</b> untuk kolom tujuan, lalu pilih <b>1 kolom asal</b>.</li>
   <li>Klik <b>Ambil nilai dari data</b>. Semua nilai berbeda yang benar-benar dipakai di tabel asal muncul beserta jumlah barisnya (maks 200 teratas). Pada pencocokan longgar (default), nilai yang hanya beda spasi tepi atau huruf besar/kecil (<code>K</code> dan <code>k </code>) digabung menjadi satu baris dengan jumlah baris dijumlahkan; pada <b>Persis</b> keduanya tampil terpisah. Baris NULL tidak perlu dipetakan.</li>
+  <li><b>Nilai kosong → NULL</b> (aktif otomatis bila kolom tujuan boleh NULL): teks kosong/spasi langsung menjadi NULL tanpa perlu didaftarkan.</li>
   <li>Isi <b>nilai tujuan</b> tiap baris, atau centang <b>NULL</b>. Bila kolom tujuan bertipe ENUM, daftar anggotanya muncul sebagai saran. Baris yang belum diisi menghalangi Validasi Penuh.</li>
   <li>Pilih apa yang terjadi pada nilai asal yang <b>tidak terdaftar</b>: <b>Blokir transfer</b> (default; Validasi Penuh menampilkan nilai, contoh, dan jumlah barisnya), <b>Isi NULL</b>, atau <b>Biarkan apa adanya</b>.</li>
 </ol>
