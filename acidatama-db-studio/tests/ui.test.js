@@ -611,7 +611,8 @@ async function pick(id, text) {
   await shot('12-panduan');
 
   const te = await page.evaluate(() => window.__errToasts);
-  const expected = [/Connection refused|3399/i];   // dari langkah uji koneksi gagal yang disengaja
+  // Disengaja: koneksi gagal (3399) dan penolakan ganti nilai yang nilai tujuannya belum diisi.
+  const expected = [/Connection refused|3399/i, /nilai tujuan untuk ".*" belum diisi/];
   const unexpected = te.filter((t) => !expected.some((r) => r.test(t)));
   console.log('\nToast error:', te.length, '· tak terduga:', unexpected.length ? unexpected : 'tidak ada');
   errors.push(...unexpected.map((t) => 'toast: ' + t));
