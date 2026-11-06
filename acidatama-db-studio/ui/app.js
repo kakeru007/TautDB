@@ -1370,6 +1370,9 @@ function renderMapping() {
     else if (m.mode === 'valuemap') srcCell = vmCell(m, idx, t);
     else if (m.mode === 'firstfilled') srcCell = ffCell(m, idx, t);
     else srcCell = `<span class="muted small">${required ? '⚠ wajib diisi — pilih sumber data' : 'tidak diisi (pakai default kolom)'}</span>`;
+    // Nilai yang lebih panjang dari kolom tujuan → NULL (tidak dipotong); hanya untuk kolom teks NULL-able.
+    const ovCell = isMapped && m.mode !== 'null' && m.mode !== 'lookup' && ['str', 'bin'].includes(t.class) && t.nullable && t.max_len
+      ? `<label class="check small" title="Nilai yang lebih panjang dari ${t.max_len} karakter diisi NULL (tidak dipotong) dan dicatat sebagai peringatan dengan contoh barisnya."><input type="checkbox" data-i="${idx}" data-k="overflow" ${m.on_overflow === 'null' ? 'checked' : ''}> &gt; ${t.max_len} karakter → NULL</label>` : '';
     const tfCell = isMapped && m.mode !== 'null' && m.mode !== 'lookup' && m.mode !== 'valuemap' && m.mode !== 'firstfilled' ? `<details class="tf"><summary>${m.transforms.length ? m.transforms.length + ' aktif' : '+ tambah'} ▾</summary>
       ${TRANSFORMS.map(([k, l]) => `<label class="check"><input type="checkbox" data-i="${idx}" data-k="tf" value="${k}" ${m.transforms.includes(k) ? 'checked' : ''}> ${l}</label>`).join('')}</details>` : '';
     return `<tr class="${isMapped ? '' : 'unmapped'} ${required ? 'required' : ''}" data-name="${esc(t.name)}">
@@ -1385,7 +1388,7 @@ function renderMapping() {
         <option value="firstfilled" ${m.mode === 'firstfilled' ? 'selected' : ''}>Pilih kolom terisi pertama</option>
       </select>`}</td>
       <td>${srcCell}</td>
-      <td>${tfCell}</td></tr>`;
+      <td>${tfCell}${ovCell}</td></tr>`;
   }).join('');
   $('tr-map-summary').innerHTML = `<span class="badge ${missing ? 'err' : 'ok'}">${mapped} dari ${tr.tgtCols.length} kolom dipetakan</span> ${missing ? `<span class="danger-text">${missing} kolom wajib belum diisi</span>` : ''}`;
   $('tr-map-filter').dispatchEvent(new Event('input'));
@@ -1455,7 +1458,8 @@ $('tr-mapping').addEventListener('change', (e) => {
     else if (k === 'lk-match') m.match_mode = el.value;
     else if (k === 'lk-missing') m.on_missing = el.value;
     else if (k === 'lk-empty') m.empty_as_null = el.checked;
-  } else if (k === 'src1') m.sources = el.value ? [el.value] : [];
+  } else if (k === 'overflow') { m.on_overflow = el.checked ? 'null' : ''; saveMap(); invalidatePreflight(); return; }
+  else if (k === 'src1') m.sources = el.value ? [el.value] : [];
   else if (k === 'add' && el.value) m.sources.push(el.value);
   else if (k === 'sep') { m.separator = el.value; saveMap(); invalidatePreflight(); return; }
   else if (k === 'const') { m.constant = el.value; saveMap(); invalidatePreflight(); return; }
