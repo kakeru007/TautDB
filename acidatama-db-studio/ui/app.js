@@ -1207,17 +1207,21 @@ async function vmFetch(m, name) {
   const r = await api('distinct_values', {
     connId: $('tr-src').value, dbName: $('tr-src-db').value, table: $('tr-src-table').value, column: m.sources[0], limit: 200,
   });
-  const have = new Set(m.value_map.map((e) => e.from));
+  // Pencocokan longgar menganggap 'K' dan 'k ' sama (backend menolak keduanya terdaftar): gabungkan jadi satu baris.
+  const norm = (v) => (m.match_mode === 'exact' ? v : v.trim().toLowerCase());
+  const byKey = new Map(m.value_map.map((e) => [norm(e.from), e]));
   const counts = {};
-  let nulls = 0;
+  let nulls = 0, merged = 0;
   for (const v of r.values) {
     if (v.value == null) { nulls = v.count; continue; }
-    counts[v.value] = v.count;
-    if (!have.has(v.value)) m.value_map.push({ from: v.value, to: '' });
+    let e = byKey.get(norm(v.value));
+    if (e) { if (e.from !== v.value && counts[e.from] != null) merged++; }
+    else { e = { from: v.value, to: '' }; m.value_map.push(e); byKey.set(norm(v.value), e); }
+    counts[e.from] = (counts[e.from] || 0) + v.count;
   }
   tr.vmCounts[name] = counts;
   renderMapping();
-  toast(`${fmt(r.values.length - (nulls ? 1 : 0))} nilai berbeda diambil${nulls ? ` (+ ${fmt(nulls)} baris NULL, tidak perlu dipetakan)` : ''}. Isi nilai tujuan tiap baris.`);
+  toast(`${fmt(m.value_map.length)} nilai diambil${nulls ? ` (+ ${fmt(nulls)} baris NULL, tidak perlu dipetakan)` : ''}${merged ? `; ${fmt(merged)} nilai digabung karena hanya beda spasi/huruf` : ''}. Isi nilai tujuan tiap baris.`);
   if (r.truncated) toast('Ada lebih dari 200 nilai berbeda — hanya 200 teratas yang ditampilkan.', 'err');
 }
 
