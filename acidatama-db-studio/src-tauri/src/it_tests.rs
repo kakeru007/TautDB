@@ -1090,7 +1090,8 @@ fn value_map(target: &str, source: &str, pairs: &[(&str, Option<&str>)], on_miss
 /// Data uji "ganti nilai". Juga dipanggil it_transfer_lookup (test terakhir) agar tabelnya masih ada untuk E2E UI.
 fn seed_valuemap(src: &mut mysql::Conn, tgt: &mut mysql::Conn) {
     for q in [
-        "CREATE TABLE legacy.peg_lama (id INT PRIMARY KEY, agama CHAR(2) NULL, jk TINYINT NULL) ENGINE=InnoDB",
+        // VARCHAR (bukan CHAR): CHAR membuang spasi di ujung sehingga 'k ' akan tersimpan sebagai 'k'.
+        "CREATE TABLE legacy.peg_lama (id INT PRIMARY KEY, agama VARCHAR(4) NULL, jk TINYINT NULL) ENGINE=InnoDB",
         // Kode: I=islam, K=kristen, 'k ' (spasi, huruf kecil), 7 = kode tak dikenal, '' = kosong, NULL.
         "INSERT INTO legacy.peg_lama VALUES (1,'I',1),(2,'K',2),(3,'k ',1),(4,'H',2),(5,'7',1),(6,'',2),(7,NULL,NULL),(8,'I',1)",
     ] {
