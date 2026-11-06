@@ -527,6 +527,38 @@ async function pick(id, text) {
   if (!/Terverifikasi|Cocok/i.test(verdict)) throw 'transfer tidak terverifikasi: ' + verdict;
   await shot('10-transfer-hasil');
 
+  // Tabel legacy.alamat_lama & app.kotas/app.alamats disiapkan integration test it_transfer_lookup.
+  step('Transfer kustom: lookup teks → id');
+  await page.uncheck('#tr-truncate');
+  await pick('tr-src-table', 'alamat_lama');
+  await pick('tr-tgt-table', 'alamats');
+  await row('kota_id').waitFor();
+  await row('kota_id').locator('select[data-k=mode]').selectOption('lookup');
+  // Saran gaya Laravel: kota_id → tabel kotas di DB tujuan, kolom asal `kota`.
+  const lkTable = await row('kota_id').locator('select[data-k=lk-table]').inputValue();
+  if (lkTable !== 'kotas') throw `saran tabel lookup salah: ${lkTable}`;
+  if (!(await row('kota_id').innerText()).includes('1.kota')) throw 'saran kolom asal lookup tidak terisi';
+  await row('kota_id').locator('select[data-k=lk-mcol] option[value=nama]').waitFor({ state: 'attached' });
+  await row('kota_id').locator('select[data-k=lk-mcol]').selectOption('nama');
+  await page.click('#tr-preview');
+  await page.locator('#tr-result .verdict').waitFor({ timeout: 30000 });
+  // Default "blokir": 'Bogor' tidak ada di kotas.
+  if (!(await page.locator('#tr-run').isDisabled())) throw 'nilai lookup yang tidak ketemu harus memblokir';
+  if (!(await page.locator('#tr-result').innerText()).toLowerCase().includes('bogor')) throw 'contoh nilai tidak ketemu tidak ditampilkan';
+  await row('kota_id').locator('select[data-k=lk-missing]').selectOption('null');
+  await page.click('#tr-preview');
+  await page.waitForTimeout(500);
+  await page.locator('#tr-result .verdict').waitFor({ timeout: 30000 });
+  if (await page.locator('#tr-run').isDisabled()) throw 'validasi lookup gagal: ' + (await page.locator('#tr-result').innerText()).slice(0, 800);
+  await shot('10b-transfer-lookup-preflight');
+  await page.click('#tr-run');
+  await yes();
+  await page.locator('#tr-result .stats').waitFor({ timeout: 60000 });
+  const lkVerdict = await page.locator('#tr-result .verdict .big').first().innerText();
+  console.log('Transfer lookup:', lkVerdict);
+  if (!/Terverifikasi/i.test(lkVerdict)) throw 'transfer lookup tidak terverifikasi: ' + lkVerdict;
+  await shot('10c-transfer-lookup');
+
   step('Laporan & panduan');
   await page.keyboard.press('Meta+8');
   await page.locator('#reports-list .item').first().click();

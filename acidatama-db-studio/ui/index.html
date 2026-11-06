@@ -746,6 +746,7 @@
       <li><b>Gabung multi-kolom</b>: gabungkan beberapa kolom dengan pemisah. Contoh: <code>nama_depan</code> + <code>nama_belakang</code> dengan pemisah spasi → <code>nama_lengkap</code>. Urutan chip = urutan gabungan; kolom yang NULL dilewati.</li>
       <li><b>Nilai tetap</b>: semua baris diisi teks yang sama, mis. <code>migrasi-2026</code>.</li>
       <li><b>NULL</b>: dikosongkan.</li>
+      <li><b>Lookup (cari id/nilai)</b>: isi kolom dengan hasil pencarian di tabel lain. Lihat <i>Lookup</i> di bawah.</li>
       <li><b>Lewati</b>: kolom tidak diisi (server memakai default kolom).</li>
     </ul>
   </li>
@@ -763,6 +764,23 @@
 <tr><td>Batas baris</td><td>Untuk uji coba, mis. 100 baris pertama (urut primary key).</td></tr>
 </table>
 <p>Pemetaan terakhir untuk setiap pasangan tabel diingat otomatis.</p>
+<h3>Lookup: kunci lama → id baru (mis. tabel Laravel)</h3>
+<p>Dipakai bila tabel lama merujuk dengan teks/keterangan atau ID lama, sedangkan tabel baru memakai <code>id</code>. Contoh: <code>alamat.kota = 'Jakarta'</code> → <code>alamats.kota_id = 1</code> (id baris <code>Jakarta</code> di <code>kotas</code>).</p>
+<ol>
+  <li>Transfer tabel <b>induk</b> lebih dulu (mis. <code>kota</code> → <code>kotas</code>, kolom <code>id</code> dilewati agar terisi AUTO_INCREMENT).</li>
+  <li>Di tabel anak, pilih <b>Lookup</b> untuk kolom <code>kota_id</code>. Untuk kolom berakhiran <code>_id</code>, tabel <code>kota</code>/<code>kotas</code> di DB tujuan dan kolom asal <code>kota</code> disarankan otomatis.</li>
+  <li>Tiap langkah: pilih <b>DB asal</b> atau <b>DB tujuan</b>, tabel, kolom pencocok, lalu kolom yang diambil. Pilih lebih dari satu kolom asal untuk <b>kunci gabungan</b> (mis. <code>wil</code> + <code>kode</code>).</li>
+  <li><b>Langkah 2</b> (opsional, bila langkah 1 di DB asal) untuk rantai. Contoh: <code>alamat.kota_id_lama = 7</code> → (DB asal) <code>kota.id_lama</code> → <code>keterangan 'Jakarta'</code> → (DB tujuan) <code>kotas.nama</code> → <code>id</code>. Langkah di DB tujuan selalu terakhir.</li>
+</ol>
+<table class="doc">
+<tr><th>Opsi</th><th>Penjelasan</th></tr>
+<tr><td>Abaikan spasi tepi &amp; huruf besar/kecil</td><td>Default. <code>' jakarta '</code> cocok dengan <code>Jakarta</code>.</td></tr>
+<tr><td>Persis</td><td>Harus sama byte demi byte.</td></tr>
+<tr><td>Bila tidak ketemu: Blokir</td><td>Default. Validasi Penuh menampilkan jumlah &amp; contoh nilai yang tidak ketemu, dan transfer tidak bisa dijalankan.</td></tr>
+<tr><td>Bila tidak ketemu: Isi NULL</td><td>Nilai yang tidak ketemu diisi NULL (hanya untuk kolom tujuan yang boleh NULL) dan dicatat sebagai peringatan.</td></tr>
+</table>
+<p>Nilai yang cocok dengan lebih dari satu baris (<i>ambigu</i>, mis. <code>Jakarta</code> dan <code>jakarta</code> saat huruf diabaikan) selalu memblokir transfer. Kolom hasil di DB tujuan harus PRIMARY KEY atau UNIQUE satu kolom. Setelah transfer, setiap id di tujuan dipetakan balik ke kunci pencocoknya dan dibandingkan dengan kunci di sumber (per kolom dan per baris), sehingga id yang salah pasang menghasilkan <span class="badge err">TIDAK COCOK</span>.</p>
+<div class="callout">💡 Lookup tidak membuat baris induk baru. Bila ada nilai yang belum ada di tabel induk, tambahkan dulu ke tabel induk atau pilih <i>Isi NULL</i>.</div>
 </section>
 
 <section data-help="verifikasi">
