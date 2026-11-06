@@ -1001,7 +1001,8 @@ $('merge-run').onclick = async () => {
 };
 
 /* ------------------------------------------------------------- Transfer kustom */
-const tr = { srcCols: [], tgtCols: [], map: {} };
+// lkTables/lkCols: daftar tabel & kolom untuk langkah lookup, per sisi ('src' | 'tgt').
+const tr = { srcCols: [], tgtCols: [], map: {}, lkTables: { src: [], tgt: [] }, lkCols: {}, lkLoading: new Set() };
 const TRANSFORMS = [
   ['trim', 'Hapus spasi tepi (TRIM)'],
   ['null_if_empty', 'Teks kosong → NULL'],
@@ -1036,6 +1037,9 @@ async function trLoadCols() {
     api('list_columns', { connId: $('tr-src').value, dbName: $('tr-src-db').value, table: $('tr-src-table').value }),
     api('list_columns', { connId: $('tr-tgt').value, dbName: $('tr-tgt-db').value, table: $('tr-tgt-table').value }),
   ]);
+  const [ts, tt] = await Promise.all([getTables($('tr-src').value, $('tr-src-db').value), getTables($('tr-tgt').value, $('tr-tgt-db').value)]);
+  tr.lkTables = { src: ts.map((t) => t.name), tgt: tt.map((t) => t.name) };
+  tr.lkCols = {};
   const saved = ls.get(mapKey());
   tr.map = {};
   if (saved) {
@@ -1075,6 +1079,84 @@ function srcOptions(selected, placeholder = '— pilih kolom —') {
   return `<option value="">${placeholder}</option>` + tr.srcCols.map((c) =>
     `<option value="${esc(c.name)}" ${c.name === selected ? 'selected' : ''}>${esc(c.name)}  (${esc(c.col_type)})</option>`).join('');
 }
+/* ---- Lookup: kunci lama → id/nilai dari tabel lain (DB asal atau tujuan), maks 2 langkah ---- */
+const lkStep = (side = 'tgt', table = '', n = 1) => ({ side, table, match_cols: Array(n).fill(''), result_col: side === 'tgt' ? 'id' : '' });
+
+function lkNormalize(m) {
+  if (!Array.isArray(m.lookup) || !m.lookup.length) m.lookup = [lkStep()];
+  const s0 = m.lookup[0];
+  s0.match_cols = Array.from({ length: Math.max(1, m.sources.length) }, (_, i) => s0.match_cols?.[i] || '');
+  if (s0.side === 'tgt') m.lookup = [s0];
+  if (m.lookup[1]) { m.lookup = m.lookup.slice(0, 2); m.lookup[1].match_cols = [m.lookup[1].match_cols?.[0] || '']; }
+  m.match_mode ||= 'loose';
+  m.on_missing ||= 'error';
+}
+
+/** Saran gaya Laravel untuk kolom `kota_id`: langkah di DB tujuan ke tabel `kota`/`kotas`, ambil `id`; kolom asal bernama `kota` bila ada. */
+function lkSuggest(m, target) {
+  const base = target.toLowerCase().replace(/_id$/, '');
+  if (base === target.toLowerCase()) return;
+  const table = [base, base + 's', base + 'es'].map((c) => tr.lkTables.tgt.find((t) => t.toLowerCase() === c)).find(Boolean);
+  if (table) m.lookup = [lkStep('tgt', table)];
+  const src = tr.srcCols.find((c) => c.name.toLowerCase() === base);
+  if (src && !m.sources.length) m.sources = [src.name];
+}
+
+async function lkLoadCols(side, table) {
+  const k = `${side}|${table}`;
+  if (tr.lkLoading.has(k)) return;
+  tr.lkLoading.add(k);
+  try {
+    tr.lkCols[k] = await getCols($(`tr-${side}`).value, $(`tr-${side}-db`).value, table);
+    renderMapping();
+  } catch (e) { fail(e); } finally { tr.lkLoading.delete(k); }
+}
+
+function lkCell(m, idx, t) {
+  lkNormalize(m);
+  const a = `data-i="${idx}"`;
+  const chips = `<div class="chips"><span class="hint">Kolom asal</span>${m.sources.map((s, j) => `<span class="chip"><span class="ord">${j + 1}.</span>${esc(s)}<button ${a} data-k="rm" data-j="${j}" title="Hapus">✕</button></span>`).join('')}
+    <select ${a} data-k="add" style="max-width:170px">${srcOptions('', m.sources.length ? '+ kunci gabungan' : '+ pilih kolom asal')}</select></div>`;
+  const steps = m.lookup.map((s, j) => {
+    const cols = s.table ? tr.lkCols[`${s.side}|${s.table}`] : null;
+    if (s.table && !cols) lkLoadCols(s.side, s.table);
+    if (cols) {
+      const has = (c) => cols.some((x) => x.name === c);
+      s.match_cols = s.match_cols.map((c) => (has(c) ? c : ''));
+      if (s.result_col && !has(s.result_col)) s.result_col = '';
+    }
+    const colOpts = (sel, ph) => `<option value="">${ph}</option>` + (cols || []).map((c) => `<option value="${esc(c.name)}" ${c.name === sel ? 'selected' : ''}>${esc(c.name)}</option>`).join('');
+    const tables = tr.lkTables[s.side] || [];
+    const from = j === 0 ? (m.sources.length ? m.sources.join(' + ') : 'kolom asal') : 'hasil langkah 1';
+    const d = `${a} data-j="${j}"`;
+    return `<div class="lk-step">
+      <span class="badge">${j + 1}</span>
+      <select ${d} data-k="lk-side" title="Database tempat tabel pencarian berada">
+        <option value="src" ${s.side === 'src' ? 'selected' : ''}>DB asal</option>
+        <option value="tgt" ${s.side === 'tgt' ? 'selected' : ''}>DB tujuan</option></select>
+      <select ${d} data-k="lk-table"><option value="">— tabel —</option>${tables.map((n) => `<option value="${esc(n)}" ${n === s.table ? 'selected' : ''}>${esc(n)}</option>`).join('')}</select>
+      <span class="hint">cocokkan ${esc(from)} dengan</span>
+      ${s.match_cols.map((c, ci) => `<select ${d} data-k="lk-mcol" data-c="${ci}">${colOpts(c, s.table ? '— kolom —' : '(pilih tabel)')}</select>`).join('<span class="hint">+</span>')}
+      <span class="hint">→ ambil</span>
+      <select ${d} data-k="lk-result">${colOpts(s.result_col, '— kolom hasil —')}</select>
+      ${j === 1 ? `<button class="btn small ghost" ${a} data-k="lk-rmstep" title="Hapus langkah 2">✕</button>` : ''}
+    </div>`;
+  }).join('');
+  const canAdd = m.lookup.length === 1 && m.lookup[0].side === 'src';
+  return `<div class="lk">${chips}${steps}
+    ${canAdd ? `<button class="btn small ghost" ${a} data-k="lk-addstep">+ langkah 2 (mis. cari id di DB tujuan)</button>` : ''}
+    <div class="inline lk-opts">
+      <span class="hint">Pencocokan</span>
+      <select ${a} data-k="lk-match">
+        <option value="loose" ${m.match_mode !== 'exact' ? 'selected' : ''}>Abaikan spasi tepi &amp; huruf besar/kecil</option>
+        <option value="exact" ${m.match_mode === 'exact' ? 'selected' : ''}>Persis</option></select>
+      <span class="hint">Bila tidak ketemu</span>
+      <select ${a} data-k="lk-missing">
+        <option value="error" ${m.on_missing !== 'null' ? 'selected' : ''}>Blokir transfer</option>
+        <option value="null" ${m.on_missing === 'null' ? 'selected' : ''} ${t.nullable ? '' : 'disabled title="Kolom tujuan NOT NULL"'}>Isi NULL</option></select>
+    </div></div>`;
+}
+
 const isRequired = (t) => !t.nullable && t.default == null && !/auto_increment/i.test(t.extra) && !/GENERATED|VIRTUAL|PERSISTENT|STORED/i.test(t.extra);
 
 function renderMapping() {
@@ -1103,8 +1185,9 @@ function renderMapping() {
         <div class="inline" style="margin-top:4px"><span class="hint">Pemisah</span><input class="sep" data-i="${idx}" data-k="sep" value="${esc(m.separator)}" placeholder="(tanpa)"><span class="hint">mis. spasi, koma, " - "</span></div>`;
     } else if (m.mode === 'constant') srcCell = `<input data-i="${idx}" data-k="const" value="${esc(m.constant)}" placeholder="nilai yang sama untuk semua baris">`;
     else if (m.mode === 'null') srcCell = '<span class="muted">NULL</span>';
+    else if (m.mode === 'lookup') srcCell = lkCell(m, idx, t);
     else srcCell = `<span class="muted small">${required ? '⚠ wajib diisi — pilih sumber data' : 'tidak diisi (pakai default kolom)'}</span>`;
-    const tfCell = isMapped && m.mode !== 'null' ? `<details class="tf"><summary>${m.transforms.length ? m.transforms.length + ' aktif' : '+ tambah'} ▾</summary>
+    const tfCell = isMapped && m.mode !== 'null' && m.mode !== 'lookup' ? `<details class="tf"><summary>${m.transforms.length ? m.transforms.length + ' aktif' : '+ tambah'} ▾</summary>
       ${TRANSFORMS.map(([k, l]) => `<label class="check"><input type="checkbox" data-i="${idx}" data-k="tf" value="${k}" ${m.transforms.includes(k) ? 'checked' : ''}> ${l}</label>`).join('')}</details>` : '';
     return `<tr class="${isMapped ? '' : 'unmapped'} ${required ? 'required' : ''}" data-name="${esc(t.name)}">
       <td><div class="colname">${esc(t.name)}</div><div class="coltype">${esc(t.col_type)}</div><div>${badges}</div></td>
@@ -1114,6 +1197,7 @@ function renderMapping() {
         <option value="concat" ${m.mode === 'concat' ? 'selected' : ''}>Gabung multi-kolom</option>
         <option value="constant" ${m.mode === 'constant' ? 'selected' : ''}>Nilai tetap</option>
         <option value="null" ${m.mode === 'null' ? 'selected' : ''}>NULL</option>
+        <option value="lookup" ${m.mode === 'lookup' ? 'selected' : ''}>Lookup (cari id/nilai)</option>
       </select>`}</td>
       <td>${srcCell}</td>
       <td>${tfCell}</td></tr>`;
@@ -1132,7 +1216,20 @@ $('tr-mapping').addEventListener('change', (e) => {
     m.mode = el.value;
     if (m.mode === 'column') m.sources = m.sources.slice(0, 1);
     if (m.mode === 'concat' && prev !== 'concat' && !m.sources.length) m.sources = [];
+    if (m.mode === 'lookup' && prev !== 'lookup') {
+      m.transforms = [];
+      m.lookup = [lkStep()];
+      lkSuggest(m, name);
+    }
     if (!m.mode) delete tr.map[name];
+  } else if (k.startsWith('lk-')) {
+    const s = m.lookup?.[Number(el.dataset.j)];
+    if (k === 'lk-side') Object.assign(s, lkStep(el.value, '', s.match_cols.length));
+    else if (k === 'lk-table') Object.assign(s, { table: el.value, match_cols: s.match_cols.map(() => ''), result_col: s.side === 'tgt' ? 'id' : '' });
+    else if (k === 'lk-mcol') s.match_cols[Number(el.dataset.c)] = el.value;
+    else if (k === 'lk-result') s.result_col = el.value;
+    else if (k === 'lk-match') m.match_mode = el.value;
+    else if (k === 'lk-missing') m.on_missing = el.value;
   } else if (k === 'src1') m.sources = el.value ? [el.value] : [];
   else if (k === 'add' && el.value) m.sources.push(el.value);
   else if (k === 'sep') { m.separator = el.value; saveMap(); invalidatePreflight(); return; }
@@ -1149,8 +1246,12 @@ $('tr-mapping').addEventListener('change', (e) => {
 });
 $('tr-mapping').addEventListener('click', (e) => {
   const el = e.target;
-  if (el.dataset.k !== 'rm') return;
-  tr.map[tr.tgtCols[el.dataset.i].name].sources.splice(Number(el.dataset.j), 1);
+  const m = el.dataset.i != null ? tr.map[tr.tgtCols[el.dataset.i].name] : null;
+  if (!m) return;
+  if (el.dataset.k === 'rm') m.sources.splice(Number(el.dataset.j), 1);
+  else if (el.dataset.k === 'lk-addstep') m.lookup.push(lkStep('tgt'));
+  else if (el.dataset.k === 'lk-rmstep') m.lookup.splice(1, 1);
+  else return;
   renderMapping();
 });
 ['tr-where', 'tr-mode', 'tr-batch', 'tr-limit', 'tr-atomic', 'tr-truncate'].forEach((id) => $(id).addEventListener('change', invalidatePreflight));

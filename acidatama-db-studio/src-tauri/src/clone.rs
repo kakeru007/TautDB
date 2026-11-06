@@ -299,6 +299,7 @@ pub(crate) fn create_and_copy(
             separator: String::new(),
             constant: String::new(),
             transforms: if c.fix_zero_dates && col.class == "date" && col.nullable { vec!["zero_date_null".into()] } else { vec![] },
+            ..Default::default()
         })
         .collect();
     let tspec = TransferSpec {
