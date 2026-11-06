@@ -597,6 +597,40 @@ async function pick(id, text) {
   if (!/Terverifikasi/i.test(vmVerdict)) throw 'transfer ganti nilai tidak terverifikasi: ' + vmVerdict;
   await shot('10e-transfer-ganti-nilai');
 
+  // legacy.peg_keluar & app.pegawai_keluar disiapkan integration test (seed_firstfilled).
+  step('Transfer kustom: pilih kolom terisi pertama (tgk/tgp/tph → exit_type + exit_date)');
+  await pick('tr-src-table', 'peg_keluar');
+  await pick('tr-tgt-table', 'pegawai_keluar');
+  await row('exit_type').waitFor();
+  for (const target of ['exit_type', 'exit_date']) {
+    await row(target).locator('select[data-k=mode]').selectOption('firstfilled');
+    for (const c of ['tgk', 'tgp', 'tph']) await row(target).locator('select[data-k=ff-add]').selectOption(c);
+  }
+  await row('exit_type').locator('select[data-k=ff-out]').selectOption('label');
+  const labels = ['resigned', 'retired', 'terminated'];
+  for (let i = 0; i < 3; i++) {
+    await row('exit_type').locator('input[data-k=ff-label]').nth(i).fill(labels[i]);
+    await row('exit_type').locator('input[data-k=ff-label]').nth(i).press('Tab');
+  }
+  await page.click('#tr-preview');
+  await page.locator('#tr-result .verdict').waitFor({ timeout: 30000 });
+  // Baris dengan resign DAN phk terisi memblokir (default), lengkap dengan contoh.
+  if (!(await page.locator('#tr-run').isDisabled())) throw 'baris dengan lebih dari satu kolom terisi harus memblokir';
+  if (!(await page.locator('#tr-result').innerText()).includes('lebih dari satu kolom terisi')) throw 'temuan kolom terisi tidak ditampilkan';
+  for (const target of ['exit_type', 'exit_date']) await row(target).locator('select[data-k=ff-conflict]').selectOption('first');
+  await page.click('#tr-preview');
+  await page.waitForTimeout(500);
+  await page.locator('#tr-result .verdict').waitFor({ timeout: 30000 });
+  if (await page.locator('#tr-run').isDisabled()) throw 'validasi kolom terisi gagal: ' + (await page.locator('#tr-result').innerText()).slice(0, 800);
+  await shot('10f-transfer-kolom-terisi-preflight');
+  await page.click('#tr-run');
+  await yes();
+  await page.locator('#tr-result .stats').waitFor({ timeout: 60000 });
+  const ffVerdict = await page.locator('#tr-result .verdict .big').first().innerText();
+  console.log('Transfer kolom terisi:', ffVerdict);
+  if (!/Terverifikasi/i.test(ffVerdict)) throw 'transfer kolom terisi tidak terverifikasi: ' + ffVerdict;
+  await shot('10g-transfer-kolom-terisi');
+
   step('Laporan & panduan');
   await page.keyboard.press('Meta+8');
   await page.locator('#reports-list .item').first().click();

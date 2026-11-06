@@ -1228,10 +1228,52 @@ async function vmFetch(m, name) {
 /** Pemetaan ganti nilai yang masih berisi nilai tujuan kosong (belum diisi) tidak boleh dijalankan diam-diam. */
 function vmCheck() {
   for (const [target, m] of Object.entries(tr.map)) {
+    if (m.mode === 'firstfilled') {
+      if (m.ff_labels && (m.value_map || []).some((x) => x.to === '')) throw `Kolom ${target}: label untuk kolom asal "${m.value_map.find((x) => x.to === '').from}" belum diisi.`;
+      continue;
+    }
     if (m.mode !== 'valuemap') continue;
     const e = m.value_map.find((x) => x.to === '');
     if (e) throw `Kolom ${target}: nilai tujuan untuk "${e.from === '' ? '(kosong)' : e.from}" belum diisi. Isi nilainya, atau centang NULL.`;
   }
+}
+
+/* ---- Pilih kolom terisi pertama: mis. tgk/tgp/tph → exit_type (label) + exit_date (nilai) ---- */
+/** Susun ulang label agar tepat satu per kolom asal (hanya saat keluaran = label). */
+function ffSync(m) {
+  if (!m.ff_labels) { m.value_map = []; return; }
+  const old = new Map((m.value_map || []).map((e) => [e.from, e.to]));
+  m.value_map = m.sources.map((c) => ({ from: c, to: old.get(c) ?? '' }));
+}
+
+function ffCell(m, idx, t) {
+  m.on_conflict ||= 'error';
+  m.ff_labels ??= (m.value_map || []).length > 0;
+  ffSync(m);
+  const a = `data-i="${idx}"`;
+  const members = enumMembers(t.col_type);
+  const rows = m.sources.map((c, j) => {
+    const d = `${a} data-j="${j}"`;
+    const lbl = m.ff_labels ? m.value_map[j].to : null;
+    return `<div class="vm-row">
+      <span class="badge">${j + 1}</span><span class="mono ff-col">${esc(c)}</span>
+      ${m.ff_labels ? `<span class="hint">→ label</span><input class="vm-to mono ${lbl === '' ? 'vm-empty' : ''}" ${d} data-k="ff-label" value="${esc(lbl)}" placeholder="mis. resigned" ${members ? `list="vm-dl-${idx}"` : ''}>` : ''}
+      <button class="btn small ghost" ${d} data-k="ff-up" title="Naikkan prioritas" ${j === 0 ? 'disabled' : ''}>▲</button>
+      <button class="btn small ghost" ${d} data-k="ff-rm" title="Hapus kolom">✕</button></div>`;
+  }).join('');
+  return `<div class="lk">
+    <div class="inline"><span class="hint">Hasil</span>
+      <select ${a} data-k="ff-out">
+        <option value="value" ${!m.ff_labels ? 'selected' : ''}>Nilai kolom yang terisi (mis. tanggal)</option>
+        <option value="label" ${m.ff_labels ? 'selected' : ''}>Label kolom yang terisi (mis. jenis keluar)</option></select></div>
+    ${members ? `<datalist id="vm-dl-${idx}">${members.map((x) => `<option value="${esc(x)}"></option>`).join('')}</datalist>` : ''}
+    <div class="vm-rows">${rows || '<span class="muted small">Pilih kolom asal berurutan; yang pertama terisi menang.</span>'}</div>
+    <div class="inline"><select ${a} data-k="ff-add" style="max-width:220px">${srcOptions('', '+ tambah kolom asal')}</select>
+      <span class="hint">Urutan = prioritas. Dianggap kosong: NULL, teks kosong/spasi, tanggal 0000-00-00.</span></div>
+    <div class="inline lk-opts"><span class="hint">Bila lebih dari satu terisi</span>
+      <select ${a} data-k="ff-conflict">
+        <option value="error" ${m.on_conflict !== 'first' ? 'selected' : ''}>Blokir transfer</option>
+        <option value="first" ${m.on_conflict === 'first' ? 'selected' : ''}>Pakai yang pertama</option></select></div></div>`;
 }
 
 const isRequired = (t) => !t.nullable && t.default == null && !/auto_increment/i.test(t.extra) && !/GENERATED|VIRTUAL|PERSISTENT|STORED/i.test(t.extra);
@@ -1264,8 +1306,9 @@ function renderMapping() {
     else if (m.mode === 'null') srcCell = '<span class="muted">NULL</span>';
     else if (m.mode === 'lookup') srcCell = lkCell(m, idx, t);
     else if (m.mode === 'valuemap') srcCell = vmCell(m, idx, t);
+    else if (m.mode === 'firstfilled') srcCell = ffCell(m, idx, t);
     else srcCell = `<span class="muted small">${required ? '⚠ wajib diisi — pilih sumber data' : 'tidak diisi (pakai default kolom)'}</span>`;
-    const tfCell = isMapped && m.mode !== 'null' && m.mode !== 'lookup' && m.mode !== 'valuemap' ? `<details class="tf"><summary>${m.transforms.length ? m.transforms.length + ' aktif' : '+ tambah'} ▾</summary>
+    const tfCell = isMapped && m.mode !== 'null' && m.mode !== 'lookup' && m.mode !== 'valuemap' && m.mode !== 'firstfilled' ? `<details class="tf"><summary>${m.transforms.length ? m.transforms.length + ' aktif' : '+ tambah'} ▾</summary>
       ${TRANSFORMS.map(([k, l]) => `<label class="check"><input type="checkbox" data-i="${idx}" data-k="tf" value="${k}" ${m.transforms.includes(k) ? 'checked' : ''}> ${l}</label>`).join('')}</details>` : '';
     return `<tr class="${isMapped ? '' : 'unmapped'} ${required ? 'required' : ''}" data-name="${esc(t.name)}">
       <td><div class="colname">${esc(t.name)}</div><div class="coltype">${esc(t.col_type)}</div><div>${badges}</div></td>
@@ -1277,6 +1320,7 @@ function renderMapping() {
         <option value="null" ${m.mode === 'null' ? 'selected' : ''}>NULL</option>
         <option value="lookup" ${m.mode === 'lookup' ? 'selected' : ''}>Lookup (cari id/nilai)</option>
         <option value="valuemap" ${m.mode === 'valuemap' ? 'selected' : ''}>Ganti nilai (kode → nilai)</option>
+        <option value="firstfilled" ${m.mode === 'firstfilled' ? 'selected' : ''}>Pilih kolom terisi pertama</option>
       </select>`}</td>
       <td>${srcCell}</td>
       <td>${tfCell}</td></tr>`;
@@ -1307,7 +1351,24 @@ $('tr-mapping').addEventListener('change', (e) => {
       m.match_mode = 'loose';
       m.on_missing = 'error';
     }
+    if (m.mode === 'firstfilled' && prev !== 'firstfilled') {
+      m.transforms = [];
+      m.value_map = [];
+      m.ff_labels = false;
+      m.on_conflict = 'error';
+    }
     if (!m.mode) delete tr.map[name];
+  } else if (k.startsWith('ff-')) {
+    if (k === 'ff-add') { if (el.value && !m.sources.includes(el.value)) m.sources.push(el.value); }
+    else if (k === 'ff-out') m.ff_labels = el.value === 'label';
+    else if (k === 'ff-conflict') m.on_conflict = el.value;
+    else if (k === 'ff-label') {
+      const e = m.value_map.find((x) => x.from === m.sources[Number(el.dataset.j)]);
+      if (e) e.to = el.value;
+      saveMap(); invalidatePreflight(); el.classList.toggle('vm-empty', el.value === '');
+      return;
+    } else return;
+    ffSync(m);
   } else if (k.startsWith('vm-')) {
     const j = Number(el.dataset.j);
     if (k === 'vm-src') { m.sources = el.value ? [el.value] : []; delete tr.vmCounts[name]; }
@@ -1346,6 +1407,8 @@ $('tr-mapping').addEventListener('click', (e) => {
   if (el.dataset.k === 'rm') m.sources.splice(Number(el.dataset.j), 1);
   else if (el.dataset.k === 'lk-addstep') m.lookup.push(lkStep('tgt'));
   else if (el.dataset.k === 'lk-rmstep') m.lookup.splice(1, 1);
+  else if (el.dataset.k === 'ff-rm') { m.sources.splice(Number(el.dataset.j), 1); ffSync(m); }
+  else if (el.dataset.k === 'ff-up') { const j = Number(el.dataset.j); if (j > 0) { [m.sources[j - 1], m.sources[j]] = [m.sources[j], m.sources[j - 1]]; ffSync(m); } }
   else if (el.dataset.k === 'vm-add') m.value_map.push({ from: '', to: '' });
   else if (el.dataset.k === 'vm-rm') m.value_map.splice(Number(el.dataset.j), 1);
   else if (el.dataset.k === 'vm-fetch') { busy(el, () => vmFetch(m, tr.tgtCols[el.dataset.i].name)); return; }
