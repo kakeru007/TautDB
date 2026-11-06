@@ -1158,6 +1158,22 @@ pub fn begin_snapshot(src: &mut Conn) -> Result<(), String> {
     Ok(())
 }
 
+/// Contoh baris yang melanggar `cond` (kondisi atas ekspresi kolom): kunci primer + nilai hasil pemetaan.
+/// Hanya dipanggil bila sudah ada error, jadi satu query tambahan murah. Gagal membaca contoh tidak menggagalkan analisis.
+fn error_examples(src: &mut Conn, p: &Prepared, target: &str, expr: &str, cond: &str, with_len: bool) -> String {
+    const MAX: usize = 5;
+    let mut parts: Vec<String> = p.pk.iter().map(|k| format!("CONCAT({}, CAST({} AS CHAR))", lit(&format!("{k}=")), q(k))).collect();
+    let val = format!("CAST(({expr}) AS CHAR)");
+    let len = if with_len { format!(", ' (', CHAR_LENGTH({val}), ' karakter)'") } else { String::new() };
+    parts.push(format!("CONCAT({}, {val}{len})", lit(&format!("{target}="))));
+    let sql = format!("SELECT CONCAT_WS(', ', {}) FROM {} WHERE {cond} LIMIT {MAX}", parts.join(", "), p.from);
+    let rows: Vec<Option<String>> = src.query(sql).unwrap_or_default();
+    if rows.is_empty() {
+        return String::new();
+    }
+    format!(" Contoh: {}.", rows.into_iter().map(|r| format!("[{}]", r.unwrap_or_default())).collect::<Vec<_>>().join(", "))
+}
+
 pub fn analyze(src: &mut Conn, p: &Prepared, issues: &mut Vec<Issue>, tgt_table: &str) -> Result<Analysis, String> {
     let mut sel = vec!["COUNT(*)".to_string()];
     for pl in &p.plans {
@@ -1183,11 +1199,12 @@ pub fn analyze(src: &mut Conn, p: &Prepared, issues: &mut Vec<Issue>, tgt_table:
         let tc = &pl.target;
         let obj = format!("{tgt_table}.{}", tc.name);
         if nulls > 0 && !tc.nullable {
+            let ex = error_examples(src, p, &tc.name, &pl.expr, &format!("({}) IS NULL", pl.expr), false);
             issues.push(Issue::new(
                 "error",
                 "null",
                 &obj,
-                format!("{nulls} baris bernilai NULL, kolom tujuan NOT NULL. Beri transformasi/default atau ubah kolom tujuan."),
+                format!("{nulls} baris bernilai NULL, kolom tujuan NOT NULL.{ex} Beri transformasi/default atau ubah kolom tujuan."),
             ));
         }
         // Kolom lookup ke tujuan: yang dibaca di sumber adalah kunci, bukan nilai akhir (hasilnya dari kamus).
@@ -1196,13 +1213,17 @@ pub fn analyze(src: &mut Conn, p: &Prepared, issues: &mut Vec<Issue>, tgt_table:
         }
         if let Some(cap) = tc.max_len {
             if maxlen > cap && matches!(tc.class.as_str(), "str" | "bin") {
+                let cond = format!("CHAR_LENGTH(CAST(({}) AS CHAR)) > {cap}", pl.expr);
+                let n: Option<u64> = src.query_first(format!("SELECT COUNT(*) FROM {} WHERE {cond}", p.from)).unwrap_or(None);
+                let ex = error_examples(src, p, &tc.name, &pl.expr, &cond, true);
                 issues.push(Issue::new(
                     "error",
                     "panjang",
                     &obj,
                     format!(
-                        "Data terpanjang {maxlen} karakter > kapasitas {} ({cap}). Data akan terpotong — perbesar kolom tujuan.",
-                        tc.col_type
+                        "Data terpanjang {maxlen} karakter > kapasitas {} ({cap}); {} baris melebihi.{ex} Data akan terpotong — perbaiki datanya (atau tambah transformasi), jangan sekadar memperbesar kolom tujuan.",
+                        tc.col_type,
+                        n.unwrap_or(0)
                     ),
                 ));
             }
