@@ -1071,6 +1071,114 @@ fn it_transfer_lookup() {
 }
 
 // ============================================================================
+// Ganti nilai: kode lama → nilai enum yang didefinisikan di kode aplikasi (kolom varchar)
+// ============================================================================
+
+fn value_map(target: &str, source: &str, pairs: &[(&str, Option<&str>)], on_missing: &str, match_mode: &str) -> Mapping {
+    Mapping {
+        target: target.into(),
+        mode: "valuemap".into(),
+        sources: vec![source.into()],
+        value_map: pairs.iter().map(|(f, t)| crate::transfer::ValueMapEntry { from: f.to_string(), to: t.map(String::from) }).collect(),
+        on_missing: on_missing.into(),
+        match_mode: match_mode.into(),
+        ..Default::default()
+    }
+}
+
+#[test]
+fn it_transfer_valuemap() {
+    if !enabled() {
+        return;
+    }
+    let (mut src, mut tgt) = setup();
+    let log = |p: transfer::Progress| eprintln!("  [{}] {}", p.stage, p.message);
+    for q in [
+        "CREATE TABLE legacy.peg_lama (id INT PRIMARY KEY, agama CHAR(2) NULL, jk TINYINT NULL) ENGINE=InnoDB",
+        // Kode: I=islam, K=kristen, 'k ' (spasi, huruf kecil), 7 = kode tak dikenal, '' = kosong, NULL.
+        "INSERT INTO legacy.peg_lama VALUES (1,'I',1),(2,'K',2),(3,'k ',1),(4,'H',2),(5,'7',1),(6,'',2),(7,NULL,NULL),(8,'I',1)",
+    ] {
+        src.query_drop(q).unwrap_or_else(|e| panic!("seed gagal: {e}\n{q}"));
+    }
+    for q in [
+        "CREATE TABLE app.pegawai2 (id INT PRIMARY KEY, religion VARCHAR(10) NULL, gender VARCHAR(10) NULL) ENGINE=InnoDB",
+        "CREATE TABLE app.pegawai3 (id INT PRIMARY KEY, religion VARCHAR(10) NOT NULL) ENGINE=InnoDB",
+    ] {
+        tgt.query_drop(q).unwrap_or_else(|e| panic!("seed tujuan gagal: {e}\n{q}"));
+    }
+    let agama: &[(&str, Option<&str>)] = &[("I", Some("islam")), ("K", Some("kristen")), ("H", Some("hindu")), ("7", Some("lainnya"))];
+    let jk: &[(&str, Option<&str>)] = &[("1", Some("laki-laki")), ("2", Some("perempuan"))];
+    let mk = |on_missing: &str, mode: &str| TransferSpec {
+        src_table: "peg_lama".into(),
+        ..spec(
+            "pegawai2",
+            vec![
+                map("id", "column", &["id"], &[]),
+                value_map("religion", "agama", agama, on_missing, mode),
+                value_map("gender", "jk", jk, "keep", "loose"),
+            ],
+        )
+    };
+    let rows = |tgt: &mut mysql::Conn| -> Vec<(i32, Option<String>, Option<String>)> {
+        tgt.query("SELECT id, religion, gender FROM app.pegawai2 ORDER BY id").unwrap()
+    };
+
+    // 1. Default blokir: '' tidak terdaftar → validasi menolak, tujuan tidak berubah.
+    let pf = transfer::preflight(&mk("", ""), true).unwrap();
+    assert!(!pf.can_run, "{:#?}", pf.issues);
+    let issue = pf.issues.iter().find(|i| i.level == "error" && i.category == "ganti-nilai").expect("temuan ganti-nilai");
+    assert!(
+        issue.message.contains("1 nilai asal belum terdaftar di pemetaan (1 baris)") && issue.message.contains("''"),
+        "{}",
+        issue.message
+    );
+    let r = transfer::execute(&mk("", ""), "it", &log);
+    assert!(r.error.is_some());
+    assert_eq!(db::count_rows(&mut tgt, "app", "pegawai2").unwrap(), 0);
+
+    // 2. Isi NULL: '' → NULL; 'k ' cocok dengan 'K' (spasi & huruf diabaikan); terverifikasi.
+    let r = transfer::execute(&mk("null", ""), "it", &log);
+    assert_eq!(r.verdict, "TERVERIFIKASI", "{:#?}", r);
+    assert!(r.issues.iter().any(|i| i.level == "warn" && i.category == "ganti-nilai"));
+    let got = rows(&mut tgt);
+    let s = |x: &str| Some(x.to_string());
+    assert_eq!(
+        got,
+        vec![
+            (1, s("islam"), s("laki-laki")),
+            (2, s("kristen"), s("perempuan")),
+            (3, s("kristen"), s("laki-laki")),
+            (4, s("hindu"), s("perempuan")),
+            (5, s("lainnya"), s("laki-laki")),
+            (6, None, s("perempuan")),
+            (7, None, None),
+            (8, s("islam"), s("laki-laki")),
+        ]
+    );
+
+    // 3. Mode persis: 'k ' tidak cocok dengan 'K' → tidak terdaftar.
+    tgt.query_drop("DELETE FROM app.pegawai2").unwrap();
+    let pf = transfer::preflight(&mk("null", "exact"), true).unwrap();
+    let msg = pf.issues.iter().find(|i| i.category == "ganti-nilai").map(|i| i.message.clone()).unwrap_or_default();
+    assert!(msg.contains("2 nilai asal belum terdaftar") && msg.contains("'k '"), "{msg}");
+
+    // 4. "Biarkan": kode tak terdaftar masuk apa adanya ('' tetap '').
+    let mut keep = mk("keep", "");
+    keep.mappings.retain(|m| m.target != "gender");
+    let r = transfer::execute(&keep, "it", &log);
+    assert_eq!(r.verdict, "TERVERIFIKASI", "{:#?}", r);
+    let rel: Vec<Option<String>> = tgt.query("SELECT religion FROM app.pegawai2 ORDER BY id").unwrap();
+    assert_eq!(rel[5], s(""), "kode kosong dibiarkan");
+
+    // 5. Kolom tujuan NOT NULL: nilai NULL/isi NULL ditolak sebelum transfer.
+    let nn = TransferSpec {
+        src_table: "peg_lama".into(),
+        ..spec("pegawai3", vec![map("id", "column", &["id"], &[]), value_map("religion", "agama", agama, "null", "")])
+    };
+    assert!(transfer::preflight(&nn, false).err().unwrap_or_default().contains("NOT NULL"));
+}
+
+// ============================================================================
 // BLOB besar (batas max_allowed_packet) & detail server
 // ============================================================================
 
