@@ -126,6 +126,7 @@ fn map(target: &str, mode: &str, sources: &[&str], transforms: &[&str]) -> Mappi
         separator: " ".into(),
         constant: String::new(),
         transforms: transforms.iter().map(|s| s.to_string()).collect(),
+        ..Default::default()
     }
 }
 
@@ -934,6 +935,139 @@ fn it_tls_modes() {
     // Profil lama `tls: true` diperlakukan sebagai "insecure" (perilaku sebelumnya), bukan diam-diam berubah.
     let legacy = ConnConfig { tls: true, ..Default::default() };
     assert_eq!(legacy.tls_effective(), "insecure");
+}
+
+// ============================================================================
+// Lookup: kunci teks / id lama → id baru (gaya Laravel)
+// ============================================================================
+
+fn lookup_map(target: &str, sources: &[&str], steps: &[(&str, &str, &[&str], &str)], on_missing: &str) -> Mapping {
+    Mapping {
+        target: target.into(),
+        mode: "lookup".into(),
+        sources: sources.iter().map(|s| s.to_string()).collect(),
+        lookup: steps
+            .iter()
+            .map(|(side, table, m, r)| crate::transfer::LookupStep {
+                side: side.to_string(),
+                table: table.to_string(),
+                match_cols: m.iter().map(|s| s.to_string()).collect(),
+                result_col: r.to_string(),
+            })
+            .collect(),
+        on_missing: on_missing.into(),
+        ..Default::default()
+    }
+}
+
+#[test]
+fn it_transfer_lookup() {
+    if !enabled() {
+        return;
+    }
+    let (mut src, mut tgt) = setup();
+    let log = |p: transfer::Progress| eprintln!("  [{}] {}", p.stage, p.message);
+    for q in [
+        "CREATE TABLE legacy.kota_lama (id_lama INT PRIMARY KEY, keterangan VARCHAR(50) NOT NULL) ENGINE=InnoDB",
+        "INSERT INTO legacy.kota_lama VALUES (7,'Jakarta'),(8,' surabaya '),(9,'Medan')",
+        // Nilai teks beda spasi/huruf, NULL, dan satu kota yang tidak ada (Bogor / id 99).
+        "CREATE TABLE legacy.alamat_lama (id INT PRIMARY KEY, kota VARCHAR(50) NULL, kota_id_lama INT NULL, jalan VARCHAR(100)) ENGINE=InnoDB",
+        "INSERT INTO legacy.alamat_lama VALUES (1,'jakarta ',7,'Sudirman'),(2,'SURABAYA',8,'Tunjungan'),(3,'Jakarta',7,'Thamrin'),(4,NULL,NULL,'Tanpa kota'),(5,'Bogor',99,'Pajajaran')",
+        "CREATE TABLE legacy.pegawai_lama (id INT PRIMARY KEY, wil VARCHAR(5) NOT NULL, kd VARCHAR(5) NOT NULL) ENGINE=InnoDB",
+        "INSERT INTO legacy.pegawai_lama VALUES (1,'JK','02'),(2,'sb',' 01'),(3,'JK','01')",
+    ] {
+        src.query_drop(q).unwrap_or_else(|e| panic!("seed gagal: {e}\n{q}"));
+    }
+    for q in [
+        "CREATE TABLE app.kotas (id INT AUTO_INCREMENT PRIMARY KEY, nama VARCHAR(50) NOT NULL, UNIQUE KEY (nama)) ENGINE=InnoDB",
+        "CREATE TABLE app.alamats (id INT PRIMARY KEY, kota_id INT NULL, nama_kota VARCHAR(50) NULL, jalan VARCHAR(100),
+            CONSTRAINT fk_alamats_kota FOREIGN KEY (kota_id) REFERENCES app.kotas (id)) ENGINE=InnoDB",
+        "CREATE TABLE app.kota_alias (id INT AUTO_INCREMENT PRIMARY KEY, nama VARCHAR(50) COLLATE utf8mb4_bin NOT NULL, UNIQUE KEY (nama)) ENGINE=InnoDB",
+        "INSERT INTO app.kota_alias (nama) VALUES ('Jakarta'),('jakarta')",
+        "CREATE TABLE app.cabang (id INT AUTO_INCREMENT PRIMARY KEY, kode_wil VARCHAR(5) NOT NULL, kode VARCHAR(5) NOT NULL, UNIQUE KEY (kode_wil, kode)) ENGINE=InnoDB",
+        "INSERT INTO app.cabang (kode_wil, kode) VALUES ('JK','01'),('JK','02'),('SB','01')",
+        "CREATE TABLE app.pegawai (id INT PRIMARY KEY, cabang_id INT NOT NULL) ENGINE=InnoDB",
+    ] {
+        tgt.query_drop(q).unwrap_or_else(|e| panic!("seed tujuan gagal: {e}\n{q}"));
+    }
+    let child = |maps: Vec<Mapping>| TransferSpec {
+        src_table: "alamat_lama".into(),
+        ..spec("alamats", [vec![map("id", "column", &["id"], &[]), map("jalan", "column", &["jalan"], &[])], maps].concat())
+    };
+    let kota_ids = |tgt: &mut mysql::Conn| -> Vec<(i32, Option<i32>, Option<String>)> {
+        tgt.query("SELECT a.id, a.kota_id, k.nama FROM app.alamats a LEFT JOIN app.kotas k ON k.id = a.kota_id ORDER BY a.id").unwrap()
+    };
+
+    // 1. Induk dulu: id baru dibuat AUTO_INCREMENT.
+    let parent = TransferSpec { src_table: "kota_lama".into(), ..spec("kotas", vec![map("nama", "column", &["keterangan"], &["trim"])]) };
+    let r = transfer::execute(&parent, "it", &log);
+    assert_eq!(r.verdict, "TERVERIFIKASI", "{:#?}", r);
+
+    // 2. Anak, lookup teks → id. 'Bogor' tidak ada → default blokir, tujuan tidak berubah.
+    let blocked = child(vec![lookup_map("kota_id", &["kota"], &[("tgt", "kotas", &["nama"], "id")], "")]);
+    let r = transfer::execute(&blocked, "it", &log);
+    assert!(r.error.is_some(), "harus diblokir: {:#?}", r);
+    assert!(r.issues.iter().any(|i| i.level == "error" && i.category == "lookup" && i.message.contains("'bogor'")), "{:#?}", r.issues);
+    assert_eq!(db::count_rows(&mut tgt, "app", "alamats").unwrap(), 0);
+
+    // 3. Mode isi NULL: 'Bogor' → NULL, sisanya id yang benar; verifikasi balik tetap identik.
+    let r = transfer::execute(&child(vec![lookup_map("kota_id", &["kota"], &[("tgt", "kotas", &["nama"], "id")], "null")]), "it", &log);
+    assert_eq!(r.verdict, "TERVERIFIKASI", "{:#?}", r);
+    assert!(r.issues.iter().any(|i| i.level == "warn" && i.category == "lookup"));
+    let expect = |names: [Option<&str>; 5]| -> Vec<Option<String>> { names.iter().map(|n| n.map(String::from)).collect() };
+    let got: Vec<Option<String>> = kota_ids(&mut tgt).into_iter().map(|(_, _, n)| n).collect();
+    assert_eq!(got, expect([Some("Jakarta"), Some("surabaya"), Some("Jakarta"), None, None]));
+
+    // 4. Rantai asal → tujuan (id lama → keterangan → id baru) + lookup yang berakhir di asal (nama_kota).
+    tgt.query_drop("DELETE FROM app.alamats").unwrap();
+    let chain = child(vec![
+        lookup_map(
+            "kota_id",
+            &["kota_id_lama"],
+            &[("src", "kota_lama", &["id_lama"], "keterangan"), ("tgt", "kotas", &["nama"], "id")],
+            "null",
+        ),
+        lookup_map("nama_kota", &["kota_id_lama"], &[("src", "kota_lama", &["id_lama"], "keterangan")], "null"),
+    ]);
+    let pf = transfer::preflight(&chain, true).unwrap();
+    assert!(pf.can_run, "{:#?}", pf.issues);
+    let r = transfer::execute(&chain, "it", &log);
+    assert_eq!(r.verdict, "TERVERIFIKASI", "{:#?}", r);
+    let got: Vec<Option<String>> = kota_ids(&mut tgt).into_iter().map(|(_, _, n)| n).collect();
+    assert_eq!(got, expect([Some("Jakarta"), Some("surabaya"), Some("Jakarta"), None, None]));
+    let nk: Option<String> = tgt.query_first("SELECT nama_kota FROM app.alamats WHERE id=2").unwrap().unwrap();
+    assert_eq!(nk.as_deref(), Some(" surabaya "), "hasil lookup asal disalin apa adanya");
+
+    // 5. Ambigu: 'Jakarta' dan 'jakarta' sama bila huruf diabaikan → diblokir; mode persis tidak ambigu.
+    tgt.query_drop("DELETE FROM app.alamats").unwrap();
+    let amb = child(vec![lookup_map("kota_id", &["kota"], &[("tgt", "kota_alias", &["nama"], "id")], "null")]);
+    let pf = transfer::preflight(&amb, true).unwrap();
+    assert!(!pf.can_run && pf.issues.iter().any(|i| i.level == "error" && i.message.contains("ambigu")), "{:#?}", pf.issues);
+    let mut exact = amb.clone();
+    exact.mappings.last_mut().unwrap().match_mode = "exact".into();
+    let pf = transfer::preflight(&exact, true).unwrap();
+    assert!(pf.can_run, "{:#?}", pf.issues);
+
+    // 6. Kunci gabungan (kode_wil + kode), dengan spasi/huruf berbeda.
+    let peg = TransferSpec {
+        src_table: "pegawai_lama".into(),
+        ..spec(
+            "pegawai",
+            vec![
+                map("id", "column", &["id"], &[]),
+                lookup_map("cabang_id", &["wil", "kd"], &[("tgt", "cabang", &["kode_wil", "kode"], "id")], ""),
+            ],
+        )
+    };
+    let r = transfer::execute(&peg, "it", &log);
+    assert_eq!(r.verdict, "TERVERIFIKASI", "{:#?}", r);
+    let rows: Vec<(i32, String, String)> =
+        tgt.query("SELECT p.id, c.kode_wil, c.kode FROM app.pegawai p JOIN app.cabang c ON c.id = p.cabang_id ORDER BY p.id").unwrap();
+    assert_eq!(rows, vec![(1, "JK".into(), "02".into()), (2, "SB".into(), "01".into()), (3, "JK".into(), "01".into())]);
+
+    // 7. Kolom hasil tujuan harus PRIMARY/UNIQUE satu kolom.
+    let bad = child(vec![lookup_map("kota_id", &["kota"], &[("tgt", "cabang", &["kode"], "kode_wil")], "null")]);
+    assert!(transfer::preflight(&bad, false).err().unwrap_or_default().contains("PRIMARY KEY atau UNIQUE"));
 }
 
 // ============================================================================

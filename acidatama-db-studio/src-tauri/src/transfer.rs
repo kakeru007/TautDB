@@ -47,11 +47,11 @@ fn default_batch() -> usize {
     1000
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct Mapping {
     /// Kolom tujuan.
     pub target: String,
-    /// "column" | "concat" | "constant" | "null"
+    /// "column" | "concat" | "constant" | "null" | "lookup"
     #[serde(default)]
     pub mode: String,
     #[serde(default)]
@@ -63,6 +63,26 @@ pub struct Mapping {
     /// Diterapkan berurutan: trim, null_if_empty, zero_date_null, upper, lower, strip_html
     #[serde(default)]
     pub transforms: Vec<String>,
+    /// Mode "lookup": 1–2 langkah pencarian; langkah di database tujuan hanya boleh terakhir.
+    #[serde(default)]
+    pub lookup: Vec<LookupStep>,
+    /// "loose" (default: abaikan spasi tepi & huruf besar/kecil) | "exact"
+    #[serde(default)]
+    pub match_mode: String,
+    /// "error" (default: blokir transfer) | "null" (kolom tujuan harus NULL-able)
+    #[serde(default)]
+    pub on_missing: String,
+}
+
+/// Satu langkah lookup: cari baris di `table` yang `match_cols`-nya sama dengan nilai masuk, ambil `result_col`.
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct LookupStep {
+    /// "src" (database asal) | "tgt" (database tujuan)
+    pub side: String,
+    pub table: String,
+    /// Langkah pertama: sebanyak kolom asal (kunci gabungan); langkah kedua: tepat 1.
+    pub match_cols: Vec<String>,
+    pub result_col: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -120,6 +140,38 @@ pub struct ColPlan {
     pub target: ColInfo,
     pub expr: String,
     pub src_class: String,
+    /// Langkah lookup di database asal (sudah berupa LEFT JOIN di `Prepared.from`) — untuk pemeriksaan.
+    pub src_steps: Vec<SrcStep>,
+    /// Langkah lookup terakhir di database tujuan: nilai sumber (kunci) diterjemahkan lewat kamus.
+    pub tgt_lookup: Option<TgtLookup>,
+    pub null_missing: bool,
+}
+
+impl ColPlan {
+    /// Ekspresi kunci lookup (tujuan) selalu biner; kolom biasa mengikuti kelas sumber.
+    fn src_is_bin(&self) -> bool {
+        self.tgt_lookup.is_some() || self.src_class == "bin"
+    }
+}
+
+pub struct SrcStep {
+    pub alias: String,
+    /// Kondisi "semua nilai masuk tidak NULL" (baris dengan masukan NULL bukan "tidak ketemu").
+    pub inputs_not_null: String,
+    /// Nilai masuk untuk contoh di pesan temuan.
+    pub inputs_display: String,
+    pub label: String,
+}
+
+pub struct TgtLookup {
+    /// Ekspresi kunci di sumber (sebelum nilai yang tidak ketemu di-NULL-kan).
+    pub key_src: String,
+    pub dict_sql: String,
+    /// Derived table `(SELECT result AS __id, key AS __k FROM …)` untuk verifikasi balik.
+    pub reverse_sql: String,
+    pub label: String,
+    pub dict: HashMap<Vec<u8>, Value>,
+    pub ambiguous: HashSet<Vec<u8>>,
 }
 
 pub struct Prepared {
@@ -182,6 +234,329 @@ fn build_expr(m: &Mapping, src: &HashMap<String, ColInfo>) -> Result<(String, St
     Ok((e, class))
 }
 
+// --------------------------------------------------------------------------
+// Lookup (kunci lama → id/nilai lain)
+// --------------------------------------------------------------------------
+
+/// Normalisasi nilai pencocokan, dihitung server agar sumber, kamus, dan verifikasi memakai byte yang sama.
+/// Hasil biner: dibandingkan byte demi byte (tanpa aturan collation/spasi akhir).
+pub fn lookup_norm(e: &str, loose: bool) -> String {
+    if loose {
+        format!("CAST(LOWER(TRIM(CONVERT({e} USING utf8mb4) COLLATE utf8mb4_general_ci)) AS BINARY)")
+    } else {
+        format!("CAST(CONVERT({e} USING utf8mb4) AS BINARY)")
+    }
+}
+
+/// Kunci pencocokan dari satu atau beberapa ekspresi (kunci gabungan dipisah byte 0x1F; NULL bila ada bagian NULL).
+pub fn lookup_key(exprs: &[String], loose: bool) -> String {
+    match exprs {
+        [one] => lookup_norm(one, loose),
+        many => format!(
+            "IF({}, NULL, CONCAT({}))",
+            many.iter().map(|e| format!("{e} IS NULL")).collect::<Vec<_>>().join(" OR "),
+            many.iter().map(|e| lookup_norm(e, loose)).collect::<Vec<_>>().join(", 0x1F, ")
+        ),
+    }
+}
+
+fn not_null(exprs: &[String]) -> String {
+    exprs.iter().map(|e| format!("{e} IS NOT NULL")).collect::<Vec<_>>().join(" AND ")
+}
+
+/// SQL hasil penyusunan satu pemetaan lookup.
+pub struct LookupSql {
+    /// Ekspresi kolom di SELECT sumber: kunci biner (berakhir di tujuan) atau nilai hasil (berakhir di asal).
+    pub expr: String,
+    pub joins: String,
+    pub src_steps: Vec<SrcStep>,
+    pub tgt: Option<TgtLookup>,
+}
+
+/// Susun SQL lookup (tanpa koneksi). `n` = penghitung alias agar tiap langkah punya alias unik.
+pub fn lookup_sql(m: &Mapping, n: &mut usize, src_db: &str, tgt_db: &str) -> Result<LookupSql, String> {
+    let col = &m.target;
+    let loose = m.match_mode != "exact";
+    if !matches!(m.match_mode.as_str(), "" | "loose" | "exact") {
+        return Err(format!("Kolom tujuan '{col}': mode pencocokan '{}' tidak dikenal.", m.match_mode));
+    }
+    if !matches!(m.on_missing.as_str(), "" | "error" | "null") {
+        return Err(format!("Kolom tujuan '{col}': pilihan bila tidak ketemu '{}' tidak dikenal.", m.on_missing));
+    }
+    if m.lookup.is_empty() || m.lookup.len() > 2 {
+        return Err(format!("Kolom tujuan '{col}': lookup butuh 1 atau 2 langkah."));
+    }
+    if m.sources.is_empty() {
+        return Err(format!("Kolom tujuan '{col}': pilih kolom asal untuk lookup."));
+    }
+    if !m.transforms.is_empty() {
+        return Err(format!("Kolom tujuan '{col}': transformasi tidak bisa dipakai bersama lookup (gunakan pencocokan longgar)."));
+    }
+    let mut inputs: Vec<String> = m.sources.iter().map(|s| q(s)).collect();
+    let mut out = LookupSql { expr: String::new(), joins: String::new(), src_steps: vec![], tgt: None };
+    for (i, st) in m.lookup.iter().enumerate() {
+        let want = if i == 0 { m.sources.len() } else { 1 };
+        if st.table.is_empty() || st.result_col.is_empty() || st.match_cols.len() != want || st.match_cols.iter().any(String::is_empty) {
+            return Err(format!("Kolom tujuan '{col}', langkah {}: lengkapi tabel, {want} kolom pencocok, dan kolom hasil.", i + 1));
+        }
+        let mcols: Vec<String> = st.match_cols.iter().map(|c| q(c)).collect();
+        let result = q(&st.result_col);
+        match st.side.as_str() {
+            "src" => {
+                let alias = q(&format!("__lk{}", *n));
+                *n += 1;
+                out.joins.push_str(&format!(
+                    " LEFT JOIN (SELECT {k} AS `__k`, MIN({result}) AS `__r`, COUNT(DISTINCT {result}) AS `__n` FROM {t} WHERE {nn} GROUP BY `__k`) AS {alias} ON {alias}.`__k` = {kin}",
+                    k = lookup_key(&mcols, loose),
+                    t = fq(src_db, &st.table),
+                    nn = not_null(&mcols),
+                    kin = lookup_key(&inputs, loose),
+                ));
+                out.src_steps.push(SrcStep {
+                    alias: alias.clone(),
+                    inputs_not_null: not_null(&inputs),
+                    inputs_display: format!("CONCAT_WS(' | ', {})", inputs.join(", ")),
+                    label: format!("{src_db}.{}.{}", st.table, st.match_cols.join("+")),
+                });
+                inputs = vec![format!("{alias}.`__r`")];
+            }
+            "tgt" => {
+                if i + 1 != m.lookup.len() {
+                    return Err(format!("Kolom tujuan '{col}': langkah di database tujuan harus menjadi langkah terakhir."));
+                }
+                let t = fq(tgt_db, &st.table);
+                let k = lookup_key(&mcols, loose);
+                out.tgt = Some(TgtLookup {
+                    key_src: lookup_key(&inputs, loose),
+                    dict_sql: format!("SELECT {k}, {result} FROM {t} WHERE {}", not_null(&mcols)),
+                    reverse_sql: format!("(SELECT {result} AS `__id`, {k} AS `__k` FROM {t})"),
+                    label: format!("{tgt_db}.{}.{}", st.table, st.match_cols.join("+")),
+                    dict: HashMap::new(),
+                    ambiguous: HashSet::new(),
+                });
+            }
+            other => return Err(format!("Kolom tujuan '{col}', langkah {}: sisi '{other}' tidak dikenal (src/tgt).", i + 1)),
+        }
+    }
+    out.expr = match &out.tgt {
+        Some(t) => t.key_src.clone(),
+        None => inputs.remove(0),
+    };
+    Ok(out)
+}
+
+/// Literal biner untuk daftar IN (aman untuk byte apa pun).
+fn hex_lit(b: &[u8]) -> String {
+    if b.is_empty() {
+        return "''".into();
+    }
+    let mut s = String::with_capacity(b.len() * 2 + 3);
+    s.push_str("X'");
+    for x in b {
+        s.push_str(&format!("{x:02X}"));
+    }
+    s.push('\'');
+    s
+}
+
+fn show_key(b: &[u8]) -> String {
+    let s = String::from_utf8_lossy(b).replace('\u{1F}', " | ");
+    if s.chars().count() > 60 {
+        format!("'{}…'", s.chars().take(60).collect::<String>())
+    } else {
+        format!("'{s}'")
+    }
+}
+
+/// Ganti kunci lookup dengan hasil kamus. `lenient` (pratinjau): kunci tak dikenal → NULL.
+fn translate(plans: &[ColPlan], mut vals: Vec<Value>, lenient: bool) -> Result<Vec<Value>, String> {
+    for (i, pl) in plans.iter().enumerate() {
+        let Some(lk) = &pl.tgt_lookup else { continue };
+        let Some(v) = vals.get_mut(i) else { continue };
+        let found = match v {
+            Value::NULL => continue,
+            Value::Bytes(b) => lk.dict.get(b.as_slice()).cloned(),
+            _ => None,
+        };
+        match found {
+            Some(x) => *v = x,
+            None if lenient || pl.null_missing => *v = Value::NULL,
+            None => {
+                let shown = if let Value::Bytes(b) = v { show_key(b) } else { format!("{v:?}") };
+                return Err(format!("Nilai lookup {shown} untuk kolom '{}' tidak ditemukan di {}.", pl.target.name, lk.label));
+            }
+        }
+    }
+    Ok(vals)
+}
+
+fn select_sql(plans: &[ColPlan], from: &str) -> String {
+    format!("SELECT {} FROM {from}", plans.iter().map(|p| format!("{} AS {}", p.expr, q(&p.target.name))).collect::<Vec<_>>().join(", "))
+}
+
+/// Kolom punya index UNIQUE/PRIMARY satu kolom (syarat verifikasi balik lookup).
+fn single_unique(conn: &mut Conn, db_name: &str, table: &str, col: &str) -> Result<bool, String> {
+    let n: Option<u64> = conn
+        .exec_first(
+            "SELECT COUNT(*) FROM (SELECT INDEX_NAME FROM information_schema.STATISTICS WHERE TABLE_SCHEMA=? AND TABLE_NAME=? AND NON_UNIQUE=0 \
+             GROUP BY INDEX_NAME HAVING COUNT(*)=1 AND MAX(COLUMN_NAME)=?) u",
+            (db_name, table, col),
+        )
+        .map_err(db::err)?;
+    Ok(n.unwrap_or(0) > 0)
+}
+
+/// Validasi tabel/kolom lookup terhadap server, isi kamus tujuan. Mengembalikan kelas nilai hasil.
+fn prepare_lookup(m: &Mapping, ls: &mut LookupSql, spec: &TransferSpec, src: &mut Conn, tgt: &mut Conn) -> Result<String, String> {
+    let mut class = String::new();
+    for (i, st) in m.lookup.iter().enumerate() {
+        let (conn, db_name) = if st.side == "tgt" { (&mut *tgt, &spec.tgt_db) } else { (&mut *src, &spec.src_db) };
+        let cols = db::columns(conn, db_name, &st.table)?;
+        if cols.is_empty() {
+            return Err(format!("Kolom tujuan '{}', langkah {}: tabel {db_name}.{} tidak ada.", m.target, i + 1, st.table));
+        }
+        for c in st.match_cols.iter().chain(std::iter::once(&st.result_col)) {
+            if !cols.iter().any(|x| &x.name == c) {
+                return Err(format!("Kolom tujuan '{}', langkah {}: kolom '{c}' tidak ada di {db_name}.{}.", m.target, i + 1, st.table));
+            }
+        }
+        class = cols.iter().find(|x| x.name == st.result_col).map(|x| x.class.clone()).unwrap_or_default();
+        if st.side == "tgt" && !single_unique(conn, db_name, &st.table, &st.result_col)? {
+            return Err(format!(
+                "Kolom tujuan '{}': kolom hasil {}.{} harus PRIMARY KEY atau UNIQUE (satu kolom) agar hasil lookup bisa diverifikasi.",
+                m.target, st.table, st.result_col
+            ));
+        }
+    }
+    if let Some(lk) = &mut ls.tgt {
+        let rows: Vec<Row> = tgt.query(&lk.dict_sql).map_err(|e| format!("Gagal membaca tabel lookup {}: {e}", lk.label))?;
+        for row in rows {
+            let mut v = row.unwrap();
+            let (Some(res), Some(Value::Bytes(key))) = (v.pop(), v.pop()) else { continue };
+            match lk.dict.get(&key) {
+                Some(prev) if *prev != res => {
+                    lk.ambiguous.insert(key);
+                }
+                Some(_) => {}
+                None => {
+                    lk.dict.insert(key, res);
+                }
+            }
+        }
+    }
+    Ok(class)
+}
+
+/// Dalam snapshot sumber: cari nilai yang tidak ketemu / cocok ke lebih dari satu baris.
+/// Mode "isi NULL": kunci yang tidak ketemu di-NULL-kan di SQL sumber agar checksum tetap sebanding.
+pub fn resolve_lookups(src: &mut Conn, p: &mut Prepared, issues: &mut Vec<Issue>, tgt_table: &str) -> Result<(), String> {
+    const MAX_NULL_LIST: usize = 20_000;
+    let from = p.from.clone();
+    let mut changed = false;
+    for pl in &mut p.plans {
+        let obj = format!("{tgt_table}.{}", pl.target.name);
+        let examples = |src: &mut Conn, cond: &str, display: &str| -> String {
+            // `from` bisa sudah memuat WHERE filter pengguna: saring di luar derived table.
+            let v: Vec<Option<String>> = src
+                .query(format!("SELECT DISTINCT x.d FROM (SELECT {display} AS d, ({cond}) AS c FROM {from}) x WHERE x.c LIMIT 5"))
+                .unwrap_or_default();
+            v.into_iter().map(|x| show_key(x.unwrap_or_default().as_bytes())).collect::<Vec<_>>().join(", ")
+        };
+        for st in &pl.src_steps {
+            let missing_cond = format!("{} AND {}.`__k` IS NULL", st.inputs_not_null, st.alias);
+            let amb_cond = format!("{}.`__n` > 1", st.alias);
+            let row: Option<(Option<u64>, Option<u64>)> = src
+                .query_first(format!("SELECT SUM({missing_cond}), SUM({amb_cond}) FROM {from}"))
+                .map_err(|e| format!("Pemeriksaan lookup {} gagal: {e}", st.label))?;
+            let (missing, amb) = row.map(|(a, b)| (a.unwrap_or(0), b.unwrap_or(0))).unwrap_or((0, 0));
+            if amb > 0 {
+                issues.push(Issue::new(
+                    "error",
+                    "lookup",
+                    &obj,
+                    format!(
+                        "{amb} baris cocok dengan lebih dari satu nilai di {} — lookup ambigu. Contoh: {}",
+                        st.label,
+                        examples(src, &amb_cond, &st.inputs_display)
+                    ),
+                ));
+            }
+            if missing > 0 {
+                let ex = examples(src, &missing_cond, &st.inputs_display);
+                if pl.null_missing {
+                    issues.push(Issue::new(
+                        "warn",
+                        "lookup",
+                        &obj,
+                        format!("{missing} baris tidak ketemu di {} → diisi NULL. Contoh: {ex}", st.label),
+                    ));
+                } else {
+                    issues.push(Issue::new("error", "lookup", &obj, format!("{missing} baris tidak ketemu di {}. Contoh: {ex}", st.label)));
+                }
+            }
+        }
+        let Some(lk) = &pl.tgt_lookup else { continue };
+        let (mut missing, mut amb) = (Vec::new(), Vec::new());
+        let result = src
+            .exec_iter(format!("SELECT DISTINCT {} FROM {from}", lk.key_src), ())
+            .map_err(|e| format!("Pemeriksaan lookup {} gagal: {e}", lk.label))?;
+        for row in result {
+            let row = row.map_err(|e| format!("Pemeriksaan lookup {} gagal: {e}", lk.label))?;
+            if let Some(Value::Bytes(b)) = row.unwrap().pop() {
+                if lk.ambiguous.contains(&b) {
+                    amb.push(b);
+                } else if !lk.dict.contains_key(&b) {
+                    missing.push(b);
+                }
+            }
+        }
+        let ex = |v: &[Vec<u8>]| v.iter().take(5).map(|b| show_key(b)).collect::<Vec<_>>().join(", ");
+        if !amb.is_empty() {
+            issues.push(Issue::new(
+                "error",
+                "lookup",
+                &obj,
+                format!("{} nilai cocok dengan lebih dari satu baris di {} — lookup ambigu. Contoh: {}", amb.len(), lk.label, ex(&amb)),
+            ));
+        }
+        if !missing.is_empty() {
+            if !pl.null_missing {
+                issues.push(Issue::new(
+                    "error",
+                    "lookup",
+                    &obj,
+                    format!("{} nilai berbeda tidak ditemukan di {}. Contoh: {}", missing.len(), lk.label, ex(&missing)),
+                ));
+            } else if missing.len() > MAX_NULL_LIST {
+                issues.push(Issue::new(
+                    "error",
+                    "lookup",
+                    &obj,
+                    format!(
+                        "{} nilai berbeda tidak ditemukan di {} (lebih dari {MAX_NULL_LIST}) — periksa pencocokan.",
+                        missing.len(),
+                        lk.label
+                    ),
+                ));
+            } else {
+                issues.push(Issue::new(
+                    "warn",
+                    "lookup",
+                    &obj,
+                    format!("{} nilai berbeda tidak ditemukan di {} → diisi NULL. Contoh: {}", missing.len(), lk.label, ex(&missing)),
+                ));
+                let list = missing.iter().map(|b| hex_lit(b)).collect::<Vec<_>>().join(", ");
+                pl.expr = format!("IF({k} IN ({list}), NULL, {k})", k = lk.key_src);
+                changed = true;
+            }
+        }
+    }
+    if changed {
+        p.select_sql = select_sql(&p.plans, &p.from);
+    }
+    Ok(())
+}
+
 /// Ekspresi teks untuk checksum. Kelas tujuan menentukan representasi agar kedua sisi sebanding.
 fn cs_expr(e: &str, src_is_bin: bool, tgt_class: &str) -> String {
     if tgt_class == "bin" {
@@ -235,6 +610,8 @@ pub fn prepare(spec: &TransferSpec, src: &mut Conn, tgt: &mut Conn) -> Result<Pr
 
     let mut seen = HashSet::new();
     let mut plans = Vec::new();
+    let mut joins = String::new();
+    let mut lk_n = 0usize;
     for m in active {
         let tc = tgt_map.get(&m.target).ok_or_else(|| format!("Kolom tujuan '{}' tidak ada di {}.", m.target, spec.tgt_table))?;
         if !seen.insert(m.target.clone()) {
@@ -243,7 +620,25 @@ pub fn prepare(spec: &TransferSpec, src: &mut Conn, tgt: &mut Conn) -> Result<Pr
         if tc.is_generated() {
             return Err(format!("Kolom tujuan '{}' adalah generated column, tidak bisa diisi.", m.target));
         }
-        let (expr, src_class) = build_expr(m, &src_map)?;
+        let mut lookup = None;
+        let (expr, src_class) = if m.mode == "lookup" {
+            for s in &m.sources {
+                if !src_map.contains_key(s) {
+                    return Err(format!("Kolom asal '{s}' tidak ada (dipetakan ke '{}').", m.target));
+                }
+            }
+            if m.on_missing == "null" && !tc.nullable {
+                return Err(format!("Kolom tujuan '{}' NOT NULL: pilihan 'isi NULL bila tidak ketemu' tidak bisa dipakai.", m.target));
+            }
+            let mut ls = lookup_sql(m, &mut lk_n, &spec.src_db, &spec.tgt_db)?;
+            let class = prepare_lookup(m, &mut ls, spec, src, tgt)?;
+            joins.push_str(&ls.joins);
+            let expr = std::mem::take(&mut ls.expr);
+            lookup = Some(ls);
+            (expr, class)
+        } else {
+            build_expr(m, &src_map)?
+        };
 
         // Kompatibilitas tipe
         let obj = t(&m.target);
@@ -281,7 +676,11 @@ pub fn prepare(spec: &TransferSpec, src: &mut Conn, tgt: &mut Conn) -> Result<Pr
                 }
             }
         }
-        plans.push(ColPlan { target: tc.clone(), expr, src_class });
+        let (src_steps, tgt_lookup) = match lookup {
+            Some(ls) => (ls.src_steps, ls.tgt),
+            None => (vec![], None),
+        };
+        plans.push(ColPlan { target: tc.clone(), expr, src_class, src_steps, tgt_lookup, null_missing: m.on_missing == "null" });
     }
 
     for c in &tgt_cols {
@@ -335,14 +734,11 @@ pub fn prepare(spec: &TransferSpec, src: &mut Conn, tgt: &mut Conn) -> Result<Pr
     let w = if spec.where_clause.trim().is_empty() { String::new() } else { format!(" WHERE ({})", spec.where_clause.trim()) };
     let from = if spec.limit > 0 {
         let order = if pk.is_empty() { "1".to_string() } else { pk.iter().map(|c| q(c)).collect::<Vec<_>>().join(", ") };
-        format!("(SELECT * FROM {base}{w} ORDER BY {order} LIMIT {}) AS s", spec.limit)
+        format!("(SELECT * FROM {base}{w} ORDER BY {order} LIMIT {}) AS s{joins}", spec.limit)
     } else {
-        format!("{base} AS s{w}")
+        format!("{base} AS s{joins}{w}")
     };
-    let select_sql = format!(
-        "SELECT {} FROM {from}",
-        plans.iter().map(|p| format!("{} AS {}", p.expr, q(&p.target.name))).collect::<Vec<_>>().join(", ")
-    );
+    let select_sql = select_sql(&plans, &from);
 
     Ok(Prepared { plans, issues, from, select_sql, src_engine, tgt_engine })
 }
@@ -377,7 +773,7 @@ pub fn analyze(src: &mut Conn, p: &Prepared, issues: &mut Vec<Issue>, tgt_table:
             "SUM(({e}) IS NOT NULL AND CAST(({e}) AS CHAR) NOT REGEXP '^[[:space:]]*-?[0-9]+([.][0-9]+)?([eE][-+]?[0-9]+)?[[:space:]]*$')"
         ));
     }
-    let cs: Vec<String> = p.plans.iter().map(|pl| cs_expr(&format!("({})", pl.expr), pl.src_class == "bin", &pl.target.class)).collect();
+    let cs: Vec<String> = p.plans.iter().map(|pl| cs_expr(&format!("({})", pl.expr), pl.src_is_bin(), &pl.target.class)).collect();
     sel.push(checksum_select(&cs));
     let sql = format!("SELECT {} FROM {}", sel.join(", "), p.from);
     let row: Row = src.query_first(sql).map_err(db::err)?.ok_or("Analisis tidak mengembalikan hasil")?;
@@ -397,6 +793,10 @@ pub fn analyze(src: &mut Conn, p: &Prepared, issues: &mut Vec<Issue>, tgt_table:
                 &obj,
                 format!("{nulls} baris bernilai NULL, kolom tujuan NOT NULL. Beri transformasi/default atau ubah kolom tujuan."),
             ));
+        }
+        // Kolom lookup ke tujuan: yang dibaca di sumber adalah kunci, bukan nilai akhir (hasilnya dari kamus).
+        if pl.tgt_lookup.is_some() {
+            continue;
         }
         if let Some(cap) = tc.max_len {
             if maxlen > cap && matches!(tc.class.as_str(), "str" | "bin") {
@@ -457,12 +857,28 @@ pub fn preflight(spec: &TransferSpec, deep: bool) -> Result<Preflight, String> {
     let mut src = db::connect(&sc, Some(&spec.src_db))?;
     let mut tgt = db::connect(&tc, Some(&spec.tgt_db))?;
     let _running = Running::new(&[(&sc, src.connection_id()), (&tc, tgt.connection_id())]);
-    let p = prepare(spec, &mut src, &mut tgt)?;
+    let mut p = prepare(spec, &mut src, &mut tgt)?;
     let mut issues = p.issues.clone();
+    let has_lookup = p.plans.iter().any(|pl| pl.tgt_lookup.is_some() || !pl.src_steps.is_empty());
 
     begin_snapshot(&mut src)?;
+    if deep {
+        resolve_lookups(&mut src, &mut p, &mut issues, &spec.tgt_table)?;
+    }
     let rows: Vec<Row> = src.query(format!("{} LIMIT 10", p.select_sql)).map_err(|e| format!("Query sumber gagal: {e}"))?;
+    let sample_rows = rows
+        .into_iter()
+        .map(|r| translate(&p.plans, r.unwrap(), true).map(|v| v.iter().map(db::vs).collect()))
+        .collect::<Result<Vec<Vec<Option<String>>>, String>>()?;
     let source_rows = if deep { Some(analyze(&mut src, &p, &mut issues, &spec.tgt_table)?.total) } else { None };
+    if has_lookup && !deep {
+        issues.push(Issue::new(
+            "info",
+            "lookup",
+            &spec.tgt_table,
+            "Nilai lookup yang tidak ketemu/ambigu baru diperiksa saat Validasi Penuh. Di contoh, nilai tak ketemu tampil NULL.",
+        ));
+    }
     let _ = src.query_drop("ROLLBACK");
     let target_rows = db::count_rows(&mut tgt, &spec.tgt_db, &spec.tgt_table)?;
     if target_rows > 0 && !spec.truncate_first {
@@ -484,7 +900,7 @@ pub fn preflight(spec: &TransferSpec, deep: bool) -> Result<Preflight, String> {
         can_run,
         select_sql: p.select_sql.clone(),
         sample_columns: p.plans.iter().map(|x| x.target.name.clone()).collect(),
-        sample_rows: rows.iter().map(db::row_strings).collect(),
+        sample_rows,
         source_rows,
         target_rows,
         deep,
@@ -601,12 +1017,13 @@ fn run(spec: &TransferSpec, job: &str, progress: &dyn Fn(Progress), rep: &mut Re
     let _running = Running::new(&[(&sc, src.connection_id()), (&tc, tgt_conn_id)]);
 
     emit("validasi", 0, 0, "Validasi struktur & pemetaan kolom...".into());
-    let p = prepare(spec, &mut src, &mut tgt)?;
-    rep.select_sql = p.select_sql.clone();
+    let mut p = prepare(spec, &mut src, &mut tgt)?;
     rep.issues = p.issues.clone();
 
     emit("analisis", 0, 0, "Menganalisis isi data sumber (snapshot konsisten)...".into());
     begin_snapshot(&mut src)?;
+    resolve_lookups(&mut src, &mut p, &mut rep.issues, &spec.tgt_table)?;
+    rep.select_sql = p.select_sql.clone();
     let an = analyze(&mut src, &p, &mut rep.issues, &spec.tgt_table).map_err(|e| {
         if CANCEL.load(Ordering::SeqCst) {
             "Dibatalkan oleh pengguna.".to_string()
@@ -688,7 +1105,13 @@ fn run(spec: &TransferSpec, job: &str, progress: &dyn Fn(Progress), rep: &mut Re
                     break;
                 }
             };
-            let vals = row.unwrap();
+            let vals = match translate(&p.plans, row.unwrap(), false) {
+                Ok(v) => v,
+                Err(e) => {
+                    stream_err = Some(e);
+                    break;
+                }
+            };
             buffered_bytes += vals.iter().map(value_size).sum::<usize>();
             buf.extend(vals);
             buffered += 1;
@@ -752,8 +1175,23 @@ fn verify(spec: &TransferSpec, p: &Prepared, an: &Analysis, tgt: &mut Conn, rep:
         return Ok(());
     }
 
-    let cs: Vec<String> = p.plans.iter().map(|pl| cs_expr(&q(&pl.target.name), pl.target.class == "bin", &pl.target.class)).collect();
-    let sql = format!("SELECT COUNT(*), {} FROM {}", checksum_select(&cs), fq(&spec.tgt_db, &spec.tgt_table));
+    // Kolom hasil lookup ke tujuan diverifikasi balik: id di tujuan → kunci pencocoknya, dibandingkan
+    // dengan kunci yang dibaca di sumber (termasuk di checksum per baris, sehingga id tertukar terdeteksi).
+    let mut joins = String::new();
+    let cs: Vec<String> = p
+        .plans
+        .iter()
+        .enumerate()
+        .map(|(i, pl)| match &pl.tgt_lookup {
+            Some(lk) => {
+                let a = q(&format!("__lv{i}"));
+                joins.push_str(&format!(" LEFT JOIN {} AS {a} ON {a}.`__id` = `t`.{}", lk.reverse_sql, q(&pl.target.name)));
+                cs_expr(&format!("{a}.`__k`"), true, &pl.target.class)
+            }
+            None => cs_expr(&format!("`t`.{}", q(&pl.target.name)), pl.target.class == "bin", &pl.target.class),
+        })
+        .collect();
+    let sql = format!("SELECT COUNT(*), {} FROM {} AS `t`{joins}", checksum_select(&cs), fq(&spec.tgt_db, &spec.tgt_table));
     let row: Row = tgt.query_first(sql).map_err(db::err)?.ok_or("Checksum tujuan kosong")?;
     let v = |i: usize| row.as_ref(i).and_then(db::vs).unwrap_or_default();
 
@@ -835,6 +1273,7 @@ mod tests {
             separator: " ".into(),
             constant: String::new(),
             transforms: vec!["trim".into(), "null_if_empty".into()],
+            ..Default::default()
         };
         let (e, c) = build_expr(&map, &m).unwrap();
         assert_eq!(e, "NULLIF(TRIM(CONCAT_WS(' ', `first`, `last`)), '')");
@@ -852,14 +1291,111 @@ mod tests {
     #[test]
     fn unknown_column_rejected() {
         let m: HashMap<String, ColInfo> = HashMap::new();
-        let map = Mapping {
-            target: "x".into(),
-            mode: "column".into(),
-            sources: vec!["nope".into()],
-            separator: String::new(),
-            constant: String::new(),
-            transforms: vec![],
-        };
+        let map = Mapping { target: "x".into(), mode: "column".into(), sources: vec!["nope".into()], ..Default::default() };
         assert!(build_expr(&map, &m).is_err());
+    }
+
+    fn step(side: &str, table: &str, m: &[&str], r: &str) -> LookupStep {
+        LookupStep { side: side.into(), table: table.into(), match_cols: m.iter().map(|s| s.to_string()).collect(), result_col: r.into() }
+    }
+
+    fn lk(sources: &[&str], steps: Vec<LookupStep>) -> Mapping {
+        Mapping {
+            target: "kota_id".into(),
+            mode: "lookup".into(),
+            sources: sources.iter().map(|s| s.to_string()).collect(),
+            lookup: steps,
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn lookup_norm_and_key() {
+        assert_eq!(lookup_norm("`a`", true), "CAST(LOWER(TRIM(CONVERT(`a` USING utf8mb4) COLLATE utf8mb4_general_ci)) AS BINARY)");
+        assert_eq!(lookup_norm("`a`", false), "CAST(CONVERT(`a` USING utf8mb4) AS BINARY)");
+        let k = lookup_key(&["`a`".into(), "`b`".into()], false);
+        assert_eq!(
+            k,
+            "IF(`a` IS NULL OR `b` IS NULL, NULL, CONCAT(CAST(CONVERT(`a` USING utf8mb4) AS BINARY), 0x1F, CAST(CONVERT(`b` USING utf8mb4) AS BINARY)))"
+        );
+        assert_eq!(hex_lit(b"Ab"), "X'4162'");
+        assert_eq!(hex_lit(b""), "''");
+        assert_eq!(show_key(b"a\x1Fb"), "'a | b'");
+    }
+
+    #[test]
+    fn lookup_target_single_step() {
+        let mut n = 0;
+        let ls = lookup_sql(&lk(&["kota"], vec![step("tgt", "kotas", &["nama"], "id")]), &mut n, "legacy", "app").unwrap();
+        assert!(ls.joins.is_empty() && ls.src_steps.is_empty() && n == 0);
+        let t = ls.tgt.unwrap();
+        assert_eq!(ls.expr, lookup_norm("`kota`", true));
+        assert_eq!(t.dict_sql, format!("SELECT {}, `id` FROM `app`.`kotas` WHERE `nama` IS NOT NULL", lookup_norm("`nama`", true)));
+        assert_eq!(t.reverse_sql, format!("(SELECT `id` AS `__id`, {} AS `__k` FROM `app`.`kotas`)", lookup_norm("`nama`", true)));
+    }
+
+    #[test]
+    fn lookup_chain_source_then_target() {
+        let mut n = 3;
+        let mut m =
+            lk(&["kota_id_lama"], vec![step("src", "kota_lama", &["id_lama"], "keterangan"), step("tgt", "kotas", &["nama"], "id")]);
+        m.match_mode = "exact".into();
+        let ls = lookup_sql(&m, &mut n, "legacy", "app").unwrap();
+        assert_eq!(n, 4);
+        assert!(ls.joins.starts_with(" LEFT JOIN (SELECT CAST(CONVERT(`id_lama` USING utf8mb4) AS BINARY) AS `__k`, MIN(`keterangan`) AS `__r`, COUNT(DISTINCT `keterangan`) AS `__n` FROM `legacy`.`kota_lama` WHERE `id_lama` IS NOT NULL GROUP BY `__k`) AS `__lk3` ON `__lk3`.`__k` = CAST(CONVERT(`kota_id_lama` USING utf8mb4) AS BINARY)"), "{}", ls.joins);
+        // Langkah tujuan memakai hasil langkah asal sebagai kunci.
+        assert_eq!(ls.expr, "CAST(CONVERT(`__lk3`.`__r` USING utf8mb4) AS BINARY)");
+        assert_eq!(ls.src_steps[0].inputs_not_null, "`kota_id_lama` IS NOT NULL");
+
+        // Rantai yang berakhir di asal: nilai hasil langsung dipakai.
+        let ls = lookup_sql(&lk(&["kode"], vec![step("src", "kota", &["kode"], "keterangan")]), &mut n, "legacy", "app").unwrap();
+        assert!(ls.tgt.is_none());
+        assert_eq!(ls.expr, "`__lk4`.`__r`");
+    }
+
+    #[test]
+    fn lookup_rules_rejected() {
+        let mut n = 0;
+        let bad = |m: Mapping, n: &mut usize| lookup_sql(&m, n, "s", "t").err().unwrap_or_default();
+        assert!(bad(lk(&["a"], vec![]), &mut n).contains("1 atau 2 langkah"));
+        let three = vec![step("src", "x", &["a"], "b"), step("src", "y", &["b"], "c"), step("tgt", "z", &["c"], "id")];
+        assert!(bad(lk(&["a"], three), &mut n).contains("1 atau 2 langkah"));
+        let tgt_first = vec![step("tgt", "x", &["a"], "b"), step("src", "y", &["b"], "c")];
+        assert!(bad(lk(&["a"], tgt_first), &mut n).contains("langkah terakhir"));
+        assert!(bad(lk(&["a", "b"], vec![step("tgt", "x", &["a"], "id")]), &mut n).contains("2 kolom pencocok"));
+        let second_multi = vec![step("src", "x", &["a"], "b"), step("tgt", "y", &["b", "c"], "id")];
+        assert!(bad(lk(&["a"], second_multi), &mut n).contains("1 kolom pencocok"));
+        assert!(bad(lk(&["a"], vec![step("lain", "x", &["a"], "id")]), &mut n).contains("sisi"));
+        let mut tf = lk(&["a"], vec![step("tgt", "x", &["a"], "id")]);
+        tf.transforms = vec!["trim".into()];
+        assert!(bad(tf, &mut n).contains("transformasi"));
+        let mut mm = lk(&["a"], vec![step("tgt", "x", &["a"], "id")]);
+        mm.on_missing = "abaikan".into();
+        assert!(bad(mm, &mut n).contains("tidak ketemu"));
+    }
+
+    #[test]
+    fn translate_uses_dictionary() {
+        let mut t = lookup_sql(&lk(&["kota"], vec![step("tgt", "kotas", &["nama"], "id")]), &mut 0, "s", "t").unwrap().tgt.unwrap();
+        t.dict.insert(b"jakarta".to_vec(), Value::Bytes(b"1".to_vec()));
+        let mk = |null_missing: bool, t: TgtLookup| ColPlan {
+            target: col("kota_id", "num"),
+            expr: String::new(),
+            src_class: "num".into(),
+            src_steps: vec![],
+            tgt_lookup: Some(t),
+            null_missing,
+        };
+        let plans = vec![ColPlan { tgt_lookup: None, ..mk(false, t) }, {
+            let mut t2 = lookup_sql(&lk(&["kota"], vec![step("tgt", "kotas", &["nama"], "id")]), &mut 0, "s", "t").unwrap().tgt.unwrap();
+            t2.dict.insert(b"jakarta".to_vec(), Value::Bytes(b"1".to_vec()));
+            mk(false, t2)
+        }];
+        let row = |k: &[u8]| vec![Value::Bytes(b"x".to_vec()), Value::Bytes(k.to_vec())];
+        assert_eq!(translate(&plans, row(b"jakarta"), false).unwrap()[1], Value::Bytes(b"1".to_vec()));
+        assert_eq!(translate(&plans, row(b"jakarta"), false).unwrap()[0], Value::Bytes(b"x".to_vec()), "kolom biasa tidak diubah");
+        assert!(translate(&plans, row(b"bandung"), false).unwrap_err().contains("'bandung'"));
+        assert_eq!(translate(&plans, row(b"bandung"), true).unwrap()[1], Value::NULL, "pratinjau: tidak ketemu → NULL");
+        assert_eq!(translate(&plans, vec![Value::NULL, Value::NULL], false).unwrap()[1], Value::NULL);
     }
 }
