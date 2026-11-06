@@ -990,6 +990,7 @@ fn it_transfer_lookup() {
     ] {
         tgt.query_drop(q).unwrap_or_else(|e| panic!("seed tujuan gagal: {e}\n{q}"));
     }
+    seed_valuemap(&mut src, &mut tgt); // dipakai E2E UI (langkah "ganti nilai")
     let child = |maps: Vec<Mapping>| TransferSpec {
         src_table: "alamat_lama".into(),
         ..spec("alamats", [vec![map("id", "column", &["id"], &[]), map("jalan", "column", &["jalan"], &[])], maps].concat())
@@ -1086,13 +1087,8 @@ fn value_map(target: &str, source: &str, pairs: &[(&str, Option<&str>)], on_miss
     }
 }
 
-#[test]
-fn it_transfer_valuemap() {
-    if !enabled() {
-        return;
-    }
-    let (mut src, mut tgt) = setup();
-    let log = |p: transfer::Progress| eprintln!("  [{}] {}", p.stage, p.message);
+/// Data uji "ganti nilai". Juga dipanggil it_transfer_lookup (test terakhir) agar tabelnya masih ada untuk E2E UI.
+fn seed_valuemap(src: &mut mysql::Conn, tgt: &mut mysql::Conn) {
     for q in [
         "CREATE TABLE legacy.peg_lama (id INT PRIMARY KEY, agama CHAR(2) NULL, jk TINYINT NULL) ENGINE=InnoDB",
         // Kode: I=islam, K=kristen, 'k ' (spasi, huruf kecil), 7 = kode tak dikenal, '' = kosong, NULL.
@@ -1106,6 +1102,17 @@ fn it_transfer_valuemap() {
     ] {
         tgt.query_drop(q).unwrap_or_else(|e| panic!("seed tujuan gagal: {e}\n{q}"));
     }
+}
+
+// Diberi nama "gantinilai" agar berjalan SEBELUM it_transfer_lookup (urut abjad): E2E UI memakai data test yang terakhir.
+#[test]
+fn it_transfer_gantinilai() {
+    if !enabled() {
+        return;
+    }
+    let (mut src, mut tgt) = setup();
+    let log = |p: transfer::Progress| eprintln!("  [{}] {}", p.stage, p.message);
+    seed_valuemap(&mut src, &mut tgt);
     let agama: &[(&str, Option<&str>)] = &[("I", Some("islam")), ("K", Some("kristen")), ("H", Some("hindu")), ("7", Some("lainnya"))];
     let jk: &[(&str, Option<&str>)] = &[("1", Some("laki-laki")), ("2", Some("perempuan"))];
     let mk = |on_missing: &str, mode: &str| TransferSpec {
@@ -1169,6 +1176,14 @@ fn it_transfer_valuemap() {
     assert_eq!(r.verdict, "TERVERIFIKASI", "{:#?}", r);
     let rel: Vec<Option<String>> = tgt.query("SELECT religion FROM app.pegawai2 ORDER BY id").unwrap();
     assert_eq!(rel[5], s(""), "kode kosong dibiarkan");
+
+    // Daftar nilai untuk UI: dikelompokkan per byte ('K' dan 'k ' terpisah), NULL dihitung sendiri.
+    let dv = transfer::distinct_values("src", "legacy", "peg_lama", "agama", 100).unwrap();
+    assert!(!dv.truncated);
+    let get = |v: Option<&str>| dv.values.iter().find(|x| x.value.as_deref() == v).map(|x| x.count);
+    assert_eq!((get(Some("I")), get(Some("K")), get(Some("k ")), get(Some("")), get(None)), (Some(2), Some(1), Some(1), Some(1), Some(1)));
+    assert!(transfer::distinct_values("src", "legacy", "peg_lama", "tidak_ada", 10).is_err());
+    assert_eq!(transfer::distinct_values("src", "legacy", "peg_lama", "agama", 2).unwrap().truncated, true);
 
     // 5. Kolom tujuan NOT NULL: nilai NULL/isi NULL ditolak sebelum transfer.
     let nn = TransferSpec {

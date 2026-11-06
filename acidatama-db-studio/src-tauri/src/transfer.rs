@@ -366,7 +366,8 @@ pub fn distinct_values(conn_id: &str, db_name: &str, table: &str, column: &str, 
     }
     let rows: Vec<Row> = conn
         .query(format!(
-            "SELECT CAST({c} AS CHAR) AS v, COUNT(*) AS n FROM {t} GROUP BY {c} ORDER BY n DESC, v LIMIT {}",
+            // Dikelompokkan per byte (bukan per collation) agar 'K' dan 'k ' tampil terpisah; MIN() = nilai grup yang identik.
+            "SELECT MIN(CAST({c} AS CHAR)) AS v, COUNT(*) AS n FROM {t} GROUP BY CAST({c} AS BINARY) ORDER BY n DESC, v LIMIT {}",
             limit + 1,
             c = q(column),
             t = fq(db_name, table)
