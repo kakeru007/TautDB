@@ -748,6 +748,7 @@
       <li><b>NULL</b>: dikosongkan.</li>
       <li><b>Lookup (cari id/nilai)</b>: isi kolom dengan hasil pencarian di tabel lain. Lihat <i>Lookup</i> di bawah.</li>
       <li><b>Ganti nilai (kode → nilai)</b>: ganti nilai asal dengan nilai lain lewat daftar yang Anda isi sendiri, tanpa tabel acuan. Lihat <i>Ganti nilai</i> di bawah.</li>
+      <li><b>Pilih kolom terisi pertama</b>: beberapa kolom asal digabung jadi satu kolom tujuan. Lihat <i>Kolom terisi pertama</i> di bawah.</li>
       <li><b>Lewati</b>: kolom tidak diisi (server memakai default kolom).</li>
     </ul>
   </li>
@@ -790,6 +791,16 @@
   <li>Pilih apa yang terjadi pada nilai asal yang <b>tidak terdaftar</b>: <b>Blokir transfer</b> (default; Validasi Penuh menampilkan nilai, contoh, dan jumlah barisnya), <b>Isi NULL</b>, atau <b>Biarkan apa adanya</b>.</li>
 </ol>
 <p>Pencocokan default mengabaikan spasi tepi dan huruf besar/kecil (<code>' k '</code> cocok dengan <code>K</code>); pilih <b>Persis</b> bila perlu membedakannya. Dua nilai asal yang sama setelah normalisasi tidak boleh didaftarkan sekaligus. Kolom asal harus teks atau angka. Hasil penggantian diverifikasi checksum seperti kolom biasa. Aplikasi tidak mengecek apakah nilai tujuan sesuai enum di kode Anda; periksa ejaan nilai tujuan.</p>
+<h3>Kolom terisi pertama: beberapa kolom lama → satu kolom baru</h3>
+<p>Dipakai bila tabel lama memisahkan satu informasi ke beberapa kolom, dan tabel baru menyatukannya. Contoh: <code>tgk</code> (keluar), <code>tgp</code> (pensiun), <code>tph</code> (PHK) → <code>exit_type</code> (<code>resigned</code> / <code>retired</code> / <code>terminated</code>) + <code>exit_date</code>. Satu mode dipakai untuk dua kolom tujuan:</p>
+<ol>
+  <li><b><code>exit_date</code></b>: pilih <b>Pilih kolom terisi pertama</b>, tambahkan <code>tgk</code>, <code>tgp</code>, <code>tph</code> berurutan, hasil <b>Nilai kolom yang terisi</b>. Hasilnya tanggal dari kolom pertama yang terisi.</li>
+  <li><b><code>exit_type</code></b>: pilih mode yang sama dengan kolom yang sama, hasil <b>Label kolom yang terisi</b>, lalu isi label tiap kolom (<code>tgk</code> → <code>resigned</code>, <code>tgp</code> → <code>retired</code>, <code>tph</code> → <code>terminated</code>).</li>
+  <li>Urutan kolom adalah <b>prioritas</b>; tombol ▲ menaikkannya. Kolom dianggap kosong bila NULL, teks kosong/spasi, atau tanggal <code>0000-00-00</code>. Angka 0 <i>tidak</i> dianggap kosong.</li>
+  <li><b>Bila lebih dari satu kolom terisi</b>: <b>Blokir transfer</b> (default; Validasi Penuh menampilkan jumlah baris dan contoh nilainya) atau <b>Pakai yang pertama</b> (dicatat sebagai peringatan). Pilih opsi yang sama di kedua kolom tujuan.</li>
+  <li>Baris yang semua kolomnya kosong menghasilkan NULL (mis. pegawai yang belum keluar). Bila kolom tujuan NOT NULL, Validasi Penuh melaporkannya sebagai error.</li>
+</ol>
+<p>Kolom asal boleh teks, angka, atau tanggal (tidak untuk biner/JSON). Aplikasi tidak mengecek apakah label sesuai enum di kode Anda; periksa ejaannya. Hasil diverifikasi checksum seperti kolom biasa.</p>
 <div class="callout">💡 Lookup tidak membuat baris induk baru. Bila ada nilai yang belum ada di tabel induk, tambahkan dulu ke tabel induk atau pilih <i>Isi NULL</i>.</div>
 </section>
 
