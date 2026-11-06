@@ -1183,7 +1183,7 @@ fn it_transfer_gantinilai() {
     let get = |v: Option<&str>| dv.values.iter().find(|x| x.value.as_deref() == v).map(|x| x.count);
     assert_eq!((get(Some("I")), get(Some("K")), get(Some("k ")), get(Some("")), get(None)), (Some(2), Some(1), Some(1), Some(1), Some(1)));
     assert!(transfer::distinct_values("src", "legacy", "peg_lama", "tidak_ada", 10).is_err());
-    assert_eq!(transfer::distinct_values("src", "legacy", "peg_lama", "agama", 2).unwrap().truncated, true);
+    assert!(transfer::distinct_values("src", "legacy", "peg_lama", "agama", 2).unwrap().truncated);
 
     // 5. Kolom tujuan NOT NULL: nilai NULL/isi NULL ditolak sebelum transfer.
     let nn = TransferSpec {
