@@ -570,13 +570,13 @@ async function pick(id, text) {
   await row('religion').locator('button[data-k=vm-fetch]').click();
   const vmRows = row('religion').locator('.vm-row');
   await vmRows.first().waitFor();
-  if ((await vmRows.count()) !== 6) throw `daftar nilai asal harus 6 baris (I, K, 'k ', H, 7, kosong), ada ${await vmRows.count()}`;
+  if ((await vmRows.count()) !== 5) throw `daftar nilai asal harus 5 baris (I, K+'k ' digabung, H, 7, kosong), ada ${await vmRows.count()}`;
   // Nilai tujuan masih kosong → ditolak di UI sebelum dikirim ke server.
   await page.evaluate(() => document.querySelectorAll('.toast').forEach((t) => t.remove()));
   await page.click('#tr-preview');
   await page.locator('.toast.err').first().waitFor({ timeout: 5000 });
-  const enumMap = { I: 'islam', K: 'kristen', 'k ': 'kristen', H: 'hindu', 7: 'lainnya' };
-  for (let i = 0; i < 6; i++) {
+  const enumMap = { I: 'islam', K: 'kristen', H: 'hindu', 7: 'lainnya' };
+  for (let i = 0; i < 5; i++) {
     const r = vmRows.nth(i);
     const from = await r.locator('.vm-from').inputValue();
     if (from === '') { await r.locator('input[data-k=vm-null]').check(); continue; }
