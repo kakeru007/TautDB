@@ -140,6 +140,9 @@ pub fn dispatch(cmd: &str, a: &JsonValue, emit: &dyn Fn(transfer::Progress)) -> 
         }
         "preflight_transfer" => ok(transfer::preflight(&arg(a, "spec")?, arg(a, "deep")?)),
         "run_transfer" => ok(api::run_transfer(arg(a, "spec")?, emit)),
+        "transfer_saved_list" => ok(Ok(transfer::saved_list())),
+        "transfer_saved_save" => ok(transfer::saved_save(arg(a, "mapping")?)),
+        "transfer_saved_delete" => ok(transfer::saved_delete(&arg::<String>(a, "id")?)),
         "run_clone" => ok(api::run_clone(arg(a, "spec")?, emit)),
         "preflight_merge" => ok(merge::preflight(&arg(a, "spec")?)),
         "run_merge" => ok(api::run_merge(arg(a, "spec")?, emit)),

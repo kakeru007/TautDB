@@ -217,6 +217,7 @@ async function go(view) {
   if (view === 'reports') loadReports().catch(fail);
   if (view === 'designer') dsEnter().catch(fail);
   if (view === 'query') qEnter().catch(fail);
+  if (view === 'transfer') trLoadSavedList().catch(fail);
   if (view === 'settings') renderSettings().catch(fail);
 }
 
@@ -310,6 +311,7 @@ document.addEventListener('keydown', (e) => {
   else if (e.key === 'Enter' && currentView === 'designer' && ds.obj?.tab === 'run' && $('rt-run')) { e.preventDefault(); rtRun(ds.obj); }
   else if (e.key.toLowerCase() === 's' && currentView === 'designer') { e.preventDefault(); if (ds.obj) dsObjSave(); else if (ds.design) dsSave(); }
   else if (e.key.toLowerCase() === 's' && currentView === 'query') { e.preventDefault(); qSave(false).catch(fail); }
+  else if (e.key.toLowerCase() === 's' && currentView === 'transfer' && !$('tr-save').disabled) { e.preventDefault(); trSave(e.shiftKey).catch(fail); }
   else if (e.key === 'Enter' && currentView === 'query') { e.preventDefault(); qRun(e.shiftKey); }
   else if (e.key.toLowerCase() === 't' && !e.shiftKey && currentView === 'query') { e.preventDefault(); qNewTab(); }
   else if (e.shiftKey && (e.code === 'BracketLeft' || e.code === 'BracketRight') && currentView === 'query') { e.preventDefault(); qCycle(e.code === 'BracketRight' ? 1 : -1); }
@@ -1002,7 +1004,11 @@ $('merge-run').onclick = async () => {
 
 /* ------------------------------------------------------------- Transfer kustom */
 // lkTables/lkCols: daftar tabel & kolom untuk langkah lookup, per sisi ('src' | 'tgt').
-const tr = { srcCols: [], tgtCols: [], map: {}, lkTables: { src: [], tgt: [] }, lkCols: {}, lkLoading: new Set(), vmCounts: {} };
+const tr = {
+  srcCols: [], tgtCols: [], map: {},
+  lkTables: { src: [], tgt: [] }, lkCols: {}, lkLoading: new Set(), vmCounts: {},
+  saved: [], savedId: null, savedBase: '', loadingSaved: false,
+};
 const TRANSFORMS = [
   ['trim', 'Hapus spasi tepi (TRIM)'],
   ['null_if_empty', 'Teks kosong → NULL'],
@@ -1013,12 +1019,12 @@ const TRANSFORMS = [
   ['digits_only', 'Hapus selain angka (mis. NIK)'],
 ];
 
-$('tr-src').addEventListener('change', safe(async () => { await fillDbSelect($('tr-src'), $('tr-src-db')); await trDbChanged('src'); }));
-$('tr-tgt').addEventListener('change', safe(async () => { await fillDbSelect($('tr-tgt'), $('tr-tgt-db')); await trDbChanged('tgt'); }));
-$('tr-src-db').addEventListener('change', safe(() => trDbChanged('src')));
-$('tr-tgt-db').addEventListener('change', safe(() => trDbChanged('tgt')));
-$('tr-src-table').addEventListener('change', safe(trLoadCols));
-$('tr-tgt-table').addEventListener('change', safe(trLoadCols));
+$('tr-src').addEventListener('change', safe(async () => { if (tr.loadingSaved) return; await fillDbSelect($('tr-src'), $('tr-src-db')); await trDbChanged('src'); }));
+$('tr-tgt').addEventListener('change', safe(async () => { if (tr.loadingSaved) return; await fillDbSelect($('tr-tgt'), $('tr-tgt-db')); await trDbChanged('tgt'); }));
+$('tr-src-db').addEventListener('change', safe(() => { if (!tr.loadingSaved) return trDbChanged('src'); }));
+$('tr-tgt-db').addEventListener('change', safe(() => { if (!tr.loadingSaved) return trDbChanged('tgt'); }));
+$('tr-src-table').addEventListener('change', safe(() => { if (!tr.loadingSaved) return trLoadCols(); }));
+$('tr-tgt-table').addEventListener('change', safe(() => { if (!tr.loadingSaved) return trLoadCols(); }));
 
 async function trDbChanged(side) {
   await fillTableSelect($(`tr-${side}`), $(`tr-${side}-db`), $(`tr-${side}-table`));
@@ -1026,14 +1032,9 @@ async function trDbChanged(side) {
 }
 
 const mapKey = () => `map:${$('tr-src').value}|${$('tr-src-db').value}.${$('tr-src-table').value}->${$('tr-tgt').value}|${$('tr-tgt-db').value}.${$('tr-tgt-table').value}`;
-const saveMap = () => ls.set(mapKey(), tr.map);
+const saveMap = () => { ls.set(mapKey(), tr.map); trRenderSavedBar(); };
 
-async function trLoadCols() {
-  invalidatePreflight();
-  $('tr-result').innerHTML = '';
-  const ready = $('tr-src-table').value && $('tr-tgt-table').value;
-  $('tr-mapping-card').hidden = $('tr-options-card').hidden = !ready;
-  if (!ready) return;
+async function trFetchCols() {
   [tr.srcCols, tr.tgtCols] = await Promise.all([
     api('list_columns', { connId: $('tr-src').value, dbName: $('tr-src-db').value, table: $('tr-src-table').value }),
     api('list_columns', { connId: $('tr-tgt').value, dbName: $('tr-tgt-db').value, table: $('tr-tgt-table').value }),
@@ -1042,16 +1043,46 @@ async function trLoadCols() {
   tr.lkTables = { src: ts.map((t) => t.name), tgt: tt.map((t) => t.name) };
   tr.lkCols = {};
   tr.vmCounts = {};
+}
+
+async function trLoadCols() {
+  if (tr.loadingSaved) return;
+  invalidatePreflight();
+  $('tr-result').innerHTML = '';
+  const ready = $('tr-src-table').value && $('tr-tgt-table').value;
+  $('tr-mapping-card').hidden = $('tr-options-card').hidden = !ready;
+  if (!ready) { tr.srcCols = []; tr.tgtCols = []; tr.map = {}; tr.savedId = null; tr.savedBase = ''; trRenderSavedBar(); return; }
+  await trFetchCols();
+  const matchSaved = tr.saved.find((x) =>
+    x.src_db === $('tr-src-db').value && x.src_table === $('tr-src-table').value &&
+    x.tgt_db === $('tr-tgt-db').value && x.tgt_table === $('tr-tgt-table').value);
   const saved = ls.get(mapKey());
   tr.map = {};
-  if (saved) {
+  if (saved && Object.keys(saved).length) {
     const srcNames = new Set(tr.srcCols.map((c) => c.name));
     for (const [t, m] of Object.entries(saved)) {
-      if (tr.tgtCols.some((c) => c.name === t) && m.sources.every((s) => srcNames.has(s))) tr.map[t] = m;
+      if (tr.tgtCols.some((c) => c.name === t) && (m.sources || []).every((s) => srcNames.has(s))) tr.map[t] = m;
+    }
+    if (matchSaved) {
+      tr.savedId = matchSaved.id;
+      tr.savedBase = trSnap(matchSaved);
+      $('tr-saved').value = matchSaved.id;
+      syncCombo($('tr-saved'));
+    } else {
+      tr.savedId = null;
+      tr.savedBase = '';
     }
     renderMapping();
     toast('Pemetaan terakhir untuk pasangan tabel ini dipulihkan.');
-  } else autoMap();
+  } else if (matchSaved) {
+    trApplySaved(matchSaved, { keepId: true });
+  } else {
+    tr.savedId = null;
+    tr.savedBase = '';
+    $('tr-saved').value = '';
+    syncCombo($('tr-saved'));
+    autoMap();
+  }
 }
 
 function autoMap() {
@@ -1071,7 +1102,14 @@ function autoMap() {
 }
 
 $('tr-automap').onclick = autoMap;
-$('tr-clear').onclick = () => { tr.map = {}; renderMapping(); };
+$('tr-clear').onclick = () => {
+  tr.map = {};
+  tr.savedId = null;
+  tr.savedBase = '';
+  $('tr-saved').value = '';
+  syncCombo($('tr-saved'));
+  renderMapping();
+};
 $('tr-map-filter').addEventListener('input', () => {
   const qv = $('tr-map-filter').value.toLowerCase();
   $$('#tr-mapping tr').forEach((row) => row.hidden = qv && !row.dataset.name.toLowerCase().includes(qv));
@@ -1473,6 +1511,21 @@ $('tr-mapping').addEventListener('change', (e) => {
   }
   renderMapping();
 });
+$('tr-mapping').addEventListener('input', (e) => {
+  const el = e.target;
+  if (el.dataset.i == null) return;
+  const m = tr.map[tr.tgtCols[el.dataset.i]?.name];
+  if (!m) return;
+  const k = el.dataset.k;
+  if (k === 'ff-label') { const col = m.sources[Number(el.dataset.j)]; const e0 = m.value_map.find((v) => v.from === col); if (e0) e0.to = el.value; }
+  else if (k === 'vm-from') m.value_map[Number(el.dataset.j)].from = el.value;
+  else if (k === 'vm-to') { m.value_map[Number(el.dataset.j)].to = el.value; el.classList.toggle('vm-empty', el.value === ''); }
+  else if (k === 'sep') m.separator = el.value;
+  else if (k === 'const') m.constant = el.value;
+  else return;
+  saveMap();
+  invalidatePreflight();
+});
 $('tr-mapping').addEventListener('click', (e) => {
   const el = e.target;
   const m = el.dataset.i != null ? tr.map[tr.tgtCols[el.dataset.i].name] : null;
@@ -1489,7 +1542,10 @@ $('tr-mapping').addEventListener('click', (e) => {
   else return;
   renderMapping();
 });
-['tr-where', 'tr-mode', 'tr-batch', 'tr-limit', 'tr-atomic', 'tr-truncate'].forEach((id) => $(id).addEventListener('change', invalidatePreflight));
+['tr-where', 'tr-mode', 'tr-batch', 'tr-limit', 'tr-atomic', 'tr-truncate'].forEach((id) => $(id).addEventListener('change', () => {
+  invalidatePreflight();
+  trRenderSavedBar();
+}));
 
 function buildSpec() {
   return {
@@ -1505,6 +1561,236 @@ function buildSpec() {
     mappings: Object.entries(tr.map).filter(([, m]) => m.mode).map(([target, m]) => ({ target, ...m })),
   };
 }
+
+function trSavedPayload(id, name) {
+  const s = buildSpec();
+  return {
+    id, name,
+    src_conn: s.src_conn, src_db: s.src_db, src_table: s.src_table,
+    tgt_conn: s.tgt_conn, tgt_db: s.tgt_db, tgt_table: s.tgt_table,
+    where_clause: s.where_clause,
+    write_mode: s.write_mode,
+    truncate_first: s.truncate_first,
+    atomic: s.atomic,
+    batch_size: s.batch_size,
+    limit: s.limit,
+    mappings: s.mappings,
+  };
+}
+
+function trSnap(p) {
+  if (!p) return '';
+  return JSON.stringify({
+    src_db: p.src_db || '', src_table: p.src_table || '',
+    tgt_db: p.tgt_db || '', tgt_table: p.tgt_table || '',
+    where_clause: (p.where_clause || '').trim(),
+    write_mode: p.write_mode || 'insert',
+    truncate_first: !!p.truncate_first,
+    atomic: p.atomic !== false,
+    batch_size: Number(p.batch_size) || 1000,
+    limit: Number(p.limit) || 0,
+    mappings: (p.mappings || []).map((m) => ({
+      target: m.target || '',
+      mode: m.mode || '',
+      sources: m.sources || [],
+      separator: m.separator || '',
+      constant: m.constant || '',
+      transforms: m.transforms || [],
+      lookup: m.lookup || [],
+      value_map: m.value_map || [],
+      match_mode: m.match_mode || '',
+      on_missing: m.on_missing || '',
+      on_conflict: m.on_conflict || '',
+      empty_as_null: !!m.empty_as_null,
+      conflict_rules: m.conflict_rules || [],
+      on_overflow: m.on_overflow || '',
+    })),
+  });
+}
+
+function trRenderSavedBar() {
+  const cur = tr.saved.find((x) => x.id === tr.savedId);
+  const selectedId = $('tr-saved').value;
+  const ready = Boolean($('tr-src-table').value && $('tr-tgt-table').value);
+  const hasMapped = Object.values(tr.map).some((m) => m?.mode);
+  $('tr-saved-title').textContent = cur ? `— ${cur.name}` : '';
+  const dirty = cur ? trSnap(trSavedPayload(cur.id, cur.name)) !== tr.savedBase : false;
+  $('tr-saved-dirty').classList.toggle('on', dirty);
+  $('tr-save').disabled = !ready || !hasMapped;
+  $('tr-save-as').hidden = !cur;
+  $('tr-save-as').disabled = !ready || !hasMapped;
+  $('tr-saved-del').disabled = !selectedId;
+  $('tr-apply-here').disabled = !selectedId || !ready;
+}
+
+async function trLoadSavedList() {
+  tr.saved = await api('transfer_saved_list');
+  const sel = $('tr-saved');
+  const keep = tr.savedId && tr.saved.some((x) => x.id === tr.savedId) ? tr.savedId : '';
+  if (!keep) { tr.savedId = null; tr.savedBase = ''; }
+  sel.innerHTML = `<option value="">— Pilih pemetaan tersimpan (${tr.saved.length}) —</option>` +
+    tr.saved.map((x) => {
+      const pair = [x.src_table, x.tgt_table].filter(Boolean).join(' → ');
+      const cnt = (x.mappings || []).length;
+      return `<option value="${esc(x.id)}">${esc(x.name)}${pair ? ` (${esc(pair)} · ${cnt} kol)` : ''}</option>`;
+    }).join('');
+  sel.value = keep;
+  syncCombo(sel);
+  trRenderSavedBar();
+}
+
+async function trSelectSide(side, connId, dbName, tableName) {
+  const cEl = $(`tr-${side}`), dEl = $(`tr-${side}-db`), tEl = $(`tr-${side}-table`);
+  if (connId && [...cEl.options].some((o) => o.value === connId)) {
+    cEl.value = connId;
+    ls.set('sel.' + cEl.id, connId);
+    syncCombo(cEl);
+  }
+  await fillDbSelect(cEl, dEl);
+  if (dbName && [...dEl.options].some((o) => o.value === dbName)) {
+    dEl.value = dbName;
+    ls.set('sel.' + dEl.id, dbName);
+    syncCombo(dEl);
+  }
+  await fillTableSelect(cEl, dEl, tEl);
+  if (tableName && [...tEl.options].some((o) => o.value === tableName)) {
+    tEl.value = tableName;
+    ls.set('sel.' + tEl.id, tableName);
+    syncCombo(tEl);
+  }
+}
+
+function trApplySaved(x, { keepId = true } = {}) {
+  const srcNames = new Set(tr.srcCols.map((c) => c.name));
+  const tgtNames = new Set(tr.tgtCols.map((c) => c.name));
+  tr.map = {};
+  let applied = 0, skippedTgt = 0, skippedSrc = 0;
+  for (const raw of (x.mappings || [])) {
+    if (!tgtNames.has(raw.target)) { skippedTgt++; continue; }
+    const m = JSON.parse(JSON.stringify(raw));
+    delete m.target;
+    const origSrc = m.sources || [];
+    m.sources = origSrc.filter((s) => srcNames.has(s));
+    if (origSrc.length && !m.sources.length && ['column', 'concat', 'lookup', 'valuemap', 'firstfilled'].includes(m.mode)) {
+      skippedSrc++;
+      continue;
+    }
+    if (m.mode === 'firstfilled') {
+      m.ff_labels = (m.value_map || []).length > 0;
+      ffSync(m);
+    }
+    tr.map[raw.target] = m;
+    applied++;
+  }
+  if (x.where_clause != null) $('tr-where').value = x.where_clause;
+  if (x.write_mode && [...$('tr-mode').options].some((o) => o.value === x.write_mode)) {
+    $('tr-mode').value = x.write_mode;
+    syncCombo($('tr-mode'));
+  }
+  if (x.batch_size) $('tr-batch').value = x.batch_size;
+  if (x.limit != null) $('tr-limit').value = x.limit || '';
+  if (x.atomic != null) $('tr-atomic').checked = !!x.atomic;
+  if (x.truncate_first != null) $('tr-truncate').checked = !!x.truncate_first;
+  if (keepId) {
+    tr.savedId = x.id;
+    tr.savedBase = trSnap(x);
+    $('tr-saved').value = x.id;
+    syncCombo($('tr-saved'));
+  }
+  renderMapping();
+  invalidatePreflight();
+  const notes = [];
+  if (skippedTgt) notes.push(`${skippedTgt} kolom tujuan tidak ada di tabel ini`);
+  if (skippedSrc) notes.push(`${skippedSrc} kolom sumber tidak ditemukan`);
+  toast(`Pemetaan "${x.name}" dimuat (${applied} kolom dipetakan${notes.length ? ' · ' + notes.join(', ') : ''}).`, notes.length ? 'info' : 'ok');
+}
+
+async function trOpenSaved(id) {
+  const x = tr.saved.find((item) => item.id === id);
+  if (!x) {
+    tr.savedId = null;
+    tr.savedBase = '';
+    trRenderSavedBar();
+    return;
+  }
+  tr.loadingSaved = true;
+  try {
+    await trSelectSide('src', x.src_conn, x.src_db, x.src_table);
+    await trSelectSide('tgt', x.tgt_conn, x.tgt_db, x.tgt_table);
+    const ready = Boolean($('tr-src-table').value && $('tr-tgt-table').value);
+    $('tr-mapping-card').hidden = $('tr-options-card').hidden = !ready;
+    $('tr-result').innerHTML = '';
+    if (!ready) {
+      tr.savedId = x.id;
+      tr.savedBase = trSnap(x);
+      trRenderSavedBar();
+      toast(`Tabel "${x.src_table} → ${x.tgt_table}" belum ditemukan pada koneksi aktif. Pilih tabel lalu klik "Terapkan ke Tabel Ini".`, 'err');
+      return;
+    }
+    await trFetchCols();
+    trApplySaved(x, { keepId: true });
+  } finally {
+    tr.loadingSaved = false;
+  }
+}
+
+async function trSave(asNew = false) {
+  if (!$('tr-src-table').value || !$('tr-tgt-table').value) throw 'Pilih tabel sumber dan tabel tujuan terlebih dahulu.';
+  const spec = buildSpec();
+  if (!spec.mappings.length) throw 'Belum ada kolom yang dipetakan untuk disimpan.';
+  const existing = !asNew && tr.savedId ? tr.saved.find((x) => x.id === tr.savedId) : null;
+  const defName = existing
+    ? existing.name
+    : (asNew && tr.savedId ? (tr.saved.find((x) => x.id === tr.savedId)?.name || `${spec.src_table} → ${spec.tgt_table}`) + ' (salinan)' : `${spec.src_table} → ${spec.tgt_table}`);
+  const ok = await dialog({
+    title: existing ? 'Simpan Pemetaan Kolom' : 'Simpan Pemetaan Kolom Baru',
+    body: `<label>Nama pemetaan<input id="trs-name" value="${esc(defName)}" placeholder="mis. peg_keluar → pegawai_keluar"></label>
+      <p class="hint">Menyimpan konfigurasi ${fmt(spec.mappings.length)} kolom (${esc(spec.src_db)}.${esc(spec.src_table)} → ${esc(spec.tgt_db)}.${esc(spec.tgt_table)}) beserta opsi transfer di Mac ini.</p>`,
+    yes: 'Simpan',
+  });
+  if (!ok) return;
+  const name = $('trs-name').value.trim();
+  if (!name) throw 'Nama pemetaan wajib diisi.';
+  const payload = trSavedPayload(existing ? existing.id : '', name);
+  const saved = await api('transfer_saved_save', { mapping: payload });
+  tr.savedId = saved.id;
+  tr.savedBase = trSnap(saved);
+  await trLoadSavedList();
+  toast(`Pemetaan "${saved.name}" disimpan (${saved.mappings.length} kolom).`, 'ok');
+}
+
+async function trDeleteSaved() {
+  const id = $('tr-saved').value || tr.savedId;
+  const x = tr.saved.find((item) => item.id === id);
+  if (!x) return;
+  const ok = await dialog({
+    title: 'Hapus pemetaan tersimpan?',
+    body: `<p>Pemetaan <b>${esc(x.name)}</b> (${esc(x.src_table)} → ${esc(x.tgt_table)}) dihapus dari daftar. Database tidak terpengaruh.</p>`,
+    yes: 'Hapus',
+    danger: true,
+  });
+  if (!ok) return;
+  await api('transfer_saved_delete', { id: x.id });
+  if (tr.savedId === x.id) { tr.savedId = null; tr.savedBase = ''; }
+  await trLoadSavedList();
+  toast(`Pemetaan "${x.name}" dihapus.`, 'info');
+}
+
+$('tr-saved').addEventListener('change', safe(async (e) => {
+  const id = e.target.value;
+  if (!id) { tr.savedId = null; tr.savedBase = ''; trRenderSavedBar(); return; }
+  await trOpenSaved(id);
+}));
+$('tr-apply-here').onclick = safe(async () => {
+  const id = $('tr-saved').value || tr.savedId;
+  const x = tr.saved.find((item) => item.id === id);
+  if (!x) throw 'Pilih pemetaan tersimpan terlebih dahulu.';
+  if (!$('tr-src-table').value || !$('tr-tgt-table').value) throw 'Pilih tabel sumber dan tujuan terlebih dahulu.';
+  trApplySaved(x, { keepId: false });
+});
+$('tr-save').onclick = safe(() => trSave(false));
+$('tr-save-as').onclick = safe(() => trSave(true));
+$('tr-saved-del').onclick = safe(() => trDeleteSaved());
 
 let lastPreflight = null;
 function invalidatePreflight() {
@@ -3844,6 +4130,7 @@ window.addEventListener('beforeunload', (e) => { if (isDirty() || qg.tabs.some((
     if (lockState.locked) { $('lock').hidden = false; paintLock(); await waitUnlock(); }
   } catch (e) { fail(e); }
   try { await loadConns(); } catch (e) { fail(e); }
+  await trLoadSavedList().catch(() => {});
   qInit();
   editConn(null);
   invalidatePreflight();

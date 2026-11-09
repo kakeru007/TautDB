@@ -1728,6 +1728,89 @@ fn verify(spec: &TransferSpec, p: &Prepared, an: &Analysis, tgt: &mut Conn, rep:
     Ok(())
 }
 
+// --------------------------------------------------------------------------
+// Pemetaan tersimpan (disimpan lokal di folder aplikasi: mappings.json)
+// --------------------------------------------------------------------------
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct SavedMapping {
+    #[serde(default)]
+    pub id: String,
+    pub name: String,
+    #[serde(default)]
+    pub src_conn: String,
+    #[serde(default)]
+    pub src_db: String,
+    #[serde(default)]
+    pub src_table: String,
+    #[serde(default)]
+    pub tgt_conn: String,
+    #[serde(default)]
+    pub tgt_db: String,
+    #[serde(default)]
+    pub tgt_table: String,
+    #[serde(default)]
+    pub where_clause: String,
+    #[serde(default)]
+    pub write_mode: String,
+    #[serde(default)]
+    pub truncate_first: bool,
+    #[serde(default = "yes")]
+    pub atomic: bool,
+    #[serde(default = "default_batch")]
+    pub batch_size: usize,
+    #[serde(default)]
+    pub limit: u64,
+    #[serde(default)]
+    pub mappings: Vec<Mapping>,
+    #[serde(default)]
+    pub updated: String,
+}
+
+fn mappings_file() -> std::path::PathBuf {
+    store::app_dir().join("mappings.json")
+}
+
+pub fn saved_list() -> Vec<SavedMapping> {
+    let mut v: Vec<SavedMapping> =
+        std::fs::read_to_string(mappings_file()).ok().and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default();
+    v.sort_by_key(|a| a.name.to_lowercase());
+    v
+}
+
+pub fn saved_save(mut m: SavedMapping) -> Result<SavedMapping, String> {
+    m.name = m.name.trim().to_string();
+    if m.name.is_empty() {
+        return Err("Nama pemetaan wajib diisi.".into());
+    }
+    m.mappings.retain(|x| !x.target.trim().is_empty() && !x.mode.trim().is_empty());
+    if m.mappings.is_empty() {
+        return Err("Belum ada kolom yang dipetakan.".into());
+    }
+    let mut all = saved_list();
+    if m.id.is_empty() {
+        m.id = store::new_id("map");
+    }
+    if all.iter().any(|x| x.id != m.id && x.name.eq_ignore_ascii_case(&m.name)) {
+        return Err(format!("Sudah ada pemetaan bernama '{}'.", m.name));
+    }
+    m.updated = chrono::Local::now().format("%Y-%m-%d %H:%M:%S").to_string();
+    match all.iter_mut().find(|x| x.id == m.id) {
+        Some(slot) => *slot = m.clone(),
+        None => all.push(m.clone()),
+    }
+    let json = serde_json::to_string_pretty(&all).map_err(|e| e.to_string())?;
+    store::write_private(&mappings_file(), &json)?;
+    Ok(m)
+}
+
+pub fn saved_delete(id: &str) -> Result<(), String> {
+    let mut all = saved_list();
+    all.retain(|x| x.id != id);
+    let json = serde_json::to_string_pretty(&all).map_err(|e| e.to_string())?;
+    store::write_private(&mappings_file(), &json)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2091,5 +2174,52 @@ mod tests {
     fn overflow_null_wrap() {
         assert_eq!(overflow_wrap("`ktp`", 16), "IF(CHAR_LENGTH(CAST((`ktp`) AS CHAR)) > 16, NULL, (`ktp`))");
         assert_eq!(overflow_cond("`ktp`", 16), "CHAR_LENGTH(CAST((`ktp`) AS CHAR)) > 16");
+    }
+
+    #[test]
+    fn saved_mappings_crud_and_validation() {
+        let _ = std::fs::remove_file(mappings_file());
+        assert!(saved_save(SavedMapping::default()).unwrap_err().contains("Nama pemetaan wajib"));
+        assert!(saved_save(SavedMapping { name: "Kosong".into(), ..Default::default() }).unwrap_err().contains("Belum ada kolom"));
+        let m1 = saved_save(SavedMapping {
+            name: "  Pelanggan -> Customer  ".into(),
+            src_db: "legacy".into(),
+            src_table: "pelanggan".into(),
+            tgt_db: "app".into(),
+            tgt_table: "customer".into(),
+            where_clause: "saldo > 0".into(),
+            write_mode: "UPSERT".into(),
+            mappings: vec![
+                Mapping {
+                    target: "full_name".into(),
+                    mode: "concat".into(),
+                    sources: vec!["nama_depan".into(), "nama_belakang".into()],
+                    separator: " ".into(),
+                    ..Default::default()
+                },
+                Mapping { target: "unmapped".into(), mode: String::new(), ..Default::default() },
+            ],
+            ..Default::default()
+        })
+        .unwrap();
+        assert_eq!(m1.name, "Pelanggan -> Customer");
+        assert!(!m1.id.is_empty());
+        assert_eq!(m1.mappings.len(), 1, "kolom tanpa mode dibersihkan");
+
+        // Nama duplikat (tidak peka huruf besar/kecil) ditolak untuk ID berbeda.
+        let dup = saved_save(SavedMapping { name: "pelanggan -> customer".into(), mappings: m1.mappings.clone(), ..Default::default() });
+        assert!(dup.unwrap_err().contains("Sudah ada pemetaan"));
+
+        // Update dengan ID yang sama berhasil.
+        let mut upd = m1.clone();
+        upd.where_clause = "saldo >= 100".into();
+        let m1b = saved_save(upd).unwrap();
+        assert_eq!(m1b.id, m1.id);
+        let list = saved_list();
+        assert_eq!(list.len(), 1);
+        assert_eq!(list[0].where_clause, "saldo >= 100");
+
+        saved_delete(&m1.id).unwrap();
+        assert!(saved_list().is_empty());
     }
 }

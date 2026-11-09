@@ -638,6 +638,20 @@ async function pick(id, text) {
   if (!/Terverifikasi/i.test(ffVerdict)) throw 'transfer kolom terisi tidak terverifikasi: ' + ffVerdict;
   await shot('10g-transfer-kolom-terisi');
 
+  step('Simpan & muat ulang pemetaan kolom');
+  await page.click('#tr-save');
+  await page.locator('#trs-name').waitFor({ state: 'visible' });
+  await page.fill('#trs-name', 'Pemetaan Pegawai Keluar');
+  await yes();
+  await page.locator('#tr-saved-title', { hasText: 'Pemetaan Pegawai Keluar' }).waitFor({ timeout: 10000 });
+  // Kosongkan pemetaan lalu muat kembali dari daftar pemetaan tersimpan
+  await page.click('#tr-clear');
+  if ((await row('exit_type').locator('select[data-k=mode]').inputValue()) !== '') throw 'pemetaan belum dikosongkan';
+  await pick('tr-saved', 'Pemetaan Pegawai Keluar');
+  await page.locator('#tr-saved-title', { hasText: 'Pemetaan Pegawai Keluar' }).waitFor({ timeout: 10000 });
+  if ((await row('exit_type').locator('select[data-k=mode]').inputValue()) !== 'firstfilled') throw 'mode firstfilled tidak ikut pulih dari pemetaan tersimpan';
+  if ((await row('exit_date').locator('.chip', { hasText: 'tph' }).count()) !== 1) throw 'aturan bentrok tidak ikut pulih dari pemetaan tersimpan';
+
   step('Laporan & panduan');
   await page.keyboard.press('Meta+8');
   await page.locator('#reports-list .item').first().click();
