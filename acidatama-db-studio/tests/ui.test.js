@@ -691,6 +691,25 @@ async function pick(id, text) {
   if ((await row('exit_type').locator('select[data-k=mode]').inputValue()) !== 'firstfilled') throw 'mode firstfilled tidak ikut pulih dari pemetaan tersimpan';
   if ((await row('exit_date').locator('.chip', { hasText: 'tph' }).count()) !== 1) throw 'aturan bentrok tidak ikut pulih dari pemetaan tersimpan';
 
+  step('Ekspor & impor pemetaan tersimpan');
+  const mapFile = require('path').join(require('os').tmpdir(), 'ads_e2e_pemetaan.json');
+  try { require('fs').unlinkSync(mapFile); } catch (_) {}
+  await page.click('#tr-saved-export');
+  await page.locator('#trx-path').waitFor({ state: 'visible' });
+  await page.fill('#trx-path', mapFile);
+  await yes();
+  await page.locator('.toast.ok', { hasText: 'diekspor' }).waitFor({ timeout: 10000 });
+  const exported = JSON.parse(require('fs').readFileSync(mapFile, 'utf8'));
+  if (exported.mappings?.[0]?.name !== 'Pemetaan Pegawai Keluar') throw 'file ekspor pemetaan tidak berisi pemetaan yang dipilih';
+  await page.click('#tr-saved-import');
+  await page.locator('#tri-path').waitFor({ state: 'visible' });
+  await page.fill('#tri-path', mapFile);
+  await yes();
+  await page.locator('.toast', { hasText: 'pemetaan diimpor' }).waitFor({ timeout: 10000 });
+  await pick('tr-saved', 'Pemetaan Pegawai Keluar (impor)');
+  await page.locator('#tr-saved-title', { hasText: 'Pemetaan Pegawai Keluar (impor)' }).waitFor({ timeout: 10000 });
+  if ((await row('exit_type').locator('select[data-k=mode]').inputValue()) !== 'firstfilled') throw 'pemetaan hasil impor tidak memulihkan mode firstfilled';
+
   step('Laporan & panduan');
   await page.keyboard.press('Meta+8');
   await page.locator('#reports-list .item').first().click();

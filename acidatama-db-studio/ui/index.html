@@ -390,6 +390,8 @@
             <button class="btn primary" id="tr-save" disabled title="⌘S — simpan pemetaan kolom &amp; opsi">Simpan <kbd>⌘S</kbd></button>
             <button class="btn ghost" id="tr-save-as" hidden>Simpan sebagai…</button>
             <button class="btn danger ghost" id="tr-saved-del" hidden>Hapus</button>
+            <button class="btn ghost" id="tr-saved-export" title="Ekspor pemetaan tersimpan ke file .json (untuk cadangan atau dipakai di Mac lain)">Ekspor…</button>
+            <button class="btn ghost" id="tr-saved-import" title="Impor pemetaan dari file .json hasil ekspor">Impor…</button>
           </div>
         </div>
         <div class="grid2">
@@ -861,6 +863,7 @@
 <tr><td>Batas baris</td><td>Untuk uji coba, mis. 100 baris pertama (urut primary key).</td></tr>
 </table>
 <p><b>Pemetaan tersimpan:</b> klik <b>Simpan</b> (<kbd>⌘S</kbd>) di bagian atas untuk menyimpan seluruh pemetaan kolom (termasuk lookup, ganti nilai, kolom terisi pertama, transformasi) beserta tabel asal/tujuan dan opsi transfer ke <code>~/Library/Application Support/AcidatamaDBStudio/mappings.json</code>. Pilih dari daftar <b>Pemetaan tersimpan</b> kapan saja untuk memuat kembali tabel, kolom, dan opsinya tanpa mengatur ulang satu per satu, atau klik <b>Terapkan ke tabel ini</b> untuk memakai pemetaan yang sama pada pasangan tabel/database lain. Selain itu, pemetaan terakhir per pasangan tabel juga diingat otomatis.</p>
+<p><b>Ekspor / Impor pemetaan:</b> klik <b>Ekspor…</b> untuk menyimpan pemetaan pilihan (atau semuanya) ke file <code>.json</code>, mis. sebagai cadangan atau untuk dibawa ke Mac lain. Di Mac tujuan, klik <b>Impor…</b> dan pilih file itu: pemetaan ditambahkan ke daftar dengan ID baru, dan yang namanya sudah ada diberi akhiran <i>(impor)</i> sehingga tidak ada yang tertimpa. Bila koneksi aslinya tidak ada, pemetaan memakai koneksi yang sedang dipilih dan mencari database/tabel dengan nama yang sama.</p>
 <h3>Lookup: kunci lama → id baru (mis. tabel Laravel)</h3>
 <p>Dipakai bila tabel lama merujuk dengan teks/keterangan atau ID lama, sedangkan tabel baru memakai <code>id</code>. Contoh: <code>alamat.kota = 'Jakarta'</code> → <code>alamats.kota_id = 1</code> (id baris <code>Jakarta</code> di <code>kotas</code>).</p>
 <ol>
