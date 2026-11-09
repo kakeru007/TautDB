@@ -23,9 +23,9 @@ use std::time::Instant;
 pub static CANCEL: AtomicBool = AtomicBool::new(false);
 
 /// Mendaftarkan koneksi ke daftar "query berjalan" selama scope hidup (untuk KILL QUERY saat dibatalkan).
-struct Running(Vec<u32>);
+pub(crate) struct Running(Vec<u32>);
 impl Running {
-    fn new(items: &[(&store::ConnConfig, u32)]) -> Self {
+    pub(crate) fn new(items: &[(&store::ConnConfig, u32)]) -> Self {
         for (c, id) in items {
             db::register_running(c, *id);
         }
@@ -932,7 +932,7 @@ pub fn resolve_lookups(src: &mut Conn, p: &mut Prepared, issues: &mut Vec<Issue>
 }
 
 /// Ekspresi teks untuk checksum. Kelas tujuan menentukan representasi agar kedua sisi sebanding.
-fn cs_expr(e: &str, src_is_bin: bool, tgt_class: &str) -> String {
+pub(crate) fn cs_expr(e: &str, src_is_bin: bool, tgt_class: &str) -> String {
     if tgt_class == "bin" {
         if src_is_bin {
             format!("HEX({e})")
@@ -944,7 +944,7 @@ fn cs_expr(e: &str, src_is_bin: bool, tgt_class: &str) -> String {
     }
 }
 
-fn checksum_select(items: &[String]) -> String {
+pub(crate) fn checksum_select(items: &[String]) -> String {
     let mut parts: Vec<String> = items.iter().map(|c| format!("SUM(CRC32(IFNULL({c}, CHAR(0))))")).collect();
     let row = items.iter().map(|c| format!("IFNULL({c}, CHAR(0))")).collect::<Vec<_>>().join(", ");
     parts.push(format!("SUM(CRC32(CONCAT_WS(CHAR(31), {row})))"));

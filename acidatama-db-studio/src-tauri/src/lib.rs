@@ -6,6 +6,7 @@ pub mod audit;
 pub mod clone;
 pub mod db;
 pub mod designer;
+pub mod dump;
 pub mod grid;
 #[cfg(test)]
 mod it_tests;
@@ -24,7 +25,7 @@ use serde_json::{json, Value as JsonValue};
 use std::sync::atomic::{AtomicBool, Ordering};
 use store::ConnConfig;
 
-/// Hanya satu pekerjaan tulis besar (transfer / clone) yang boleh berjalan sekaligus.
+/// Hanya satu pekerjaan besar (transfer / clone / gabung / export / import) yang boleh berjalan sekaligus.
 static BUSY: AtomicBool = AtomicBool::new(false);
 
 struct BusyGuard;
@@ -93,6 +94,14 @@ pub mod api {
         let _g = BusyGuard::acquire()?;
         Ok(merge::run(&spec, "merge", emit))
     }
+    pub fn run_export(spec: dump::ExportSpec, emit: &dyn Fn(transfer::Progress)) -> Result<dump::DumpReport, String> {
+        let _g = BusyGuard::acquire()?;
+        dump::export(&spec, "export", emit)
+    }
+    pub fn run_import(spec: dump::ImportSpec, emit: &dyn Fn(transfer::Progress)) -> Result<dump::DumpReport, String> {
+        let _g = BusyGuard::acquire()?;
+        dump::import(&spec, "import", emit)
+    }
     pub fn cancel_job() {
         transfer::CANCEL.store(true, Ordering::SeqCst);
         std::thread::spawn(db::kill_running);
@@ -146,6 +155,12 @@ pub fn dispatch(cmd: &str, a: &JsonValue, emit: &dyn Fn(transfer::Progress)) -> 
         "run_clone" => ok(api::run_clone(arg(a, "spec")?, emit)),
         "preflight_merge" => ok(merge::preflight(&arg(a, "spec")?)),
         "run_merge" => ok(api::run_merge(arg(a, "spec")?, emit)),
+        "export_db" => ok(api::run_export(arg(a, "spec")?, emit)),
+        "import_preview" => ok(dump::import_preview(&arg(a, "spec")?)),
+        "import_db" => ok(api::run_import(arg(a, "spec")?, emit)),
+        "default_export_dir" => {
+            ok(Ok(dirs::download_dir().or_else(dirs::home_dir).map(|d| d.to_string_lossy().into_owned()).unwrap_or_default()))
+        }
         "cancel_job" => {
             api::cancel_job();
             Ok(JsonValue::Null)
@@ -257,6 +272,7 @@ fn query_cancel(session: String) {
 
 pub fn run() {
     tauri::Builder::default()
+        .plugin(tauri_plugin_dialog::init())
         .invoke_handler(tauri::generate_handler![call, cancel_job, query_cancel])
         .run(tauri::generate_context!())
         .expect("gagal menjalankan Acidatama DB Studio");
