@@ -1115,6 +1115,7 @@ fn seed_valuemap(src: &mut mysql::Conn, tgt: &mut mysql::Conn) {
     for q in [
         "CREATE TABLE app.pegawai2 (id INT PRIMARY KEY, religion VARCHAR(10) NULL, gender VARCHAR(10) NULL) ENGINE=InnoDB",
         "CREATE TABLE app.pegawai3 (id INT PRIMARY KEY, religion VARCHAR(10) NOT NULL) ENGINE=InnoDB",
+        "CREATE TABLE app.pegawai4 (id INT PRIMARY KEY, religion VARCHAR(3) NULL) ENGINE=InnoDB",
     ] {
         tgt.query_drop(q).unwrap_or_else(|e| panic!("seed tujuan gagal: {e}\n{q}"));
     }
@@ -1208,6 +1209,53 @@ fn it_transfer_gantinilai() {
     assert_eq!((get(Some("I")), get(Some("K")), get(Some("k ")), get(Some("")), get(None)), (Some(2), Some(1), Some(1), Some(1), Some(1)));
     assert!(transfer::distinct_values("src", "legacy", "peg_lama", "tidak_ada", 10).is_err());
     assert!(transfer::distinct_values("src", "legacy", "peg_lama", "agama", 2).unwrap().truncated);
+
+    // 4b. Kolom tujuan terlalu pendek: error menyebut jumlah baris dan contoh (kunci primer, nilai, panjang).
+    let short = TransferSpec {
+        src_table: "peg_lama".into(),
+        ..spec("pegawai4", vec![map("id", "column", &["id"], &[]), value_map("religion", "agama", agama, "null", "")])
+    };
+    let pf = transfer::preflight(&short, true).unwrap();
+    let msg = pf.issues.iter().find(|i| i.category == "panjang").map(|i| i.message.clone()).unwrap_or_default();
+    assert!(
+        msg.contains("baris melebihi") && msg.contains("[id=1, religion=islam (5 karakter)]") && msg.contains("jangan sekadar memperbesar"),
+        "{msg}"
+    );
+
+    // 4c. "Lebih panjang → NULL": 'kristen'/'lainnya' (> 3) jadi NULL, sisanya ('---' 3 karakter) tetap; terverifikasi.
+    let mut ov = TransferSpec {
+        src_table: "peg_lama".into(),
+        ..spec(
+            "pegawai4",
+            vec![
+                map("id", "column", &["id"], &[]),
+                value_map(
+                    "religion",
+                    "agama",
+                    &[("I", Some("isl")), ("K", Some("kristen")), ("H", Some("hin")), ("7", Some("lainnya"))],
+                    "null",
+                    "",
+                ),
+            ],
+        )
+    };
+    let blocked = transfer::preflight(&ov, true).unwrap();
+    assert!(!blocked.can_run, "tanpa opsi tetap memblokir");
+    ov.mappings[1].on_overflow = "null".into();
+    let pf = transfer::preflight(&ov, true).unwrap();
+    assert!(pf.can_run, "{:#?}", pf.issues);
+    let w = pf.issues.iter().find(|i| i.level == "warn" && i.category == "panjang").map(|i| i.message.clone()).unwrap_or_default();
+    assert!(w.contains("3 baris lebih panjang") && w.contains("religion=kristen (7 karakter)"), "{w}");
+    let r = transfer::execute(&ov, "it", &log);
+    assert_eq!(r.verdict, "TERVERIFIKASI", "{:#?}", r);
+    let got: Vec<(i32, Option<String>)> = tgt.query("SELECT id, religion FROM app.pegawai4 ORDER BY id").unwrap();
+    assert_eq!(got[0], (1, Some("isl".into())));
+    assert_eq!(got[1], (2, None), "kristen (7) > 3 → NULL");
+    assert_eq!(got[3], (4, Some("hin".into())));
+    // Kolom tujuan NOT NULL: opsi ditolak.
+    let mut nn2 = ov.clone();
+    nn2.tgt_table = "pegawai3".into();
+    assert!(transfer::preflight(&nn2, false).err().unwrap_or_default().contains("NOT NULL"));
 
     // 5. Kolom tujuan NOT NULL: nilai NULL/isi NULL ditolak sebelum transfer.
     let nn = TransferSpec {

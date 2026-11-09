@@ -82,6 +82,10 @@ pub struct Mapping {
     /// Mode "firstfilled": kolom yang diakui untuk kombinasi kolom yang terisi bersamaan.
     #[serde(default)]
     pub conflict_rules: Vec<ConflictRule>,
+    /// Bila hasil pemetaan lebih panjang dari kolom tujuan: "" / "error" (default: blokir) | "null" (isi NULL; kolom
+    /// tujuan harus NULL-able). Nilai tidak pernah dipotong.
+    #[serde(default)]
+    pub on_overflow: String,
     /// Mode "lookup" & "valuemap": nilai asal kosong (teks kosong/spasi) diperlakukan sebagai NULL, bukan "tidak ketemu".
     #[serde(default)]
     pub empty_as_null: bool,
@@ -177,6 +181,8 @@ pub struct ColPlan {
     pub vmap: Option<VMap>,
     /// Mode "kolom terisi pertama": bahan pemeriksaan baris dengan lebih dari satu kolom terisi.
     pub ff: Option<FirstFilled>,
+    /// "Lebih panjang → NULL": (ekspresi sebelum dibungkus, kapasitas) untuk menghitung & menampilkan baris yang di-NULL-kan.
+    pub overflow_null: Option<(String, u64)>,
 }
 
 pub struct FirstFilled {
@@ -1067,6 +1073,33 @@ pub fn prepare(spec: &TransferSpec, src: &mut Conn, tgt: &mut Conn) -> Result<Pr
             Some(ls) => (ls.src_steps, ls.tgt),
             None => (vec![], None),
         };
+        if !matches!(m.on_overflow.as_str(), "" | "error" | "null") {
+            return Err(format!("Kolom tujuan '{}': pilihan bila lebih panjang '{}' tidak dikenal.", m.target, m.on_overflow));
+        }
+        let mut expr = expr;
+        let mut overflow_null = None;
+        if m.on_overflow == "null" {
+            let cap = match (tc.max_len, tc.class.as_str()) {
+                (Some(c), "str" | "bin") => c,
+                _ => {
+                    return Err(format!(
+                        "Kolom tujuan '{}' ({}) tidak berbatas panjang teks: opsi 'lebih panjang → NULL' tidak berlaku.",
+                        m.target, tc.col_type
+                    ))
+                }
+            };
+            if !tc.nullable {
+                return Err(format!("Kolom tujuan '{}' NOT NULL: opsi 'lebih panjang → NULL' tidak bisa dipakai.", m.target));
+            }
+            if tgt_lookup.is_some() {
+                return Err(format!(
+                    "Kolom tujuan '{}': opsi 'lebih panjang → NULL' tidak berlaku untuk lookup ke database tujuan.",
+                    m.target
+                ));
+            }
+            overflow_null = Some((expr.clone(), cap));
+            expr = overflow_wrap(&expr, cap);
+        }
         plans.push(ColPlan {
             target: tc.clone(),
             expr,
@@ -1076,6 +1109,7 @@ pub fn prepare(spec: &TransferSpec, src: &mut Conn, tgt: &mut Conn) -> Result<Pr
             null_missing: m.mode == "lookup" && m.on_missing == "null",
             vmap,
             ff,
+            overflow_null,
         });
     }
 
@@ -1158,6 +1192,31 @@ pub fn begin_snapshot(src: &mut Conn) -> Result<(), String> {
     Ok(())
 }
 
+/// Bungkus ekspresi: nilai yang lebih panjang dari `cap` karakter menjadi NULL (panjang dihitung seperti di analisis).
+pub fn overflow_wrap(e: &str, cap: u64) -> String {
+    format!("IF(CHAR_LENGTH(CAST(({e}) AS CHAR)) > {cap}, NULL, ({e}))")
+}
+
+fn overflow_cond(e: &str, cap: u64) -> String {
+    format!("CHAR_LENGTH(CAST(({e}) AS CHAR)) > {cap}")
+}
+
+/// Contoh baris yang melanggar `cond` (kondisi atas ekspresi kolom): kunci primer + nilai hasil pemetaan.
+/// Hanya dipanggil bila sudah ada error, jadi satu query tambahan murah. Gagal membaca contoh tidak menggagalkan analisis.
+fn error_examples(src: &mut Conn, p: &Prepared, target: &str, expr: &str, cond: &str, with_len: bool) -> String {
+    const MAX: usize = 5;
+    let mut parts: Vec<String> = p.pk.iter().map(|k| format!("CONCAT({}, CAST({} AS CHAR))", lit(&format!("{k}=")), q(k))).collect();
+    let val = format!("CAST(({expr}) AS CHAR)");
+    let len = if with_len { format!(", ' (', CHAR_LENGTH({val}), ' karakter)'") } else { String::new() };
+    parts.push(format!("CONCAT({}, {val}{len})", lit(&format!("{target}="))));
+    let sql = format!("SELECT CONCAT_WS(', ', {}) FROM {} WHERE {cond} LIMIT {MAX}", parts.join(", "), p.from);
+    let rows: Vec<Option<String>> = src.query(sql).unwrap_or_default();
+    if rows.is_empty() {
+        return String::new();
+    }
+    format!(" Contoh: {}.", rows.into_iter().map(|r| format!("[{}]", r.unwrap_or_default())).collect::<Vec<_>>().join(", "))
+}
+
 pub fn analyze(src: &mut Conn, p: &Prepared, issues: &mut Vec<Issue>, tgt_table: &str) -> Result<Analysis, String> {
     let mut sel = vec!["COUNT(*)".to_string()];
     for pl in &p.plans {
@@ -1183,26 +1242,48 @@ pub fn analyze(src: &mut Conn, p: &Prepared, issues: &mut Vec<Issue>, tgt_table:
         let tc = &pl.target;
         let obj = format!("{tgt_table}.{}", tc.name);
         if nulls > 0 && !tc.nullable {
+            let ex = error_examples(src, p, &tc.name, &pl.expr, &format!("({}) IS NULL", pl.expr), false);
             issues.push(Issue::new(
                 "error",
                 "null",
                 &obj,
-                format!("{nulls} baris bernilai NULL, kolom tujuan NOT NULL. Beri transformasi/default atau ubah kolom tujuan."),
+                format!("{nulls} baris bernilai NULL, kolom tujuan NOT NULL.{ex} Beri transformasi/default atau ubah kolom tujuan."),
             ));
         }
         // Kolom lookup ke tujuan: yang dibaca di sumber adalah kunci, bukan nilai akhir (hasilnya dari kamus).
         if pl.tgt_lookup.is_some() {
             continue;
         }
+        if let Some((orig, cap)) = &pl.overflow_null {
+            let cond = overflow_cond(orig, *cap);
+            let n: Option<u64> = src.query_first(format!("SELECT COUNT(*) FROM {} WHERE {cond}", p.from)).unwrap_or(None);
+            if n.unwrap_or(0) > 0 {
+                let ex = error_examples(src, p, &tc.name, orig, &cond, true);
+                issues.push(Issue::new(
+                    "warn",
+                    "panjang",
+                    &obj,
+                    format!(
+                        "{} baris lebih panjang dari {} ({cap}) → diisi NULL (tidak dipotong).{ex} Perbaiki baris ini di sumber lalu migrasikan ulang kolomnya.",
+                        n.unwrap_or(0),
+                        tc.col_type
+                    ),
+                ));
+            }
+        }
         if let Some(cap) = tc.max_len {
             if maxlen > cap && matches!(tc.class.as_str(), "str" | "bin") {
+                let cond = format!("CHAR_LENGTH(CAST(({}) AS CHAR)) > {cap}", pl.expr);
+                let n: Option<u64> = src.query_first(format!("SELECT COUNT(*) FROM {} WHERE {cond}", p.from)).unwrap_or(None);
+                let ex = error_examples(src, p, &tc.name, &pl.expr, &cond, true);
                 issues.push(Issue::new(
                     "error",
                     "panjang",
                     &obj,
                     format!(
-                        "Data terpanjang {maxlen} karakter > kapasitas {} ({cap}). Data akan terpotong — perbesar kolom tujuan.",
-                        tc.col_type
+                        "Data terpanjang {maxlen} karakter > kapasitas {} ({cap}); {} baris melebihi.{ex} Data akan terpotong — perbaiki datanya (atau tambah transformasi), jangan sekadar memperbesar kolom tujuan.",
+                        tc.col_type,
+                        n.unwrap_or(0)
                     ),
                 ));
             }
@@ -1791,6 +1872,7 @@ mod tests {
             null_missing,
             vmap: None,
             ff: None,
+            overflow_null: None,
         };
         let plans = vec![ColPlan { tgt_lookup: None, ..mk(false, t) }, {
             let mut t2 = lookup_sql(&lk(&["kota"], vec![step("tgt", "kotas", &["nama"], "id")]), &mut 0, "s", "t").unwrap().tgt.unwrap();
@@ -2003,5 +2085,11 @@ mod tests {
         assert!(lookup_sql(&dup, &mut 0, "s", "t").err().unwrap_or_default().contains("'code' dipilih lebih dari sekali"));
         let dup_src = lk(&["a", "a"], vec![step("tgt", "departments", &["x", "y"], "id")]);
         assert!(lookup_sql(&dup_src, &mut 0, "s", "t").err().unwrap_or_default().contains("kolom asal 'a'"));
+    }
+
+    #[test]
+    fn overflow_null_wrap() {
+        assert_eq!(overflow_wrap("`ktp`", 16), "IF(CHAR_LENGTH(CAST((`ktp`) AS CHAR)) > 16, NULL, (`ktp`))");
+        assert_eq!(overflow_cond("`ktp`", 16), "CHAR_LENGTH(CAST((`ktp`) AS CHAR)) > 16");
     }
 }

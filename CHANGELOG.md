@@ -5,6 +5,8 @@ Semua perubahan penting dicatat di sini. Format mengikuti [Keep a Changelog](htt
 ## [Belum dirilis]
 
 ### Ditambahkan
+- Transfer Kustom: opsi per kolom **> N karakter → NULL** untuk kolom tujuan teks yang boleh NULL. Nilai yang lebih panjang dari kolom tujuan diisi NULL (tidak dipotong) alih-alih memblokir transfer, dicatat sebagai peringatan dengan jumlah dan contoh barisnya, dan tetap diverifikasi checksum.
+- Transfer Kustom, Validasi Penuh: error **panjang** (data melebihi kapasitas kolom tujuan) dan **NULL di kolom NOT NULL** kini menampilkan jumlah baris yang bermasalah dan hingga 5 contoh (kunci primer, nama kolom, nilai hasil pemetaan, dan panjangnya), sehingga tidak perlu mencari barisnya lewat query sendiri.
 - Transfer Kustom, **Ganti nilai**: opsi **Nilai kosong → NULL**, aktif otomatis bila kolom tujuan boleh NULL. Teks kosong tidak perlu didaftarkan dan tidak lagi memblokir.
 - Transfer Kustom: transformasi **Hapus selain angka** (mis. NIK yang berisi titik/spasi).
 - Transfer Kustom, **Lookup**: "Nilai kosong → NULL" juga aktif untuk pemetaan yang tersimpan sebelum opsi itu ada (bila kolom tujuan boleh NULL). Kolom asal/pencocok yang dipilih dua kali (mis. `code+code`) ditolak dengan pesan yang jelas.
