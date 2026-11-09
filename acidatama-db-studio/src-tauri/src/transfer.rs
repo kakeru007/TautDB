@@ -51,7 +51,7 @@ fn default_batch() -> usize {
 pub struct Mapping {
     /// Kolom tujuan.
     pub target: String,
-    /// "column" | "concat" | "constant" | "null" | "lookup" | "valuemap"
+    /// "column" | "concat" | "constant" | "null" | "lookup" | "valuemap" | "firstfilled"
     #[serde(default)]
     pub mode: String,
     #[serde(default)]
@@ -60,7 +60,7 @@ pub struct Mapping {
     pub separator: String,
     #[serde(default)]
     pub constant: String,
-    /// Diterapkan berurutan: trim, null_if_empty, zero_date_null, upper, lower, strip_html
+    /// Diterapkan berurutan: trim, null_if_empty, zero_date_null, upper, lower, strip_html, digits_only
     #[serde(default)]
     pub transforms: Vec<String>,
     /// Mode "lookup": 1–2 langkah pencarian; langkah di database tujuan hanya boleh terakhir.
@@ -76,6 +76,22 @@ pub struct Mapping {
     /// Mode "valuemap" (ganti nilai): daftar nilai asal → nilai tujuan, mis. kode agama → 'islam'.
     #[serde(default)]
     pub value_map: Vec<ValueMapEntry>,
+    /// Mode "firstfilled": bila lebih dari satu kolom asal terisi — "error" (default: blokir) | "first" (pakai yang pertama).
+    #[serde(default)]
+    pub on_conflict: String,
+    /// Mode "firstfilled": kolom yang diakui untuk kombinasi kolom yang terisi bersamaan.
+    #[serde(default)]
+    pub conflict_rules: Vec<ConflictRule>,
+    /// Mode "lookup" & "valuemap": nilai asal kosong (teks kosong/spasi) diperlakukan sebagai NULL, bukan "tidak ketemu".
+    #[serde(default)]
+    pub empty_as_null: bool,
+}
+
+/// Bila tepat kolom-kolom `cols` terisi bersamaan, akui nilai dari `pick`.
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct ConflictRule {
+    pub cols: Vec<String>,
+    pub pick: String,
 }
 
 /// Satu baris pemetaan nilai. `to` = None berarti NULL.
@@ -159,6 +175,18 @@ pub struct ColPlan {
     pub null_missing: bool,
     /// Mode ganti nilai: bahan pemeriksaan nilai asal yang belum terdaftar.
     pub vmap: Option<VMap>,
+    /// Mode "kolom terisi pertama": bahan pemeriksaan baris dengan lebih dari satu kolom terisi.
+    pub ff: Option<FirstFilled>,
+}
+
+pub struct FirstFilled {
+    pub cols: Vec<String>,
+    /// Kondisi "kolom terisi" per kolom asal (urutan = prioritas).
+    pub filled: Vec<String>,
+    /// "error" | "first"
+    pub on_conflict: String,
+    /// Kombinasi kolom terisi ("tgk,tgp") → kolom yang diakui.
+    pub rules: HashMap<String, String>,
 }
 
 /// Bahan pemeriksaan "ganti nilai": nilai asal yang kuncinya tidak ada di `known` belum terpetakan.
@@ -199,6 +227,8 @@ pub struct TgtLookup {
 }
 
 pub struct Prepared {
+    /// Kunci primer tabel asal (untuk menampilkan contoh baris).
+    pub pk: Vec<String>,
     pub plans: Vec<ColPlan>,
     pub issues: Vec<Issue>,
     pub from: String,
@@ -252,10 +282,182 @@ fn build_expr(m: &Mapping, src: &HashMap<String, ColInfo>) -> Result<(String, St
                 class = "str".into();
                 format!("REGEXP_REPLACE({e}, '<[^>]*>', '')")
             }
+            "digits_only" => {
+                class = "str".into();
+                format!("REGEXP_REPLACE({e}, '[^0-9]', '')")
+            }
             other => return Err(format!("Transformasi '{other}' tidak dikenal.")),
         };
     }
     Ok((e, class))
+}
+
+// --------------------------------------------------------------------------
+// Kolom terisi pertama (mis. tgl_resign / tgl_pensiun / tgl_phk → exit_type + exit_date)
+// --------------------------------------------------------------------------
+
+/// Kolom dianggap "terisi" bila bukan NULL, bukan string kosong/spasi, dan bukan tanggal nol (0000-00-00).
+pub fn filled_cond(c: &str) -> String {
+    format!("({c} IS NOT NULL AND TRIM(CAST({c} AS CHAR)) <> '' AND CAST({c} AS CHAR) NOT LIKE '0000-00-00%')")
+}
+
+/// `CASE WHEN <kolom1 terisi> THEN … WHEN <kolom2 terisi> THEN … END`. Tanpa `value_map` hasilnya nilai kolom yang
+/// terisi; dengan `value_map` (kolom asal → label) hasilnya label kolom yang terisi, mis. 'resigned'.
+/// `conflict_rules` menentukan kolom yang diakui untuk kombinasi tertentu (mis. tgk+tgp terisi → akui tgp);
+/// cabangnya diletakkan paling depan dan hanya cocok bila PERSIS kolom-kolom itu yang terisi.
+pub fn firstfilled_sql(m: &Mapping, src: &HashMap<String, ColInfo>) -> Result<(String, String, FirstFilled), String> {
+    let col = &m.target;
+    if !matches!(m.on_conflict.as_str(), "" | "error" | "first") {
+        return Err(format!("Kolom tujuan '{col}': pilihan bila lebih dari satu kolom terisi '{}' tidak dikenal.", m.on_conflict));
+    }
+    if m.sources.len() < 2 {
+        return Err(format!("Kolom tujuan '{col}': pilih minimal 2 kolom asal (urutan = prioritas)."));
+    }
+    if !m.transforms.is_empty() {
+        return Err(format!("Kolom tujuan '{col}': transformasi tidak bisa dipakai bersama pilih-kolom-terisi."));
+    }
+    let mut seen = HashSet::new();
+    let mut classes = HashSet::new();
+    for s in &m.sources {
+        if !seen.insert(s.as_str()) {
+            return Err(format!("Kolom tujuan '{col}': kolom asal '{s}' dipilih lebih dari sekali."));
+        }
+        let c = src.get(s).ok_or_else(|| format!("Kolom asal '{s}' tidak ada (dipetakan ke '{col}')."))?;
+        if !matches!(c.class.as_str(), "str" | "num" | "date") {
+            return Err(format!(
+                "Kolom tujuan '{col}': kolom asal '{s}' bertipe {} tidak didukung (teks, angka, atau tanggal).",
+                c.col_type
+            ));
+        }
+        classes.insert(c.class.clone());
+    }
+    let filled: Vec<String> = m.sources.iter().map(|s| filled_cond(&q(s))).collect();
+    let labels = !m.value_map.is_empty();
+    if labels {
+        for e in &m.value_map {
+            if !m.sources.contains(&e.from) {
+                return Err(format!("Kolom tujuan '{col}': label untuk kolom '{}' yang bukan kolom asal.", e.from));
+            }
+            if e.to.as_deref().unwrap_or("").is_empty() {
+                return Err(format!("Kolom tujuan '{col}': label untuk kolom '{}' belum diisi.", e.from));
+            }
+        }
+        if let Some(s) = m.sources.iter().find(|s| m.value_map.iter().filter(|e| &e.from == *s).count() != 1) {
+            return Err(format!("Kolom tujuan '{col}': kolom '{s}' harus punya tepat satu label."));
+        }
+    }
+    let then = |s: &str| -> String {
+        if labels {
+            lit(m.value_map.iter().find(|e| e.from == s).and_then(|e| e.to.as_deref()).unwrap_or(""))
+        } else {
+            q(s)
+        }
+    };
+    // Aturan bentrok: kunci = nama kolom terisi, urut sesuai urutan kolom asal, dipisah koma.
+    let mut rules = HashMap::new();
+    let mut rule_arms = String::new();
+    for r in &m.conflict_rules {
+        if r.cols.len() < 2 || r.cols.iter().any(|c| !m.sources.contains(c)) {
+            return Err(format!("Kolom tujuan '{col}': aturan bentrok harus berisi minimal 2 kolom asal ({}).", r.cols.join("+")));
+        }
+        if !r.cols.contains(&r.pick) {
+            return Err(format!("Kolom tujuan '{col}': kolom yang diakui '{}' bukan bagian dari {}.", r.pick, r.cols.join("+")));
+        }
+        let key = m.sources.iter().filter(|s| r.cols.contains(s)).cloned().collect::<Vec<_>>().join(",");
+        if rules.insert(key.clone(), r.pick.clone()).is_some() {
+            return Err(format!("Kolom tujuan '{col}': aturan untuk {key} ditulis lebih dari sekali."));
+        }
+        let cond = m
+            .sources
+            .iter()
+            .zip(&filled)
+            .map(|(s, f)| if r.cols.contains(s) { f.clone() } else { format!("NOT {f}") })
+            .collect::<Vec<_>>()
+            .join(" AND ");
+        rule_arms.push_str(&format!(" WHEN {cond} THEN {}", then(&r.pick)));
+    }
+    let arms: String = m.sources.iter().zip(&filled).map(|(s, f)| format!(" WHEN {f} THEN {}", then(s))).collect();
+    let class = if labels || classes.len() != 1 { "str".to_string() } else { classes.into_iter().next().unwrap_or_default() };
+    let on_conflict = if m.on_conflict.is_empty() { "error" } else { m.on_conflict.as_str() };
+    Ok((
+        format!("CASE{rule_arms}{arms} END"),
+        class,
+        FirstFilled { cols: m.sources.clone(), filled, on_conflict: on_conflict.into(), rules },
+    ))
+}
+
+/// Satu kombinasi kolom yang terisi bersamaan (untuk UI: pilih kolom yang diakui).
+#[derive(Debug, Clone, Serialize)]
+pub struct FfConflict {
+    pub target: String,
+    /// Semua kolom asal pemetaan, sesuai urutan.
+    pub sources: Vec<String>,
+    /// Kolom yang terisi bersamaan.
+    pub cols: Vec<String>,
+    pub rows: u64,
+    /// Contoh baris: kunci primer + nilai kolom yang terisi.
+    pub examples: Vec<String>,
+    /// Kolom yang diakui (dari aturan, atau kolom pertama bila "Pakai yang pertama"); None = belum diputuskan.
+    pub pick: Option<String>,
+}
+
+/// Dalam snapshot sumber: kelompokkan baris yang punya lebih dari satu kolom terisi per kombinasi kolom.
+pub fn check_firstfilled(src: &mut Conn, p: &Prepared, issues: &mut Vec<Issue>, tgt_table: &str) -> Result<Vec<FfConflict>, String> {
+    const MAX_EXAMPLES: usize = 20;
+    let mut out = Vec::new();
+    for pl in &p.plans {
+        let Some(ff) = &pl.ff else { continue };
+        let obj = format!("{tgt_table}.{}", pl.target.name);
+        let many = ff.filled.iter().map(|f| format!("({f})")).collect::<Vec<_>>().join(" + ");
+        let combo = format!(
+            "CONCAT_WS(',', {})",
+            ff.cols.iter().zip(&ff.filled).map(|(c, f)| format!("IF({f}, {}, NULL)", lit(c))).collect::<Vec<_>>().join(", ")
+        );
+        let mut disp: Vec<String> = p.pk.iter().map(|k| format!("CONCAT({}, CAST({} AS CHAR))", lit(&format!("{k}=")), q(k))).collect();
+        disp.extend(
+            ff.cols
+                .iter()
+                .zip(&ff.filled)
+                .map(|(c, f)| format!("IF({f}, CONCAT({}, CAST({} AS CHAR)), NULL)", lit(&format!("{c}=")), q(c))),
+        );
+        // `from` bisa sudah memuat WHERE filter pengguna: saring di luar derived table.
+        let inner = format!("SELECT {combo} AS combo, {many} AS n, CONCAT_WS(', ', {}) AS d FROM {}", disp.join(", "), p.from);
+        let groups: Vec<(String, u64)> = src
+            .query(format!("SELECT x.combo, COUNT(*) FROM ({inner}) x WHERE x.n > 1 GROUP BY x.combo ORDER BY COUNT(*) DESC, x.combo"))
+            .map_err(|e| format!("Pemeriksaan kolom terisi '{}' gagal: {e}", pl.target.name))?;
+        for (key, rows) in groups {
+            let examples: Vec<String> = src
+                .query(format!("SELECT x.d FROM ({inner}) x WHERE x.n > 1 AND x.combo = {} LIMIT {MAX_EXAMPLES}", lit(&key)))
+                .map_err(|e| format!("Pemeriksaan kolom terisi '{}' gagal: {e}", pl.target.name))?;
+            let cols: Vec<String> = key.split(',').map(String::from).collect();
+            let shown = cols.join(" + ");
+            let ex = examples.iter().take(5).map(|e| format!("[{e}]")).collect::<Vec<_>>().join(", ");
+            let more = if rows as usize > examples.len().min(5) { " …" } else { "" };
+            let pick = ff.rules.get(&key).cloned();
+            let msg = format!("{rows} baris terisi bersamaan di {shown}. Contoh: {ex}{more}");
+            let pick = match (&pick, ff.on_conflict.as_str()) {
+                (Some(c), _) => {
+                    issues.push(Issue::new("info", "kolom-terisi", &obj, format!("{msg} → diakui {c}.")));
+                    pick
+                }
+                (None, "first") => {
+                    issues.push(Issue::new("warn", "kolom-terisi", &obj, format!("{msg} → dipakai {} (pertama pada urutan).", cols[0])));
+                    Some(cols[0].clone())
+                }
+                _ => {
+                    issues.push(Issue::new(
+                        "error",
+                        "kolom-terisi",
+                        &obj,
+                        format!("{msg}. Pilih kolom yang diakui, atau \"Pakai yang pertama\"."),
+                    ));
+                    None
+                }
+            };
+            out.push(FfConflict { target: pl.target.name.clone(), sources: ff.cols.clone(), cols, rows, examples, pick });
+        }
+    }
+    Ok(out)
 }
 
 // --------------------------------------------------------------------------
@@ -295,7 +497,8 @@ pub fn valuemap_sql(m: &Mapping, src: &HashMap<String, ColInfo>) -> Result<(Stri
             return Err(format!("Kolom tujuan '{col}': nilai asal '{}' terdaftar lebih dari sekali.", e.from));
         }
     }
-    let src_q = q(&c.name);
+    // Nilai kosong/spasi → NULL: tidak perlu didaftarkan dan tidak dihitung "belum terdaftar".
+    let src_q = if m.empty_as_null { format!("IF(TRIM(CAST({c} AS CHAR)) = '', NULL, {c})", c = q(&c.name)) } else { q(&c.name) };
     let key = lookup_norm(&src_q, loose);
     let known: Vec<String> = m.value_map.iter().map(|e| lookup_norm(&lit(&e.from), loose)).collect();
     let arms: String = m
@@ -438,7 +641,26 @@ pub fn lookup_sql(m: &Mapping, n: &mut usize, src_db: &str, tgt_db: &str) -> Res
     if !m.transforms.is_empty() {
         return Err(format!("Kolom tujuan '{col}': transformasi tidak bisa dipakai bersama lookup (gunakan pencocokan longgar)."));
     }
-    let mut inputs: Vec<String> = m.sources.iter().map(|s| q(s)).collect();
+    // Nilai kosong/spasi → NULL (kunci NULL = tidak dicari, bukan "tidak ketemu").
+    let mut inputs: Vec<String> = m
+        .sources
+        .iter()
+        .map(|s| if m.empty_as_null { format!("IF(TRIM(CAST({c} AS CHAR)) = '', NULL, {c})", c = q(s)) } else { q(s) })
+        .collect();
+    let mut uniq = HashSet::new();
+    if let Some(d) = m.sources.iter().find(|s| !uniq.insert(s.as_str())) {
+        return Err(format!("Kolom tujuan '{col}': kolom asal '{d}' dipilih lebih dari sekali untuk kunci lookup."));
+    }
+    for (i, st) in m.lookup.iter().enumerate() {
+        let mut u = HashSet::new();
+        if let Some(d) = st.match_cols.iter().find(|c| !c.is_empty() && !u.insert(c.as_str())) {
+            return Err(format!(
+                "Kolom tujuan '{col}', langkah {}: kolom pencocok '{d}' dipilih lebih dari sekali ({}). Pilih kolom yang berbeda untuk tiap bagian kunci.",
+                i + 1,
+                st.match_cols.join("+")
+            ));
+        }
+    }
     let mut out = LookupSql { expr: String::new(), joins: String::new(), src_steps: vec![], tgt: None };
     for (i, st) in m.lookup.iter().enumerate() {
         let want = if i == 0 { m.sources.len() } else { 1 };
@@ -768,7 +990,12 @@ pub fn prepare(spec: &TransferSpec, src: &mut Conn, tgt: &mut Conn) -> Result<Pr
         }
         let mut lookup = None;
         let mut vmap = None;
-        let (expr, src_class) = if m.mode == "valuemap" {
+        let mut ff = None;
+        let (expr, src_class) = if m.mode == "firstfilled" {
+            let (e, class, f) = firstfilled_sql(m, &src_map)?;
+            ff = Some(f);
+            (e, class)
+        } else if m.mode == "valuemap" {
             if m.on_missing == "null" && !tc.nullable {
                 return Err(format!(
                     "Kolom tujuan '{}' NOT NULL: pilihan 'isi NULL' untuk nilai tak terdaftar tidak bisa dipakai.",
@@ -848,6 +1075,7 @@ pub fn prepare(spec: &TransferSpec, src: &mut Conn, tgt: &mut Conn) -> Result<Pr
             tgt_lookup,
             null_missing: m.mode == "lookup" && m.on_missing == "null",
             vmap,
+            ff,
         });
     }
 
@@ -908,7 +1136,7 @@ pub fn prepare(spec: &TransferSpec, src: &mut Conn, tgt: &mut Conn) -> Result<Pr
     };
     let select_sql = select_sql(&plans, &from);
 
-    Ok(Prepared { plans, issues, from, select_sql, src_engine, tgt_engine })
+    Ok(Prepared { pk, plans, issues, from, select_sql, src_engine, tgt_engine })
 }
 
 // --------------------------------------------------------------------------
@@ -1017,6 +1245,8 @@ pub struct Preflight {
     pub deep: bool,
     pub src_engine: String,
     pub tgt_engine: String,
+    /// Kombinasi kolom yang terisi bersamaan (mode "pilih kolom terisi pertama"), hanya pada validasi penuh.
+    pub ff_conflicts: Vec<FfConflict>,
 }
 
 pub fn preflight(spec: &TransferSpec, deep: bool) -> Result<Preflight, String> {
@@ -1027,12 +1257,14 @@ pub fn preflight(spec: &TransferSpec, deep: bool) -> Result<Preflight, String> {
     let _running = Running::new(&[(&sc, src.connection_id()), (&tc, tgt.connection_id())]);
     let mut p = prepare(spec, &mut src, &mut tgt)?;
     let mut issues = p.issues.clone();
-    let has_lookup = p.plans.iter().any(|pl| pl.tgt_lookup.is_some() || !pl.src_steps.is_empty() || pl.vmap.is_some());
+    let has_lookup = p.plans.iter().any(|pl| pl.tgt_lookup.is_some() || !pl.src_steps.is_empty() || pl.vmap.is_some() || pl.ff.is_some());
 
     begin_snapshot(&mut src)?;
+    let mut ff_conflicts = Vec::new();
     if deep {
         resolve_lookups(&mut src, &mut p, &mut issues, &spec.tgt_table)?;
         check_valuemaps(&mut src, &p, &mut issues, &spec.tgt_table)?;
+        ff_conflicts = check_firstfilled(&mut src, &p, &mut issues, &spec.tgt_table)?;
     }
     let rows: Vec<Row> = src.query(format!("{} LIMIT 10", p.select_sql)).map_err(|e| format!("Query sumber gagal: {e}"))?;
     let sample_rows = rows
@@ -1076,6 +1308,7 @@ pub fn preflight(spec: &TransferSpec, deep: bool) -> Result<Preflight, String> {
         src_engine: p.src_engine.clone(),
         tgt_engine: p.tgt_engine.clone(),
         issues,
+        ff_conflicts,
     })
 }
 
@@ -1193,6 +1426,7 @@ fn run(spec: &TransferSpec, job: &str, progress: &dyn Fn(Progress), rep: &mut Re
     begin_snapshot(&mut src)?;
     resolve_lookups(&mut src, &mut p, &mut rep.issues, &spec.tgt_table)?;
     check_valuemaps(&mut src, &p, &mut rep.issues, &spec.tgt_table)?;
+    check_firstfilled(&mut src, &p, &mut rep.issues, &spec.tgt_table)?;
     rep.select_sql = p.select_sql.clone();
     let an = analyze(&mut src, &p, &mut rep.issues, &spec.tgt_table).map_err(|e| {
         if CANCEL.load(Ordering::SeqCst) {
@@ -1556,6 +1790,7 @@ mod tests {
             tgt_lookup: Some(t),
             null_missing,
             vmap: None,
+            ff: None,
         };
         let plans = vec![ColPlan { tgt_lookup: None, ..mk(false, t) }, {
             let mut t2 = lookup_sql(&lk(&["kota"], vec![step("tgt", "kotas", &["nama"], "id")]), &mut 0, "s", "t").unwrap().tgt.unwrap();
@@ -1639,5 +1874,134 @@ mod tests {
         let mut om = vm(&["agama"], &[("1", Some("a"))]);
         om.on_missing = "abaikan".into();
         assert!(bad(om).contains("tidak dikenal"));
+    }
+    fn ff(sources: &[&str], labels: &[(&str, &str)]) -> Mapping {
+        Mapping {
+            target: "exit_type".into(),
+            mode: "firstfilled".into(),
+            sources: sources.iter().map(|s| s.to_string()).collect(),
+            value_map: labels.iter().map(|(f, t)| ValueMapEntry { from: f.to_string(), to: Some(t.to_string()) }).collect(),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn firstfilled_expression_value_and_label() {
+        let mut src = HashMap::new();
+        for c in ["tgk", "tgp", "tph"] {
+            src.insert(c.to_string(), col(c, "date"));
+        }
+        src.insert("ket".to_string(), col("ket", "str"));
+        let f = |c: &str| filled_cond(&format!("`{c}`"));
+        assert_eq!(f("tgk"), "(`tgk` IS NOT NULL AND TRIM(CAST(`tgk` AS CHAR)) <> '' AND CAST(`tgk` AS CHAR) NOT LIKE '0000-00-00%')");
+
+        // Nilai kolom yang terisi (exit_date): kelas mengikuti kolom asal bila seragam.
+        let (e, class, info) = firstfilled_sql(&ff(&["tgk", "tgp", "tph"], &[]), &src).unwrap();
+        assert_eq!(e, format!("CASE WHEN {} THEN `tgk` WHEN {} THEN `tgp` WHEN {} THEN `tph` END", f("tgk"), f("tgp"), f("tph")));
+        assert_eq!((class.as_str(), info.on_conflict.as_str(), info.filled.len()), ("date", "error", 3));
+
+        // Label kolom yang terisi (exit_type).
+        let labels = [("tgk", "resigned"), ("tgp", "retired"), ("tph", "terminated")];
+        let (e, class, _) = firstfilled_sql(&ff(&["tgk", "tgp", "tph"], &labels), &src).unwrap();
+        assert_eq!(
+            e,
+            format!("CASE WHEN {} THEN 'resigned' WHEN {} THEN 'retired' WHEN {} THEN 'terminated' END", f("tgk"), f("tgp"), f("tph"))
+        );
+        assert_eq!(class, "str");
+        // Kelas campuran → str.
+        assert_eq!(firstfilled_sql(&ff(&["tgk", "ket"], &[]), &src).unwrap().1, "str");
+    }
+
+    #[test]
+    fn firstfilled_rules_rejected() {
+        let mut src = HashMap::new();
+        for c in ["tgk", "tgp"] {
+            src.insert(c.to_string(), col(c, "date"));
+        }
+        src.insert("foto".to_string(), col("foto", "bin"));
+        let bad = |m: Mapping| firstfilled_sql(&m, &src).err().unwrap_or_default();
+        assert!(bad(ff(&["tgk"], &[])).contains("minimal 2 kolom"));
+        assert!(bad(ff(&["tgk", "tgk"], &[])).contains("lebih dari sekali"));
+        assert!(bad(ff(&["tgk", "nope"], &[])).contains("tidak ada"));
+        assert!(bad(ff(&["tgk", "foto"], &[])).contains("tidak didukung"));
+        assert!(bad(ff(&["tgk", "tgp"], &[("tgk", "a")])).contains("tepat satu label"));
+        assert!(bad(ff(&["tgk", "tgp"], &[("tgk", "a"), ("tgp", "")])).contains("belum diisi"));
+        assert!(bad(ff(&["tgk", "tgp"], &[("tgk", "a"), ("tgp", "b"), ("zzz", "c")])).contains("bukan kolom asal"));
+        let mut tf = ff(&["tgk", "tgp"], &[]);
+        tf.transforms = vec!["trim".into()];
+        assert!(bad(tf).contains("transformasi"));
+        let mut oc = ff(&["tgk", "tgp"], &[]);
+        oc.on_conflict = "terserah".into();
+        assert!(bad(oc).contains("tidak dikenal"));
+    }
+    #[test]
+    fn firstfilled_conflict_rules() {
+        let mut src = HashMap::new();
+        for c in ["tgk", "tgp", "tph"] {
+            src.insert(c.to_string(), col(c, "date"));
+        }
+        let f = |c: &str| filled_cond(&format!("`{c}`"));
+        let mut m = ff(&["tgk", "tgp", "tph"], &[("tgk", "resigned"), ("tgp", "retired"), ("tph", "terminated")]);
+        // Kolom aturan ditulis dalam urutan apa pun; kuncinya mengikuti urutan kolom asal.
+        m.conflict_rules = vec![ConflictRule { cols: vec!["tgp".into(), "tgk".into()], pick: "tgp".into() }];
+        let (e, _, info) = firstfilled_sql(&m, &src).unwrap();
+        assert!(
+            e.starts_with(&format!(
+                "CASE WHEN {} AND {} AND NOT {} THEN 'retired' WHEN {} THEN 'resigned'",
+                f("tgk"),
+                f("tgp"),
+                f("tph"),
+                f("tgk")
+            )),
+            "{e}"
+        );
+        assert_eq!(info.rules.get("tgk,tgp").map(String::as_str), Some("tgp"));
+
+        let bad = |rules: Vec<ConflictRule>| {
+            let mut m = ff(&["tgk", "tgp", "tph"], &[]);
+            m.conflict_rules = rules;
+            firstfilled_sql(&m, &src).err().unwrap_or_default()
+        };
+        let r = |cols: &[&str], pick: &str| ConflictRule { cols: cols.iter().map(|s| s.to_string()).collect(), pick: pick.into() };
+        assert!(bad(vec![r(&["tgk"], "tgk")]).contains("minimal 2"));
+        assert!(bad(vec![r(&["tgk", "zzz"], "tgk")]).contains("minimal 2"));
+        assert!(bad(vec![r(&["tgk", "tgp"], "tph")]).contains("bukan bagian"));
+        assert!(bad(vec![r(&["tgk", "tgp"], "tgk"), r(&["tgp", "tgk"], "tgp")]).contains("lebih dari sekali"));
+    }
+
+    #[test]
+    fn lookup_empty_as_null() {
+        let mut m = lk(&["kota"], vec![step("tgt", "kotas", &["nama"], "id")]);
+        m.empty_as_null = true;
+        let ls = lookup_sql(&m, &mut 0, "s", "t").unwrap();
+        assert_eq!(ls.expr, lookup_norm("IF(TRIM(CAST(`kota` AS CHAR)) = '', NULL, `kota`)", true));
+    }
+
+    #[test]
+    fn valuemap_empty_digits_and_duplicate_keys() {
+        let mut src = HashMap::new();
+        src.insert("agama".to_string(), col("agama", "str"));
+        let mut m = vm(&["agama"], &[("I", Some("islam"))]);
+        m.empty_as_null = true;
+        let (e, v) = valuemap_sql(&m, &src).unwrap();
+        let eff = "IF(TRIM(CAST(`agama` AS CHAR)) = '', NULL, `agama`)";
+        assert!(e.starts_with(&format!("CASE {} WHEN", lookup_norm(eff, true))), "{e}");
+        assert_eq!(v.src, eff);
+
+        let mut s2 = HashMap::new();
+        s2.insert("ktp".to_string(), col("ktp", "str"));
+        let t = Mapping {
+            target: "ktp_number".into(),
+            mode: "column".into(),
+            sources: vec!["ktp".into()],
+            transforms: vec!["digits_only".into()],
+            ..Default::default()
+        };
+        assert_eq!(build_expr(&t, &s2).unwrap().0, "REGEXP_REPLACE(`ktp`, '[^0-9]', '')");
+
+        let dup = lk(&["a", "b"], vec![step("tgt", "departments", &["code", "code"], "id")]);
+        assert!(lookup_sql(&dup, &mut 0, "s", "t").err().unwrap_or_default().contains("'code' dipilih lebih dari sekali"));
+        let dup_src = lk(&["a", "a"], vec![step("tgt", "departments", &["x", "y"], "id")]);
+        assert!(lookup_sql(&dup_src, &mut 0, "s", "t").err().unwrap_or_default().contains("kolom asal 'a'"));
     }
 }

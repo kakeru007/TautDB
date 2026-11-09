@@ -1010,6 +1010,7 @@ const TRANSFORMS = [
   ['strip_html', 'Hapus tag HTML'],
   ['upper', 'HURUF BESAR'],
   ['lower', 'huruf kecil'],
+  ['digits_only', 'Hapus selain angka (mis. NIK)'],
 ];
 
 $('tr-src').addEventListener('change', safe(async () => { await fillDbSelect($('tr-src'), $('tr-src-db')); await trDbChanged('src'); }));
@@ -1115,6 +1116,7 @@ async function lkLoadCols(side, table) {
 
 function lkCell(m, idx, t) {
   lkNormalize(m);
+  if (m.empty_as_null === undefined) m.empty_as_null = !!t.nullable;
   const a = `data-i="${idx}"`;
   const chips = `<div class="chips"><span class="hint">Kolom asal</span>${m.sources.map((s, j) => `<span class="chip"><span class="ord">${j + 1}.</span>${esc(s)}<button ${a} data-k="rm" data-j="${j}" title="Hapus">✕</button></span>`).join('')}
     <select ${a} data-k="add" style="max-width:170px">${srcOptions('', m.sources.length ? '+ kunci gabungan' : '+ pilih kolom asal')}</select></div>`;
@@ -1151,6 +1153,7 @@ function lkCell(m, idx, t) {
       <select ${a} data-k="lk-match">
         <option value="loose" ${m.match_mode !== 'exact' ? 'selected' : ''}>Abaikan spasi tepi &amp; huruf besar/kecil</option>
         <option value="exact" ${m.match_mode === 'exact' ? 'selected' : ''}>Persis</option></select>
+      <label class="check small" title="Teks kosong/spasi di kolom asal dianggap NULL (tidak dicari). Nilai lain yang tidak ketemu tetap mengikuti pilihan di sebelahnya."><input type="checkbox" ${a} data-k="lk-empty" ${m.empty_as_null ? 'checked' : ''}> Nilai kosong → NULL</label>
       <span class="hint">Bila tidak ketemu</span>
       <select ${a} data-k="lk-missing">
         <option value="error" ${m.on_missing !== 'null' ? 'selected' : ''}>Blokir transfer</option>
@@ -1166,6 +1169,7 @@ const enumMembers = (ct) => {
 
 function vmCell(m, idx, t) {
   m.value_map ||= [];
+  if (m.empty_as_null === undefined) m.empty_as_null = !!t.nullable;
   m.match_mode ||= 'loose';
   m.on_missing ||= 'error';
   const a = `data-i="${idx}"`;
@@ -1194,6 +1198,7 @@ function vmCell(m, idx, t) {
       <select ${a} data-k="vm-match">
         <option value="loose" ${m.match_mode !== 'exact' ? 'selected' : ''}>Abaikan spasi tepi &amp; huruf besar/kecil</option>
         <option value="exact" ${m.match_mode === 'exact' ? 'selected' : ''}>Persis</option></select>
+      <label class="check small" title="Teks kosong/spasi di kolom asal menjadi NULL tanpa perlu didaftarkan."><input type="checkbox" ${a} data-k="vm-empty-null" ${m.empty_as_null ? 'checked' : ''} ${t.nullable ? '' : 'disabled title="Kolom tujuan NOT NULL"'}> Nilai kosong → NULL</label>
       <span class="hint">Nilai tak terdaftar</span>
       <select ${a} data-k="vm-missing">
         <option value="error" ${m.on_missing === 'error' ? 'selected' : ''}>Blokir transfer</option>
@@ -1214,6 +1219,7 @@ async function vmFetch(m, name) {
   let nulls = 0, merged = 0;
   for (const v of r.values) {
     if (v.value == null) { nulls = v.count; continue; }
+    if (m.empty_as_null && v.value.trim() === '') { nulls += v.count; continue; }
     let e = byKey.get(norm(v.value));
     if (e) { if (e.from !== v.value && counts[e.from] != null) merged++; }
     else { e = { from: v.value, to: '' }; m.value_map.push(e); byKey.set(norm(v.value), e); }
@@ -1221,17 +1227,115 @@ async function vmFetch(m, name) {
   }
   tr.vmCounts[name] = counts;
   renderMapping();
-  toast(`${fmt(m.value_map.length)} nilai diambil${nulls ? ` (+ ${fmt(nulls)} baris NULL, tidak perlu dipetakan)` : ''}${merged ? `; ${fmt(merged)} nilai digabung karena hanya beda spasi/huruf` : ''}. Isi nilai tujuan tiap baris.`);
+  toast(`${fmt(m.value_map.length)} nilai diambil${nulls ? ` (+ ${fmt(nulls)} baris NULL/kosong, tidak perlu dipetakan)` : ''}${merged ? `; ${fmt(merged)} nilai digabung karena hanya beda spasi/huruf` : ''}. Isi nilai tujuan tiap baris.`);
   if (r.truncated) toast('Ada lebih dari 200 nilai berbeda — hanya 200 teratas yang ditampilkan.', 'err');
 }
 
 /** Pemetaan ganti nilai yang masih berisi nilai tujuan kosong (belum diisi) tidak boleh dijalankan diam-diam. */
 function vmCheck() {
   for (const [target, m] of Object.entries(tr.map)) {
+    if (m.mode === 'firstfilled') {
+      if (m.ff_labels && (m.value_map || []).some((x) => x.to === '')) throw `Kolom ${target}: label untuk kolom asal "${m.value_map.find((x) => x.to === '').from}" belum diisi.`;
+      continue;
+    }
     if (m.mode !== 'valuemap') continue;
     const e = m.value_map.find((x) => x.to === '');
     if (e) throw `Kolom ${target}: nilai tujuan untuk "${e.from === '' ? '(kosong)' : e.from}" belum diisi. Isi nilainya, atau centang NULL.`;
   }
+}
+
+/* ---- Pilih kolom terisi pertama: mis. tgk/tgp/tph → exit_type (label) + exit_date (nilai) ---- */
+/** Susun ulang label agar tepat satu per kolom asal (hanya saat keluaran = label). */
+function ffSync(m) {
+  if (!m.ff_labels) { m.value_map = []; return; }
+  const old = new Map((m.value_map || []).map((e) => [e.from, e.to]));
+  m.value_map = m.sources.map((c) => ({ from: c, to: old.get(c) ?? '' }));
+}
+
+function ffCell(m, idx, t) {
+  m.on_conflict ||= 'error';
+  m.ff_labels ??= (m.value_map || []).length > 0;
+  ffSync(m);
+  const a = `data-i="${idx}"`;
+  const members = enumMembers(t.col_type);
+  const rows = m.sources.map((c, j) => {
+    const d = `${a} data-j="${j}"`;
+    const lbl = m.ff_labels ? m.value_map[j].to : null;
+    return `<div class="vm-row">
+      <span class="badge">${j + 1}</span><span class="mono ff-col">${esc(c)}</span>
+      ${m.ff_labels ? `<span class="hint">→ label</span><input class="vm-to mono ${lbl === '' ? 'vm-empty' : ''}" ${d} data-k="ff-label" value="${esc(lbl)}" placeholder="mis. resigned" ${members ? `list="vm-dl-${idx}"` : ''}>` : ''}
+      <button class="btn small ghost" ${d} data-k="ff-up" title="Naikkan prioritas" ${j === 0 ? 'disabled' : ''}>▲</button>
+      <button class="btn small ghost" ${d} data-k="ff-rm" title="Hapus kolom">✕</button></div>`;
+  }).join('');
+  return `<div class="lk">
+    <div class="inline"><span class="hint">Hasil</span>
+      <select ${a} data-k="ff-out">
+        <option value="value" ${!m.ff_labels ? 'selected' : ''}>Nilai kolom yang terisi (mis. tanggal)</option>
+        <option value="label" ${m.ff_labels ? 'selected' : ''}>Label kolom yang terisi (mis. jenis keluar)</option></select></div>
+    ${members ? `<datalist id="vm-dl-${idx}">${members.map((x) => `<option value="${esc(x)}"></option>`).join('')}</datalist>` : ''}
+    <div class="vm-rows">${rows || '<span class="muted small">Pilih kolom asal berurutan; yang pertama terisi menang.</span>'}</div>
+    <div class="inline"><select ${a} data-k="ff-add" style="max-width:220px">${srcOptions('', '+ tambah kolom asal')}</select>
+      <span class="hint">Urutan = prioritas. Dianggap kosong: NULL, teks kosong/spasi, tanggal 0000-00-00.</span></div>
+    <div class="inline lk-opts"><span class="hint">Bila lebih dari satu terisi</span>
+      <select ${a} data-k="ff-conflict">
+        <option value="error" ${m.on_conflict !== 'first' ? 'selected' : ''}>Blokir transfer</option>
+        <option value="first" ${m.on_conflict === 'first' ? 'selected' : ''}>Pakai yang pertama</option></select></div>
+    ${(m.conflict_rules || []).length ? `<div class="chips"><span class="hint">Diakui saat bentrok</span>${m.conflict_rules.map((r, j) => `<span class="chip">${esc(r.cols.join(' + '))} → <b>${esc(r.pick)}</b><button ${a} data-k="ff-rmrule" data-j="${j}" title="Hapus aturan">✕</button></span>`).join('')}</div>` : ''}
+    <span class="hint">Kombinasi yang bentrok dan pilihan kolom yang diakui muncul di hasil Validasi Penuh.</span></div>`;
+}
+
+/** Kolom tujuan lain bermode sama dengan kolom asal yang sama (mis. exit_type & exit_date): pengaturan bentrok disamakan. */
+const ffKey = (m) => [...m.sources].sort().join(',');
+function ffShare(m, apply) {
+  for (const o of Object.values(tr.map)) if (o.mode === 'firstfilled' && ffKey(o) === ffKey(m)) apply(o);
+}
+function ffSetRule(sources, cols, pick) {
+  const key = (c) => [...c].sort().join(',');
+  ffShare({ sources }, (o) => {
+    o.conflict_rules = (o.conflict_rules || []).filter((r) => key(r.cols) !== key(cols));
+    if (pick) o.conflict_rules.push({ cols: [...cols], pick });
+  });
+}
+
+/** Kelompokkan bentrok per (kolom asal, kombinasi): exit_type & exit_date berbagi satu keputusan. */
+function ffGroups(r) {
+  const seen = new Map();
+  for (const c of r.ff_conflicts || []) {
+    const k = [...c.sources].sort().join(',') + '|' + c.cols.join(',');
+    const e = seen.get(k) || { ...c, targets: [] };
+    e.targets.push(c.target);
+    seen.set(k, e);
+  }
+  return [...seen.values()];
+}
+
+function ffConflictsView(r) {
+  const groups = ffGroups(r);
+  if (!groups.length) return '';
+  return `<h3>Baris dengan lebih dari satu kolom terisi</h3>
+    <p class="hint">Pilih kolom yang diakui untuk tiap kombinasi. Pilihan berlaku untuk semua kolom tujuan dengan kolom asal yang sama; lalu jalankan Validasi Penuh lagi.</p>
+    <div class="table-wrap"><table>
+      <thead><tr><th>Kolom terisi bersamaan</th><th>Baris</th><th>Kolom tujuan</th><th>Akui kolom</th><th>Contoh baris</th></tr></thead>
+      <tbody>${groups.map((c, j) => `<tr>
+        <td class="mono">${esc(c.cols.join(' + '))}</td>
+        <td class="num">${fmt(c.rows)}</td>
+        <td class="mono small">${esc(c.targets.join(', '))}</td>
+        <td><select class="ff-pick" data-c="${j}">
+          <option value="" ${c.pick ? '' : 'selected'}>— belum dipilih —</option>
+          ${c.cols.map((x) => `<option value="${esc(x)}" ${c.pick === x ? 'selected' : ''}>${esc(x)}</option>`).join('')}</select></td>
+        <td class="small"><details><summary>${fmt(c.examples.length)} contoh${c.rows > c.examples.length ? ` dari ${fmt(c.rows)}` : ''}</summary>
+          <div class="mono">${c.examples.map((x) => esc(x)).join('<br>')}</div></details></td></tr>`).join('')}</tbody>
+    </table></div>`;
+}
+
+function ffBindConflicts(r) {
+  const groups = ffGroups(r);
+  $$('#tr-result select.ff-pick').forEach((sel) => sel.addEventListener('change', () => {
+    const c = groups[Number(sel.dataset.c)];
+    ffSetRule(c.sources, c.cols, sel.value);
+    renderMapping();
+    toast(sel.value ? `${c.cols.join(' + ')} → diakui ${sel.value}. Jalankan Validasi Penuh lagi.` : 'Pilihan dihapus.');
+  }));
 }
 
 const isRequired = (t) => !t.nullable && t.default == null && !/auto_increment/i.test(t.extra) && !/GENERATED|VIRTUAL|PERSISTENT|STORED/i.test(t.extra);
@@ -1264,8 +1368,9 @@ function renderMapping() {
     else if (m.mode === 'null') srcCell = '<span class="muted">NULL</span>';
     else if (m.mode === 'lookup') srcCell = lkCell(m, idx, t);
     else if (m.mode === 'valuemap') srcCell = vmCell(m, idx, t);
+    else if (m.mode === 'firstfilled') srcCell = ffCell(m, idx, t);
     else srcCell = `<span class="muted small">${required ? '⚠ wajib diisi — pilih sumber data' : 'tidak diisi (pakai default kolom)'}</span>`;
-    const tfCell = isMapped && m.mode !== 'null' && m.mode !== 'lookup' && m.mode !== 'valuemap' ? `<details class="tf"><summary>${m.transforms.length ? m.transforms.length + ' aktif' : '+ tambah'} ▾</summary>
+    const tfCell = isMapped && m.mode !== 'null' && m.mode !== 'lookup' && m.mode !== 'valuemap' && m.mode !== 'firstfilled' ? `<details class="tf"><summary>${m.transforms.length ? m.transforms.length + ' aktif' : '+ tambah'} ▾</summary>
       ${TRANSFORMS.map(([k, l]) => `<label class="check"><input type="checkbox" data-i="${idx}" data-k="tf" value="${k}" ${m.transforms.includes(k) ? 'checked' : ''}> ${l}</label>`).join('')}</details>` : '';
     return `<tr class="${isMapped ? '' : 'unmapped'} ${required ? 'required' : ''}" data-name="${esc(t.name)}">
       <td><div class="colname">${esc(t.name)}</div><div class="coltype">${esc(t.col_type)}</div><div>${badges}</div></td>
@@ -1277,6 +1382,7 @@ function renderMapping() {
         <option value="null" ${m.mode === 'null' ? 'selected' : ''}>NULL</option>
         <option value="lookup" ${m.mode === 'lookup' ? 'selected' : ''}>Lookup (cari id/nilai)</option>
         <option value="valuemap" ${m.mode === 'valuemap' ? 'selected' : ''}>Ganti nilai (kode → nilai)</option>
+        <option value="firstfilled" ${m.mode === 'firstfilled' ? 'selected' : ''}>Pilih kolom terisi pertama</option>
       </select>`}</td>
       <td>${srcCell}</td>
       <td>${tfCell}</td></tr>`;
@@ -1297,6 +1403,7 @@ $('tr-mapping').addEventListener('change', (e) => {
     if (m.mode === 'concat' && prev !== 'concat' && !m.sources.length) m.sources = [];
     if (m.mode === 'lookup' && prev !== 'lookup') {
       m.transforms = [];
+      m.empty_as_null = !!tr.tgtCols[i].nullable;
       m.lookup = [lkStep()];
       lkSuggest(m, name);
     }
@@ -1307,7 +1414,25 @@ $('tr-mapping').addEventListener('change', (e) => {
       m.match_mode = 'loose';
       m.on_missing = 'error';
     }
+    if (m.mode === 'firstfilled' && prev !== 'firstfilled') {
+      m.transforms = [];
+      m.conflict_rules = [];
+      m.value_map = [];
+      m.ff_labels = false;
+      m.on_conflict = 'error';
+    }
     if (!m.mode) delete tr.map[name];
+  } else if (k.startsWith('ff-')) {
+    if (k === 'ff-add') { if (el.value && !m.sources.includes(el.value)) { m.sources.push(el.value); m.conflict_rules = []; } }
+    else if (k === 'ff-out') m.ff_labels = el.value === 'label';
+    else if (k === 'ff-conflict') ffShare(m, (o) => { o.on_conflict = el.value; });
+    else if (k === 'ff-label') {
+      const e = m.value_map.find((x) => x.from === m.sources[Number(el.dataset.j)]);
+      if (e) e.to = el.value;
+      saveMap(); invalidatePreflight(); el.classList.toggle('vm-empty', el.value === '');
+      return;
+    } else return;
+    ffSync(m);
   } else if (k.startsWith('vm-')) {
     const j = Number(el.dataset.j);
     if (k === 'vm-src') { m.sources = el.value ? [el.value] : []; delete tr.vmCounts[name]; }
@@ -1316,6 +1441,10 @@ $('tr-mapping').addEventListener('change', (e) => {
     else if (k === 'vm-null') m.value_map[j].to = el.checked ? null : '';
     else if (k === 'vm-match') m.match_mode = el.value;
     else if (k === 'vm-missing') m.on_missing = el.value;
+    else if (k === 'vm-empty-null') {
+      m.empty_as_null = el.checked;
+      if (el.checked) m.value_map = m.value_map.filter((e) => e.from.trim() !== '');
+    }
     else return;
   } else if (k.startsWith('lk-')) {
     const s = m.lookup?.[Number(el.dataset.j)];
@@ -1325,6 +1454,7 @@ $('tr-mapping').addEventListener('change', (e) => {
     else if (k === 'lk-result') s.result_col = el.value;
     else if (k === 'lk-match') m.match_mode = el.value;
     else if (k === 'lk-missing') m.on_missing = el.value;
+    else if (k === 'lk-empty') m.empty_as_null = el.checked;
   } else if (k === 'src1') m.sources = el.value ? [el.value] : [];
   else if (k === 'add' && el.value) m.sources.push(el.value);
   else if (k === 'sep') { m.separator = el.value; saveMap(); invalidatePreflight(); return; }
@@ -1346,6 +1476,9 @@ $('tr-mapping').addEventListener('click', (e) => {
   if (el.dataset.k === 'rm') m.sources.splice(Number(el.dataset.j), 1);
   else if (el.dataset.k === 'lk-addstep') m.lookup.push(lkStep('tgt'));
   else if (el.dataset.k === 'lk-rmstep') m.lookup.splice(1, 1);
+  else if (el.dataset.k === 'ff-rm') { m.sources.splice(Number(el.dataset.j), 1); m.conflict_rules = []; ffSync(m); }
+  else if (el.dataset.k === 'ff-rmrule') { const r = m.conflict_rules[Number(el.dataset.j)]; ffSetRule(m.sources, r.cols, ''); }
+  else if (el.dataset.k === 'ff-up') { const j = Number(el.dataset.j); if (j > 0) { [m.sources[j - 1], m.sources[j]] = [m.sources[j], m.sources[j - 1]]; ffSync(m); } }
   else if (el.dataset.k === 'vm-add') m.value_map.push({ from: '', to: '' });
   else if (el.dataset.k === 'vm-rm') m.value_map.splice(Number(el.dataset.j), 1);
   else if (el.dataset.k === 'vm-fetch') { busy(el, () => vmFetch(m, tr.tgtCols[el.dataset.i].name)); return; }
@@ -1394,6 +1527,7 @@ async function preflight(deep, btn) {
           <div class="detail">${r.source_rows != null ? fmt(r.source_rows) + ' baris akan ditransfer · ' : ''}tujuan saat ini ${fmt(r.target_rows)} baris · engine ${esc(r.src_engine)} → ${esc(r.tgt_engine)}</div>
         </div>
         ${issuesView(r.issues)}
+        ${ffConflictsView(r)}
         <h3>Contoh hasil (10 baris pertama)</h3>
         <div class="table-wrap" style="max-height:300px"><table>
           <thead><tr>${r.sample_columns.map((c) => `<th>${esc(c)}</th>`).join('')}</tr></thead>
@@ -1401,6 +1535,7 @@ async function preflight(deep, btn) {
         </table></div>
         <h3>SQL baca sumber</h3><div class="pre-wrap"><pre>${esc(r.select_sql)}</pre></div>
       </div>`;
+    ffBindConflicts(r);
     if (deep && r.can_run) {
       lastPreflight = { spec: JSON.stringify(spec), rows: r.source_rows, target: r.target_rows };
       $('tr-run').disabled = false;

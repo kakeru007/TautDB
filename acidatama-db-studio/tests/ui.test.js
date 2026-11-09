@@ -570,13 +570,15 @@ async function pick(id, text) {
   await row('religion').locator('button[data-k=vm-fetch]').click();
   const vmRows = row('religion').locator('.vm-row');
   await vmRows.first().waitFor();
-  if ((await vmRows.count()) !== 5) throw `daftar nilai asal harus 5 baris (I, K+'k ' digabung, H, 7, kosong), ada ${await vmRows.count()}`;
+  // "Nilai kosong → NULL" aktif otomatis (kolom tujuan boleh NULL): '' tidak perlu dipetakan.
+  if (!(await row('religion').locator('input[data-k=vm-empty-null]').isChecked())) throw 'opsi kosong → NULL harus aktif otomatis';
+  if ((await vmRows.count()) !== 4) throw `daftar nilai asal harus 4 baris (I, K+'k ' digabung, H, 7), ada ${await vmRows.count()}`;
   // Nilai tujuan masih kosong → ditolak di UI sebelum dikirim ke server.
   await page.evaluate(() => document.querySelectorAll('.toast').forEach((t) => t.remove()));
   await page.click('#tr-preview');
   await page.locator('.toast.err').first().waitFor({ timeout: 5000 });
   const enumMap = { I: 'islam', K: 'kristen', H: 'hindu', 7: 'lainnya' };
-  for (let i = 0; i < 5; i++) {
+  for (let i = 0; i < 4; i++) {
     const r = vmRows.nth(i);
     const from = await r.locator('.vm-from').inputValue();
     if (from === '') { await r.locator('input[data-k=vm-null]').check(); continue; }
@@ -596,6 +598,45 @@ async function pick(id, text) {
   console.log('Transfer ganti nilai:', vmVerdict);
   if (!/Terverifikasi/i.test(vmVerdict)) throw 'transfer ganti nilai tidak terverifikasi: ' + vmVerdict;
   await shot('10e-transfer-ganti-nilai');
+
+  // legacy.peg_keluar & app.pegawai_keluar disiapkan integration test (seed_firstfilled).
+  step('Transfer kustom: pilih kolom terisi pertama (tgk/tgp/tph → exit_type + exit_date)');
+  await pick('tr-src-table', 'peg_keluar');
+  await pick('tr-tgt-table', 'pegawai_keluar');
+  await row('exit_type').waitFor();
+  for (const target of ['exit_type', 'exit_date']) {
+    await row(target).locator('select[data-k=mode]').selectOption('firstfilled');
+    for (const c of ['tgk', 'tgp', 'tph']) await row(target).locator('select[data-k=ff-add]').selectOption(c);
+  }
+  await row('exit_type').locator('select[data-k=ff-out]').selectOption('label');
+  const labels = ['resigned', 'retired', 'terminated'];
+  for (let i = 0; i < 3; i++) {
+    await row('exit_type').locator('input[data-k=ff-label]').nth(i).fill(labels[i]);
+    await row('exit_type').locator('input[data-k=ff-label]').nth(i).press('Tab');
+  }
+  await page.click('#tr-preview');
+  await page.locator('#tr-result .verdict').waitFor({ timeout: 30000 });
+  // Baris dengan resign DAN phk terisi memblokir (default), lengkap dengan contoh.
+  if (!(await page.locator('#tr-run').isDisabled())) throw 'baris dengan lebih dari satu kolom terisi harus memblokir';
+  if (!(await page.locator('#tr-result').innerText()).includes('lebih dari satu kolom terisi')) throw 'temuan kolom terisi tidak ditampilkan';
+  // Panel bentrok: baris 6 (tgk + tph) tampil dengan nama kolom; akui tph (PHK) untuk exit_type & exit_date sekaligus.
+  const picks = page.locator('#tr-result select.ff-pick');
+  if ((await picks.count()) !== 1) throw `panel bentrok harus 1 kombinasi (tgk + tph), ada ${await picks.count()}`;
+  if (!(await page.locator('#tr-result').innerText()).includes('id=6, tgk=2019-01-01, tph=2019-02-02')) throw 'contoh baris bentrok tanpa nama kolom';
+  await picks.first().selectOption('tph');
+  if ((await row('exit_date').locator('.chip', { hasText: 'tph' }).count()) !== 1) throw 'aturan bentrok tidak ikut ke exit_date';
+  await page.click('#tr-preview');
+  await page.waitForTimeout(500);
+  await page.locator('#tr-result .verdict').waitFor({ timeout: 30000 });
+  if (await page.locator('#tr-run').isDisabled()) throw 'validasi kolom terisi gagal: ' + (await page.locator('#tr-result').innerText()).slice(0, 800);
+  await shot('10f-transfer-kolom-terisi-preflight');
+  await page.click('#tr-run');
+  await yes();
+  await page.locator('#tr-result .stats').waitFor({ timeout: 60000 });
+  const ffVerdict = await page.locator('#tr-result .verdict .big').first().innerText();
+  console.log('Transfer kolom terisi:', ffVerdict);
+  if (!/Terverifikasi/i.test(ffVerdict)) throw 'transfer kolom terisi tidak terverifikasi: ' + ffVerdict;
+  await shot('10g-transfer-kolom-terisi');
 
   step('Laporan & panduan');
   await page.keyboard.press('Meta+8');

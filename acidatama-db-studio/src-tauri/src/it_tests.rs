@@ -991,6 +991,7 @@ fn it_transfer_lookup() {
         tgt.query_drop(q).unwrap_or_else(|e| panic!("seed tujuan gagal: {e}\n{q}"));
     }
     seed_valuemap(&mut src, &mut tgt); // dipakai E2E UI (langkah "ganti nilai")
+    seed_firstfilled(&mut src, &mut tgt); // dipakai E2E UI (langkah "kolom terisi")
     let child = |maps: Vec<Mapping>| TransferSpec {
         src_table: "alamat_lama".into(),
         ..spec("alamats", [vec![map("id", "column", &["id"], &[]), map("jalan", "column", &["jalan"], &[])], maps].concat())
@@ -1065,6 +1066,20 @@ fn it_transfer_lookup() {
     let rows: Vec<(i32, String, String)> =
         tgt.query("SELECT p.id, c.kode_wil, c.kode FROM app.pegawai p JOIN app.cabang c ON c.id = p.cabang_id ORDER BY p.id").unwrap();
     assert_eq!(rows, vec![(1, "JK".into(), "02".into()), (2, "SB".into(), "01".into()), (3, "JK".into(), "01".into())]);
+
+    // 6b. Nilai kosong/spasi: tanpa opsi → "tidak ketemu" (blokir); dengan "kosong → NULL" lolos, nilai salah tetap memblokir.
+    src.query_drop("CREATE TABLE legacy.alamat_kosong (id INT PRIMARY KEY, kota VARCHAR(50) NULL) ENGINE=InnoDB").unwrap();
+    src.query_drop("INSERT INTO legacy.alamat_kosong VALUES (1,'Jakarta'),(2,''),(3,'   ')").unwrap();
+    let mk_empty = |empty: bool| {
+        let mut l = lookup_map("kota_id", &["kota"], &[("tgt", "kotas", &["nama"], "id")], "");
+        l.empty_as_null = empty;
+        TransferSpec { src_table: "alamat_kosong".into(), ..spec("alamats", vec![map("id", "column", &["id"], &[]), l]) }
+    };
+    assert!(!transfer::preflight(&mk_empty(false), true).unwrap().can_run);
+    let pf = transfer::preflight(&mk_empty(true), true).unwrap();
+    assert!(pf.can_run, "{:#?}", pf.issues);
+    src.query_drop("INSERT INTO legacy.alamat_kosong VALUES (4,'Bogor')").unwrap();
+    assert!(!transfer::preflight(&mk_empty(true), true).unwrap().can_run, "nilai yang salah tetap memblokir");
 
     // 7. Kolom hasil tujuan harus PRIMARY/UNIQUE satu kolom.
     let bad = child(vec![lookup_map("kota_id", &["kota"], &[("tgt", "cabang", &["kode"], "kode_wil")], "null")]);
@@ -1144,6 +1159,14 @@ fn it_transfer_gantinilai() {
     assert!(r.error.is_some());
     assert_eq!(db::count_rows(&mut tgt, "app", "pegawai2").unwrap(), 0);
 
+    // 1b. "Nilai kosong → NULL": '' tidak perlu didaftarkan dan tidak lagi memblokir (mode blokir tetap aktif).
+    let mut empty = mk("", "");
+    for m in empty.mappings.iter_mut().filter(|m| m.target == "religion") {
+        m.empty_as_null = true;
+    }
+    let pf = transfer::preflight(&empty, true).unwrap();
+    assert!(pf.can_run, "{:#?}", pf.issues);
+
     // 2. Isi NULL: '' → NULL; 'k ' cocok dengan 'K' (spasi & huruf diabaikan); terverifikasi.
     let r = transfer::execute(&mk("null", ""), "it", &log);
     assert_eq!(r.verdict, "TERVERIFIKASI", "{:#?}", r);
@@ -1192,6 +1215,122 @@ fn it_transfer_gantinilai() {
         ..spec("pegawai3", vec![map("id", "column", &["id"], &[]), value_map("religion", "agama", agama, "null", "")])
     };
     assert!(transfer::preflight(&nn, false).err().unwrap_or_default().contains("NOT NULL"));
+}
+
+// ============================================================================
+// Kolom terisi pertama: 3 kolom tanggal (tgk/tgp/tph) → exit_type + exit_date
+// ============================================================================
+
+/// Data uji "kolom terisi". Juga dipanggil it_transfer_lookup (test terakhir) agar tabelnya masih ada untuk E2E UI.
+fn seed_firstfilled(src: &mut mysql::Conn, tgt: &mut mysql::Conn) {
+    for q in [
+        "CREATE TABLE legacy.peg_keluar (id INT PRIMARY KEY, tgk DATE NULL, tgp DATE NULL, tph DATE NULL) ENGINE=InnoDB",
+        // 1 resign · 2 pensiun · 3 phk · 4 belum keluar (semua NULL) · 5 tanggal nol di tgk dan pensiun di tgp ·
+        // 6 bentrok: resign dan phk sama-sama terisi.
+        "INSERT INTO legacy.peg_keluar VALUES (1,'2020-03-01',NULL,NULL),(2,NULL,'2021-07-15',NULL),(3,NULL,NULL,'2022-11-30'),\
+         (4,NULL,NULL,NULL),(5,'0000-00-00','2023-05-05',NULL),(6,'2019-01-01',NULL,'2019-02-02')",
+    ] {
+        src.query_drop(q).unwrap_or_else(|e| panic!("seed gagal: {e}\n{q}"));
+    }
+    for q in [
+        "CREATE TABLE app.pegawai_keluar (id INT PRIMARY KEY, exit_type VARCHAR(12) NULL, exit_date DATE NULL) ENGINE=InnoDB",
+        "CREATE TABLE app.pegawai_keluar2 (id INT PRIMARY KEY, exit_type VARCHAR(12) NOT NULL, exit_date DATE NULL) ENGINE=InnoDB",
+    ] {
+        tgt.query_drop(q).unwrap_or_else(|e| panic!("seed tujuan gagal: {e}\n{q}"));
+    }
+}
+
+fn first_filled(target: &str, labels: &[(&str, &str)], on_conflict: &str) -> Mapping {
+    Mapping {
+        target: target.into(),
+        mode: "firstfilled".into(),
+        sources: ["tgk", "tgp", "tph"].iter().map(|s| s.to_string()).collect(),
+        value_map: labels.iter().map(|(f, t)| crate::transfer::ValueMapEntry { from: f.to_string(), to: Some(t.to_string()) }).collect(),
+        on_conflict: on_conflict.into(),
+        ..Default::default()
+    }
+}
+
+// Nama "firstfilled" agar berjalan SEBELUM it_transfer_lookup (urut abjad): E2E UI memakai data test yang terakhir.
+#[test]
+fn it_transfer_firstfilled() {
+    if !enabled() {
+        return;
+    }
+    let (mut src, mut tgt) = setup();
+    let log = |p: transfer::Progress| eprintln!("  [{}] {}", p.stage, p.message);
+    seed_firstfilled(&mut src, &mut tgt);
+    let labels: &[(&str, &str)] = &[("tgk", "resigned"), ("tgp", "retired"), ("tph", "terminated")];
+    let mk = |target_table: &str, on_conflict: &str| TransferSpec {
+        src_table: "peg_keluar".into(),
+        ..spec(
+            target_table,
+            vec![
+                map("id", "column", &["id"], &[]),
+                first_filled("exit_type", labels, on_conflict),
+                first_filled("exit_date", &[], on_conflict),
+            ],
+        )
+    };
+    let rows = |tgt: &mut mysql::Conn| -> Vec<(i32, Option<String>, Option<String>)> {
+        tgt.query("SELECT id, exit_type, CAST(exit_date AS CHAR) FROM app.pegawai_keluar ORDER BY id").unwrap()
+    };
+
+    // 1. Baris 6 punya resign DAN phk → diblokir, dilaporkan per kolom tujuan beserta contohnya.
+    let pf = transfer::preflight(&mk("pegawai_keluar", ""), true).unwrap();
+    assert!(!pf.can_run, "{:#?}", pf.issues);
+    let issue = pf.issues.iter().find(|i| i.level == "error" && i.category == "kolom-terisi").expect("temuan kolom-terisi");
+    assert!(
+        issue.message.contains("1 baris terisi bersamaan di tgk + tph") && issue.message.contains("[id=6, tgk=2019-01-01, tph=2019-02-02]"),
+        "{}",
+        issue.message
+    );
+    assert_eq!(pf.ff_conflicts.len(), 2, "satu per kolom tujuan");
+    let c = &pf.ff_conflicts[0];
+    assert_eq!((c.cols.clone(), c.rows, c.pick.clone()), (vec!["tgk".to_string(), "tph".to_string()], 1, None));
+    assert!(transfer::execute(&mk("pegawai_keluar", ""), "it", &log).error.is_some());
+    assert_eq!(db::count_rows(&mut tgt, "app", "pegawai_keluar").unwrap(), 0);
+
+    // 2. "Pakai yang pertama": tgk menang di baris 6; tanggal nol di baris 5 dianggap kosong → tgp.
+    let r = transfer::execute(&mk("pegawai_keluar", "first"), "it", &log);
+    assert_eq!(r.verdict, "TERVERIFIKASI", "{:#?}", r);
+    assert!(r.issues.iter().any(|i| i.level == "warn" && i.category == "kolom-terisi"));
+    let s = |x: &str| Some(x.to_string());
+    assert_eq!(
+        rows(&mut tgt),
+        vec![
+            (1, s("resigned"), s("2020-03-01")),
+            (2, s("retired"), s("2021-07-15")),
+            (3, s("terminated"), s("2022-11-30")),
+            (4, None, None),
+            (5, s("retired"), s("2023-05-05")),
+            (6, s("resigned"), s("2019-01-01")),
+        ]
+    );
+
+    // 2b. Pilih kolom yang diakui untuk kombinasi tgk+tph: tph (PHK) menang di baris 6; baris lain tidak berubah.
+    tgt.query_drop("DELETE FROM app.pegawai_keluar").unwrap();
+    let mut rule = mk("pegawai_keluar", "");
+    for m in rule.mappings.iter_mut().filter(|m| m.mode == "firstfilled") {
+        m.conflict_rules = vec![crate::transfer::ConflictRule { cols: vec!["tph".into(), "tgk".into()], pick: "tph".into() }];
+    }
+    let pf = transfer::preflight(&rule, true).unwrap();
+    assert!(pf.can_run, "{:#?}", pf.issues);
+    assert!(pf.ff_conflicts.iter().all(|c| c.pick.as_deref() == Some("tph")));
+    let r = transfer::execute(&rule, "it", &log);
+    assert_eq!(r.verdict, "TERVERIFIKASI", "{:#?}", r);
+    let got = rows(&mut tgt);
+    assert_eq!(got[5], (6, s("terminated"), s("2019-02-02")));
+    assert_eq!(got[0], (1, s("resigned"), s("2020-03-01")));
+
+    // 3. Kolom tujuan exit_type NOT NULL: baris 4 (tidak ada yang terisi) → NULL ditolak sebelum menulis.
+    let pf = transfer::preflight(&mk("pegawai_keluar2", "first"), true).unwrap();
+    assert!(!pf.can_run && pf.issues.iter().any(|i| i.level == "error" && i.category == "null"), "{:#?}", pf.issues);
+
+    // 4. Nilai tanggal kosong/spasi juga dianggap kosong: string kosong di kolom teks.
+    let mut one = mk("pegawai_keluar", "first");
+    one.mappings.retain(|m| m.target == "id" || m.target == "exit_date");
+    assert!(transfer::preflight(&one, false).is_ok());
 }
 
 // ============================================================================
