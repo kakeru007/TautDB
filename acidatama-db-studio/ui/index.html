@@ -747,6 +747,7 @@
       <li><b>Nilai tetap</b>: semua baris diisi teks yang sama, mis. <code>migrasi-2026</code>.</li>
       <li><b>NULL</b>: dikosongkan.</li>
       <li><b>Lookup (cari id/nilai)</b>: isi kolom dengan hasil pencarian di tabel lain. Lihat <i>Lookup</i> di bawah.</li>
+      <li><b>Ganti nilai (kode → nilai)</b>: ganti nilai asal dengan nilai lain lewat daftar yang Anda isi sendiri, tanpa tabel acuan. Lihat <i>Ganti nilai</i> di bawah.</li>
       <li><b>Lewati</b>: kolom tidak diisi (server memakai default kolom).</li>
     </ul>
   </li>
@@ -780,6 +781,15 @@
 <tr><td>Bila tidak ketemu: Isi NULL</td><td>Nilai yang tidak ketemu diisi NULL (hanya untuk kolom tujuan yang boleh NULL) dan dicatat sebagai peringatan.</td></tr>
 </table>
 <p>Nilai yang cocok dengan lebih dari satu baris (<i>ambigu</i>, mis. <code>Jakarta</code> dan <code>jakarta</code> saat huruf diabaikan) selalu memblokir transfer. Kolom hasil di DB tujuan harus PRIMARY KEY atau UNIQUE satu kolom. Setelah transfer, setiap id di tujuan dipetakan balik ke kunci pencocoknya dan dibandingkan dengan kunci di sumber (per kolom dan per baris), sehingga id yang salah pasang menghasilkan <span class="badge err">TIDAK COCOK</span>.</p>
+<h3>Ganti nilai: kode lama → nilai baru (mis. enum di kode aplikasi)</h3>
+<p>Dipakai bila tabel lama menyimpan kode (<code>1</code>, <code>I</code>, <code>H</code>…) dan tabel baru menyimpan nilai lain, tetapi pasangannya <b>tidak ada di tabel</b>. Contoh: enum PHP <code>Religion: string</code> yang disimpan di kolom <code>varchar</code> sebagai <code>islam</code>, <code>kristen</code>, <code>katolik</code>, <code>hindu</code>, <code>buddha</code>, <code>lainnya</code>.</p>
+<ol>
+  <li>Pilih <b>Ganti nilai (kode → nilai)</b> untuk kolom tujuan, lalu pilih <b>1 kolom asal</b>.</li>
+  <li>Klik <b>Ambil nilai dari data</b>. Semua nilai berbeda yang benar-benar dipakai di tabel asal muncul beserta jumlah barisnya (maks 200 teratas). Pada pencocokan longgar (default), nilai yang hanya beda spasi tepi atau huruf besar/kecil (<code>K</code> dan <code>k </code>) digabung menjadi satu baris dengan jumlah baris dijumlahkan; pada <b>Persis</b> keduanya tampil terpisah. Baris NULL tidak perlu dipetakan.</li>
+  <li>Isi <b>nilai tujuan</b> tiap baris, atau centang <b>NULL</b>. Bila kolom tujuan bertipe ENUM, daftar anggotanya muncul sebagai saran. Baris yang belum diisi menghalangi Validasi Penuh.</li>
+  <li>Pilih apa yang terjadi pada nilai asal yang <b>tidak terdaftar</b>: <b>Blokir transfer</b> (default; Validasi Penuh menampilkan nilai, contoh, dan jumlah barisnya), <b>Isi NULL</b>, atau <b>Biarkan apa adanya</b>.</li>
+</ol>
+<p>Pencocokan default mengabaikan spasi tepi dan huruf besar/kecil (<code>' k '</code> cocok dengan <code>K</code>); pilih <b>Persis</b> bila perlu membedakannya. Dua nilai asal yang sama setelah normalisasi tidak boleh didaftarkan sekaligus. Kolom asal harus teks atau angka. Hasil penggantian diverifikasi checksum seperti kolom biasa. Aplikasi tidak mengecek apakah nilai tujuan sesuai enum di kode Anda; periksa ejaan nilai tujuan.</p>
 <div class="callout">💡 Lookup tidak membuat baris induk baru. Bila ada nilai yang belum ada di tabel induk, tambahkan dulu ke tabel induk atau pilih <i>Isi NULL</i>.</div>
 </section>
 

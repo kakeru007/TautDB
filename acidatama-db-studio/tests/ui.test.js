@@ -560,6 +560,43 @@ async function pick(id, text) {
   if (!/Terverifikasi/i.test(lkVerdict)) throw 'transfer lookup tidak terverifikasi: ' + lkVerdict;
   await shot('10c-transfer-lookup');
 
+  // legacy.peg_lama & app.pegawai2 disiapkan integration test (seed_valuemap).
+  step('Transfer kustom: ganti nilai (kode → nilai)');
+  await pick('tr-src-table', 'peg_lama');
+  await pick('tr-tgt-table', 'pegawai2');
+  await row('religion').waitFor();
+  await row('religion').locator('select[data-k=mode]').selectOption('valuemap');
+  await row('religion').locator('select[data-k=vm-src]').selectOption('agama');
+  await row('religion').locator('button[data-k=vm-fetch]').click();
+  const vmRows = row('religion').locator('.vm-row');
+  await vmRows.first().waitFor();
+  if ((await vmRows.count()) !== 5) throw `daftar nilai asal harus 5 baris (I, K+'k ' digabung, H, 7, kosong), ada ${await vmRows.count()}`;
+  // Nilai tujuan masih kosong → ditolak di UI sebelum dikirim ke server.
+  await page.evaluate(() => document.querySelectorAll('.toast').forEach((t) => t.remove()));
+  await page.click('#tr-preview');
+  await page.locator('.toast.err').first().waitFor({ timeout: 5000 });
+  const enumMap = { I: 'islam', K: 'kristen', H: 'hindu', 7: 'lainnya' };
+  for (let i = 0; i < 5; i++) {
+    const r = vmRows.nth(i);
+    const from = await r.locator('.vm-from').inputValue();
+    if (from === '') { await r.locator('input[data-k=vm-null]').check(); continue; }
+    if (!(from in enumMap)) throw `nilai asal tak terduga: "${from}"`;
+    await r.locator('.vm-to').fill(enumMap[from]);
+    await r.locator('.vm-to').press('Tab');
+  }
+  await page.click('#tr-preview');
+  await page.waitForTimeout(500);
+  await page.locator('#tr-result .verdict').waitFor({ timeout: 30000 });
+  if (await page.locator('#tr-run').isDisabled()) throw 'validasi ganti nilai gagal: ' + (await page.locator('#tr-result').innerText()).slice(0, 800);
+  await shot('10d-transfer-ganti-nilai-preflight');
+  await page.click('#tr-run');
+  await yes();
+  await page.locator('#tr-result .stats').waitFor({ timeout: 60000 });
+  const vmVerdict = await page.locator('#tr-result .verdict .big').first().innerText();
+  console.log('Transfer ganti nilai:', vmVerdict);
+  if (!/Terverifikasi/i.test(vmVerdict)) throw 'transfer ganti nilai tidak terverifikasi: ' + vmVerdict;
+  await shot('10e-transfer-ganti-nilai');
+
   step('Laporan & panduan');
   await page.keyboard.press('Meta+8');
   await page.locator('#reports-list .item').first().click();
@@ -574,7 +611,8 @@ async function pick(id, text) {
   await shot('12-panduan');
 
   const te = await page.evaluate(() => window.__errToasts);
-  const expected = [/Connection refused|3399/i];   // dari langkah uji koneksi gagal yang disengaja
+  // Disengaja: koneksi gagal (3399) dan penolakan ganti nilai yang nilai tujuannya belum diisi.
+  const expected = [/Connection refused|3399/i, /nilai tujuan untuk ".*" belum diisi/];
   const unexpected = te.filter((t) => !expected.some((r) => r.test(t)));
   console.log('\nToast error:', te.length, '· tak terduga:', unexpected.length ? unexpected : 'tidak ada');
   errors.push(...unexpected.map((t) => 'toast: ' + t));

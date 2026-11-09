@@ -127,6 +127,13 @@ pub fn dispatch(cmd: &str, a: &JsonValue, emit: &dyn Fn(transfer::Progress)) -> 
         "server_detail" => ok(serverinfo::detail(&arg::<String>(a, "connId")?)),
         "list_databases" => ok(api::list_databases(&arg::<String>(a, "connId")?)),
         "list_tables" => ok(api::list_tables(&arg::<String>(a, "connId")?, &arg::<String>(a, "dbName")?)),
+        "distinct_values" => ok(transfer::distinct_values(
+            &arg::<String>(a, "connId")?,
+            &arg::<String>(a, "dbName")?,
+            &arg::<String>(a, "table")?,
+            &arg::<String>(a, "column")?,
+            arg(a, "limit")?,
+        )),
         "list_columns" => ok(api::list_columns(&arg::<String>(a, "connId")?, &arg::<String>(a, "dbName")?, &arg::<String>(a, "table")?)),
         "audit_upgrade" => {
             ok(audit::run(&arg::<String>(a, "srcConn")?, &arg::<Vec<String>>(a, "dbs")?, arg::<Option<String>>(a, "tgtConn")?.as_deref()))

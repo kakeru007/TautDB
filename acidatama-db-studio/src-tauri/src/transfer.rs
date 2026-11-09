@@ -51,7 +51,7 @@ fn default_batch() -> usize {
 pub struct Mapping {
     /// Kolom tujuan.
     pub target: String,
-    /// "column" | "concat" | "constant" | "null" | "lookup"
+    /// "column" | "concat" | "constant" | "null" | "lookup" | "valuemap"
     #[serde(default)]
     pub mode: String,
     #[serde(default)]
@@ -69,9 +69,21 @@ pub struct Mapping {
     /// "loose" (default: abaikan spasi tepi & huruf besar/kecil) | "exact"
     #[serde(default)]
     pub match_mode: String,
-    /// "error" (default: blokir transfer) | "null" (kolom tujuan harus NULL-able)
+    /// Lookup: "error" (default: blokir transfer) | "null" (kolom tujuan harus NULL-able).
+    /// Ganti nilai: sama, ditambah "keep" (nilai yang tidak terdaftar dibiarkan apa adanya).
     #[serde(default)]
     pub on_missing: String,
+    /// Mode "valuemap" (ganti nilai): daftar nilai asal → nilai tujuan, mis. kode agama → 'islam'.
+    #[serde(default)]
+    pub value_map: Vec<ValueMapEntry>,
+}
+
+/// Satu baris pemetaan nilai. `to` = None berarti NULL.
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct ValueMapEntry {
+    pub from: String,
+    #[serde(default)]
+    pub to: Option<String>,
 }
 
 /// Satu langkah lookup: cari baris di `table` yang `match_cols`-nya sama dengan nilai masuk, ambil `result_col`.
@@ -145,6 +157,18 @@ pub struct ColPlan {
     /// Langkah lookup terakhir di database tujuan: nilai sumber (kunci) diterjemahkan lewat kamus.
     pub tgt_lookup: Option<TgtLookup>,
     pub null_missing: bool,
+    /// Mode ganti nilai: bahan pemeriksaan nilai asal yang belum terdaftar.
+    pub vmap: Option<VMap>,
+}
+
+/// Bahan pemeriksaan "ganti nilai": nilai asal yang kuncinya tidak ada di `known` belum terpetakan.
+pub struct VMap {
+    pub src: String,
+    pub key: String,
+    pub known: Vec<String>,
+    pub label: String,
+    /// "error" | "null" | "keep"
+    pub on_missing: String,
 }
 
 impl ColPlan {
@@ -232,6 +256,128 @@ fn build_expr(m: &Mapping, src: &HashMap<String, ColInfo>) -> Result<(String, St
         };
     }
     Ok((e, class))
+}
+
+// --------------------------------------------------------------------------
+// Ganti nilai (kode lama → nilai baru tanpa tabel acuan, mis. kode agama → 'islam')
+// --------------------------------------------------------------------------
+
+/// Susun `CASE` pengganti nilai. Pencocokan memakai normalisasi yang sama dengan lookup, dihitung server.
+pub fn valuemap_sql(m: &Mapping, src: &HashMap<String, ColInfo>) -> Result<(String, VMap), String> {
+    let col = &m.target;
+    if !matches!(m.match_mode.as_str(), "" | "loose" | "exact") {
+        return Err(format!("Kolom tujuan '{col}': mode pencocokan '{}' tidak dikenal.", m.match_mode));
+    }
+    if !matches!(m.on_missing.as_str(), "" | "error" | "null" | "keep") {
+        return Err(format!("Kolom tujuan '{col}': pilihan untuk nilai tak terdaftar '{}' tidak dikenal.", m.on_missing));
+    }
+    if m.sources.len() != 1 {
+        return Err(format!("Kolom tujuan '{col}': ganti nilai butuh tepat 1 kolom asal."));
+    }
+    if !m.transforms.is_empty() {
+        return Err(format!("Kolom tujuan '{col}': transformasi tidak bisa dipakai bersama ganti nilai."));
+    }
+    if m.value_map.is_empty() {
+        return Err(format!("Kolom tujuan '{col}': isi minimal satu pasangan nilai asal → nilai tujuan."));
+    }
+    let c = src.get(&m.sources[0]).ok_or_else(|| format!("Kolom asal '{}' tidak ada (dipetakan ke '{col}').", m.sources[0]))?;
+    if !matches!(c.class.as_str(), "str" | "num") {
+        return Err(format!(
+            "Kolom tujuan '{col}': ganti nilai hanya untuk kolom asal teks atau angka (kolom '{}' bertipe {}).",
+            c.name, c.col_type
+        ));
+    }
+    let loose = m.match_mode != "exact";
+    let norm_rust = |s: &str| if loose { s.trim().to_lowercase() } else { s.to_string() };
+    let mut seen = HashSet::new();
+    for e in &m.value_map {
+        if !seen.insert(norm_rust(&e.from)) {
+            return Err(format!("Kolom tujuan '{col}': nilai asal '{}' terdaftar lebih dari sekali.", e.from));
+        }
+    }
+    let src_q = q(&c.name);
+    let key = lookup_norm(&src_q, loose);
+    let known: Vec<String> = m.value_map.iter().map(|e| lookup_norm(&lit(&e.from), loose)).collect();
+    let arms: String = m
+        .value_map
+        .iter()
+        .zip(&known)
+        .map(|(e, k)| format!(" WHEN {k} THEN {}", e.to.as_deref().map(lit).unwrap_or_else(|| "NULL".into())))
+        .collect();
+    let on_missing = if m.on_missing.is_empty() { "error" } else { m.on_missing.as_str() };
+    let otherwise = if on_missing == "keep" { format!("CAST({src_q} AS CHAR)") } else { "NULL".to_string() };
+    let label = format!("{}.{}", c.name, m.value_map.len());
+    Ok((format!("CASE {key}{arms} ELSE {otherwise} END"), VMap { src: src_q, key, known, label, on_missing: on_missing.into() }))
+}
+
+/// Dalam snapshot sumber: laporkan nilai asal yang belum terdaftar di pemetaan (beserta contoh & jumlah baris).
+pub fn check_valuemaps(src: &mut Conn, p: &Prepared, issues: &mut Vec<Issue>, tgt_table: &str) -> Result<(), String> {
+    for pl in &p.plans {
+        let Some(vm) = &pl.vmap else { continue };
+        let obj = format!("{tgt_table}.{}", pl.target.name);
+        let cond = format!("x.k IS NOT NULL AND x.k NOT IN ({})", vm.known.join(", "));
+        let inner = format!("SELECT {} AS d, {} AS k FROM {}", vm.src, vm.key, p.from);
+        let (rows, kinds): (Option<u64>, Option<u64>) = src
+            .query_first(format!("SELECT COUNT(*), COUNT(DISTINCT x.k) FROM ({inner}) x WHERE {cond}"))
+            .map_err(|e| format!("Pemeriksaan ganti nilai '{}' gagal: {e}", pl.target.name))?
+            .map(|(a, b): (Option<u64>, Option<u64>)| (a, b))
+            .unwrap_or((None, None));
+        let (rows, kinds) = (rows.unwrap_or(0), kinds.unwrap_or(0));
+        if rows == 0 {
+            continue;
+        }
+        let ex: Vec<(Option<String>, u64)> = src
+            .query(format!("SELECT x.d, COUNT(*) c FROM ({inner}) x WHERE {cond} GROUP BY x.d ORDER BY c DESC, x.d LIMIT 5"))
+            .map_err(|e| format!("Pemeriksaan ganti nilai '{}' gagal: {e}", pl.target.name))?;
+        let shown = ex
+            .iter()
+            .map(|(v, c)| format!("{} ({c} baris)", show_key(v.clone().unwrap_or_default().as_bytes())))
+            .collect::<Vec<_>>()
+            .join(", ");
+        let msg = format!("{kinds} nilai asal belum terdaftar di pemetaan ({rows} baris). Contoh: {shown}");
+        match vm.on_missing.as_str() {
+            "keep" => issues.push(Issue::new("warn", "ganti-nilai", &obj, format!("{msg} → dibiarkan apa adanya."))),
+            "null" => issues.push(Issue::new("warn", "ganti-nilai", &obj, format!("{msg} → diisi NULL."))),
+            _ => issues.push(Issue::new("error", "ganti-nilai", &obj, msg)),
+        }
+    }
+    Ok(())
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct DistinctValue {
+    pub value: Option<String>,
+    pub count: u64,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct DistinctValues {
+    pub values: Vec<DistinctValue>,
+    /// true bila ada lebih banyak nilai berbeda daripada `limit`.
+    pub truncated: bool,
+}
+
+/// Nilai berbeda sebuah kolom beserta jumlah barisnya (untuk mengisi tabel "ganti nilai"). Hanya membaca.
+pub fn distinct_values(conn_id: &str, db_name: &str, table: &str, column: &str, limit: usize) -> Result<DistinctValues, String> {
+    let limit = limit.clamp(1, 1000);
+    let mut conn = db::pooled(&store::get(conn_id)?)?;
+    if !db::columns(&mut conn, db_name, table)?.iter().any(|c| c.name == column) {
+        return Err(format!("Kolom '{column}' tidak ada di {db_name}.{table}."));
+    }
+    let rows: Vec<Row> = conn
+        .query(format!(
+            // Dikelompokkan per byte (bukan per collation) agar 'K' dan 'k ' tampil terpisah; MIN() = nilai grup yang identik.
+            "SELECT MIN(CAST({c} AS CHAR)) AS v, COUNT(*) AS n FROM {t} GROUP BY CAST({c} AS BINARY) ORDER BY n DESC, v LIMIT {}",
+            limit + 1,
+            c = q(column),
+            t = fq(db_name, table)
+        ))
+        .map_err(db::err)?;
+    let mut values: Vec<DistinctValue> =
+        rows.iter().map(|r| DistinctValue { value: r.as_ref(0).and_then(db::vs), count: r.as_ref(1).map(db::vu).unwrap_or(0) }).collect();
+    let truncated = values.len() > limit;
+    values.truncate(limit);
+    Ok(DistinctValues { values, truncated })
 }
 
 // --------------------------------------------------------------------------
@@ -621,7 +767,21 @@ pub fn prepare(spec: &TransferSpec, src: &mut Conn, tgt: &mut Conn) -> Result<Pr
             return Err(format!("Kolom tujuan '{}' adalah generated column, tidak bisa diisi.", m.target));
         }
         let mut lookup = None;
-        let (expr, src_class) = if m.mode == "lookup" {
+        let mut vmap = None;
+        let (expr, src_class) = if m.mode == "valuemap" {
+            if m.on_missing == "null" && !tc.nullable {
+                return Err(format!(
+                    "Kolom tujuan '{}' NOT NULL: pilihan 'isi NULL' untuk nilai tak terdaftar tidak bisa dipakai.",
+                    m.target
+                ));
+            }
+            if !tc.nullable && m.value_map.iter().any(|e| e.to.is_none()) {
+                return Err(format!("Kolom tujuan '{}' NOT NULL: ada nilai asal yang dipetakan ke NULL.", m.target));
+            }
+            let (e, vm) = valuemap_sql(m, &src_map)?;
+            vmap = Some(vm);
+            (e, "str".to_string())
+        } else if m.mode == "lookup" {
             for s in &m.sources {
                 if !src_map.contains_key(s) {
                     return Err(format!("Kolom asal '{s}' tidak ada (dipetakan ke '{}').", m.target));
@@ -680,7 +840,15 @@ pub fn prepare(spec: &TransferSpec, src: &mut Conn, tgt: &mut Conn) -> Result<Pr
             Some(ls) => (ls.src_steps, ls.tgt),
             None => (vec![], None),
         };
-        plans.push(ColPlan { target: tc.clone(), expr, src_class, src_steps, tgt_lookup, null_missing: m.on_missing == "null" });
+        plans.push(ColPlan {
+            target: tc.clone(),
+            expr,
+            src_class,
+            src_steps,
+            tgt_lookup,
+            null_missing: m.mode == "lookup" && m.on_missing == "null",
+            vmap,
+        });
     }
 
     for c in &tgt_cols {
@@ -859,11 +1027,12 @@ pub fn preflight(spec: &TransferSpec, deep: bool) -> Result<Preflight, String> {
     let _running = Running::new(&[(&sc, src.connection_id()), (&tc, tgt.connection_id())]);
     let mut p = prepare(spec, &mut src, &mut tgt)?;
     let mut issues = p.issues.clone();
-    let has_lookup = p.plans.iter().any(|pl| pl.tgt_lookup.is_some() || !pl.src_steps.is_empty());
+    let has_lookup = p.plans.iter().any(|pl| pl.tgt_lookup.is_some() || !pl.src_steps.is_empty() || pl.vmap.is_some());
 
     begin_snapshot(&mut src)?;
     if deep {
         resolve_lookups(&mut src, &mut p, &mut issues, &spec.tgt_table)?;
+        check_valuemaps(&mut src, &p, &mut issues, &spec.tgt_table)?;
     }
     let rows: Vec<Row> = src.query(format!("{} LIMIT 10", p.select_sql)).map_err(|e| format!("Query sumber gagal: {e}"))?;
     let sample_rows = rows
@@ -876,7 +1045,7 @@ pub fn preflight(spec: &TransferSpec, deep: bool) -> Result<Preflight, String> {
             "info",
             "lookup",
             &spec.tgt_table,
-            "Nilai lookup yang tidak ketemu/ambigu baru diperiksa saat Validasi Penuh. Di contoh, nilai tak ketemu tampil NULL.",
+            "Nilai lookup/ganti nilai yang tidak ketemu atau tidak terdaftar baru diperiksa saat Validasi Penuh. Di contoh lookup, nilai tak ketemu tampil NULL.",
         ));
     }
     let _ = src.query_drop("ROLLBACK");
@@ -1023,6 +1192,7 @@ fn run(spec: &TransferSpec, job: &str, progress: &dyn Fn(Progress), rep: &mut Re
     emit("analisis", 0, 0, "Menganalisis isi data sumber (snapshot konsisten)...".into());
     begin_snapshot(&mut src)?;
     resolve_lookups(&mut src, &mut p, &mut rep.issues, &spec.tgt_table)?;
+    check_valuemaps(&mut src, &p, &mut rep.issues, &spec.tgt_table)?;
     rep.select_sql = p.select_sql.clone();
     let an = analyze(&mut src, &p, &mut rep.issues, &spec.tgt_table).map_err(|e| {
         if CANCEL.load(Ordering::SeqCst) {
@@ -1385,6 +1555,7 @@ mod tests {
             src_steps: vec![],
             tgt_lookup: Some(t),
             null_missing,
+            vmap: None,
         };
         let plans = vec![ColPlan { tgt_lookup: None, ..mk(false, t) }, {
             let mut t2 = lookup_sql(&lk(&["kota"], vec![step("tgt", "kotas", &["nama"], "id")]), &mut 0, "s", "t").unwrap().tgt.unwrap();
@@ -1397,5 +1568,76 @@ mod tests {
         assert!(translate(&plans, row(b"bandung"), false).unwrap_err().contains("'bandung'"));
         assert_eq!(translate(&plans, row(b"bandung"), true).unwrap()[1], Value::NULL, "pratinjau: tidak ketemu → NULL");
         assert_eq!(translate(&plans, vec![Value::NULL, Value::NULL], false).unwrap()[1], Value::NULL);
+    }
+    fn vm(sources: &[&str], pairs: &[(&str, Option<&str>)]) -> Mapping {
+        Mapping {
+            target: "religion".into(),
+            mode: "valuemap".into(),
+            sources: sources.iter().map(|s| s.to_string()).collect(),
+            value_map: pairs.iter().map(|(f, t)| ValueMapEntry { from: f.to_string(), to: t.map(String::from) }).collect(),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn valuemap_case_expression() {
+        let mut src = HashMap::new();
+        src.insert("agama".to_string(), col("agama", "str"));
+        src.insert("foto".to_string(), col("foto", "bin"));
+        let (e, v) = valuemap_sql(&vm(&["agama"], &[("1", Some("islam")), ("2", Some("kristen")), ("9", None)]), &src).unwrap();
+        let n = |lit_: &str| lookup_norm(lit_, true);
+        assert_eq!(
+            e,
+            format!(
+                "CASE {} WHEN {} THEN 'islam' WHEN {} THEN 'kristen' WHEN {} THEN NULL ELSE NULL END",
+                n("`agama`"),
+                n("'1'"),
+                n("'2'"),
+                n("'9'")
+            )
+        );
+        assert_eq!((v.on_missing.as_str(), v.known.len()), ("error", 3));
+
+        // "keep": nilai tak terdaftar dibiarkan apa adanya; "exact" tanpa normalisasi huruf.
+        let mut m = vm(&["agama"], &[("I", Some("islam"))]);
+        m.on_missing = "keep".into();
+        m.match_mode = "exact".into();
+        let (e, _) = valuemap_sql(&m, &src).unwrap();
+        assert_eq!(
+            e,
+            format!(
+                "CASE {} WHEN {} THEN 'islam' ELSE CAST(`agama` AS CHAR) END",
+                lookup_norm("`agama`", false),
+                lookup_norm("'I'", false)
+            )
+        );
+
+        // Tanda kutip di nilai tujuan di-escape.
+        let (e, _) = valuemap_sql(&vm(&["agama"], &[("x", Some("o'brien"))]), &src).unwrap();
+        assert!(e.contains("THEN 'o''brien'"), "{e}");
+    }
+
+    #[test]
+    fn valuemap_rules_rejected() {
+        let mut src = HashMap::new();
+        src.insert("agama".to_string(), col("agama", "str"));
+        src.insert("foto".to_string(), col("foto", "bin"));
+        let bad = |m: Mapping| valuemap_sql(&m, &src).err().unwrap_or_default();
+        assert!(bad(vm(&["agama", "foto"], &[("1", Some("a"))])).contains("tepat 1 kolom asal"));
+        assert!(bad(vm(&[], &[("1", Some("a"))])).contains("tepat 1 kolom asal"));
+        assert!(bad(vm(&["agama"], &[])).contains("minimal satu pasangan"));
+        assert!(bad(vm(&["nope"], &[("1", Some("a"))])).contains("tidak ada"));
+        assert!(bad(vm(&["foto"], &[("1", Some("a"))])).contains("teks atau angka"));
+        // 'A ' dan 'a' sama bila spasi tepi & huruf diabaikan.
+        assert!(bad(vm(&["agama"], &[("A ", Some("x")), ("a", Some("y"))])).contains("lebih dari sekali"));
+        let mut exact = vm(&["agama"], &[("A ", Some("x")), ("a", Some("y"))]);
+        exact.match_mode = "exact".into();
+        assert!(valuemap_sql(&exact, &src).is_ok(), "mode persis membedakan");
+        let mut tf = vm(&["agama"], &[("1", Some("a"))]);
+        tf.transforms = vec!["trim".into()];
+        assert!(bad(tf).contains("transformasi"));
+        let mut om = vm(&["agama"], &[("1", Some("a"))]);
+        om.on_missing = "abaikan".into();
+        assert!(bad(om).contains("tidak dikenal"));
     }
 }
