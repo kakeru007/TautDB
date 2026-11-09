@@ -380,6 +380,17 @@
         </div>
       </header>
       <div class="card">
+        <div class="q-row" style="margin-bottom:12px">
+          <label style="flex:2;margin:0">Pemetaan tersimpan <span class="hint">— pilih untuk memuat tabel, kolom &amp; opsi tanpa atur ulang satu-satu</span>
+            <select id="tr-saved" class="combo"><option value="">— pilih pemetaan tersimpan —</option></select>
+          </label>
+          <div class="actions tight" style="align-self:flex-end">
+            <button class="btn" id="tr-apply-here" hidden title="Terapkan pemetaan kolom ini ke tabel asal &amp; tujuan yang sedang dipilih">Terapkan ke tabel ini</button>
+            <button class="btn primary" id="tr-save" disabled title="⌘S — simpan pemetaan kolom &amp; opsi">Simpan <kbd>⌘S</kbd></button>
+            <button class="btn ghost" id="tr-save-as" hidden>Simpan sebagai…</button>
+            <button class="btn danger ghost" id="tr-saved-del" hidden>Hapus</button>
+          </div>
+        </div>
         <div class="grid2">
           <fieldset>
             <legend>1 · Asal</legend>
@@ -403,7 +414,7 @@
       <div class="card" id="tr-mapping-card" hidden>
         <div class="card-head">
           <div>
-            <h2>3 · Pemetaan Kolom</h2>
+            <h2>3 · Pemetaan Kolom <span class="q-title" id="tr-saved-title"></span><span class="dirty-dot" id="tr-saved-dirty"></span></h2>
             <div class="small" id="tr-map-summary"></div>
           </div>
           <div class="actions tight">
@@ -766,7 +777,7 @@
 <tr><td>Kosongkan tujuan</td><td>Hapus isi tabel tujuan sebelum transfer (butuh konfirmasi; ikut di-ROLLBACK bila mode atomik).</td></tr>
 <tr><td>Batas baris</td><td>Untuk uji coba, mis. 100 baris pertama (urut primary key).</td></tr>
 </table>
-<p>Pemetaan terakhir untuk setiap pasangan tabel diingat otomatis.</p>
+<p><b>Pemetaan tersimpan:</b> klik <b>Simpan</b> (<kbd>⌘S</kbd>) di bagian atas untuk menyimpan seluruh pemetaan kolom (termasuk lookup, ganti nilai, kolom terisi pertama, transformasi) beserta tabel asal/tujuan dan opsi transfer ke <code>~/Library/Application Support/AcidatamaDBStudio/mappings.json</code>. Pilih dari daftar <b>Pemetaan tersimpan</b> kapan saja untuk memuat kembali tabel, kolom, dan opsinya tanpa mengatur ulang satu per satu, atau klik <b>Terapkan ke tabel ini</b> untuk memakai pemetaan yang sama pada pasangan tabel/database lain. Selain itu, pemetaan terakhir per pasangan tabel juga diingat otomatis.</p>
 <h3>Lookup: kunci lama → id baru (mis. tabel Laravel)</h3>
 <p>Dipakai bila tabel lama merujuk dengan teks/keterangan atau ID lama, sedangkan tabel baru memakai <code>id</code>. Contoh: <code>alamat.kota = 'Jakarta'</code> → <code>alamats.kota_id = 1</code> (id baris <code>Jakarta</code> di <code>kotas</code>).</p>
 <ol>
@@ -872,7 +883,7 @@
 <tr><td><kbd>⌘1</kbd> … <kbd>⌘9</kbd>, <kbd>⌘,</kbd></td><td>Pindah menu (termasuk item di submenu <b>Migrasi</b>) · Pengaturan</td></tr>
 <tr><td><kbd>⌃⌘L</kbd></td><td>Kunci aplikasi sekarang</td></tr>
 <tr><td><kbd>⇧⌘T</kbd></td><td>Ganti tema: terang → gelap → ikuti sistem</td></tr>
-<tr><td><kbd>⌘S</kbd></td><td>Simpan tabel/objek di DB Designer, simpan query di SQL Query</td></tr>
+<tr><td><kbd>⌘S</kbd></td><td>Simpan tabel/objek di DB Designer, simpan query di SQL Query, simpan pemetaan di Transfer Kustom</td></tr>
 <tr><td><kbd>⌘↵</kbd></td><td>Jalankan query (pilihan/semua) · Jalankan fungsi/prosedur di tab <b>▶ Jalankan</b> (DB Designer) · Validasi Penuh di Transfer Kustom</td></tr>
 <tr><td><kbd>⇧⌘↵</kbd></td><td>Jalankan semua statement di editor</td></tr>
 <tr><td><kbd>⌘T</kbd></td><td>Tab query baru (di SQL Query)</td></tr>
