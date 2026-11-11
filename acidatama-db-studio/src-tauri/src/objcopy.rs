@@ -122,16 +122,16 @@ pub struct Rename<'a> {
     pub local_names: &'a HashSet<String>,
 }
 
-struct Obj {
-    kind: &'static str,
-    name: String,
-    sql: String,
-    sql_mode: Option<String>,
-    time_zone: Option<String>,
+pub(crate) struct Obj {
+    pub(crate) kind: &'static str,
+    pub(crate) name: String,
+    pub(crate) sql: String,
+    pub(crate) sql_mode: Option<String>,
+    pub(crate) time_zone: Option<String>,
     /// `db`.`nama` asal bila nama tujuan berbeda.
-    source: String,
+    pub(crate) source: String,
     /// Catatan dari penggantian nama (mis. rujukan tabel tanpa prefix di badan objek).
-    note: String,
+    pub(crate) note: String,
 }
 
 impl Obj {
@@ -177,7 +177,7 @@ fn apply_rename(o: &mut Obj, rn: &Rename, src_db: &str, tgt_db: &str) -> Result<
 }
 
 /// Baca definisi semua objek program di `src_db`. Urutan: view, function, procedure, trigger, event.
-fn read_objects(src: &mut Conn, src_db: &str, errors: &mut Vec<TableResult>) -> Vec<Obj> {
+pub(crate) fn read_objects(src: &mut Conn, src_db: &str, errors: &mut Vec<TableResult>) -> Vec<Obj> {
     let mut out = Vec::new();
     let mut push_err = |kind: &'static str, name: &str, e: String| {
         errors.push(TableResult {

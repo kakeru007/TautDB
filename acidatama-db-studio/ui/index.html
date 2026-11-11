@@ -44,12 +44,13 @@
       <button class="nav" data-view="conn" title="Koneksi (⌘2)"><span class="ico">⛁</span><span class="lbl">Koneksi</span></button>
       <button class="nav" data-view="query" title="SQL Query (⌘4)"><span class="ico">⌨</span><span class="lbl">SQL Query</span></button>
       <div class="nav-group" id="nav-migrasi">
-        <button class="nav nav-parent" aria-haspopup="menu" aria-expanded="false" aria-controls="nav-migrasi-menu" title="Migrasi: audit, clone, transfer, laporan"><span class="ico">⇄</span><span class="lbl">Migrasi</span><span class="caret" aria-hidden="true">▾</span></button>
+        <button class="nav nav-parent" aria-haspopup="menu" aria-expanded="false" aria-controls="nav-migrasi-menu" title="Migrasi: audit, clone, transfer, export/import, laporan"><span class="ico">⇄</span><span class="lbl">Migrasi</span><span class="caret" aria-hidden="true">▾</span></button>
         <div class="nav-menu" id="nav-migrasi-menu" role="menu" hidden>
           <button class="nav" role="menuitem" data-view="audit"><span class="ico">✓</span><span class="lbl">Audit Upgrade</span><kbd>⌘5</kbd></button>
           <button class="nav" role="menuitem" data-view="clone"><span class="ico">⇉</span><span class="lbl">Clone Database</span><kbd>⌘6</kbd></button>
           <button class="nav" role="menuitem" data-view="merge"><span class="ico">⇶</span><span class="lbl">Gabung Database</span></button>
           <button class="nav" role="menuitem" data-view="transfer"><span class="ico">⇆</span><span class="lbl">Transfer Kustom</span><kbd>⌘7</kbd></button>
+          <button class="nav" role="menuitem" data-view="dump"><span class="ico">⇵</span><span class="lbl">Export / Import</span></button>
           <span class="nav-menu-sep" aria-hidden="true"></span>
           <button class="nav" role="menuitem" data-view="reports"><span class="ico">☰</span><span class="lbl">Laporan</span><kbd>⌘8</kbd></button>
         </div>
@@ -461,6 +462,88 @@
       <div id="tr-result"></div>
     </section>
 
+    <!-- ================= EXPORT / IMPORT ================= -->
+    <section id="view-dump" class="view">
+      <header class="view-head">
+        <div>
+          <h1>Export / Import Database <button class="help-btn" data-goto-help="dump" title="Bantuan">?</button></h1>
+          <p class="muted">Simpan database ke file <span class="mono">.sql</span> / <span class="mono">.sql.gz</span> (backup, pindah server tanpa koneksi langsung), lalu muat kembali ke database mana pun. File hasil export membawa checksum tiap tabel sehingga hasil import bisa dibuktikan identik.</p>
+        </div>
+        <div class="seg" id="dump-mode" role="tablist">
+          <button class="seg-btn active" data-mode="export" role="tab" aria-selected="true">⇣ Export</button>
+          <button class="seg-btn" data-mode="import" role="tab" aria-selected="false">⇡ Import</button>
+        </div>
+      </header>
+
+      <div id="dump-export">
+        <div class="card">
+          <div class="grid2">
+            <fieldset>
+              <legend>1 · Sumber</legend>
+              <label>Koneksi<select id="dump-ex-conn" class="conn-select combo"></select></label>
+              <label>Database<select id="dump-ex-db" class="combo"></select></label>
+            </fieldset>
+            <fieldset>
+              <legend>2 · File tujuan</legend>
+              <label>Simpan ke
+                <span class="q-row" style="margin:0">
+                  <input id="dump-ex-path" class="mono" style="flex:1" placeholder="/Users/nama/Downloads/database.sql" spellcheck="false">
+                  <button class="btn" id="dump-ex-browse" type="button">Pilih…</button>
+                </span>
+              </label>
+              <label class="check" title="File jauh lebih kecil; import di aplikasi ini mendeteksi gzip otomatis"><input type="checkbox" id="dump-ex-gz"> Kompres gzip (.sql.gz)</label>
+            </fieldset>
+          </div>
+          <label>3 · Tabel <span class="hint">— tidak dicentang satu pun = semua tabel</span></label>
+          <div id="dump-ex-tables" class="checklist"><div class="muted small pad">Pilih database dulu.</div></div>
+          <label style="margin-top:12px">4 · Isi file</label>
+          <div class="opts">
+            <label class="check" title="CREATE TABLE. Foreign key ditulis terpisah setelah semua data."><input type="checkbox" id="dump-ex-structure" checked> Struktur tabel</label>
+            <label class="check" title="INSERT seluruh baris, dibaca dalam satu snapshot konsisten"><input type="checkbox" id="dump-ex-data" checked> Data</label>
+            <label class="check" title="Ditulis paling akhir. DEFINER dilepas; event ditulis DISABLE."><input type="checkbox" id="dump-ex-objects" checked> View, routine, trigger &amp; event</label>
+            <label class="check" title="Jumlah baris + checksum per kolom/baris dicatat di file; import membandingkannya dengan hasil di tujuan"><input type="checkbox" id="dump-ex-verify" checked> Checksum untuk verifikasi</label>
+            <label class="check" title="Import akan menghapus tabel bernama sama di tujuan sebelum membuatnya ulang (butuh konfirmasi saat import)"><input type="checkbox" id="dump-ex-drop"> Tambah DROP TABLE IF EXISTS</label>
+          </div>
+          <div class="actions"><button class="btn primary" id="dump-ex-run">Mulai Export</button></div>
+        </div>
+        <div id="dump-ex-result"></div>
+      </div>
+
+      <div id="dump-import" hidden>
+        <div class="card">
+          <div class="grid2">
+            <fieldset>
+              <legend>1 · File SQL</legend>
+              <label>File
+                <span class="q-row" style="margin:0">
+                  <input id="dump-im-path" class="mono" style="flex:1" placeholder="/Users/nama/Downloads/database.sql" spellcheck="false">
+                  <button class="btn" id="dump-im-browse" type="button">Pilih…</button>
+                </span>
+              </label>
+              <p class="hint">.sql atau .sql.gz — hasil export aplikasi ini, mysqldump, atau alat lain (UTF-8).</p>
+            </fieldset>
+            <fieldset>
+              <legend>2 · Tujuan</legend>
+              <label>Koneksi<select id="dump-im-conn" class="conn-select combo"></select></label>
+              <label>Nama database tujuan<input id="dump-im-db" list="dump-im-dbs" placeholder="disarankan database baru / kosong" spellcheck="false"></label>
+              <datalist id="dump-im-dbs"></datalist>
+            </fieldset>
+          </div>
+          <label style="margin-top:4px">3 · Opsi</label>
+          <div class="opts">
+            <label class="check"><input type="checkbox" id="dump-im-create" checked> Buat database bila belum ada</label>
+            <label class="check" title="Bila dimatikan, statement yang gagal dicatat lalu import berlanjut"><input type="checkbox" id="dump-im-stop" checked> Berhenti di error pertama</label>
+          </div>
+          <div class="actions">
+            <button class="btn" id="dump-im-preview">Pratinjau file</button>
+            <button class="btn primary" id="dump-im-run">Mulai Import</button>
+          </div>
+        </div>
+        <div id="dump-im-plan"></div>
+        <div id="dump-im-result"></div>
+      </div>
+    </section>
+
     <!-- ================= LAPORAN ================= -->
     <section id="view-reports" class="view">
       <header class="view-head">
@@ -819,8 +902,31 @@
 <div class="callout">💡 Lookup tidak membuat baris induk baru. Bila ada nilai yang belum ada di tabel induk, tambahkan dulu ke tabel induk atau pilih <i>Isi NULL</i>.</div>
 </section>
 
+<section data-help="dump">
+<h2>10. Export / Import Database</h2>
+<p>Buka dari <b>Migrasi</b> → <b>Export / Import</b>. Untuk backup, memindahkan database ke server yang tidak bisa dijangkau langsung dari Mac ini, atau memuat file dari mysqldump/phpMyAdmin.</p>
+<h3>Export</h3>
+<ol>
+  <li>Pilih koneksi &amp; database, lalu lokasi file (<b>Pilih…</b> membuka dialog simpan macOS; path juga bisa diketik). Centang <i>Kompres gzip</i> untuk file <code>.sql.gz</code>.</li>
+  <li>Pilih tabel (kosong = semua) dan isi file: struktur, data, objek program, checksum, serta opsional <code>DROP TABLE IF EXISTS</code>.</li>
+  <li>Data dibaca dalam satu <b>snapshot konsisten READ ONLY</b>. Foreign key ditulis sebagai <code>ALTER TABLE … ADD</code> setelah semua data; view/routine/trigger/event paling akhir (DEFINER dilepas, event ditulis DISABLE, rujukan nama database asal dibuang sehingga objek mengikuti database tujuan import).</li>
+  <li>File ditulis dulu ke <code>nama.sql.part</code> lalu diganti nama setelah selesai — export yang gagal atau dibatalkan tidak meninggalkan file setengah jadi. Izin file 0600 (hanya Anda yang bisa membaca). File yang sudah ada hanya ditimpa setelah konfirmasi.</li>
+</ol>
+<h3>Import</h3>
+<ol>
+  <li>Pilih file, koneksi, dan nama database tujuan (dibuat bila belum ada). <b>Pratinjau file</b> menampilkan jumlah statement, tabel yang sudah ada di tujuan, statement berisiko, dan statement yang dilewati.</li>
+  <li>File dibaca statement demi statement, jadi file besar tidak dimuat sekaligus ke memori. <code>USE</code> dan <code>CREATE/DROP/ALTER DATABASE</code> dilewati: semua isi masuk ke database yang Anda pilih.</li>
+  <li>Sesi tujuan memakai <b>strict mode</b> dan <code>foreign_key_checks=1</code>. Bila file mengubah <code>sql_mode</code> (umum di mysqldump), strict dipasang lagi sebelum data dimuat sehingga data yang terpotong ditolak. Bila file mematikan <code>foreign_key_checks</code>, hasilnya diberi peringatan.</li>
+  <li>Statement berisiko (<code>DROP</code>, <code>TRUNCATE</code>, <code>DELETE</code>/<code>UPDATE</code> tanpa WHERE, …) hanya dijalankan setelah Anda mencentang konfirmasi.</li>
+  <li>View/routine yang gagal karena objek rujukannya belum ada dicoba lagi di akhir.</li>
+  <li>Bila file berasal dari export aplikasi ini, setiap tabel <b>diverifikasi</b>: jumlah baris dan checksum per kolom &amp; per baris dibandingkan dengan catatan di file (lihat <a data-goto-help="verifikasi">arti hasil verifikasi</a>).</li>
+</ol>
+<div class="callout warn">⚠ Import <b>tidak atomik</b>: MariaDB meng-commit setiap CREATE/ALTER, sehingga statement yang sudah berjalan tidak dibatalkan bila import gagal atau dibatalkan. Import ke <b>database baru/kosong</b>, lalu ganti aplikasi ke database itu setelah hasilnya terverifikasi. Untuk memindahkan antar server yang keduanya bisa dijangkau, <a data-goto-help="clone">Clone Database</a> lebih aman (1 transaksi per tabel).</div>
+<div class="callout">💡 Export menulis INSERT ≤ ±1 MB per statement agar aman untuk <code>max_allowed_packet</code> server lama. File hasil export juga bisa dimuat dengan klien <code>mariadb</code>/<code>mysql</code> biasa.</div>
+</section>
+
 <section data-help="verifikasi">
-<h2>10. Arti hasil verifikasi</h2>
+<h2>11. Arti hasil verifikasi</h2>
 <table class="doc">
 <tr><th>Hasil</th><th>Arti</th></tr>
 <tr><td><span class="badge ok">Terverifikasi identik</span></td><td>Jumlah baris, checksum setiap kolom, dan checksum per baris sama 100% antara sumber dan tujuan.</td></tr>
@@ -832,7 +938,7 @@
 </section>
 
 <section data-help="keamanan">
-<h2>11. Jaminan keamanan data</h2>
+<h2>12. Jaminan keamanan data</h2>
 <ul>
   <li><b>Sumber hanya dibaca</b>, dalam snapshot konsisten <code>READ ONLY</code>.</li>
   <li><b>Validasi sebelum menulis</b>: NULL ke kolom NOT NULL, data lebih panjang dari kolom tujuan, tanggal 0000, teks bukan angka ke kolom angka → transfer diblokir.</li>
@@ -848,13 +954,13 @@
 </section>
 
 <section data-help="laporan">
-<h2>12. Laporan</h2>
+<h2>13. Laporan</h2>
 <p>Buka dari <b>Migrasi</b> → <b>Laporan</b> (<kbd>⌘8</kbd>): daftar laporan bisa dicari dan dimuat ulang, klik satu laporan untuk melihat rinciannya. Laporan terakhir juga tampil di <a data-view-link="home">Beranda</a>.</p>
-<p>Setiap audit, clone, dan transfer menyimpan laporan JSON di <code>~/Library/Application Support/AcidatamaDBStudio/reports/</code>, termasuk SQL yang dijalankan, jumlah baris, checksum, dan error. Gunakan sebagai bukti migrasi.</p>
+<p>Setiap audit, clone, gabung, transfer, export, dan import menyimpan laporan JSON di <code>~/Library/Application Support/AcidatamaDBStudio/reports/</code>, termasuk SQL yang dijalankan, jumlah baris, checksum, dan error. Gunakan sebagai bukti migrasi.</p>
 </section>
 
 <section data-help="masalah">
-<h2>13. Pemecahan masalah</h2>
+<h2>14. Pemecahan masalah</h2>
 <table class="doc">
 <tr><th>Pesan</th><th>Penyebab &amp; solusi</th></tr>
 <tr><td><code>No route to host (os error 65)</code></td><td>Izin <i>Local Network</i> macOS belum diberikan. Lihat bagian Koneksi.</td></tr>
@@ -876,7 +982,7 @@
 </section>
 
 <section data-help="pintasan">
-<h2>14. Pintasan keyboard</h2>
+<h2>15. Pintasan keyboard</h2>
 <table class="doc">
 <tr><td><kbd>⌘B</kbd></td><td>Sembunyikan/tampilkan explorer database (sidebar kiri)</td></tr>
 <tr><td><kbd>⌘⇧D</kbd></td><td>Ganti database di explorer (buka pemilih database & kotak cari)</td></tr>

@@ -23,6 +23,8 @@ keyring = { version = "3", features = ["apple-native"] }
 pbkdf2 = "0.13"
 sha2 = "0.11"
 rand = "0.9"
+flate2 = "1"
+tauri-plugin-dialog = "2"
 
 [dev-dependencies]
 tiny_http = "0.12"

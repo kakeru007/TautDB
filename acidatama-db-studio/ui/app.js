@@ -201,7 +201,7 @@ function checklist(el, items, { placeholder = 'Cari…', emptyText = 'Tidak ada 
 /* ------------------------------------------------------------- Navigasi */
 let currentView = 'home';
 // Urutan = pintasan ⌘1…⌘9; view sesudah indeks 9 tidak punya pintasan angka.
-const VIEWS = ['home', 'conn', 'designer', 'query', 'audit', 'clone', 'transfer', 'reports', 'help', 'settings', 'merge'];
+const VIEWS = ['home', 'conn', 'designer', 'query', 'audit', 'clone', 'transfer', 'reports', 'help', 'settings', 'merge', 'dump'];
 
 async function go(view) {
   if (view === currentView) return;
@@ -326,11 +326,13 @@ T.event.listen('progress', (ev) => {
   bar.parentElement.classList.toggle('indeterminate', !p.total);
   bar.style.width = p.total ? Math.min(100, (p.done / p.total) * 100).toFixed(1) + '%' : '';
   $('progress-msg').textContent = p.message;
-  if (p.total && p.done > 0 && (p.stage === 'transfer' || p.stage === 'data')) {
+  const live = p.stage === 'transfer' || p.stage === 'data' || p.stage === 'bytes';   // pembaruan cepat: tidak dicatat di log
+  if (p.total && p.done > 0 && live) {
     const el = Date.now() - progressStart, rate = p.done / el;
-    $('progress-eta').textContent = `${fmt(Math.round(rate * 1000))} baris/dtk · sisa ±${dur(Math.round((p.total - p.done) / rate))}`;
+    const speed = p.stage === 'bytes' ? `${bytes(Math.round(rate * 1000))}/dtk` : `${fmt(Math.round(rate * 1000))} baris/dtk`;
+    $('progress-eta').textContent = `${speed} · sisa ±${dur(Math.round((p.total - p.done) / rate))}`;
   } else $('progress-eta').textContent = '';
-  if (p.stage !== 'transfer' && p.stage !== 'data') {
+  if (!live) {
     progressLog.push(`${new Date().toLocaleTimeString('id-ID')}  ${p.message}`);
     $('progress-log').textContent = progressLog.slice(-300).join('\n');
     $('progress-log').scrollTop = 1e9;
@@ -1896,13 +1898,248 @@ function renderTransferReport(r, target) {
     </div>`;
 }
 
+/* ------------------------------------------------------------- Export / Import database */
+const dumpState = { autoPath: '', dir: '' };
+
+/** Dialog file macOS (plugin dialog Tauri). null bila dibatalkan atau tidak tersedia (mis. bridge pengujian). */
+async function nativeFileDialog(kind, options) {
+  try {
+    const r = await T.core.invoke('plugin:dialog|' + kind, { options });
+    return Array.isArray(r) ? r[0] || null : r || null;
+  } catch {
+    toast('Dialog file tidak tersedia — ketik path file secara manual.', 'err');
+    return null;
+  }
+}
+
+function dumpSetMode(mode) {
+  $$('#dump-mode .seg-btn').forEach((b) => {
+    const on = b.dataset.mode === mode;
+    b.classList.toggle('active', on);
+    b.setAttribute('aria-selected', String(on));
+  });
+  $('dump-export').hidden = mode !== 'export';
+  $('dump-import').hidden = mode !== 'import';
+  ls.set('dumpMode', mode);
+}
+$('dump-mode').addEventListener('click', (e) => { const b = e.target.closest('.seg-btn'); if (b) dumpSetMode(b.dataset.mode); });
+dumpSetMode(ls.get('dumpMode') === 'import' ? 'import' : 'export');
+
+const dumpExt = () => ($('dump-ex-gz').checked ? '.sql.gz' : '.sql');
+const dumpStamp = () => { const d = new Date(), p = (n) => String(n).padStart(2, '0'); return `${d.getFullYear()}${p(d.getMonth() + 1)}${p(d.getDate())}_${p(d.getHours())}${p(d.getMinutes())}`; };
+async function dumpSuggestPath() {
+  const db = $('dump-ex-db').value;
+  const cur = $('dump-ex-path').value.trim();
+  if (!db || (cur && cur !== dumpState.autoPath)) return;   // path yang diketik/dipilih pengguna tidak ditimpa
+  if (!dumpState.dir) dumpState.dir = await api('default_export_dir');
+  if (!dumpState.dir) return;
+  dumpState.autoPath = `${dumpState.dir.replace(/\/$/, '')}/${db.replace(/[^\w.-]/g, '_')}_${dumpStamp()}${dumpExt()}`;
+  $('dump-ex-path').value = dumpState.autoPath;
+}
+
+$('dump-ex-conn').addEventListener('change', safe(async () => { await fillDbSelect($('dump-ex-conn'), $('dump-ex-db')); await dumpExDbChanged(); }));
+$('dump-ex-db').addEventListener('change', safe(dumpExDbChanged));
+async function dumpExDbChanged() {
+  const el = $('dump-ex-tables');
+  if (!$('dump-ex-db').value) { el.innerHTML = '<div class="muted small pad">Pilih database dulu.</div>'; return; }
+  el.innerHTML = '<div class="muted small pad">Memuat tabel…</div>';
+  const base = (await getTables($('dump-ex-conn').value, $('dump-ex-db').value)).filter((t) => t.table_type === 'BASE TABLE');
+  checklist(el, base.map((t) => ({ value: t.name, label: t.name, hint: `${t.engine} · ~${fmt(t.rows_estimate)} · ${bytes(t.size_bytes)}` })), { placeholder: 'Cari tabel…' });
+  await dumpSuggestPath();
+}
+$('dump-ex-gz').addEventListener('change', () => {
+  const inp = $('dump-ex-path'), v = inp.value.trim();
+  if (!v) return;
+  const base = v.replace(/\.sql(\.gz)?$/i, '');
+  inp.value = base + dumpExt();
+  if (v === dumpState.autoPath) dumpState.autoPath = inp.value;
+});
+$('dump-ex-browse').onclick = safe(async () => {
+  const db = $('dump-ex-db').value || 'database';
+  const cur = $('dump-ex-path').value.trim();
+  const p = await nativeFileDialog('save', {
+    title: 'Simpan export database',
+    defaultPath: cur || `${db}_${dumpStamp()}${dumpExt()}`,
+    filters: [{ name: 'File SQL', extensions: ['sql', 'gz'] }],
+  });
+  if (!p) return;
+  $('dump-ex-gz').checked = /\.gz$/i.test(p);
+  $('dump-ex-path').value = /\.sql(\.gz)?$/i.test(p) ? p : p.replace(/\.gz$/i, '') + dumpExt();
+});
+
+$('dump-ex-run').onclick = safe(async () => {
+  const spec = {
+    conn: $('dump-ex-conn').value, db: $('dump-ex-db').value, path: $('dump-ex-path').value.trim(),
+    tables: $('dump-ex-tables')._cl?.values() || [],
+    structure: $('dump-ex-structure').checked, data: $('dump-ex-data').checked, objects: $('dump-ex-objects').checked,
+    verify: $('dump-ex-verify').checked, drop_tables: $('dump-ex-drop').checked, overwrite: false,
+  };
+  if (!spec.conn || !spec.db) return fail('Pilih koneksi & database sumber.');
+  if (!spec.path) return fail('Isi lokasi file export (klik Pilih…).');
+  if (!spec.structure && !spec.data && !spec.objects) return fail('Pilih minimal satu isi file: struktur, data, atau objek program.');
+  for (;;) {
+    showProgress('Export database…');
+    try {
+      const r = await api('export_db', { spec });
+      renderDump(r, $('dump-ex-result'));
+      toast(r.ok ? 'Export selesai.' : 'Export selesai dengan masalah — lihat hasil.', r.ok ? 'ok' : 'err');
+      return;
+    } catch (e) {
+      hideProgress();
+      if (!String(e).startsWith('FILE_EXISTS')) throw e;
+      const ok = await dialog({
+        title: 'Timpa file yang sudah ada?',
+        body: `<p>File <span class="mono">${esc(spec.path)}</span> sudah ada. Isinya akan diganti setelah export berhasil.</p>`,
+        yes: 'Timpa', danger: true,
+      });
+      if (!ok) return;
+      spec.overwrite = true;
+    } finally { hideProgress(); }
+  }
+});
+
+/* Import */
+$('dump-im-conn').addEventListener('change', safe(async () => {
+  const dbs = await getDbs($('dump-im-conn').value);
+  $('dump-im-dbs').innerHTML = dbs.map((d) => `<option value="${esc(d)}">`).join('');
+}));
+$('dump-im-browse').onclick = safe(async () => {
+  const p = await nativeFileDialog('open', {
+    title: 'Pilih file SQL', multiple: false, directory: false,
+    filters: [{ name: 'File SQL', extensions: ['sql', 'gz'] }],
+  });
+  if (!p) return;
+  $('dump-im-path').value = p;
+  $('dump-im-plan').innerHTML = '';
+});
+$('dump-im-path').addEventListener('input', () => { $('dump-im-plan').innerHTML = ''; });
+
+function dumpImSpec() {
+  const spec = {
+    conn: $('dump-im-conn').value, db: $('dump-im-db').value.trim(), path: $('dump-im-path').value.trim(),
+    create_db: $('dump-im-create').checked, stop_on_error: $('dump-im-stop').checked, confirm_destructive: false,
+  };
+  if (!spec.path) throw 'Pilih file SQL dulu.';
+  if (!spec.conn) throw 'Pilih koneksi tujuan.';
+  if (!spec.db) throw 'Isi nama database tujuan.';
+  return spec;
+}
+
+async function dumpPreview(spec) {
+  $('dump-im-plan').innerHTML = '<div class="card muted">Membaca file…</div>';
+  try {
+    const p = await api('import_preview', { spec });
+    renderImportPlan(p, spec);
+    return p;
+  } catch (e) { $('dump-im-plan').innerHTML = ''; throw e; }
+}
+
+function renderImportPlan(p, spec) {
+  const h = p.header;
+  const stmts = (list) => `<div class="table-wrap" style="max-height:220px"><table>
+    <thead><tr><th>Baris</th><th>Statement</th><th>Keterangan</th></tr></thead>
+    <tbody>${list.map((s) => `<tr><td class="num">${fmt(s.line)}</td><td class="mono small" style="white-space:pre-wrap">${esc(s.sql)}</td><td class="small">${esc(s.message)}</td></tr>`).join('')}</tbody>
+  </table></div>`;
+  $('dump-im-plan').innerHTML = `
+    <div class="card">
+      <h3 style="margin-top:0">Pratinjau file</h3>
+      <div class="stats">
+        <div class="stat"><div class="k">Ukuran</div><div class="v">${bytes(p.bytes)}</div><div class="small muted">${p.compressed ? 'gzip' : 'teks'}</div></div>
+        <div class="stat"><div class="k">Statement</div><div class="v">${fmt(p.statements)}</div></div>
+        <div class="stat"><div class="k">CREATE TABLE</div><div class="v">${fmt(p.creates)}</div></div>
+        <div class="stat"><div class="k">Statement data</div><div class="v">${fmt(p.inserts)}</div></div>
+        <div class="stat"><div class="k">Verifikasi</div><div class="v">${p.verify_tables ? fmt(p.verify_tables) + ' tabel' : '—'}</div><div class="small muted">${p.verify_tables ? 'checksum tersedia' : 'tidak ada checksum'}</div></div>
+      </div>
+      ${h ? `<p class="small">Export ACIDATAMA DB STUDIO dari database <span class="mono">${esc(h.db)}</span> · server ${esc(h.server)} · ${esc(h.created)}</p>`
+    : '<p class="small muted">File dari alat lain: data tetap dimuat dengan strict mode, tetapi tidak bisa diverifikasi checksum.</p>'}
+      <ul class="small">
+        <li>Tujuan <span class="mono">${esc(spec.db)}</span>: ${p.target_exists ? (p.target_tables ? `<b class="danger-text">sudah ada, berisi ${fmt(p.target_tables)} tabel</b>` : 'sudah ada, kosong') : spec.create_db ? 'belum ada — akan dibuat' : '<b class="danger-text">belum ada</b> (centang "buat database")'}</li>
+        ${p.conflicts.length ? `<li class="danger-text">${fmt(p.conflicts.length)} tabel di file sudah ada di tujuan: <span class="mono">${esc(p.conflicts.slice(0, 15).join(', '))}${p.conflicts.length > 15 ? ', …' : ''}</span> — CREATE TABLE akan gagal kecuali file memuat DROP TABLE.</li>` : ''}
+      </ul>
+      ${p.destructive_count ? `<h3><span class="badge err">BERISIKO</span> ${fmt(p.destructive_count)} statement butuh konfirmasi</h3>${stmts(p.destructive)}` : ''}
+      ${p.skipped_count ? `<h3><span class="badge info">DILEWATI</span> ${fmt(p.skipped_count)} statement</h3>${stmts(p.skipped)}` : ''}
+    </div>`;
+}
+
+$('dump-im-preview').onclick = (e) => busy(e.currentTarget, async () => { await dumpPreview(dumpImSpec()); });
+
+$('dump-im-run').onclick = (e) => busy(e.currentTarget, async () => {
+  const spec = dumpImSpec();
+  const p = await dumpPreview(spec);
+  if (!p.target_exists && !spec.create_db) throw `Database ${spec.db} belum ada. Centang "Buat database bila belum ada".`;
+  const tgt = conns.find((c) => c.id === spec.conn);
+  const risky = p.destructive_count > 0, notEmpty = p.target_tables > 0;
+  const ok = await dialog({
+    title: 'Mulai import?',
+    body: `<ul>
+      <li>File <span class="mono">${esc(spec.path)}</span> (${bytes(p.bytes)}, ${fmt(p.statements)} statement)</li>
+      <li>Ke <b>${esc(tgt?.name || spec.conn)}</b> · <span class="mono">${esc(spec.db)}</span>${p.target_exists ? '' : ' (dibuat baru)'}</li>
+      <li>${spec.stop_on_error ? 'Berhenti di error pertama' : 'Lanjut meski ada error (semua dicatat)'}${p.verify_tables ? ` · ${fmt(p.verify_tables)} tabel diverifikasi checksum` : ''}</li>
+      ${risky ? `<li class="danger-text"><b>${fmt(p.destructive_count)} statement berisiko</b> (DROP/TRUNCATE/…) akan dijalankan.</li>` : ''}
+      <li class="${notEmpty ? 'danger-text' : ''}">Import tidak atomik: statement yang sudah berjalan tidak dibatalkan bila gagal di tengah.</li>
+    </ul>`,
+    ack: risky ? `Saya paham ${p.destructive_count} statement berisiko akan dijalankan di ${spec.db}.`
+      : notEmpty ? `Saya paham ${spec.db} sudah berisi ${p.target_tables} tabel.` : null,
+    yes: 'Mulai Import', danger: risky || notEmpty,
+  });
+  if (!ok) return;
+  spec.confirm_destructive = risky;
+  showProgress('Import database…');
+  try {
+    const r = await api('import_db', { spec });
+    renderDump(r, $('dump-im-result'));
+    delete cache.dbs[spec.conn];
+    dropTableCache(spec.conn, spec.db);
+    toast(r.ok ? 'Import selesai.' : 'Import selesai dengan masalah — lihat hasil.', r.ok ? 'ok' : 'err');
+  } finally { hideProgress(); }
+});
+
+function renderDump(r, target) {
+  const st = (s) => s === 'ok' ? 'ok' : s === 'dilewati' ? 'info' : s === 'peringatan' ? 'warn' : 'err';
+  const isExport = r.kind === 'export';
+  const title = isExport ? (r.ok ? '✓ Export selesai' : 'Export selesai dengan masalah')
+    : r.ok ? '✓ Import selesai' + (r.verified ? ' & terverifikasi' : '') : 'Import selesai dengan masalah';
+  const tables = isExport
+    ? `<thead><tr><th>Tabel</th><th>Status</th><th>Baris</th><th>Keterangan</th></tr></thead>
+       <tbody>${r.tables.map((t) => `<tr><td class="mono">${esc(t.table)}</td><td><span class="badge ${st(t.status)}">${esc(t.status.toUpperCase())}</span></td>
+         <td class="num">${fmt(t.rows)}</td><td class="small">${esc(t.message)}</td></tr>`).join('')}</tbody>`
+    : `<thead><tr><th>Tabel</th><th>Verifikasi</th><th>Baris</th><th>Keterangan</th></tr></thead>
+       <tbody>${r.tables.map((t) => `<tr><td class="mono">${esc(t.table)}</td>
+         <td><span class="badge ${verdictClass(t.verdict)}">${esc(verdictLabel[t.verdict] || t.verdict)}</span></td>
+         <td class="num">${fmt(t.rows)}</td><td class="small">${esc(t.message)}</td></tr>`).join('')}</tbody>`;
+  target.innerHTML = `
+    <div class="card">
+      <div class="verdict ${r.ok ? 'ok' : 'err'}">
+        <div class="big">${title}</div>
+        <div class="detail">${esc(r.summary)} · ${dur(r.duration_ms)}</div>
+      </div>
+      <p class="small">${isExport ? 'File' : 'Dari file'}: <span class="mono">${esc(r.path)}</span>${r.bytes ? ` · ${bytes(r.bytes)}${r.compressed ? ' (gzip)' : ''}` : ''}
+        · ${isExport ? 'database' : 'ke'} <span class="mono">${esc(r.db)}</span> (${esc(r.conn)})</p>
+      ${r.issues.length ? issuesView(r.issues) : ''}
+      ${r.errors?.length ? `<h3>Statement gagal (${fmt(r.failed)})</h3>
+      <div class="table-wrap" style="max-height:320px"><table>
+        <thead><tr><th>Baris</th><th>Statement</th><th>Error</th></tr></thead>
+        <tbody>${r.errors.map((x) => `<tr><td class="num">${fmt(x.line)}</td><td class="mono small" style="white-space:pre-wrap">${esc(x.sql)}</td><td class="small">${esc(x.message)}</td></tr>`).join('')}</tbody>
+      </table></div>` : ''}
+      ${r.tables.length ? `<h3>${isExport ? 'Tabel' : 'Verifikasi tabel'}</h3><div class="table-wrap"><table>${tables}</table></div>` : ''}
+      ${r.objects?.length ? `<h3>View, routine, trigger &amp; event</h3>
+      <div class="table-wrap"><table>
+        <thead><tr><th>Jenis</th><th>Nama</th><th>Status</th><th>Keterangan</th></tr></thead>
+        <tbody>${r.objects.map((t) => `<tr><td><span class="badge">${esc(t.verdict)}</span></td><td class="mono">${esc(t.table)}</td>
+          <td><span class="badge ${st(t.status)}">${esc(t.status.toUpperCase())}</span></td><td class="small">${esc(t.message)}</td></tr>`).join('')}</tbody>
+      </table></div>` : ''}
+      <p class="hint" style="margin-top:10px">Laporan: <span class="mono">${esc(r.report_path || '-')}</span></p>
+    </div>`;
+}
+
 /* ------------------------------------------------------------- Laporan */
 const reportKind = (f) => {
   const k = f.startsWith('transfer_') ? ['TRANSFER', 'acc'] : f.startsWith('clone_') ? ['CLONE', 'ok']
-    : f.startsWith('merge_') ? ['GABUNG', 'ok'] : f.startsWith('audit_') ? ['AUDIT', 'info'] : ['', ''];
+    : f.startsWith('merge_') ? ['GABUNG', 'ok'] : f.startsWith('audit_') ? ['AUDIT', 'info']
+    : f.startsWith('export_') ? ['EXPORT', 'info'] : f.startsWith('import_') ? ['IMPORT', 'acc'] : ['', ''];
   return `<span class="badge ${k[1]}">${k[0]}</span>`;
 };
-const reportName = (f) => f.replace(/^(transfer|clone|merge|audit)_/, '').replace(/\.json$/, '');
+const reportName = (f) => f.replace(/^(transfer|clone|merge|audit|export|import)_/, '').replace(/\.json$/, '');
 let reportsAll = [];
 
 async function loadReports() {
@@ -1930,6 +2167,7 @@ async function openReport(file) {
   if (r.kind === 'transfer') renderTransferReport(r, view);
   else if (r.kind === 'clone' || r.kind === 'merge') renderClone(r, view);
   else if (r.kind === 'audit') renderAudit(r, view);
+  else if (r.kind === 'export' || r.kind === 'import') renderDump(r, view);
   else view.innerHTML = `<div class="card"><pre>${esc(JSON.stringify(r, null, 2))}</pre></div>`;
 }
 

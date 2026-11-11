@@ -483,6 +483,45 @@ async function pick(id, text) {
   for (const n of ['b_kota', 'b_catatan', 'dari legacy_b.kota']) if (!mergeTxt.includes(n)) throw `hasil gabung tidak memuat ${n}`;
   await shot('08c-merge');
 
+  step('Export database ke file lalu import ke server lain');
+  const dumpFile = require('path').join(require('os').tmpdir(), 'ads_e2e_legacy.sql.gz');
+  try { require('fs').unlinkSync(dumpFile); } catch (_) {}
+  await page.click('#nav-migrasi .nav-parent');
+  await page.locator('#nav-migrasi-menu [data-view=dump]').click();
+  await page.click('#dump-mode [data-mode=export]');
+  await pick('dump-ex-conn', 'Lama 10.1');
+  await pick('dump-ex-db', 'legacy');
+  await page.locator('#dump-ex-tables .cl-item').first().waitFor();
+  if (!(await page.inputValue('#dump-ex-path')).includes('legacy_')) throw 'saran nama file export tidak terisi';
+  await page.check('#dump-ex-gz');
+  if (!(await page.inputValue('#dump-ex-path')).endsWith('.sql.gz')) throw 'ekstensi .sql.gz tidak mengikuti opsi gzip';
+  await page.fill('#dump-ex-path', dumpFile);
+  await page.click('#dump-ex-run');
+  await page.locator('#dump-ex-result .verdict.ok').waitFor({ timeout: 60000 });
+  console.log(await page.locator('#dump-ex-result .verdict').innerText());
+  // Export kedua ke file yang sama: wajib konfirmasi timpa.
+  await page.click('#dump-ex-run');
+  await page.locator('#dialog-title', { hasText: 'Timpa file' }).waitFor();
+  await page.click('#dialog-no');
+  await shot('08d-export');
+  await page.click('#dump-mode [data-mode=import]');
+  await page.fill('#dump-im-path', dumpFile);
+  await pick('dump-im-conn', 'Baru 11.4');
+  const dumpDb = 'dump_ui_' + Date.now();
+  await page.fill('#dump-im-db', dumpDb);
+  await page.click('#dump-im-preview');
+  await page.locator('#dump-im-plan .stats').waitFor({ timeout: 30000 });
+  if (!(await page.locator('#dump-im-plan').innerText()).includes('checksum tersedia')) throw 'pratinjau tidak mengenali checksum di file export';
+  await page.click('#dump-im-run');
+  await yes();
+  await page.locator('#dump-im-result .verdict').waitFor({ timeout: 60000 });
+  const dumpTxt = await page.locator('#dump-im-result').innerText();
+  console.log(await page.locator('#dump-im-result .verdict').innerText());
+  if (!(await page.locator('#dump-im-result .verdict.ok').count())) throw 'import gagal: ' + dumpTxt.slice(0, 400);
+  const vm = dumpTxt.match(/Verifikasi: (\d+) dari (\d+) tabel identik/);
+  if (!vm || vm[1] !== vm[2] || vm[1] === '0' || dumpTxt.includes('TIDAK COCOK')) throw 'tidak semua tabel terverifikasi identik';
+  await shot('08e-import');
+
   step('Transfer kustom multi-kolom');
   await page.keyboard.press('Meta+7');
   await pick('tr-src', 'Lama 10.1');

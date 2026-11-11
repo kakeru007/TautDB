@@ -1557,3 +1557,154 @@ fn it_server_detail() {
     assert_eq!(t.lifecycle.status, "terbaru");
     assert!(!t.upgrade_needed);
 }
+
+// ============================================================================
+// Export ke file → import ke server lain (dengan verifikasi checksum)
+// ============================================================================
+
+fn export_spec(path: &std::path::Path) -> crate::dump::ExportSpec {
+    crate::dump::ExportSpec {
+        conn: "src".into(),
+        db: "legacy".into(),
+        path: path.to_string_lossy().into_owned(),
+        tables: vec![],
+        structure: true,
+        data: true,
+        objects: true,
+        drop_tables: false,
+        verify: true,
+        overwrite: false,
+    }
+}
+
+fn import_spec(conn: &str, db_name: &str, path: &std::path::Path) -> crate::dump::ImportSpec {
+    crate::dump::ImportSpec {
+        conn: conn.into(),
+        db: db_name.into(),
+        path: path.to_string_lossy().into_owned(),
+        create_db: true,
+        stop_on_error: true,
+        confirm_destructive: false,
+    }
+}
+
+#[test]
+fn it_export_import() {
+    use crate::dump;
+    if !enabled() {
+        return;
+    }
+    let (_src, mut tgt) = setup();
+    let log = |p: transfer::Progress| eprintln!("  [{}] {}", p.stage, p.message);
+    let dir = std::env::temp_dir().join(format!("ads_it_dump_{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = dir.join("legacy.sql");
+    tgt.query_drop("DROP DATABASE IF EXISTS legacy_imp").unwrap();
+
+    // 1) Export 10.1 → file: 3 tabel, 1 FK, 7 objek, checksum per tabel.
+    let r = dump::export(&export_spec(&file), "it", &log).unwrap();
+    assert!(r.ok, "{:#?}", r);
+    assert_eq!(r.tables.len(), 3);
+    assert_eq!(r.foreign_keys, 1);
+    assert_eq!(r.objects.len(), 7, "{:#?}", r.objects);
+    assert!(r.rows > 2500);
+    assert!(!dir.join("legacy.sql.part").exists());
+    let text = std::fs::read_to_string(&file).unwrap();
+    assert!(text.contains("-- ADS-DUMP "));
+    assert_eq!(text.matches("-- ADS-VERIFY ").count(), 3);
+    assert!(!text.contains("`legacy`."), "rujukan database asal harus dibuang dari view");
+    assert!(!text.contains("DEFINER="), "DEFINER harus dilepas");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        assert_eq!(std::fs::metadata(&file).unwrap().permissions().mode() & 0o777, 0o600);
+    }
+    // File sudah ada: wajib konfirmasi timpa.
+    assert!(dump::export(&export_spec(&file), "it", &log).unwrap_err().starts_with("FILE_EXISTS"));
+
+    // 2) Pratinjau & import ke 11.4: semua tabel terverifikasi identik.
+    let p = dump::import_preview(&import_spec("tgt", "legacy_imp", &file)).unwrap();
+    assert!(!p.target_exists);
+    assert_eq!(p.verify_tables, 3);
+    assert_eq!(p.destructive_count, 0);
+    assert_eq!(p.header.as_ref().unwrap()["db"], "legacy");
+    let r = dump::import(&import_spec("tgt", "legacy_imp", &file), "it", &log).unwrap();
+    for t in &r.tables {
+        eprintln!("  {} {} {}", t.table, t.verdict, t.message);
+    }
+    assert!(r.ok, "{:#?}", r);
+    assert!(r.verified);
+    assert_eq!(r.tables.len(), 3);
+    assert!(r.tables.iter().all(|t| t.verdict == "TERVERIFIKASI"));
+    let n: u64 = tgt.query_first("SELECT n FROM legacy_imp.a_ringkas").unwrap().unwrap();
+    assert_eq!(n, 3);
+    let fk: u64 = tgt
+        .query_first("SELECT COUNT(*) FROM information_schema.REFERENTIAL_CONSTRAINTS WHERE CONSTRAINT_SCHEMA='legacy_imp'")
+        .unwrap()
+        .unwrap();
+    assert_eq!(fk, 1);
+    let pajak: String = tgt.query_first("SELECT CAST(legacy_imp.f_pajak(100) AS CHAR)").unwrap().unwrap();
+    assert_eq!(pajak, "11.00");
+    let ev: String = tgt.query_first("SELECT STATUS FROM information_schema.EVENTS WHERE EVENT_SCHEMA='legacy_imp'").unwrap().unwrap();
+    assert_eq!(ev, "DISABLED");
+    let trg: u64 = tgt.query_first("SELECT COUNT(*) FROM information_schema.TRIGGERS WHERE TRIGGER_SCHEMA='legacy_imp'").unwrap().unwrap();
+    assert_eq!(trg, 1);
+
+    // 3) Import ulang ke database yang sama: CREATE TABLE bentrok → berhenti di error pertama.
+    let p = dump::import_preview(&import_spec("tgt", "legacy_imp", &file)).unwrap();
+    assert_eq!(p.conflicts.len(), 3);
+    let r = dump::import(&import_spec("tgt", "legacy_imp", &file), "it", &log).unwrap();
+    assert!(!r.ok);
+    assert_eq!(r.failed, 1);
+
+    // 4) Export dengan DROP TABLE: import butuh konfirmasi statement berisiko.
+    let file_drop = dir.join("legacy_drop.sql.gz");
+    let mut s = export_spec(&file_drop);
+    s.drop_tables = true;
+    let r = dump::export(&s, "it", &log).unwrap();
+    assert!(r.ok && r.compressed, "{:#?}", r);
+    let p = dump::import_preview(&import_spec("tgt", "legacy_imp", &file_drop)).unwrap();
+    assert!(p.compressed);
+    assert_eq!(p.destructive_count, 3);
+    let r = dump::import(&import_spec("tgt", "legacy_imp", &file_drop), "it", &log).unwrap();
+    assert!(!r.ok);
+    assert!(r.issues.iter().any(|i| i.level == "error" && i.message.contains("berisiko")), "{:#?}", r.issues);
+    let still: u64 = tgt.query_first("SELECT COUNT(*) FROM legacy_imp.kota").unwrap().unwrap();
+    assert_eq!(still, 2, "tabel tidak boleh di-DROP tanpa konfirmasi");
+    // Objek program sudah ada di tujuan (CREATE-nya akan gagal): export ulang tanpa objek, lalu import dengan konfirmasi.
+    let mut s = export_spec(&file_drop);
+    s.drop_tables = true;
+    s.objects = false;
+    s.overwrite = true;
+    dump::export(&s, "it", &log).unwrap();
+    let mut is = import_spec("tgt", "legacy_imp", &file_drop);
+    is.confirm_destructive = true;
+    let r = dump::import(&is, "it", &log).unwrap();
+    assert!(r.ok && r.verified, "{:#?}", r);
+
+    // 5) File gaya mysqldump: USE/CREATE DATABASE dilewati, strict dipasang lagi setelah file mengubah sql_mode.
+    let ext = dir.join("luar.sql");
+    std::fs::write(
+        &ext,
+        "/*!40101 SET NAMES utf8 */;\n/*!40014 SET @OLD_FOREIGN_KEY_CHECKS=@@FOREIGN_KEY_CHECKS, FOREIGN_KEY_CHECKS=0 */;\n\
+         /*!40101 SET @OLD_SQL_MODE=@@SQL_MODE, SQL_MODE='NO_AUTO_VALUE_ON_ZERO' */;\n\
+         CREATE DATABASE /*!32312 IF NOT EXISTS*/ `lain`;\nUSE `lain`;\n\
+         CREATE TABLE `t` (`v` varchar(3));\nINSERT INTO `t` VALUES ('ok');\nINSERT INTO `t` VALUES ('kepanjangan');\n",
+    )
+    .unwrap();
+    tgt.query_drop("DROP DATABASE IF EXISTS legacy_ext").unwrap();
+    let r = dump::import(&import_spec("tgt", "legacy_ext", &ext), "it", &log).unwrap();
+    assert_eq!(r.skipped, 2, "{:#?}", r);
+    assert_eq!(r.failed, 1, "nilai terpotong harus ditolak (strict): {:#?}", r);
+    assert!(r.errors[0].message.contains("1406") || r.errors[0].message.to_lowercase().contains("too long"), "{:#?}", r.errors);
+    assert!(r.issues.iter().any(|i| i.category == "foreign key"));
+    let lain: Option<String> = tgt.query_first("SHOW DATABASES LIKE 'lain'").unwrap();
+    assert!(lain.is_none(), "CREATE DATABASE dari file harus dilewati");
+    let n: u64 = tgt.query_first("SELECT COUNT(*) FROM legacy_ext.t").unwrap().unwrap();
+    assert_eq!(n, 1);
+
+    for d in ["legacy_imp", "legacy_ext"] {
+        tgt.query_drop(format!("DROP DATABASE {d}")).unwrap();
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
