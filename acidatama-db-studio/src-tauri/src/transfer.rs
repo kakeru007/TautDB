@@ -1811,6 +1811,100 @@ pub fn saved_delete(id: &str) -> Result<(), String> {
     store::write_private(&mappings_file(), &json)
 }
 
+/// Penanda format file ekspor pemetaan.
+const MAPPING_FILE_FORMAT: &str = "acidatama-db-studio/mappings";
+
+#[derive(Debug, Serialize, Deserialize)]
+struct MappingFile {
+    format: String,
+    #[serde(default)]
+    version: u32,
+    #[serde(default)]
+    exported: String,
+    #[serde(default)]
+    mappings: Vec<SavedMapping>,
+}
+
+/// Tulis pemetaan tersimpan (berdasarkan ID; kosong = semua) ke file JSON. Mengembalikan path & jumlahnya.
+pub fn saved_export(ids: &[String], path: &str) -> Result<serde_json::Value, String> {
+    let path = path.trim();
+    if path.is_empty() {
+        return Err("Path file ekspor wajib diisi.".into());
+    }
+    let mut p = std::path::PathBuf::from(path);
+    if p.extension().is_none() {
+        p.set_extension("json");
+    }
+    // ID koneksi ikut disimpan; di Mac lain ID yang tidak dikenal diabaikan dan koneksi aktif yang dipakai.
+    let picked: Vec<SavedMapping> = saved_list().into_iter().filter(|x| ids.is_empty() || ids.contains(&x.id)).collect();
+    if picked.is_empty() {
+        return Err("Tidak ada pemetaan tersimpan yang dipilih untuk diekspor.".into());
+    }
+    let file = MappingFile {
+        format: MAPPING_FILE_FORMAT.into(),
+        version: 1,
+        exported: chrono::Local::now().format("%Y-%m-%d %H:%M:%S").to_string(),
+        mappings: picked,
+    };
+    let json = serde_json::to_string_pretty(&file).map_err(|e| e.to_string())?;
+    std::fs::write(&p, json).map_err(|e| format!("Gagal menulis {}: {e}", p.display()))?;
+    Ok(serde_json::json!({ "path": p.to_string_lossy(), "count": file.mappings.len() }))
+}
+
+/// Baca file pemetaan (hasil ekspor, array, atau satu objek) lalu tambahkan ke daftar tersimpan.
+/// Setiap pemetaan mendapat ID baru; nama yang sudah dipakai diberi akhiran " (impor)", " (impor 2)", ….
+pub fn saved_import(path: &str) -> Result<serde_json::Value, String> {
+    let path = path.trim();
+    if path.is_empty() {
+        return Err("Pilih file pemetaan yang akan diimpor.".into());
+    }
+    let text = std::fs::read_to_string(path).map_err(|e| format!("Gagal membaca {path}: {e}"))?;
+    let v: serde_json::Value = serde_json::from_str(&text).map_err(|e| format!("File bukan JSON yang valid: {e}"))?;
+    let items: Vec<SavedMapping> = if v.get("format").is_some() {
+        let f: MappingFile = serde_json::from_value(v).map_err(|e| format!("Format file pemetaan tidak dikenali: {e}"))?;
+        if f.format != MAPPING_FILE_FORMAT {
+            return Err(format!("Format file '{}' bukan file pemetaan ACIDATAMA DB STUDIO.", f.format));
+        }
+        f.mappings
+    } else if v.is_array() {
+        serde_json::from_value(v).map_err(|e| format!("Format file pemetaan tidak dikenali: {e}"))?
+    } else {
+        vec![serde_json::from_value(v).map_err(|e| format!("Format file pemetaan tidak dikenali: {e}"))?]
+    };
+    let mut all = saved_list();
+    let now = chrono::Local::now().format("%Y-%m-%d %H:%M:%S").to_string();
+    let (mut added, mut renamed, mut skipped) = (Vec::new(), 0usize, 0usize);
+    for mut m in items {
+        m.name = m.name.trim().to_string();
+        m.mappings.retain(|x| !x.target.trim().is_empty() && !x.mode.trim().is_empty());
+        if m.name.is_empty() || m.mappings.is_empty() {
+            skipped += 1;
+            continue;
+        }
+        let taken = |n: &str, all: &[SavedMapping]| all.iter().any(|x| x.name.eq_ignore_ascii_case(n));
+        if taken(&m.name, &all) {
+            let base = m.name.clone();
+            let mut i = 1;
+            m.name = format!("{base} (impor)");
+            while taken(&m.name, &all) {
+                i += 1;
+                m.name = format!("{base} (impor {i})");
+            }
+            renamed += 1;
+        }
+        m.id = store::new_id("map");
+        m.updated = now.clone();
+        added.push(m.name.clone());
+        all.push(m);
+    }
+    if added.is_empty() {
+        return Err("Tidak ada pemetaan valid di file ini (butuh nama dan minimal satu kolom dipetakan).".into());
+    }
+    let json = serde_json::to_string_pretty(&all).map_err(|e| e.to_string())?;
+    store::write_private(&mappings_file(), &json)?;
+    Ok(serde_json::json!({ "added": added, "renamed": renamed, "skipped": skipped }))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2218,6 +2312,42 @@ mod tests {
         let list = saved_list();
         assert_eq!(list.len(), 1);
         assert_eq!(list[0].where_clause, "saldo >= 100");
+
+        // Ekspor → impor: ID baru, nama bentrok diberi akhiran, isi kolom sama.
+        let dir = std::env::temp_dir().join(format!("ads-map-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("pemetaan");
+        let ex = saved_export(&[], file.to_str().unwrap()).unwrap();
+        assert_eq!(ex["count"], 1);
+        let json_path = ex["path"].as_str().unwrap().to_string();
+        assert!(json_path.ends_with("pemetaan.json"), "ekstensi .json ditambahkan");
+        assert!(saved_export(&["tidak-ada".into()], file.to_str().unwrap()).is_err());
+        let im = saved_import(&json_path).unwrap();
+        assert_eq!(im["renamed"], 1);
+        assert_eq!(im["added"][0], "Pelanggan -> Customer (impor)");
+        let im2 = saved_import(&json_path).unwrap();
+        assert_eq!(im2["added"][0], "Pelanggan -> Customer (impor 2)");
+        let list = saved_list();
+        assert_eq!(list.len(), 3);
+        let ids: std::collections::HashSet<_> = list.iter().map(|x| x.id.clone()).collect();
+        assert_eq!(ids.len(), 3, "setiap impor mendapat ID baru");
+        assert!(list.iter().all(|x| x.mappings.len() == 1 && x.where_clause == "saldo >= 100"));
+
+        // Satu objek (tanpa pembungkus) juga diterima; file tanpa pemetaan valid ditolak; format asing ditolak.
+        let single = dir.join("satu.json");
+        std::fs::write(&single, serde_json::to_string(&list[0]).unwrap().replace(&list[0].name, "Tunggal")).unwrap();
+        assert_eq!(saved_import(single.to_str().unwrap()).unwrap()["added"][0], "Tunggal");
+        std::fs::write(&single, r#"[{"name":"Kosong","mappings":[]}]"#).unwrap();
+        assert!(saved_import(single.to_str().unwrap()).unwrap_err().contains("Tidak ada pemetaan valid"));
+        std::fs::write(&single, r#"{"format":"lain","mappings":[]}"#).unwrap();
+        assert!(saved_import(single.to_str().unwrap()).unwrap_err().contains("bukan file pemetaan"));
+        assert!(saved_import(dir.join("tidak-ada.json").to_str().unwrap()).is_err());
+        let _ = std::fs::remove_dir_all(&dir);
+        for x in saved_list() {
+            if x.id != m1.id {
+                saved_delete(&x.id).unwrap();
+            }
+        }
 
         saved_delete(&m1.id).unwrap();
         assert!(saved_list().is_empty());

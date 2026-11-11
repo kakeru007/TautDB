@@ -1778,6 +1778,69 @@ async function trDeleteSaved() {
   toast(`Pemetaan "${x.name}" dihapus.`, 'info');
 }
 
+/** Field path + tombol "Pilih…" (dialog file macOS) di dalam dialog ekspor/impor pemetaan. */
+function trPathField(id, value) {
+  return `<label>File<div class="q-row" style="margin:0"><input id="${id}" class="mono" style="flex:1" value="${esc(value)}" placeholder="/Users/…/pemetaan.json"><button type="button" class="btn ghost" id="${id}-browse">Pilih…</button></div></label>`;
+}
+
+async function trExportSaved() {
+  if (!tr.saved.length) throw 'Belum ada pemetaan tersimpan untuk diekspor.';
+  const sel = $('tr-saved').value || tr.savedId;
+  const dir = await api('default_export_dir').catch(() => '');
+  const stamp = new Date().toISOString().slice(0, 10).replace(/-/g, '');
+  const def = `${dir ? dir.replace(/\/$/, '') + '/' : ''}pemetaan-transfer_${stamp}.json`;
+  const items = tr.saved.map((x) => `<label class="check" title="${esc(x.name)}"><input type="checkbox" class="trx-item" value="${esc(x.id)}" ${!sel || x.id === sel ? 'checked' : ''}> ${esc(x.name)} <span class="hint">${esc([x.src_table, x.tgt_table].filter(Boolean).join(' → '))}</span></label>`).join('');
+  const ok = await dialog({
+    title: 'Ekspor Pemetaan Tersimpan',
+    body: `<p class="hint">Pilih pemetaan yang diekspor ke file JSON. File bisa diimpor kembali di Mac lain melalui tombol <b>Impor…</b>.</p>
+      <div style="max-height:240px;overflow:auto;margin:8px 0"><label class="check"><input type="checkbox" id="trx-all"> <b>Pilih semua</b></label>${items}</div>
+      ${trPathField('trx-path', def)}`,
+    yes: 'Ekspor',
+    onOpen: () => {
+      const all = $('trx-all'), boxes = $$('#dialog-body .trx-item');
+      const sync = () => { all.checked = boxes.every((b) => b.checked); };
+      sync();
+      all.onchange = () => boxes.forEach((b) => { b.checked = all.checked; });
+      boxes.forEach((b) => { b.onchange = sync; });
+      $('trx-path-browse').onclick = safe(async () => {
+        const p = await nativeFileDialog('save', { title: 'Simpan file pemetaan', defaultPath: $('trx-path').value, filters: [{ name: 'Pemetaan (JSON)', extensions: ['json'] }] });
+        if (p) $('trx-path').value = p;
+      });
+    },
+  });
+  if (!ok) return;
+  const ids = $$('#dialog-body .trx-item').filter((b) => b.checked).map((b) => b.value);
+  const path = $('trx-path').value.trim();
+  if (!ids.length) throw 'Pilih minimal satu pemetaan untuk diekspor.';
+  if (!path) throw 'Path file ekspor wajib diisi.';
+  const r = await api('transfer_saved_export', { ids, path });
+  toast(`${fmt(r.count)} pemetaan diekspor ke ${r.path}.`, 'ok');
+}
+
+async function trImportSaved() {
+  const ok = await dialog({
+    title: 'Impor Pemetaan',
+    body: `<p class="hint">Pilih file <code>.json</code> hasil <b>Ekspor…</b>. Pemetaan ditambahkan ke daftar; yang namanya sudah ada diberi akhiran <i>(impor)</i>, tidak ada yang ditimpa.</p>
+      ${trPathField('tri-path', '')}`,
+    yes: 'Impor',
+    onOpen: () => {
+      $('tri-path-browse').onclick = safe(async () => {
+        const p = await nativeFileDialog('open', { title: 'Pilih file pemetaan', multiple: false, directory: false, filters: [{ name: 'Pemetaan (JSON)', extensions: ['json'] }] });
+        if (p) $('tri-path').value = p;
+      });
+    },
+  });
+  if (!ok) return;
+  const path = $('tri-path').value.trim();
+  if (!path) throw 'Pilih file pemetaan yang akan diimpor.';
+  const r = await api('transfer_saved_import', { path });
+  await trLoadSavedList();
+  const notes = [];
+  if (r.renamed) notes.push(`${r.renamed} diganti nama karena sudah ada`);
+  if (r.skipped) notes.push(`${r.skipped} dilewati (tidak valid)`);
+  toast(`${fmt(r.added.length)} pemetaan diimpor: ${r.added.join(', ')}${notes.length ? ' · ' + notes.join(', ') : ''}. Pilih dari daftar untuk memuatnya.`, notes.length ? 'info' : 'ok');
+}
+
 $('tr-saved').addEventListener('change', safe(async (e) => {
   const id = e.target.value;
   if (!id) { tr.savedId = null; tr.savedBase = ''; trRenderSavedBar(); return; }
@@ -1793,6 +1856,8 @@ $('tr-apply-here').onclick = safe(async () => {
 $('tr-save').onclick = safe(() => trSave(false));
 $('tr-save-as').onclick = safe(() => trSave(true));
 $('tr-saved-del').onclick = safe(() => trDeleteSaved());
+$('tr-saved-export').onclick = safe(() => trExportSaved());
+$('tr-saved-import').onclick = safe(() => trImportSaved());
 
 let lastPreflight = null;
 function invalidatePreflight() {
