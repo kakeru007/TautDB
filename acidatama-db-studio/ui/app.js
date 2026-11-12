@@ -91,10 +91,15 @@ function dialog({ title, body = '', yes = 'Lanjutkan', no = 'Batal', danger = fa
 $('dialog-type').addEventListener('keydown', (e) => { if (e.key === 'Enter' && !$('dialog-yes').disabled) $('dialog-yes').click(); });
 
 /* ------------------------------------------------------------- Combo: <select> yang bisa dicari */
-function enhanceCombo(sel) {
+function enhanceCombo(sel, opts = {}) {
   if (sel._combo) return;
   const wrap = document.createElement('span');
   wrap.className = 'combo-wrap';
+  // Dropdown di dalam baris/chip: lebar tetap, sejajar dengan elemen lain.
+  if (opts.width) {
+    wrap.classList.add('inline');
+    wrap.style.width = `${opts.width}px`;
+  }
   sel.parentNode.insertBefore(wrap, sel);
   wrap.appendChild(sel);
   const input = document.createElement('input');
@@ -107,6 +112,22 @@ function enhanceCombo(sel) {
   list.hidden = true;
   wrap.appendChild(list);
   let hl = -1, items = [];
+  // Mode fixed: daftar dipasang relatif ke layar agar tidak terpotong oleh `overflow` tabel/kartu; dibuka ke atas bila bawahnya sempit.
+  const place = () => {
+    if (!opts.fixed || list.hidden) return;
+    if (!input.isConnected) { stopTracking(); return; }
+    const r = input.getBoundingClientRect();
+    const below = window.innerHeight - r.bottom - 10, above = r.top - 10;
+    const up = below < 160 && above > below;
+    list.style.left = `${Math.max(4, Math.min(r.left, window.innerWidth - 240))}px`;
+    list.style.minWidth = `${Math.max(r.width, 200)}px`;
+    list.style.maxHeight = `${Math.max(100, Math.min(280, up ? above : below))}px`;
+    list.style.top = up ? 'auto' : `${r.bottom + 3}px`;
+    list.style.bottom = up ? `${window.innerHeight - r.top + 3}px` : 'auto';
+  };
+  const startTracking = () => { window.addEventListener('scroll', place, true); window.addEventListener('resize', place); };
+  function stopTracking() { window.removeEventListener('scroll', place, true); window.removeEventListener('resize', place); }
+  if (opts.fixed) list.classList.add('fixed');
 
   const placeholder = () => [...sel.options].find((o) => o.value === '')?.text || 'Pilih…';
   const sync = () => {
@@ -124,8 +145,8 @@ function enhanceCombo(sel) {
         (items.length > 400 ? `<div class="combo-empty">…${fmt(items.length - 400)} lagi — ketik untuk mempersempit</div>` : '')
       : '<div class="combo-empty">Tidak ada yang cocok</div>';
   };
-  const open = (all) => { hl = -1; render(all); list.hidden = false; };
-  const close = () => { list.hidden = true; sync(); };
+  const open = (all) => { hl = -1; render(all); list.hidden = false; if (opts.fixed) { place(); startTracking(); } };
+  const close = () => { list.hidden = true; stopTracking(); sync(); };
   const pick = (o) => {
     if (!o) return;
     const changed = sel.value !== o.value;
@@ -134,7 +155,7 @@ function enhanceCombo(sel) {
     if (changed) sel.dispatchEvent(new Event('change', { bubbles: true }));
   };
   input.addEventListener('focus', () => { input.select(); open(true); });
-  input.addEventListener('input', () => { hl = 0; render(false); list.hidden = false; });
+  input.addEventListener('input', () => { hl = 0; render(false); list.hidden = false; place(); });
   input.addEventListener('blur', () => setTimeout(close, 150));
   input.addEventListener('keydown', (e) => {
     if (e.key === 'ArrowDown') { hl = Math.min(hl + 1, Math.min(items.length, 400) - 1); render(false); list.children[hl]?.scrollIntoView({ block: 'nearest' }); e.preventDefault(); }
@@ -152,6 +173,12 @@ function enhanceCombo(sel) {
   sync();
 }
 const syncCombo = (sel) => sel._combo?.sync();
+
+/** Dropdown nama kolom/tabel yang dirender ulang (editor pemetaan, Designer): pasang pencarian di tiap render. */
+function enhanceNames(root, selector, width) {
+  if (!root) return;
+  $$(selector, root).forEach((s) => enhanceCombo(s, { fixed: true, width }));
+}
 
 /* Isi <select> lalu pulihkan pilihan terakhir (diingat per id elemen). */
 function setOptions(sel, html, preferred) {
@@ -1431,6 +1458,10 @@ function renderMapping() {
       <td>${srcCell}</td>
       <td>${tfCell}${ovCell}</td></tr>`;
   }).join('');
+  enhanceNames(body, 'select[data-k="src1"]');
+  enhanceNames(body, 'select[data-k="add"], select[data-k="ff-add"], select[data-k="vm-src"]', 190);
+  enhanceNames(body, 'select[data-k="lk-table"]', 170);
+  enhanceNames(body, 'select[data-k="lk-mcol"], select[data-k="lk-result"]', 150);
   $('tr-map-summary').innerHTML = `<span class="badge ${missing ? 'err' : 'ok'}">${mapped} dari ${tr.tgtCols.length} kolom dipetakan</span> ${missing ? `<span class="danger-text">${missing} kolom wajib belum diisi</span>` : ''}`;
   $('tr-map-filter').dispatchEvent(new Event('input'));
 }
@@ -2833,6 +2864,7 @@ function dsRenderIdx() {
         <td><button class="btn icon ghost danger" data-del="${i}" title="Hapus index">✕</button></td>
       </tr>`).join('') || '<tr><td colspan="4" class="muted">Belum ada index.</td></tr>'}</tbody>
     </table></div>`;
+  enhanceNames($('ds-idx'), 'select[data-add]', 150);
   $('ds-add-idx').onclick = () => {
     let n = 1;
     while (d.indexes.some((x) => x.name === `idx_${d.name}_${n}`)) n++;
@@ -2888,6 +2920,8 @@ async function dsRenderFk() {
         <td><button class="btn icon ghost danger" data-del="${i}">✕</button></td>
       </tr>`).join('') || '<tr><td colspan="7" class="muted">Belum ada foreign key.</td></tr>'}</tbody>
     </table></div>`;
+  enhanceNames($('ds-fk'), 'select[data-add], select[data-addref]', 150);
+  enhanceNames($('ds-fk'), 'select[data-f="ref_table"]');
   $('ds-add-fk').onclick = () => {
     let n = 1;
     while (d.fks.some((f) => f.name === `fk_${d.name}_${n}`)) n++;
