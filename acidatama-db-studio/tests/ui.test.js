@@ -799,6 +799,57 @@ async function pick(id, text) {
   if ((await row('full_name').locator('select[data-k=lk-mcol]').inputValue()) !== 'full_name') throw 'kolom pencocok lookup hasil pencarian tidak terpilih';
   await shot('14-pilihan-bisa-dicari');
 
+  step('Segarkan tabel per koneksi (tabel baru dibuat di luar aplikasi)');
+  // DDL lewat API langsung (bukan editor SQL), sehingga cache UI tidak ikut dibuang — seperti migrasi Laravel dari terminal.
+  const outside = (connName, db, sql) => page.evaluate(async ([n, d, q]) => {
+    const id = conns.find((c) => c.name.startsWith(n)).id;
+    const r = await api('query_run', { spec: { session: 'e2e-refresh', conn_id: id, db: d, sql: q, mode: 'auto', max_rows: 10, confirmed: true } });
+    await api('query_close', { session: 'e2e-refresh' });
+    return r;
+  }, [connName, db, sql]);
+  // Fungsi selisih nama
+  const dn = await page.evaluate(() => [diffNames(['a', 'b'], ['b', 'c']), diffNames(['x'], ['x']), diffNames(['b', 'a'], ['a', 'b'])]);
+  if (JSON.stringify(dn) !== JSON.stringify([{ added: ['c'], removed: ['a'] }, { added: [], removed: [] }, { added: [], removed: [] }])) throw 'diffNames salah: ' + JSON.stringify(dn);
+  // Explorer: buka app (11.4), buat tabel di luar aplikasi → belum terlihat sampai disegarkan
+  await pick('ds-conn', 'Baru 11.4');
+  await pickDb('app');
+  await page.click('#ds-kind .seg-btn[data-kind="TABLE"]');   // langkah sebelumnya bisa meninggalkan tab Fungsi
+  await page.locator('#ds-tables .item').first().waitFor();
+  await outside('Baru 11.4', 'app', 'DROP TABLE IF EXISTS refresh_probe');
+  await outside('Baru 11.4', 'app', 'CREATE TABLE refresh_probe (id INT PRIMARY KEY)');
+  await pickDb('app');
+  if ((await page.locator('#ds-tables', { hasText: 'refresh_probe' }).count()) !== 0) throw 'tabel baru sudah tampil tanpa disegarkan (uji tidak membuktikan apa-apa)';
+  await page.click('#ds-refresh');
+  await page.locator('.toast', { hasText: 'refresh_probe' }).first().waitFor({ timeout: 10000 });
+  await page.locator('#ds-tables .item', { hasText: 'refresh_probe' }).waitFor({ timeout: 10000 });
+  // Halaman lain ikut segar: pilihan tabel tujuan Transfer (koneksi 11.4 / app) memuat tabel baru
+  if ((await page.locator('#tr-tgt-table option[value="refresh_probe"]').count()) !== 1) throw 'pilihan tabel Transfer tidak ikut tersegarkan';
+  // Clone: centangan tabel bertahan saat koneksi disegarkan dari halaman Koneksi
+  await page.keyboard.press('Meta+6');
+  await pick('clone-src', 'Lama 10.1');
+  await pick('clone-src-db', 'legacy');
+  await page.locator('#clone-tables .cl-item', { hasText: 'kota' }).first().locator('input').check();
+  await outside('Lama 10.1', 'legacy', 'DROP TABLE IF EXISTS refresh_probe2');
+  await outside('Lama 10.1', 'legacy', 'CREATE TABLE refresh_probe2 (id INT PRIMARY KEY)');
+  await page.keyboard.press('Meta+2');
+  const lamaRow = page.locator('#conn-list .item', { hasText: 'Lama 10.1' });
+  await lamaRow.locator('[data-refresh]').click();
+  await page.locator('.toast', { hasText: 'refresh_probe2' }).first().waitFor({ timeout: 10000 });
+  await page.keyboard.press('Meta+6');
+  await page.locator('#clone-tables .cl-item', { hasText: 'refresh_probe2' }).waitFor({ timeout: 10000 });
+  if (!(await page.locator('#clone-tables .cl-item', { hasText: 'kota' }).first().locator('input').isChecked())) throw 'centangan tabel Clone hilang setelah disegarkan';
+  await shot('15b-segarkan-tabel');
+  // Gagal menyegarkan: cache lama tetap utuh
+  const keptCache = await page.evaluate(async () => {
+    const before = Object.keys(cache.tables).length;
+    let err = '';
+    try { await refreshConn('koneksi-tidak-ada'); } catch (e) { err = String(e); }
+    return { err, same: Object.keys(cache.tables).length === before };
+  });
+  if (!keptCache.err || !keptCache.same) throw 'penyegaran yang gagal harus melempar error dan tidak membuang cache: ' + JSON.stringify(keptCache);
+  await outside('Baru 11.4', 'app', 'DROP TABLE IF EXISTS refresh_probe');
+  await outside('Lama 10.1', 'legacy', 'DROP TABLE IF EXISTS refresh_probe2');
+
   step('Laporan & panduan');
   await page.keyboard.press('Meta+8');
   await page.locator('#reports-list .item').first().click();

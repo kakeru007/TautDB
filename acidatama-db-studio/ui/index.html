@@ -71,7 +71,10 @@
   </header>
 
   <aside class="explorer ds-tree" id="explorer" aria-label="Explorer database">
-    <label class="ds-conn">Koneksi<select id="ds-conn" class="conn-select combo"></select></label>
+    <div class="ds-conn-row">
+      <label class="ds-conn">Koneksi<select id="ds-conn" class="conn-select combo"></select></label>
+      <button class="btn icon ghost refresh-btn" id="ds-refresh" title="Segarkan database &amp; tabel koneksi ini dari server (mis. setelah ada tabel baru)" aria-label="Segarkan koneksi">↻</button>
+    </div>
     <button class="db-current" id="ds-db-current" hidden aria-expanded="false" title="Ganti database (⌘⇧D)">
       <span>🗄</span><span class="name" id="ds-db-current-name"></span><span class="chev">▾</span>
     </button>
@@ -92,6 +95,7 @@
       </div>
       <div class="ds-search-row">
         <input class="filter" id="ds-table-filter" placeholder="Cari…">
+        <button class="btn small ghost refresh-btn" id="ds-refresh-db" title="Segarkan tabel, view &amp; routine database ini" aria-label="Segarkan database">↻</button>
         <button class="btn small primary" id="ds-new-table">+ Tabel</button>
       </div>
     </div>
@@ -653,7 +657,7 @@
 <section data-help="mulai">
 <h2>1. Mulai cepat</h2>
 <p><b>Tata letak.</b> Bar menu di atas berisi Beranda, Koneksi, SQL Query, <b>Migrasi ▾</b>, Pengaturan, dan Panduan. Submenu <b>Migrasi</b> mengumpulkan alat untuk alur upgrade: Audit Upgrade, Clone Database, Gabung Database, Transfer Kustom, dan Laporan. Klik untuk membuka, atau fokuskan lalu tekan <kbd>↓</kbd>; <kbd>↑</kbd>/<kbd>↓</kbd> pindah item, <kbd>Esc</kbd> atau klik di luar menutupnya. Menu <b>Migrasi</b> ikut tersorot saat salah satu halamannya terbuka, dan <kbd>⌘5</kbd>–<kbd>⌘8</kbd> langsung membuka halamannya (Gabung Database dibuka dari submenu). Di jendela sempit menu hanya menampilkan ikon; arahkan kursor untuk melihat namanya.</p>
-<p>Sidebar kiri adalah <b>explorer database</b> (lihat <a data-goto-help="designer">DB Designer</a>). Sembunyikan/tampilkan dengan tombol panel di kiri atas atau <kbd>⌘B</kbd>; bagian kiri ikon terisi saat explorer tampil. Di jendela sempit explorer tampil melayang di atas halaman.</p>
+<p>Sidebar kiri adalah <b>explorer database</b> (lihat <a data-goto-help="designer">DB Designer</a>). Tombol <b>↻</b> di samping pilihan koneksi menyegarkan daftar database &amp; tabel dari server (mis. setelah tabel baru dibuat oleh migrasi Laravel), dan ↻ di samping kotak cari tabel menyegarkan database yang sedang dibuka saja. Sembunyikan/tampilkan dengan tombol panel di kiri atas atau <kbd>⌘B</kbd>; bagian kiri ikon terisi saat explorer tampil. Di jendela sempit explorer tampil melayang di atas halaman.</p>
 <ol class="steps-list">
   <li><b>Tambah koneksi</b> di menu <a data-view-link="conn">Koneksi</a>: satu untuk server lama (sumber), satu untuk server baru (tujuan). Klik <b>Tes Koneksi</b>, lalu <b>Simpan</b>. Hasil tes langsung menunjukkan apakah versi server <b>harus segera di-upgrade</b>; klik <b>ℹ Detail Server</b> untuk rinciannya.</li>
   <li><b>Audit</b> server lama di <b>Migrasi</b> → <a data-view-link="audit">Audit Upgrade</a> untuk melihat apa yang perlu disesuaikan sebelum upgrade.</li>
@@ -703,6 +707,7 @@
 <div class="callout">💡 Aplikasi ini <b>tidak mengganti versi server</b> — upgrade dilakukan mandiri oleh admin di mesin server (butuh akses ke mesin tersebut). Cara paling aman: siapkan server versi baru di samping server lama, lalu pindahkan data dengan <a data-view-link="clone">Clone Database</a>. Server lama hanya dibaca dan tetap utuh sebagai jalur rollback.</div>
 <p><b>Tes Koneksi</b> menampilkan versi server, vendor, waktu respons, <code>sql_mode</code>, charset, dan hak akses user (<code>SHOW GRANTS</code>). Pastikan user punya hak yang cukup: <code>SELECT</code> di sumber; <code>CREATE, ALTER, INSERT, DELETE, DROP, INDEX, REFERENCES</code> di tujuan.</p>
 <div class="callout warn">⚠ <b>Izin "Local Network" macOS</b>. Saat pertama kali konek ke server di jaringan lokal, macOS menampilkan dialog izin. Pilih <b>Allow</b>. Bila terlanjur ditolak, koneksi gagal dengan <code>No route to host (os error 65)</code>. Buka <i>System Settings → Privacy &amp; Security → Local Network</i>, aktifkan <b>ACIDATAMA DB STUDIO</b>, lalu buka ulang aplikasi.</div>
+<div class="callout">💡 <b>Tabel baru tidak muncul?</b> Daftar database &amp; tabel disimpan sementara selama aplikasi terbuka. Klik <b>↻</b> pada baris koneksi (atau di explorer) untuk menyegarkannya dari server tanpa menutup aplikasi. Aplikasi memberi tahu tabel/database yang baru atau hilang, dan pilihan di Transfer Kustom, Clone, Gabung, Audit, Export/Import, serta SQL Query ikut terbarui tanpa menghapus pilihan Anda. Bila server tidak terjangkau, daftar lama tetap dipakai.</div>
 </section>
 
 <section data-help="designer">

@@ -350,6 +350,11 @@ pre { font-family: var(--mono); font-size: 11.5px; background: var(--bg); border
 /* ---------- Designer ---------- */
 .ds-tree { padding: 10px; position: sticky; top: 0; max-height: calc(100vh - 150px - var(--topbar-h)); overflow: auto; }
 .ds-conn { margin: 2px 2px 10px; }
+.ds-conn-row { display: flex; gap: 6px; align-items: flex-end; }
+.ds-conn-row .ds-conn { flex: 1; min-width: 0; }
+.ds-conn-row .refresh-btn { margin-bottom: 10px; }
+.refresh-btn { font-size: 15px; line-height: 1; }
+.refresh-btn.busy { animation: spin 1s linear infinite; }
 .tree-head { display: flex; justify-content: space-between; align-items: center; margin: 4px 2px 6px; }
 #ds-dbs { max-height: 240px; overflow: auto; margin-bottom: 8px; }
 .ds-editor { min-width: 0; }
