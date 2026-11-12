@@ -152,6 +152,7 @@ pub fn dispatch(cmd: &str, a: &JsonValue, emit: &dyn Fn(transfer::Progress)) -> 
         "transfer_saved_list" => ok(Ok(transfer::saved_list())),
         "transfer_saved_save" => ok(transfer::saved_save(arg(a, "mapping")?)),
         "transfer_saved_delete" => ok(transfer::saved_delete(&arg::<String>(a, "id")?)),
+        "transfer_saved_rename" => ok(transfer::saved_rename(&arg::<String>(a, "id")?, &arg::<String>(a, "name")?)),
         "transfer_saved_export" => ok(transfer::saved_export(&arg::<Vec<String>>(a, "ids")?, &arg::<String>(a, "path")?)),
         "transfer_saved_import" => ok(transfer::saved_import(&arg::<String>(a, "path")?)),
         "run_clone" => ok(api::run_clone(arg(a, "spec")?, emit)),

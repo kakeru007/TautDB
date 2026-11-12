@@ -4,6 +4,12 @@ Semua perubahan penting dicatat di sini. Format mengikuti [Keep a Changelog](htt
 
 ## [Belum dirilis]
 
+### Ditambahkan
+- **Pemetaan Tersimpan** (submenu Migrasi): halaman khusus untuk melihat daftar pemetaan kolom Transfer Kustom yang tersimpan, dengan pencarian (nama, tabel, database, koneksi), rincian koneksi/opsi transfer/kolom tujuan beserta cara mengisinya (termasuk Lookup, Ganti nilai, dan Kolom terisi pertama), **ganti nama**, **hapus**, ekspor/impor, dan tombol **Buka di Transfer Kustom**. Ganti nama hanya mengubah nama; nama tidak boleh kosong atau sama dengan pemetaan lain.
+
+### Diubah
+- Menghapus pemetaan tersimpan yang sudah tidak ada kini menampilkan pesan *tidak ditemukan*, tidak lagi diam-diam dianggap berhasil.
+
 ## [1.3.0] — 2026-11-12
 
 ### Ditambahkan

@@ -50,6 +50,7 @@
           <button class="nav" role="menuitem" data-view="clone"><span class="ico">⇉</span><span class="lbl">Clone Database</span><kbd>⌘6</kbd></button>
           <button class="nav" role="menuitem" data-view="merge"><span class="ico">⇶</span><span class="lbl">Gabung Database</span></button>
           <button class="nav" role="menuitem" data-view="transfer"><span class="ico">⇆</span><span class="lbl">Transfer Kustom</span><kbd>⌘7</kbd></button>
+          <button class="nav" role="menuitem" data-view="maps"><span class="ico">❖</span><span class="lbl">Pemetaan Tersimpan</span></button>
           <button class="nav" role="menuitem" data-view="dump"><span class="ico">⇵</span><span class="lbl">Export / Import</span></button>
           <span class="nav-menu-sep" aria-hidden="true"></span>
           <button class="nav" role="menuitem" data-view="reports"><span class="ico">☰</span><span class="lbl">Laporan</span><kbd>⌘8</kbd></button>
@@ -564,6 +565,28 @@
       </div>
     </section>
 
+    <!-- ================= PEMETAAN TERSIMPAN ================= -->
+    <section id="view-maps" class="view">
+      <header class="view-head">
+        <div>
+          <h1>Pemetaan Tersimpan <button class="help-btn" data-goto-help="pemetaan" title="Bantuan">?</button></h1>
+          <p class="muted small">Pemetaan kolom Transfer Kustom yang disimpan di Mac ini. Lihat isinya, ganti nama, hapus, atau buka kembali di Transfer Kustom.</p>
+        </div>
+        <div class="actions tight">
+          <button class="btn ghost" id="maps-import" title="Tambahkan pemetaan dari file .json hasil ekspor">Impor…</button>
+          <button class="btn ghost" id="maps-export" title="Ekspor pemetaan ke file .json">Ekspor…</button>
+          <button class="btn" id="maps-refresh">Muat Ulang</button>
+        </div>
+      </header>
+      <div class="split">
+        <div class="card list-card">
+          <input class="filter" id="maps-filter" placeholder="Cari nama, tabel, atau database…">
+          <div id="maps-list" class="item-list"></div>
+        </div>
+        <div id="maps-view"><div class="card muted">Pilih pemetaan di sebelah kiri.</div></div>
+      </div>
+    </section>
+
     <!-- ================= PENGATURAN ================= -->
     <section id="view-settings" class="view">
       <header class="view-head">
@@ -905,8 +928,22 @@
 <div class="callout">💡 Lookup tidak membuat baris induk baru. Bila ada nilai yang belum ada di tabel induk, tambahkan dulu ke tabel induk atau pilih <i>Isi NULL</i>.</div>
 </section>
 
+<section data-help="pemetaan">
+<h2>10. Pemetaan Tersimpan</h2>
+<p>Buka dari <b>Migrasi</b> → <b>Pemetaan Tersimpan</b>. Halaman ini mengelola pemetaan kolom yang disimpan dari <a data-goto-help="transfer">Transfer Kustom</a> (tombol <b>Simpan</b>). Pemetaan disimpan di Mac ini, di file <code>mappings.json</code> dalam folder data aplikasi.</p>
+<ul>
+  <li><b>Daftar &amp; pencarian</b>: kotak cari menyaring menurut nama, tabel, database, atau nama koneksi.</li>
+  <li><b>Lihat isi</b>: klik pemetaan untuk melihat koneksi asal/tujuan, opsi transfer (mode tulis, filter, atomik, ukuran batch), dan tabel kolom tujuan beserta sumbernya (kolom, gabungan, nilai tetap, Lookup, Ganti nilai, Kolom terisi pertama, dan opsi per kolom).</li>
+  <li><b>Ganti nama</b>: hanya mengubah namanya. Isi pemetaan tidak berubah. Nama tidak boleh kosong dan tidak boleh sama dengan pemetaan lain (huruf besar/kecil tidak dibedakan).</li>
+  <li><b>Hapus</b>: menghapus pemetaan dari daftar setelah konfirmasi. Database tidak terpengaruh. Pemetaan yang sudah diekspor ke file <code>.json</code> tidak ikut terhapus.</li>
+  <li><b>Buka di Transfer Kustom</b>: memilih koneksi, database, dan tabelnya lalu memuat pemetaan. Bila tabelnya tidak ditemukan di koneksi aktif, Anda diberi tahu.</li>
+  <li><b>Ekspor…</b> dan <b>Impor…</b> sama dengan tombol di Transfer Kustom: ekspor ke file <code>.json</code>, impor menambahkan tanpa menimpa (nama yang sudah ada diberi akhiran <i>(impor)</i>).</li>
+</ul>
+<div class="callout">💡 Pemetaan yang menyebut koneksi yang sudah tidak ada ditandai <span class="badge warn">koneksi tidak ditemukan</span>. Pemetaannya tetap bisa dibuka; pilih koneksi yang sesuai di Transfer Kustom.</div>
+</section>
+
 <section data-help="dump">
-<h2>10. Export / Import Database</h2>
+<h2>11. Export / Import Database</h2>
 <p>Buka dari <b>Migrasi</b> → <b>Export / Import</b>. Untuk backup, memindahkan database ke server yang tidak bisa dijangkau langsung dari Mac ini, atau memuat file dari mysqldump/phpMyAdmin.</p>
 <h3>Export</h3>
 <ol>
@@ -929,7 +966,7 @@
 </section>
 
 <section data-help="verifikasi">
-<h2>11. Arti hasil verifikasi</h2>
+<h2>12. Arti hasil verifikasi</h2>
 <table class="doc">
 <tr><th>Hasil</th><th>Arti</th></tr>
 <tr><td><span class="badge ok">Terverifikasi identik</span></td><td>Jumlah baris, checksum setiap kolom, dan checksum per baris sama 100% antara sumber dan tujuan.</td></tr>
@@ -941,7 +978,7 @@
 </section>
 
 <section data-help="keamanan">
-<h2>12. Jaminan keamanan data</h2>
+<h2>13. Jaminan keamanan data</h2>
 <ul>
   <li><b>Sumber hanya dibaca</b>, dalam snapshot konsisten <code>READ ONLY</code>.</li>
   <li><b>Validasi sebelum menulis</b>: NULL ke kolom NOT NULL, data lebih panjang dari kolom tujuan, tanggal 0000, teks bukan angka ke kolom angka → transfer diblokir.</li>
@@ -957,13 +994,13 @@
 </section>
 
 <section data-help="laporan">
-<h2>13. Laporan</h2>
+<h2>14. Laporan</h2>
 <p>Buka dari <b>Migrasi</b> → <b>Laporan</b> (<kbd>⌘8</kbd>): daftar laporan bisa dicari dan dimuat ulang, klik satu laporan untuk melihat rinciannya. Laporan terakhir juga tampil di <a data-view-link="home">Beranda</a>.</p>
 <p>Setiap audit, clone, gabung, transfer, export, dan import menyimpan laporan JSON di <code>~/Library/Application Support/AcidatamaDBStudio/reports/</code>, termasuk SQL yang dijalankan, jumlah baris, checksum, dan error. Gunakan sebagai bukti migrasi.</p>
 </section>
 
 <section data-help="masalah">
-<h2>14. Pemecahan masalah</h2>
+<h2>15. Pemecahan masalah</h2>
 <table class="doc">
 <tr><th>Pesan</th><th>Penyebab &amp; solusi</th></tr>
 <tr><td><code>No route to host (os error 65)</code></td><td>Izin <i>Local Network</i> macOS belum diberikan. Lihat bagian Koneksi.</td></tr>
@@ -985,7 +1022,7 @@
 </section>
 
 <section data-help="pintasan">
-<h2>15. Pintasan keyboard</h2>
+<h2>16. Pintasan keyboard</h2>
 <table class="doc">
 <tr><td><kbd>⌘B</kbd></td><td>Sembunyikan/tampilkan explorer database (sidebar kiri)</td></tr>
 <tr><td><kbd>⌘⇧D</kbd></td><td>Ganti database di explorer (buka pemilih database & kotak cari)</td></tr>

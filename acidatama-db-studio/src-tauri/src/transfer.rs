@@ -1804,8 +1804,34 @@ pub fn saved_save(mut m: SavedMapping) -> Result<SavedMapping, String> {
     Ok(m)
 }
 
+/// Ganti nama pemetaan tersimpan tanpa menyentuh isinya (kolom, opsi, koneksi). Nama dibersihkan dari spasi tepi,
+/// tidak boleh kosong, dan tidak boleh sama (tanpa peka huruf besar/kecil) dengan pemetaan lain.
+pub fn saved_rename(id: &str, name: &str) -> Result<SavedMapping, String> {
+    let name = name.trim();
+    if name.is_empty() {
+        return Err("Nama pemetaan wajib diisi.".into());
+    }
+    if name.chars().count() > 120 {
+        return Err("Nama pemetaan maksimal 120 karakter.".into());
+    }
+    let mut all = saved_list();
+    if all.iter().any(|x| x.id != id && x.name.eq_ignore_ascii_case(name)) {
+        return Err(format!("Sudah ada pemetaan bernama '{name}'."));
+    }
+    let slot = all.iter_mut().find(|x| x.id == id).ok_or("Pemetaan tidak ditemukan (mungkin sudah dihapus).")?;
+    slot.name = name.to_string();
+    slot.updated = chrono::Local::now().format("%Y-%m-%d %H:%M:%S").to_string();
+    let renamed = slot.clone();
+    let json = serde_json::to_string_pretty(&all).map_err(|e| e.to_string())?;
+    store::write_private(&mappings_file(), &json)?;
+    Ok(renamed)
+}
+
 pub fn saved_delete(id: &str) -> Result<(), String> {
     let mut all = saved_list();
+    if !all.iter().any(|x| x.id == id) {
+        return Err("Pemetaan tidak ditemukan (mungkin sudah dihapus).".into());
+    }
     all.retain(|x| x.id != id);
     let json = serde_json::to_string_pretty(&all).map_err(|e| e.to_string())?;
     store::write_private(&mappings_file(), &json)
@@ -2303,6 +2329,21 @@ mod tests {
         // Nama duplikat (tidak peka huruf besar/kecil) ditolak untuk ID berbeda.
         let dup = saved_save(SavedMapping { name: "pelanggan -> customer".into(), mappings: m1.mappings.clone(), ..Default::default() });
         assert!(dup.unwrap_err().contains("Sudah ada pemetaan"));
+
+        // Ganti nama: isi tidak berubah; nama dipangkas; kosong, bentrok (tak peka huruf), dan ID asing ditolak.
+        let mk = |name: &str| SavedMapping { name: name.into(), mappings: m1.mappings.clone(), ..Default::default() };
+        let other = saved_save(mk("Pemetaan Lain")).unwrap();
+        let r = saved_rename(&m1.id, "  Nama Baru  ").unwrap();
+        assert_eq!((r.id.as_str(), r.name.as_str()), (m1.id.as_str(), "Nama Baru"));
+        assert_eq!(saved_list().iter().find(|x| x.id == m1.id).unwrap().mappings.len(), m1.mappings.len());
+        assert!(saved_rename(&m1.id, "   ").unwrap_err().contains("wajib diisi"));
+        assert!(saved_rename(&m1.id, "pemetaan LAIN").unwrap_err().contains("Sudah ada pemetaan"));
+        assert!(saved_rename(&m1.id, &"x".repeat(121)).unwrap_err().contains("maksimal 120"));
+        assert!(saved_rename("tidak-ada", "Apa Saja").unwrap_err().contains("tidak ditemukan"));
+        assert!(saved_rename(&m1.id, "Nama Baru").is_ok(), "nama sendiri boleh disimpan ulang");
+        assert!(saved_delete("tidak-ada").unwrap_err().contains("tidak ditemukan"));
+        saved_delete(&other.id).unwrap();
+        saved_rename(&m1.id, &m1.name).unwrap();
 
         // Update dengan ID yang sama berhasil.
         let mut upd = m1.clone();
