@@ -710,6 +710,53 @@ async function pick(id, text) {
   await page.locator('#tr-saved-title', { hasText: 'Pemetaan Pegawai Keluar (impor)' }).waitFor({ timeout: 10000 });
   if ((await row('exit_type').locator('select[data-k=mode]').inputValue()) !== 'firstfilled') throw 'pemetaan hasil impor tidak memulihkan mode firstfilled';
 
+  step('Halaman Pemetaan Tersimpan: cari, lihat, ganti nama, hapus, buka');
+  await page.click('#nav-migrasi .nav-parent');
+  await page.locator('#nav-migrasi-menu [data-view=maps]').click();
+  const mapItems = page.locator('#maps-list .item');
+  await mapItems.first().waitFor();
+  if ((await mapItems.count()) !== 2) throw `harus ada 2 pemetaan tersimpan (asli + impor), ada ${await mapItems.count()}`;
+  await page.fill('#maps-filter', '(impor)');
+  if ((await mapItems.count()) !== 1) throw 'pencarian "(impor)" harus menyisakan 1 pemetaan';
+  await page.fill('#maps-filter', 'peg_keluar');
+  if ((await mapItems.count()) !== 2) throw 'pencarian menurut nama tabel asal harus menemukan keduanya';
+  await page.fill('#maps-filter', 'tidak-ada-yang-cocok');
+  if ((await mapItems.count()) !== 0) throw 'pencarian tanpa hasil harus kosong';
+  await page.fill('#maps-filter', '');
+  const original = page.locator('#maps-list .item', { has: page.locator('.t', { hasText: /^Pemetaan Pegawai Keluar$/ }) });
+  await original.click();
+  await page.locator('#maps-view h2', { hasText: 'Pemetaan Pegawai Keluar' }).waitFor();
+  const detail = await page.locator('#maps-view').innerText();
+  for (const t of ['exit_type', 'exit_date', 'Kolom terisi pertama', 'tgk', 'peg_keluar', 'pegawai_keluar']) {
+    if (!detail.includes(t)) throw `rincian pemetaan tidak memuat "${t}"`;
+  }
+  await shot('13-pemetaan-tersimpan');
+  // Ganti nama
+  await page.click('#maps-view button[data-a=rename]');
+  await page.fill('#mpr-name', 'Pemetaan Keluar v2');
+  await yes();
+  await page.locator('.toast.ok', { hasText: 'Diganti nama' }).waitFor({ timeout: 10000 });
+  await page.locator('#maps-view h2', { hasText: 'Pemetaan Keluar v2' }).waitFor();
+  if ((await page.locator('#maps-list .t', { hasText: 'Pemetaan Keluar v2' }).count()) !== 1) throw 'nama baru tidak tampil di daftar';
+  // Nama yang sudah dipakai pemetaan lain ditolak (toast error ini disengaja)
+  await page.click('#maps-view button[data-a=rename]');
+  await page.fill('#mpr-name', 'pemetaan pegawai keluar (IMPOR)');
+  await yes();
+  await page.locator('.toast.err', { hasText: 'Sudah ada pemetaan' }).waitFor({ timeout: 10000 });
+  if ((await page.locator('#maps-list .t', { hasText: 'Pemetaan Keluar v2' }).count()) !== 1) throw 'nama berubah padahal ditolak';
+  // Hapus yang hasil impor
+  await page.locator('#maps-list .item', { has: page.locator('.t', { hasText: '(impor)' }) }).click();
+  await page.click('#maps-view button[data-a=delete]');
+  await yes();
+  await page.locator('.toast', { hasText: 'dihapus' }).first().waitFor({ timeout: 10000 });
+  if ((await mapItems.count()) !== 1) throw 'pemetaan hasil impor harus terhapus dari daftar';
+  // Buka di Transfer Kustom
+  await mapItems.first().click();
+  await page.click('#maps-view button[data-a=open]');
+  await page.locator('#tr-saved-title', { hasText: 'Pemetaan Keluar v2' }).waitFor({ timeout: 15000 });
+  if (!(await page.locator('#view-transfer').evaluate((e) => e.classList.contains('active')))) throw 'Transfer Kustom tidak terbuka';
+  if ((await row('exit_type').locator('select[data-k=mode]').inputValue()) !== 'firstfilled') throw 'pemetaan tidak termuat dari halaman Pemetaan Tersimpan';
+
   step('Laporan & panduan');
   await page.keyboard.press('Meta+8');
   await page.locator('#reports-list .item').first().click();
@@ -725,7 +772,7 @@ async function pick(id, text) {
 
   const te = await page.evaluate(() => window.__errToasts);
   // Disengaja: koneksi gagal (3399) dan penolakan ganti nilai yang nilai tujuannya belum diisi.
-  const expected = [/Connection refused|3399/i, /nilai tujuan untuk ".*" belum diisi/];
+  const expected = [/Connection refused|3399/i, /nilai tujuan untuk ".*" belum diisi/, /Sudah ada pemetaan/];
   const unexpected = te.filter((t) => !expected.some((r) => r.test(t)));
   console.log('\nToast error:', te.length, '· tak terduga:', unexpected.length ? unexpected : 'tidak ada');
   errors.push(...unexpected.map((t) => 'toast: ' + t));

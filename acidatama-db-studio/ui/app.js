@@ -201,7 +201,7 @@ function checklist(el, items, { placeholder = 'Cari…', emptyText = 'Tidak ada 
 /* ------------------------------------------------------------- Navigasi */
 let currentView = 'home';
 // Urutan = pintasan ⌘1…⌘9; view sesudah indeks 9 tidak punya pintasan angka.
-const VIEWS = ['home', 'conn', 'designer', 'query', 'audit', 'clone', 'transfer', 'reports', 'help', 'settings', 'merge', 'dump'];
+const VIEWS = ['home', 'conn', 'designer', 'query', 'audit', 'clone', 'transfer', 'reports', 'help', 'settings', 'merge', 'dump', 'maps'];
 
 async function go(view) {
   if (view === currentView) return;
@@ -215,6 +215,7 @@ async function go(view) {
   ls.set('view', view);
   if (view === 'home') renderHome().catch(fail);
   if (view === 'reports') loadReports().catch(fail);
+  if (view === 'maps') loadMaps().catch(fail);
   if (view === 'designer') dsEnter().catch(fail);
   if (view === 'query') qEnter().catch(fail);
   if (view === 'transfer') trLoadSavedList().catch(fail);
@@ -1783,9 +1784,9 @@ function trPathField(id, value) {
   return `<label>File<div class="q-row" style="margin:0"><input id="${id}" class="mono" style="flex:1" value="${esc(value)}" placeholder="/Users/…/pemetaan.json"><button type="button" class="btn ghost" id="${id}-browse">Pilih…</button></div></label>`;
 }
 
-async function trExportSaved() {
+async function trExportSaved(preselectId) {
   if (!tr.saved.length) throw 'Belum ada pemetaan tersimpan untuk diekspor.';
-  const sel = $('tr-saved').value || tr.savedId;
+  const sel = preselectId ?? ($('tr-saved').value || tr.savedId);
   const dir = await api('default_export_dir').catch(() => '');
   const stamp = new Date().toISOString().slice(0, 10).replace(/-/g, '');
   const def = `${dir ? dir.replace(/\/$/, '') + '/' : ''}pemetaan-transfer_${stamp}.json`;
@@ -1858,6 +1859,168 @@ $('tr-save-as').onclick = safe(() => trSave(true));
 $('tr-saved-del').onclick = safe(() => trDeleteSaved());
 $('tr-saved-export').onclick = safe(() => trExportSaved());
 $('tr-saved-import').onclick = safe(() => trImportSaved());
+
+/* ------------------------------------------------------------- Halaman Pemetaan Tersimpan */
+const mp = { list: [], id: null };
+const MODE_LABEL = { column: '1 kolom', concat: 'Gabung kolom', constant: 'Nilai tetap', null: 'NULL', lookup: 'Lookup', valuemap: 'Ganti nilai', firstfilled: 'Kolom terisi pertama' };
+const TF_LABEL = Object.fromEntries(TRANSFORMS);
+const connName = (id) => conns.find((c) => c.id === id)?.name;
+
+/** Ringkasan sumber satu kolom tujuan (HTML aman). */
+function mapSource(m) {
+  const code = (t) => `<span class="mono">${esc(t)}</span>`;
+  const src = (m.sources || []).map(code).join(' + ') || '<span class="muted">—</span>';
+  const bits = [];
+  switch (m.mode) {
+    case 'column': bits.push(`← ${src}`); break;
+    case 'concat': bits.push(`← ${src}`, `<span class="hint">pemisah ${code(JSON.stringify(m.separator ?? ''))}</span>`); break;
+    case 'constant': bits.push(`= ${code(JSON.stringify(m.constant ?? ''))}`); break;
+    case 'null': bits.push('<span class="muted">NULL</span>'); break;
+    case 'lookup': {
+      const steps = (m.lookup || []).map((s) => `${s.side === 'tgt' ? 'DB tujuan' : 'DB asal'} ${code(`${s.table}.${(s.match_cols || []).join('+')}`)} → ${code(s.result_col)}`);
+      bits.push(`${src} ⇒ ${steps.join(' ⇒ ') || '—'}`);
+      break;
+    }
+    case 'valuemap': {
+      const vm = m.value_map || [];
+      const shown = vm.slice(0, 4).map((e) => `${code(e.from === '' ? '(kosong)' : e.from)}→${e.to == null ? 'NULL' : code(e.to)}`).join(', ');
+      bits.push(`← ${src}`, `<span class="hint">${fmt(vm.length)} pasangan: ${shown}${vm.length > 4 ? ', …' : ''}</span>`);
+      break;
+    }
+    case 'firstfilled': {
+      const vm = m.value_map || [];
+      bits.push(`kolom terisi pertama: ${(m.sources || []).map(code).join(' › ')}`);
+      if (vm.length) bits.push(`<span class="hint">label: ${vm.map((e) => `${code(e.from)}→${code(e.to)}`).join(', ')}</span>`);
+      if ((m.conflict_rules || []).length) bits.push(`<span class="hint">bila bentrok: ${m.conflict_rules.map((r) => `${r.cols.join('+')}→${code(r.pick)}`).join(', ')}</span>`);
+      bits.push(`<span class="hint">${m.on_conflict === 'first' ? 'pakai yang pertama' : 'blokir bila bentrok'}</span>`);
+      break;
+    }
+    default: bits.push(`<span class="muted">${esc(m.mode || '—')}</span>`);
+  }
+  const tags = [];
+  if (m.match_mode === 'exact') tags.push('persis');
+  if (['lookup', 'valuemap'].includes(m.mode) && m.empty_as_null) tags.push('kosong → NULL');
+  if (m.mode === 'lookup' || m.mode === 'valuemap') tags.push({ error: 'blokir bila tak ketemu', null: 'tak ketemu → NULL', keep: 'tak terdaftar dibiarkan' }[m.on_missing || 'error'] || '');
+  if (m.on_overflow === 'null') tags.push('terlalu panjang → NULL');
+  for (const t of m.transforms || []) tags.push(TF_LABEL[t] || t);
+  return `<div class="mp-src">${bits.join(' ')} ${tags.filter(Boolean).map((t) => `<span class="badge">${esc(t)}</span>`).join('')}</div>`;
+}
+
+function mapsFiltered() {
+  const qv = $('maps-filter').value.toLowerCase().trim();
+  if (!qv) return mp.list;
+  return mp.list.filter((x) => [x.name, x.src_db, x.src_table, x.tgt_db, x.tgt_table, connName(x.src_conn), connName(x.tgt_conn)]
+    .some((v) => (v || '').toLowerCase().includes(qv)));
+}
+
+function renderMapList() {
+  const list = mapsFiltered();
+  $('maps-list').innerHTML = list.length ? list.map((x) => `
+    <div class="item ${x.id === mp.id ? 'active' : ''}" data-id="${esc(x.id)}"><div class="grow">
+      <div class="t">${esc(x.name)}</div>
+      <div class="s">${esc([x.src_table, x.tgt_table].filter(Boolean).join(' → '))} · ${fmt((x.mappings || []).length)} kolom</div>
+      <div class="s">${esc(x.updated || '')}</div>
+    </div></div>`).join('') : `<div class="empty">${mp.list.length ? 'Tidak ada yang cocok.' : 'Belum ada pemetaan tersimpan. Simpan dari Transfer Kustom.'}</div>`;
+}
+
+function renderMapView() {
+  const x = mp.list.find((i) => i.id === mp.id);
+  const box = $('maps-view');
+  if (!x) { box.innerHTML = '<div class="card muted">Pilih pemetaan di sebelah kiri.</div>'; return; }
+  const side = (conn, db, table) => {
+    const n = connName(conn);
+    return `${n ? esc(n) : `<span class="badge warn">koneksi tidak ditemukan</span>`} · <span class="mono">${esc(db || '—')}.${esc(table || '—')}</span>`;
+  };
+  const rows = (x.mappings || []).map((m) => `<tr>
+      <td class="mono">${esc(m.target)}</td>
+      <td><span class="badge">${esc(MODE_LABEL[m.mode] || m.mode)}</span></td>
+      <td>${mapSource(m)}</td></tr>`).join('');
+  box.innerHTML = `<div class="card">
+    <div class="mp-head">
+      <div><h2>${esc(x.name)}</h2><div class="muted small">Diperbarui ${esc(x.updated || '—')}</div></div>
+      <div class="actions tight">
+        <button class="btn primary" data-a="open">Buka di Transfer Kustom</button>
+        <button class="btn" data-a="rename">Ganti nama</button>
+        <button class="btn ghost" data-a="export">Ekspor…</button>
+        <button class="btn danger ghost" data-a="delete">Hapus</button>
+      </div>
+    </div>
+    <dl class="mp-meta">
+      <dt>Asal</dt><dd>${side(x.src_conn, x.src_db, x.src_table)}</dd>
+      <dt>Tujuan</dt><dd>${side(x.tgt_conn, x.tgt_db, x.tgt_table)}</dd>
+      <dt>Mode tulis</dt><dd>${esc(x.write_mode || 'INSERT')}${x.truncate_first ? ' · kosongkan tujuan dulu' : ''}${x.atomic === false ? ' · non-atomik' : ' · atomik'} · batch ${fmt(x.batch_size || 1000)}${x.limit ? ` · batas ${fmt(x.limit)} baris` : ''}</dd>
+      <dt>Filter baris</dt><dd>${x.where_clause ? `<span class="mono">${esc(x.where_clause)}</span>` : '<span class="muted">tanpa filter</span>'}</dd>
+    </dl>
+    <h3>${fmt((x.mappings || []).length)} kolom tujuan</h3>
+    <div class="table-wrap" style="max-height:480px"><table>
+      <thead><tr><th>Kolom tujuan</th><th>Cara mengisi</th><th>Sumber &amp; opsi</th></tr></thead>
+      <tbody>${rows || '<tr><td colspan="3" class="muted">Tidak ada kolom.</td></tr>'}</tbody>
+    </table></div></div>`;
+}
+
+async function loadMaps() {
+  mp.list = await api('transfer_saved_list');
+  if (mp.id && !mp.list.some((x) => x.id === mp.id)) mp.id = null;
+  renderMapList();
+  renderMapView();
+}
+
+async function mapsAfterChange() {
+  await loadMaps();
+  await trLoadSavedList(); // pilihan di halaman Transfer Kustom ikut diperbarui
+}
+
+async function mapRename(x) {
+  const ok = await dialog({
+    title: 'Ganti nama pemetaan',
+    body: `<label>Nama baru<input id="mpr-name" value="${esc(x.name)}" maxlength="120"></label>
+      <p class="hint">Hanya namanya yang berubah; isi pemetaan tetap.</p>`,
+    yes: 'Simpan',
+  });
+  if (!ok) return;
+  const name = $('mpr-name').value.trim();
+  if (!name) throw 'Nama pemetaan wajib diisi.';
+  if (name === x.name) return;
+  const r = await api('transfer_saved_rename', { id: x.id, name });
+  await mapsAfterChange();
+  toast(`Diganti nama menjadi "${r.name}".`, 'ok');
+}
+
+async function mapDelete(x) {
+  const ok = await dialog({
+    title: 'Hapus pemetaan tersimpan?',
+    body: `<p>Pemetaan <b>${esc(x.name)}</b> (${esc(x.src_table)} → ${esc(x.tgt_table)}, ${fmt((x.mappings || []).length)} kolom) dihapus dari daftar. Database tidak terpengaruh. Pemetaan yang sudah diekspor ke file tidak ikut terhapus.</p>`,
+    yes: 'Hapus',
+    danger: true,
+  });
+  if (!ok) return;
+  await api('transfer_saved_delete', { id: x.id });
+  if (mp.id === x.id) mp.id = null;
+  await mapsAfterChange();
+  toast(`Pemetaan "${x.name}" dihapus.`, 'info');
+}
+
+$('maps-list').addEventListener('click', (e) => {
+  const it = e.target.closest('.item');
+  if (!it) return;
+  mp.id = it.dataset.id;
+  renderMapList();
+  renderMapView();
+});
+$('maps-filter').addEventListener('input', renderMapList);
+$('maps-refresh').onclick = (e) => busy(e.currentTarget, loadMaps);
+$('maps-view').addEventListener('click', (e) => {
+  const btn = e.target.closest('button[data-a]');
+  const x = mp.list.find((i) => i.id === mp.id);
+  if (!btn || !x) return;
+  const a = btn.dataset.a;
+  if (a === 'rename') safe(() => mapRename(x))();
+  else if (a === 'delete') safe(() => mapDelete(x))();
+  else if (a === 'export') safe(async () => { await trLoadSavedList(); await trExportSaved(x.id); })();
+  else if (a === 'open') safe(async () => { await trLoadSavedList(); await go('transfer'); await trOpenSaved(x.id); })();
+});
+$('maps-export').onclick = safe(async () => { await trLoadSavedList(); await trExportSaved(mp.id || ''); });
+$('maps-import').onclick = safe(async () => { await trImportSaved(); await loadMaps(); });
 
 let lastPreflight = null;
 function invalidatePreflight() {
