@@ -148,6 +148,11 @@ pub fn dispatch(cmd: &str, a: &JsonValue, emit: &dyn Fn(transfer::Progress)) -> 
             ok(audit::run(&arg::<String>(a, "srcConn")?, &arg::<Vec<String>>(a, "dbs")?, arg::<Option<String>>(a, "tgtConn")?.as_deref()))
         }
         "preflight_transfer" => ok(transfer::preflight(&arg(a, "spec")?, arg(a, "deep")?)),
+        "transfer_export_skipped" => ok(transfer::export_skipped(
+            &arg(a, "spec")?,
+            &arg::<String>(a, "path")?,
+            arg::<Option<bool>>(a, "overwrite")?.unwrap_or(false),
+        )),
         "run_transfer" => ok(api::run_transfer(arg(a, "spec")?, emit)),
         "transfer_saved_list" => ok(Ok(transfer::saved_list())),
         "transfer_saved_save" => ok(transfer::saved_save(arg(a, "mapping")?)),

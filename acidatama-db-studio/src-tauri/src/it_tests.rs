@@ -142,6 +142,7 @@ fn spec(tgt_table: &str, mappings: Vec<Mapping>) -> TransferSpec {
         write_mode: "INSERT".into(),
         truncate_first: false,
         confirm_overwrite: false,
+        confirm_skip: false,
         atomic: true,
         batch_size: 300,
         limit: 0,
@@ -992,6 +993,7 @@ fn it_transfer_lookup() {
     }
     seed_valuemap(&mut src, &mut tgt); // dipakai E2E UI (langkah "ganti nilai")
     seed_firstfilled(&mut src, &mut tgt); // dipakai E2E UI (langkah "kolom terisi")
+    seed_skip(&mut src, &mut tgt); // dipakai E2E UI (langkah "bantuan perbaikan")
     let child = |maps: Vec<Mapping>| TransferSpec {
         src_table: "alamat_lama".into(),
         ..spec("alamats", [vec![map("id", "column", &["id"], &[]), map("jalan", "column", &["jalan"], &[])], maps].concat())
@@ -1379,6 +1381,156 @@ fn it_transfer_firstfilled() {
     let mut one = mk("pegawai_keluar", "first");
     one.mappings.retain(|m| m.target == "id" || m.target == "exit_date");
     assert!(transfer::preflight(&one, false).is_ok());
+}
+
+// ============================================================================
+// Bantuan perbaikan: aksi per temuan & "lewati baris bermasalah"
+// ============================================================================
+
+/// Data uji: shift lama merujuk NIP; dua NIP tidak ada di employees, satu NIP kosong, KTP kotor/terlalu panjang.
+/// Juga dipanggil it_transfer_lookup (test terakhir) agar tabelnya masih ada untuk E2E UI.
+fn seed_skip(src: &mut mysql::Conn, tgt: &mut mysql::Conn) {
+    for q in [
+        "CREATE TABLE legacy.shift_lama (id INT PRIMARY KEY, nip VARCHAR(20) NULL, ktp VARCHAR(30) NULL, tgl DATE NULL) ENGINE=InnoDB",
+        "INSERT INTO legacy.shift_lama VALUES
+            (1,'1001','3201010101010001','2020-01-01'),
+            (2,'1002','3201.0101.0101.0002','0000-00-00'),
+            (3,'1445.01.14','3201010101010003','2020-01-03'),
+            (4,'k253..11.18',NULL,'2020-01-04'),
+            (5,'1003','32010101010100045','2020-01-05'),
+            (6,NULL,'3201010101010006','2020-01-06')",
+    ] {
+        src.query_drop(q).unwrap_or_else(|e| panic!("seed gagal: {e}\n{q}"));
+    }
+    for q in [
+        "CREATE TABLE app.employees (id INT AUTO_INCREMENT PRIMARY KEY, nip VARCHAR(20) NOT NULL, UNIQUE KEY (nip)) ENGINE=InnoDB",
+        "INSERT INTO app.employees (nip) VALUES ('1001'),('1002'),('1003')",
+        "CREATE TABLE app.hr_shift (id INT PRIMARY KEY, employee_id INT NOT NULL, ktp VARCHAR(16) NULL, tgl DATE NULL) ENGINE=InnoDB",
+    ] {
+        tgt.query_drop(q).unwrap_or_else(|e| panic!("seed tujuan gagal: {e}\n{q}"));
+    }
+}
+
+#[test]
+fn it_transfer_bantuan_lewati() {
+    if !enabled() {
+        return;
+    }
+    let (mut src, mut tgt) = setup();
+    let log = |p: transfer::Progress| eprintln!("  [{}] {}", p.stage, p.message);
+    seed_skip(&mut src, &mut tgt);
+    let shift = |maps: Vec<Mapping>| TransferSpec { src_table: "shift_lama".into(), ..spec("hr_shift", maps) };
+    let emp = || lookup_map("employee_id", &["nip"], &[("tgt", "employees", &["nip"], "id")], "");
+    let ktp = || map("ktp", "column", &["ktp"], &[]);
+    let fix_ids = |i: &transfer::Issue| i.fixes.iter().map(|f| f.id.clone()).collect::<Vec<_>>();
+    let find = |issues: &[transfer::Issue], level: &str, cat: &str, target: &str| {
+        issues.iter().find(|i| i.level == level && i.category == cat && i.target == target).cloned()
+    };
+
+    // 1. Default: tiap error membawa aksi perbaikan; lookup tak ketemu & NULL di NOT NULL & terlalu panjang.
+    let base = shift(vec![map("id", "column", &["id"], &[]), emp(), ktp()]);
+    let pf = transfer::preflight(&base, true).unwrap();
+    assert!(!pf.can_run);
+    let lk = find(&pf.issues, "error", "lookup", "employee_id").expect("error lookup");
+    assert_eq!((fix_ids(&lk), lk.rows), (vec!["skip_rows".to_string()], 2), "{lk:?}");
+    let nl = find(&pf.issues, "error", "null", "employee_id").expect("error null");
+    assert_eq!(fix_ids(&nl), ["skip_rows"]);
+    let ln = find(&pf.issues, "error", "panjang", "ktp").expect("error panjang");
+    assert_eq!((fix_ids(&ln), ln.rows), (vec!["overflow_null".to_string(), "digits_only".into(), "skip_rows".into()], 2));
+    assert_eq!(pf.rows_excluded, 0);
+
+    // 2. Lewati baris bermasalah di employee_id: 3 baris (2 NIP tak ketemu + NIP kosong) dihitung sekali per baris.
+    let mut s2 = base.clone();
+    s2.mappings[1].skip_bad = true;
+    let pf = transfer::preflight(&s2, true).unwrap();
+    assert!(find(&pf.issues, "error", "lookup", "employee_id").is_none() && find(&pf.issues, "error", "null", "employee_id").is_none());
+    let w = find(&pf.issues, "warn", "lewati", "employee_id").expect("peringatan lewati");
+    assert_eq!(w.rows, 3, "{}", w.message);
+    assert!(
+        w.message.contains("tidak ketemu") && w.message.contains("NULL di kolom NOT NULL") && w.message.contains("[id=3"),
+        "{}",
+        w.message
+    );
+    assert_eq!(pf.rows_excluded, 3);
+    assert!(!pf.can_run, "ktp masih terlalu panjang");
+
+    // 3. KTP: hapus selain angka (baris 2 jadi 16 digit), sisanya (17 digit) dilewati → total 4 baris dilewati.
+    let mut s3 = s2.clone();
+    s3.mappings[2].transforms = vec!["digits_only".into()];
+    s3.mappings[2].skip_bad = true;
+    let pf = transfer::preflight(&s3, true).unwrap();
+    assert!(pf.can_run, "{:#?}", pf.issues);
+    assert_eq!((pf.rows_excluded, pf.source_rows), (4, Some(2)));
+
+    // 4. Tanpa konfirmasi: ditolak sebelum menulis. Dengan konfirmasi: terverifikasi untuk baris yang dimigrasikan.
+    let r = transfer::execute(&s3, "it", &log);
+    assert!(r.error.as_deref().unwrap_or("").contains("butuh konfirmasi"), "{:?}", r.error);
+    assert_eq!(db::count_rows(&mut tgt, "app", "hr_shift").unwrap(), 0);
+    let mut ok = s3.clone();
+    ok.confirm_skip = true;
+    let r = transfer::execute(&ok, "it", &log);
+    assert_eq!(r.verdict, "TERVERIFIKASI", "{:#?}", r);
+    assert_eq!((r.rows_written, r.rows_excluded), (2, 4));
+    let got: Vec<(i32, String, String)> =
+        tgt.query("SELECT h.id, e.nip, h.ktp FROM app.hr_shift h JOIN app.employees e ON e.id = h.employee_id ORDER BY h.id").unwrap();
+    assert_eq!(got, vec![(1, "1001".into(), "3201010101010001".into()), (2, "1002".into(), "3201010101010002".into())]);
+    assert_eq!(db::count_rows(&mut src, "legacy", "shift_lama").unwrap(), 6, "database asal tidak berubah");
+
+    // 5. Bersama filter baris pengguna dan batas baris (WHERE disambung dengan benar).
+    let mut fw = s3.clone();
+    fw.where_clause = "id <> 1".into();
+    let pf = transfer::preflight(&fw, true).unwrap();
+    assert_eq!((pf.rows_excluded, pf.source_rows), (4, Some(1)), "{:#?}", pf.issues);
+    let mut lim = s3.clone();
+    lim.limit = 3;
+    let pf = transfer::preflight(&lim, true).unwrap();
+    assert_eq!((pf.rows_excluded, pf.source_rows), (1, Some(2)), "{:#?}", pf.issues);
+
+    // 6. Tanggal 0000: aksi "Tanggal 0000 → NULL" ditawarkan, dan baris bisa dilewati.
+    let tg = shift(vec![
+        map("id", "column", &["id"], &[]),
+        lookup_map("employee_id", &["nip"], &[("tgt", "employees", &["nip"], "id")], ""),
+        map("tgl", "column", &["tgl"], &[]),
+    ]);
+    let mut tg = tg;
+    tg.mappings[1].skip_bad = true;
+    let pf = transfer::preflight(&tg, true).unwrap();
+    let zd = find(&pf.issues, "error", "tanggal", "tgl").expect("error tanggal");
+    assert_eq!(fix_ids(&zd), ["zero_date_null", "fill_default", "skip_rows"]);
+    // Nilai pengganti tanggal '0000-00-00' ditolak; tanggal valid '1970-01-01' menggantikan tanggal nol & NULL dan lolos validasi.
+    tg.mappings[2].if_null = Some("0000-00-00".into());
+    assert!(transfer::preflight(&tg, false).err().unwrap_or_default().contains("0000-00-00"));
+    tg.mappings[2].if_null = Some("1970-01-01".into());
+    let pf = transfer::preflight(&tg, true).unwrap();
+    assert!(pf.can_run, "{:#?}", pf.issues);
+    let w = find(&pf.issues, "warn", "null", "tgl").unwrap_or_else(|| panic!("peringatan nilai pengganti {:#?}", pf.issues));
+    assert!(w.message.contains("1970-01-01"), "{}", w.message);
+
+    // 7. Ekspor CSV baris yang dilewati: kunci primer, kolom, alasan, nilai asal; tidak menimpa tanpa izin; izin 0600.
+    let dir = std::env::temp_dir().join(format!("ads-skip-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = dir.join("dilewati");
+    let ex = transfer::export_skipped(&s3, file.to_str().unwrap(), false).unwrap();
+    assert_eq!(ex["rows"], 4);
+    let path = ex["path"].as_str().unwrap().to_string();
+    assert!(path.ends_with("dilewati.csv"));
+    let csv = std::fs::read_to_string(&path).unwrap();
+    let lines: Vec<&str> = csv.trim_end().split("\r\n").collect();
+    assert_eq!(lines[0], "\u{feff}id,kolom_tujuan,alasan,nilai_asal");
+    assert_eq!(lines.len(), 5, "{csv}");
+    assert!(
+        csv.contains("3,employee_id,") && csv.contains("1445.01.14") && csv.contains("5,ktp,lebih dari 16 karakter,32010101010100045"),
+        "{csv}"
+    );
+    assert!(transfer::export_skipped(&s3, file.to_str().unwrap(), false).unwrap_err().contains("sudah ada"));
+    assert!(transfer::export_skipped(&s3, file.to_str().unwrap(), true).is_ok());
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        assert_eq!(std::fs::metadata(&path).unwrap().permissions().mode() & 0o777, 0o600);
+    }
+    assert!(transfer::export_skipped(&base, dir.join("x").to_str().unwrap(), false).unwrap_err().contains("lewati baris"));
+    let _ = std::fs::remove_dir_all(&dir);
 }
 
 // ============================================================================

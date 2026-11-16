@@ -298,6 +298,12 @@ td.num { text-align: right; font-variant-numeric: tabular-nums; }
 .vm-row input.vm-to { width: 170px; }
 .vm-row input.vm-empty { border-color: var(--danger, #c0392b); }
 .ff-col { min-width: 90px; }
+.issue .fix-toggle { margin-left: auto; flex: none; }
+.fix-panel { margin: 2px 0 8px 12px; padding: 8px 10px; border-left: 3px solid var(--line); background: var(--panel); border-radius: 0 6px 6px 0; }
+.fix-panel .hint { margin: 0 0 6px; }
+.skip-chip { margin-top: 4px; background: color-mix(in srgb, var(--err) 12%, transparent); }
+.stat.warn .v { color: var(--err); }
+#tr-mapping tr.flash { animation: flash 1.2s ease; }
 .mp-head { display: flex; gap: 8px; align-items: flex-start; flex-wrap: wrap; justify-content: space-between; }
 .mp-head h2 { margin: 0 0 4px; }
 .mp-meta { display: grid; grid-template-columns: auto 1fr; gap: 2px 12px; font-size: 12.5px; margin: 8px 0 12px; }

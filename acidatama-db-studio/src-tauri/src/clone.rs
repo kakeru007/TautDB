@@ -313,6 +313,7 @@ pub(crate) fn create_and_copy(
         write_mode: "INSERT".into(),
         truncate_first: false,
         confirm_overwrite: false,
+        confirm_skip: false,
         atomic: true,
         batch_size: 1000,
         limit: 0,

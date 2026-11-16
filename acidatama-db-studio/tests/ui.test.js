@@ -799,6 +799,58 @@ async function pick(id, text) {
   if ((await row('full_name').locator('select[data-k=lk-mcol]').inputValue()) !== 'full_name') throw 'kolom pencocok lookup hasil pencarian tidak terpilih';
   await shot('14-pilihan-bisa-dicari');
 
+  step('Transfer kustom: bantuan perbaikan error & lewati baris bermasalah');
+  await pick('tr-src-table', 'shift_lama');
+  await pick('tr-tgt-table', 'hr_shift');
+  await row('employee_id').waitFor();
+  await row('tgl').locator('select[data-k=mode]').selectOption('');
+  await row('employee_id').locator('select[data-k=mode]').selectOption('lookup');
+  await cpick(row('employee_id').locator('select[data-k=add]'), 'nip');
+  await row('employee_id').locator('select[data-k=lk-mcol] option[value=nip]').waitFor({ state: 'attached' });
+  await cpick(row('employee_id').locator('select[data-k=lk-mcol]'), 'nip');
+  await page.click('#tr-preview');
+  await page.locator('#tr-result .verdict').waitFor({ timeout: 30000 });
+  if (!(await page.locator('#tr-run').isDisabled())) throw 'error lookup & panjang harus memblokir';
+  // Buka panel Perbaiki ▾ pada error lookup employee_id lalu pilih Lewati baris yang bermasalah.
+  const lkIssue = page.locator('#tr-result .issue-wrap', { hasText: '1445.01.14' });
+  await lkIssue.locator('.fix-toggle').click();
+  await lkIssue.locator('.fix-panel').waitFor({ state: 'visible' });
+  if (!(await lkIssue.locator('.fix-panel').innerText()).includes('Apa artinya:')) throw 'penjelasan bantuan perbaikan tidak tampil';
+  await lkIssue.locator('button[data-fix="skip_rows"]').click();
+  await yes();
+  await page.locator('#tr-result .issue-wrap', { hasText: 'baris dilewati (tidak dimigrasikan)' }).waitFor({ timeout: 30000 });
+  if ((await row('employee_id').locator('.chip', { hasText: 'lewati baris bermasalah' }).count()) !== 1) throw 'chip lewati baris bermasalah tidak tampil';
+  // Perbaiki ktp: Hapus selain angka, lalu lewati 1 baris yang masih 17 digit.
+  const lenIssue = page.locator('#tr-result .issue-wrap', { hasText: 'hr_shift.ktp' }).filter({ hasText: 'Data terpanjang' });
+  await lenIssue.locator('.fix-toggle').click();
+  await lenIssue.locator('button[data-fix="digits_only"]').click();
+  await page.locator('#tr-result .issue-wrap', { hasText: '32010101010100045' }).waitFor({ timeout: 30000 });
+  const lenIssue2 = page.locator('#tr-result .issue-wrap', { hasText: 'hr_shift.ktp' }).filter({ hasText: 'Data terpanjang' });
+  await lenIssue2.locator('.fix-toggle').click();
+  await lenIssue2.locator('button[data-fix="skip_rows"]').click();
+  await yes();
+  await page.locator('#tr-skip-csv').waitFor({ timeout: 30000 });
+  if (await page.locator('#tr-run').isDisabled()) throw 'transfer harus siap dijalankan setelah baris bermasalah dilewati: ' + (await page.locator('#tr-result').innerText()).replace(/\s+/g, ' ').slice(0, 1500);
+  await shot('14b-bantuan-perbaikan-error');
+  // Simpan daftar baris yang dilewati ke CSV
+  const skipCsv = require('path').join(require('os').tmpdir(), 'ads_e2e_skipped.csv');
+  try { require('fs').unlinkSync(skipCsv); } catch (_) {}
+  await page.click('#tr-skip-csv');
+  await page.locator('#trk-path').waitFor({ state: 'visible' });
+  await page.fill('#trk-path', skipCsv);
+  await yes();
+  await page.locator('.toast.ok', { hasText: 'baris disimpan ke' }).waitFor({ timeout: 10000 });
+  const csvText = require('fs').readFileSync(skipCsv, 'utf8');
+  if (!csvText.includes('1445.01.14') || !csvText.includes('32010101010100045')) throw 'isi CSV baris dilewati tidak lengkap: ' + csvText;
+  // Jalankan transfer dengan konfirmasi baris yang dilewati
+  await page.click('#tr-run');
+  await page.locator('#dialog-ack').waitFor({ state: 'visible' });
+  await page.check('#dialog-ack');
+  await yes();
+  await page.locator('#tr-result .stats').waitFor({ timeout: 60000 });
+  const skipVerdict = await page.locator('#tr-result .verdict .big').first().innerText();
+  if (!/Terverifikasi/i.test(skipVerdict)) throw 'transfer dengan lewati baris tidak terverifikasi: ' + skipVerdict;
+
   step('Segarkan tabel per koneksi (tabel baru dibuat di luar aplikasi)');
   // DDL lewat API langsung (bukan editor SQL), sehingga cache UI tidak ikut dibuang — seperti migrasi Laravel dari terminal.
   const outside = (connName, db, sql) => page.evaluate(async ([n, d, q]) => {

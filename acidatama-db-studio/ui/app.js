@@ -775,7 +775,23 @@ async function renderHome() {
 
 /* ------------------------------------------------------------- Temuan (issues) */
 let issuesSeq = 0;
-function issuesView(issues) {
+/* Penjelasan singkat per kategori temuan untuk panel "Perbaiki" (Transfer Kustom). */
+const ISSUE_HELP = {
+  lookup: 'Nilai di tabel asal tidak ditemukan (atau cocok ke lebih dari satu baris) di tabel acuan Lookup. Pilihan: perbaiki nilainya di database asal atau tambahkan barisnya ke tabel acuan; lewati baris itu (tidak dimigrasikan, daftarnya bisa disimpan sebagai CSV); atau, bila kolom tujuan boleh NULL, pilih "Isi NULL" di opsi Lookup. Nilai yang cocok ke lebih dari satu baris harus dibuat jelas dulu: pakai pencocokan persis atau rapikan tabel acuan.',
+  'ganti-nilai': 'Ada nilai di kolom asal yang belum punya pasangan di daftar Ganti nilai. Tambahkan nilainya ke daftar lalu isi nilai tujuannya, isi NULL, biarkan apa adanya, atau lewati barisnya.',
+  panjang: 'Nilai lebih panjang dari kapasitas kolom tujuan dan akan ditolak server (tidak pernah dipotong diam-diam). Rapikan isinya (mis. "Hapus selain angka" untuk NIK yang berisi titik/spasi), isi NULL bila kolom boleh kosong, atau lewati barisnya. Jangan sekadar memperbesar kolom tujuan bila datanya memang salah.',
+  null: 'Hasil pemetaan bernilai NULL padahal kolom tujuan NOT NULL. Isi nilai pengganti (default), lengkapi datanya di database asal, ubah kolom tujuan menjadi boleh NULL di DB Designer, atau lewati baris yang kosong.',
+  tanggal: 'Tanggal 0000-00-00 ditolak MariaDB versi baru (strict mode). Ubah menjadi NULL (bila kolom tujuan boleh NULL), isi dengan tanggal pengganti yang valid (mis. 1970-01-01), atau lewati barisnya.',
+  angka: 'Ada nilai teks yang bukan angka untuk kolom angka. Coba "Hapus selain angka" bila isinya angka bercampur simbol, atau lewati barisnya.',
+  'kolom-terisi': 'Ada baris yang lebih dari satu kolom asalnya terisi. Pilih kolom yang diakui di tabel "Baris dengan lebih dari satu kolom terisi", pakai kolom pertama pada urutan, atau lewati barisnya.',
+  wajib: 'Kolom tujuan NOT NULL tanpa nilai default belum dipetakan. Pilih sumbernya (kolom, nilai tetap, Lookup, dll.) di baris kolom tersebut.',
+  lewati: 'Baris-baris ini tidak akan dimigrasikan; database asal tidak berubah. Simpan daftarnya (CSV) untuk diperbaiki lalu dimigrasikan ulang, atau batalkan opsi lewati untuk kolom ini.',
+  tipe: 'Tipe data asal dan tujuan berbeda. Periksa contoh hasil; server menolak nilai yang tidak bisa dikonversi (strict mode).',
+  engine: 'Tabel non-InnoDB tidak punya snapshot konsisten/transaksi. Hentikan penulisan ke tabel asal selama transfer, atau ubah engine tujuan ke InnoDB di DB Designer.',
+  kunci: 'UPSERT butuh PRIMARY/UNIQUE key di tabel tujuan agar baris yang sama diperbarui, bukan ditambah.',
+};
+
+function issuesView(issues, { onFix = null, onGoto = null } = {}) {
   const id = 'iss' + (++issuesSeq);
   const counts = { error: 0, warn: 0, info: 0 };
   issues.forEach((i) => counts[i.level]++);
@@ -783,8 +799,16 @@ function issuesView(issues) {
   setTimeout(() => {
     $$(`.filters[data-for="${id}"] .btn`).forEach((b) => b.onclick = () => {
       b.parentElement.querySelectorAll('.btn').forEach((x) => x.classList.toggle('on', x === b));
-      $$(`#${id} .issue`).forEach((el) => el.hidden = b.dataset.f !== 'all' && el.dataset.l !== b.dataset.f);
+      $$(`#${id} .issue-wrap`).forEach((el) => el.hidden = b.dataset.f !== 'all' && el.dataset.l !== b.dataset.f);
     });
+    if (!onFix) return;
+    $$(`#${id} .fix-toggle`).forEach((b) => b.onclick = () => {
+      const panel = b.closest('.issue-wrap').querySelector('.fix-panel');
+      panel.hidden = !panel.hidden;
+      b.textContent = panel.hidden ? 'Perbaiki ▾' : 'Perbaiki ▴';
+    });
+    $$(`#${id} [data-fix]`).forEach((b) => b.onclick = () => onFix(issues[Number(b.dataset.n)], b.dataset.fix, b));
+    $$(`#${id} [data-goto]`).forEach((b) => b.onclick = () => onGoto?.(b.dataset.goto));
   });
   if (!issues.length) return '<div class="muted small">Tidak ada temuan.</div>';
   return `
@@ -794,12 +818,26 @@ function issuesView(issues) {
       ${counts.warn ? `<button class="btn small" data-f="warn">Peringatan (${counts.warn})</button>` : ''}
       ${counts.info ? `<button class="btn small" data-f="info">Info (${counts.info})</button>` : ''}
     </div>
-    <div class="issues" id="${id}">${issues.map((i) => `
+    <div class="issues" id="${id}">${issues.map((i, n) => {
+      const extra = i.category === 'lewati' ? [{ id: 'export_skipped', label: 'Simpan daftar baris (CSV)…' }, { id: 'skip_off', label: 'Batalkan lewati baris' }] : [];
+      const fixes = [...(i.fixes || []), ...extra];
+      const help = ISSUE_HELP[i.category];
+      const fixable = onFix && i.level !== 'info' && (fixes.length || help || i.target);
+      return `<div class="issue-wrap" data-l="${i.level}">
       <div class="issue ${i.level}" data-l="${i.level}">
         <span class="badge ${i.level}">${labels[i.level]}</span>
         <span class="cat">${esc(i.category)}</span>
         <span><span class="obj">${esc(i.object)}</span> — ${esc(i.message)}</span>
-      </div>`).join('')}</div>`;
+        ${fixable ? '<button class="btn small ghost fix-toggle" type="button">Perbaiki ▾</button>' : ''}
+      </div>
+      ${fixable ? `<div class="fix-panel" hidden>
+        ${help ? `<p class="hint"><b>Apa artinya:</b> ${esc(help)}</p>` : ''}
+        <div class="actions tight">
+          ${fixes.map((f) => `<button class="btn small ${f.id === 'skip_rows' ? 'danger ghost' : ''}" type="button" data-fix="${esc(f.id)}" data-n="${n}">${esc(f.label)}</button>`).join('')}
+          ${i.target ? `<button class="btn small ghost" type="button" data-goto="${esc(i.target)}">Ke kolom ini</button>` : ''}
+        </div></div>` : ''}
+      </div>`;
+    }).join('')}</div>`;
 }
 
 /* ------------------------------------------------------------- Audit */
@@ -1146,6 +1184,8 @@ const TRANSFORMS = [
   ['upper', 'HURUF BESAR'],
   ['lower', 'huruf kecil'],
   ['digits_only', 'Hapus selain angka (mis. NIK)'],
+  ['mmyyyy_to_yyyymm', 'MMYYYY → YYYYMM (032025 → 202503)'],
+  ['yyyymm_to_mmyyyy', 'YYYYMM → MMYYYY (202503 → 032025)'],
 ];
 
 $('tr-src').addEventListener('change', safe(async () => { if (tr.loadingSaved) return; await fillDbSelect($('tr-src'), $('tr-src-db')); await trDbChanged('src'); }));
@@ -1559,8 +1599,9 @@ function renderMapping() {
     // Nilai yang lebih panjang dari kolom tujuan → NULL (tidak dipotong); hanya untuk kolom teks NULL-able.
     const ovCell = isMapped && m.mode !== 'null' && m.mode !== 'lookup' && ['str', 'bin'].includes(t.class) && t.nullable && t.max_len
       ? `<label class="check small" title="Nilai yang lebih panjang dari ${t.max_len} karakter diisi NULL (tidak dipotong) dan dicatat sebagai peringatan dengan contoh barisnya."><input type="checkbox" data-i="${idx}" data-k="overflow" ${m.on_overflow === 'null' ? 'checked' : ''}> &gt; ${t.max_len} karakter → NULL</label>` : '';
-    const tfCell = isMapped && m.mode !== 'null' && m.mode !== 'lookup' && m.mode !== 'valuemap' && m.mode !== 'firstfilled' ? `<details class="tf"><summary>${m.transforms.length ? m.transforms.length + ' aktif' : '+ tambah'} ▾</summary>
-      ${TRANSFORMS.map(([k, l]) => `<label class="check"><input type="checkbox" data-i="${idx}" data-k="tf" value="${k}" ${m.transforms.includes(k) ? 'checked' : ''}> ${l}</label>`).join('')}</details>` : '';
+    const tfList = m.transforms || [];
+    const tfCell = isMapped && m.mode !== 'null' && m.mode !== 'valuemap' && m.mode !== 'firstfilled' ? `<details class="tf"><summary>${tfList.length ? tfList.length + ' aktif' : '+ tambah'} ▾</summary>
+      ${TRANSFORMS.map(([k, l]) => `<label class="check"><input type="checkbox" data-i="${idx}" data-k="tf" value="${k}" ${tfList.includes(k) ? 'checked' : ''}> ${l}</label>`).join('')}</details>` : '';
     return `<tr class="${isMapped ? '' : 'unmapped'} ${required ? 'required' : ''}" data-name="${esc(t.name)}">
       <td><div class="colname">${esc(t.name)}</div><div class="coltype">${esc(t.col_type)}</div><div>${badges}</div></td>
       <td>${generated ? '' : `<select data-i="${idx}" data-k="mode">
@@ -1574,7 +1615,7 @@ function renderMapping() {
         <option value="firstfilled" ${m.mode === 'firstfilled' ? 'selected' : ''}>Pilih kolom terisi pertama</option>
       </select>`}</td>
       <td>${srcCell}</td>
-      <td>${tfCell}${ovCell}</td></tr>`;
+      <td>${tfCell}${ovCell}${m.if_null != null ? `<span class="chip" title="Nilai pengganti bila hasil pemetaan NULL (atau kosong/0000-00-00 pada kolom tanggal)">∅ bila kosong → <span class="mono">${esc(m.if_null === '' ? "''" : m.if_null)}</span><button data-i="${idx}" data-k="ifnull-off" title="Hapus nilai pengganti">✕</button></span>` : ''}${m.skip_bad ? `<span class="chip skip-chip" title="Baris yang akan gagal di kolom ini tidak dimigrasikan">↷ lewati baris bermasalah<button data-i="${idx}" data-k="skip-off" title="Matikan">✕</button></span>` : ''}</td></tr>`;
   }).join('');
   enhanceNames(body, 'select[data-k="src1"]');
   enhanceNames(body, 'select[data-k="add"], select[data-k="ff-add"], select[data-k="vm-src"]', 190);
@@ -1685,6 +1726,8 @@ $('tr-mapping').addEventListener('click', (e) => {
   if (el.dataset.k === 'rm') m.sources.splice(Number(el.dataset.j), 1);
   else if (el.dataset.k === 'lk-addstep') m.lookup.push(lkStep('tgt'));
   else if (el.dataset.k === 'lk-rmstep') m.lookup.splice(1, 1);
+  else if (el.dataset.k === 'skip-off') m.skip_bad = false;
+  else if (el.dataset.k === 'ifnull-off') delete m.if_null;
   else if (el.dataset.k === 'ff-rm') { m.sources.splice(Number(el.dataset.j), 1); m.conflict_rules = []; ffSync(m); }
   else if (el.dataset.k === 'ff-rmrule') { const r = m.conflict_rules[Number(el.dataset.j)]; ffSetRule(m.sources, r.cols, ''); }
   else if (el.dataset.k === 'ff-up') { const j = Number(el.dataset.j); if (j > 0) { [m.sources[j - 1], m.sources[j]] = [m.sources[j], m.sources[j - 1]]; ffSync(m); } }
@@ -1756,6 +1799,8 @@ function trSnap(p) {
       empty_as_null: !!m.empty_as_null,
       conflict_rules: m.conflict_rules || [],
       on_overflow: m.on_overflow || '',
+      skip_bad: !!m.skip_bad,
+      if_null: m.if_null ?? null,
     })),
   });
 }
@@ -1928,6 +1973,117 @@ async function trDeleteSaved() {
   toast(`Pemetaan "${x.name}" dihapus.`, 'info');
 }
 
+/* ------------------------------------------------------------- Bantuan perbaikan error (Validasi Penuh) */
+/** Sorot baris kolom tujuan di editor pemetaan. */
+function trGoto(target) {
+  $('tr-map-filter').value = '';
+  $('tr-map-filter').dispatchEvent(new Event('input'));
+  const row = document.querySelector(`#tr-mapping tr[data-name="${CSS.escape(target)}"]`);
+  if (!row) return toast(`Kolom ${target} tidak ditemukan di pemetaan.`, 'err');
+  row.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  row.classList.remove('flash');
+  void row.offsetWidth;
+  row.classList.add('flash');
+}
+
+/** Terapkan aksi perbaikan dari panel temuan, lalu jalankan Validasi Penuh lagi. */
+async function trApplyFix(issue, id) {
+  if (id === 'export_skipped') return trExportSkipped(buildSpec());
+  const name = issue.target;
+  const m = tr.map[name];
+  if (!m) throw `Kolom ${name} belum dipetakan.`;
+  switch (id) {
+    case 'skip_rows': {
+      const ok = await dialog({
+        title: 'Lewati baris yang bermasalah?',
+        body: `<p>Baris sumber yang akan gagal di kolom <b class="mono">${esc(name)}</b>${issue.rows ? ` (${fmt(issue.rows)} baris untuk temuan ini)` : ''} <b>tidak dimigrasikan</b>. Baris lain tetap ditransfer dan diverifikasi seperti biasa.</p>
+          <p class="hint">${esc(issue.message)}</p>
+          <ul><li>Semua masalah di kolom ini ikut dilewati: nilai tak ketemu/tak terdaftar, terlalu panjang, NULL di kolom NOT NULL, tanggal 0000, bukan angka.</li>
+          <li>Database asal tidak berubah. Jumlah dan contoh baris tampil di Validasi Penuh; daftarnya bisa disimpan sebagai CSV.</li>
+          <li>Saat menjalankan transfer Anda diminta mengonfirmasi jumlah baris yang dilewati.</li></ul>`,
+        yes: 'Lewati baris',
+        danger: true,
+      });
+      if (!ok) return;
+      m.skip_bad = true;
+      break;
+    }
+    case 'skip_off': m.skip_bad = false; break;
+    case 'exact_match': m.match_mode = 'exact'; break;
+    case 'on_missing_null': m.on_missing = 'null'; break;
+    case 'on_missing_keep': m.on_missing = 'keep'; break;
+    case 'overflow_null': m.on_overflow = 'null'; break;
+    case 'digits_only':
+    case 'zero_date_null':
+    case 'mmyyyy_to_yyyymm':
+    case 'yyyymm_to_mmyyyy': m.transforms = [...new Set([...(m.transforms || []), id])]; break;
+    case 'ff_first': ffShare(m, (o) => { o.on_conflict = 'first'; }); break;
+    case 'fill_default': {
+      const tc = tr.tgtCols.find((c) => c.name === name);
+      const isDate = tc?.class === 'date';
+      const def = m.if_null ?? (tc?.default && !String(tc.default).startsWith('0000-00-00') ? tc.default : isDate ? '1970-01-01' : tc?.class === 'num' ? '0' : '');
+      const others = tr.tgtCols
+        .filter((c) => c.name !== name && c.class === tc?.class && !c.nullable && tr.map[c.name]?.mode && tr.map[c.name].mode !== 'lookup' && tr.map[c.name].if_null == null)
+        .map((c) => c.name);
+      const ok = await dialog({
+        title: `Isi nilai pengganti untuk ${name}`,
+        body: `<p>Baris yang hasil pemetaannya <b>NULL</b>${isDate ? ', kosong, atau <code>0000-00-00</code>' : ''} pada kolom <b class="mono">${esc(name)}</b> (${esc(tc?.col_type || '')}) akan diisi dengan nilai berikut agar seluruh baris tetap dapat ditransfer:</p>
+          <label>Nilai pengganti<input id="trf-val" class="mono" value="${esc(def)}" placeholder="${isDate ? '1970-01-01' : ''}"></label>
+          ${isDate ? '<p class="hint">MariaDB versi baru (strict mode) menolak tanggal <code>0000-00-00</code>. Gunakan tanggal valid seperti <code>1970-01-01</code> atau <code>1900-01-01</code>.</p>' : ''}
+          ${others.length ? `<label class="check"><input type="checkbox" id="trf-all" checked> Terapkan juga ke kolom ${esc(tc?.class === 'date' ? 'tanggal' : 'NOT NULL')} lain (${others.map((x) => `<span class="mono">${esc(x)}</span>`).join(', ')})</label>` : ''}`,
+        yes: 'Terapkan',
+      });
+      if (!ok) return;
+      const val = $('trf-val').value;
+      if (isDate && val.trim().startsWith('0000-00-00')) throw "Tanggal '0000-00-00' ditolak MariaDB versi baru (strict mode). Gunakan tanggal valid seperti '1970-01-01' atau '1900-01-01'.";
+      m.if_null = val;
+      if (others.length && $('trf-all')?.checked) {
+        for (const o of others) tr.map[o].if_null = val;
+      }
+      break;
+    }
+    case 'add_to_map':
+      await vmFetch(m, name);
+      trGoto(name);
+      toast('Nilai baru ditambahkan ke daftar. Isi nilai tujuannya, lalu jalankan Validasi Penuh lagi.', 'info');
+      return;
+    default: throw `Aksi ${id} tidak dikenal.`;
+  }
+  renderMapping();
+  toast(`Perbaikan diterapkan pada ${name}. Validasi Penuh dijalankan ulang…`, 'ok');
+  await preflight(true, $('tr-preview'));
+}
+
+/** Simpan daftar baris yang dilewati (opsi "lewati baris") ke CSV. */
+async function trExportSkipped(spec) {
+  const dir = await api('default_export_dir').catch(() => '');
+  const stamp = new Date().toISOString().slice(0, 16).replace(/[-:]/g, '').replace('T', '_');
+  const def = `${dir ? dir.replace(/\/$/, '') + '/' : ''}baris-dilewati_${spec.tgt_table}_${stamp}.csv`;
+  const ok = await dialog({
+    title: 'Simpan daftar baris yang dilewati',
+    body: `<p class="hint">File CSV berisi kunci primer, kolom tujuan, alasan, dan nilai asal setiap baris yang tidak dimigrasikan (maks 100.000 baris). Berkas berisi data: simpan di tempat yang aman.</p>${trPathField('trk-path', def)}`,
+    yes: 'Simpan',
+    onOpen: () => {
+      $('trk-path-browse').onclick = safe(async () => {
+        const p = await nativeFileDialog('save', { title: 'Simpan daftar baris yang dilewati', defaultPath: $('trk-path').value, filters: [{ name: 'CSV', extensions: ['csv'] }] });
+        if (p) $('trk-path').value = p;
+      });
+    },
+  });
+  if (!ok) return;
+  const path = $('trk-path').value.trim();
+  if (!path) throw 'Pilih lokasi file CSV.';
+  let r;
+  try {
+    r = await api('transfer_export_skipped', { spec, path });
+  } catch (e) {
+    if (!/sudah ada/.test(String(e))) throw e;
+    if (!(await dialog({ title: 'Timpa file?', body: `<p>${esc(String(e))} Timpa file tersebut?</p>`, yes: 'Timpa', danger: true }))) return;
+    r = await api('transfer_export_skipped', { spec, path, overwrite: true });
+  }
+  toast(`${fmt(r.rows)} baris disimpan ke ${r.path}${r.truncated ? ' (dipotong: lebih dari 100.000 baris)' : ''}.`, 'ok');
+}
+
 /** Field path + tombol "Pilih…" (dialog file macOS) di dalam dialog ekspor/impor pemetaan. */
 function trPathField(id, value) {
   return `<label>File<div class="q-row" style="margin:0"><input id="${id}" class="mono" style="flex:1" value="${esc(value)}" placeholder="/Users/…/pemetaan.json"><button type="button" class="btn ghost" id="${id}-browse">Pilih…</button></div></label>`;
@@ -2051,6 +2207,8 @@ function mapSource(m) {
   if (['lookup', 'valuemap'].includes(m.mode) && m.empty_as_null) tags.push('kosong → NULL');
   if (m.mode === 'lookup' || m.mode === 'valuemap') tags.push({ error: 'blokir bila tak ketemu', null: 'tak ketemu → NULL', keep: 'tak terdaftar dibiarkan' }[m.on_missing || 'error'] || '');
   if (m.on_overflow === 'null') tags.push('terlalu panjang → NULL');
+  if (m.if_null != null) tags.push(`bila kosong → ${JSON.stringify(m.if_null)}`);
+  if (m.skip_bad) tags.push('lewati baris bermasalah');
   for (const t of m.transforms || []) tags.push(TF_LABEL[t] || t);
   return `<div class="mp-src">${bits.join(' ')} ${tags.filter(Boolean).map((t) => `<span class="badge">${esc(t)}</span>`).join('')}</div>`;
 }
@@ -2195,7 +2353,8 @@ async function preflight(deep, btn) {
           <div class="big">${ne ? `✕ ${ne} error — transfer diblokir` : deep ? '✓ Lolos validasi' : 'Pratinjau (isi data belum dianalisis)'}</div>
           <div class="detail">${r.source_rows != null ? fmt(r.source_rows) + ' baris akan ditransfer · ' : ''}tujuan saat ini ${fmt(r.target_rows)} baris · engine ${esc(r.src_engine)} → ${esc(r.tgt_engine)}</div>
         </div>
-        ${issuesView(r.issues)}
+        ${issuesView(r.issues, { onFix: (i, id) => safe(() => trApplyFix(i, id))(), onGoto: trGoto })}
+        ${r.rows_excluded ? `<div class="callout warn">↷ <b>${fmt(r.rows_excluded)} baris akan dilewati</b> karena bermasalah dan tidak dimigrasikan. Database asal tidak berubah. <button class="btn small ghost" type="button" id="tr-skip-csv">Simpan daftar (CSV)…</button></div>` : ''}
         ${ffConflictsView(r)}
         <h3>Contoh hasil (10 baris pertama)</h3>
         <div class="table-wrap" style="max-height:300px"><table>
@@ -2205,8 +2364,9 @@ async function preflight(deep, btn) {
         <h3>SQL baca sumber</h3><div class="pre-wrap"><pre>${esc(r.select_sql)}</pre></div>
       </div>`;
     ffBindConflicts(r);
+    if ($('tr-skip-csv')) $('tr-skip-csv').onclick = safe(() => trExportSkipped(buildSpec()));
     if (deep && r.can_run) {
-      lastPreflight = { spec: JSON.stringify(spec), rows: r.source_rows, target: r.target_rows };
+      lastPreflight = { spec: JSON.stringify(spec), rows: r.source_rows, target: r.target_rows, excluded: r.rows_excluded || 0 };
       $('tr-run').disabled = false;
       $('tr-run-hint').textContent = `Validasi lolos (${fmt(r.source_rows)} baris). Transfer siap dijalankan.`;
     } else {
@@ -2216,6 +2376,9 @@ async function preflight(deep, btn) {
     $('tr-result').scrollIntoView({ behavior: 'smooth', block: 'start' });
   });
 }
+$('tr-result').addEventListener('click', (e) => {
+  if (e.target.closest('[data-skip-csv]') && tr.lastRunSpec) safe(() => trExportSkipped(tr.lastRunSpec))();
+});
 $('tr-preview-fast').onclick = (e) => preflight(false, e.currentTarget);
 $('tr-preview').onclick = (e) => preflight(true, e.currentTarget);
 
@@ -2231,23 +2394,27 @@ $('tr-run').onclick = async () => {
       <li>${fmt(lastPreflight.rows)} baris · ${spec.mappings.length} kolom · ${modeText}</li>
       <li>${spec.atomic ? 'Atomik: bila gagal, semua perubahan di-ROLLBACK.' : '<b>Non-atomik:</b> batch yang sudah masuk tetap tersimpan bila gagal di tengah.'}</li>
       ${spec.truncate_first ? `<li class="danger-text"><b>${fmt(lastPreflight.target)} baris yang ada di tabel tujuan akan DIHAPUS lebih dulu.</b></li>` : ''}
+      ${lastPreflight.excluded ? `<li class="danger-text"><b>${fmt(lastPreflight.excluded)} baris dilewati</b> karena bermasalah (tidak dimigrasikan; database asal tidak berubah).</li>` : ''}
     </ul>`,
-    ack: spec.truncate_first ? `Saya paham isi ${spec.tgt_table} akan dihapus.` : null,
+    ack: [spec.truncate_first ? `isi ${spec.tgt_table} akan dihapus` : '', lastPreflight.excluded ? `${fmt(lastPreflight.excluded)} baris tidak dimigrasikan` : '']
+      .filter(Boolean).join(' dan ').replace(/^./, (c) => `Saya paham ${c}`) || null,
     yes: 'Jalankan', danger: spec.truncate_first,
   });
   if (!ok) return;
   spec.confirm_overwrite = spec.truncate_first;
+  spec.confirm_skip = lastPreflight.excluded > 0;
+  tr.lastRunSpec = spec;
   showProgress('Transfer data…');
   try {
     const r = await api('run_transfer', { spec });
-    renderTransferReport(r, $('tr-result'));
+    renderTransferReport(r, $('tr-result'), { csvSpec: r.rows_excluded ? spec : null });
     invalidatePreflight();
     toast(r.error ? 'Transfer tidak selesai — lihat detail.' : `Transfer selesai: ${verdictLabel[r.verdict] || r.verdict}.`, r.error || verdictClass(r.verdict) === 'err' ? 'err' : 'ok');
   } catch (e) { fail(e); }
   finally { hideProgress(); }
 };
 
-function renderTransferReport(r, target) {
+function renderTransferReport(r, target, { csvSpec = null } = {}) {
   const cls = r.error ? (r.verdict === 'DIBATALKAN' ? 'warn' : 'err') : verdictClass(r.verdict);
   target.innerHTML = `
     <div class="card">
@@ -2260,6 +2427,7 @@ function renderTransferReport(r, target) {
         <div class="stat"><div class="k">Dibaca</div><div class="v">${fmt(r.rows_read)}</div></div>
         <div class="stat"><div class="k">Ditulis</div><div class="v">${fmt(r.rows_written)}</div></div>
         <div class="stat"><div class="k">Dilewati</div><div class="v">${fmt(r.rows_skipped)}</div></div>
+        ${r.rows_excluded ? `<div class="stat warn"><div class="k">Dilewati (bermasalah)</div><div class="v">${fmt(r.rows_excluded)}</div></div>` : ''}
         <div class="stat"><div class="k">Tujuan sebelum → sesudah</div><div class="v">${fmt(r.target_before)} → ${fmt(r.target_after)}</div></div>
         <div class="stat"><div class="k">Durasi</div><div class="v">${dur(r.duration_ms)}</div></div>
       </div>
@@ -2270,6 +2438,7 @@ function renderTransferReport(r, target) {
         <tbody>${r.columns.map((c) => `<tr><td class="mono">${esc(c.column)}</td><td class="mono">${esc(c.source)}</td><td class="mono">${esc(c.target)}</td>
           <td><span class="badge ${c.match ? 'ok' : c.type_converted ? 'warn' : 'err'}">${c.match ? 'COCOK' : c.type_converted ? 'KONVERSI TIPE' : 'BEDA'}</span></td></tr>`).join('')}</tbody>
       </table></div>` : ''}
+      ${r.rows_excluded && csvSpec ? `<div class="callout warn">↷ ${fmt(r.rows_excluded)} baris tidak dimigrasikan karena bermasalah. <button class="btn small ghost" type="button" data-skip-csv>Simpan daftar (CSV)…</button></div>` : ''}
       ${r.issues?.length ? `<h3>Temuan validasi</h3>${issuesView(r.issues)}` : ''}
       <p class="hint" style="margin-top:10px">Laporan: <span class="mono">${esc(r.report_path || '-')}</span></p>
     </div>`;
