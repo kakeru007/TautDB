@@ -824,12 +824,13 @@ async function pick(id, text) {
   const lenIssue = page.locator('#tr-result .issue-wrap', { hasText: 'hr_shift.ktp' }).filter({ hasText: 'Data terpanjang' });
   await lenIssue.locator('.fix-toggle').click();
   await lenIssue.locator('button[data-fix="digits_only"]').click();
-  await page.locator('#tr-result .issue-wrap', { hasText: '32010101010100045' }).waitFor({ timeout: 30000 });
+  await page.locator('#tr-result .issue-wrap', { hasText: 'Data terpanjang 17 karakter' }).waitFor({ timeout: 30000 });
   const lenIssue2 = page.locator('#tr-result .issue-wrap', { hasText: 'hr_shift.ktp' }).filter({ hasText: 'Data terpanjang' });
   await lenIssue2.locator('.fix-toggle').click();
   await lenIssue2.locator('button[data-fix="skip_rows"]').click();
   await yes();
-  await page.locator('#tr-skip-csv').waitFor({ timeout: 30000 });
+  await page.locator('#tr-result .verdict .big', { hasText: 'Lolos validasi' }).waitFor({ timeout: 30000 });
+  await page.locator('#tr-skip-csv').waitFor({ state: 'visible' });
   if (await page.locator('#tr-run').isDisabled()) throw 'transfer harus siap dijalankan setelah baris bermasalah dilewati: ' + (await page.locator('#tr-result').innerText()).replace(/\s+/g, ' ').slice(0, 1500);
   await shot('14b-bantuan-perbaikan-error');
   // Simpan daftar baris yang dilewati ke CSV
