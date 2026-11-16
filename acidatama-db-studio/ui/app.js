@@ -91,10 +91,15 @@ function dialog({ title, body = '', yes = 'Lanjutkan', no = 'Batal', danger = fa
 $('dialog-type').addEventListener('keydown', (e) => { if (e.key === 'Enter' && !$('dialog-yes').disabled) $('dialog-yes').click(); });
 
 /* ------------------------------------------------------------- Combo: <select> yang bisa dicari */
-function enhanceCombo(sel) {
+function enhanceCombo(sel, opts = {}) {
   if (sel._combo) return;
   const wrap = document.createElement('span');
   wrap.className = 'combo-wrap';
+  // Dropdown di dalam baris/chip: lebar tetap, sejajar dengan elemen lain.
+  if (opts.width) {
+    wrap.classList.add('inline');
+    wrap.style.width = `${opts.width}px`;
+  }
   sel.parentNode.insertBefore(wrap, sel);
   wrap.appendChild(sel);
   const input = document.createElement('input');
@@ -107,6 +112,22 @@ function enhanceCombo(sel) {
   list.hidden = true;
   wrap.appendChild(list);
   let hl = -1, items = [];
+  // Mode fixed: daftar dipasang relatif ke layar agar tidak terpotong oleh `overflow` tabel/kartu; dibuka ke atas bila bawahnya sempit.
+  const place = () => {
+    if (!opts.fixed || list.hidden) return;
+    if (!input.isConnected) { stopTracking(); return; }
+    const r = input.getBoundingClientRect();
+    const below = window.innerHeight - r.bottom - 10, above = r.top - 10;
+    const up = below < 160 && above > below;
+    list.style.left = `${Math.max(4, Math.min(r.left, window.innerWidth - 240))}px`;
+    list.style.minWidth = `${Math.max(r.width, 200)}px`;
+    list.style.maxHeight = `${Math.max(100, Math.min(280, up ? above : below))}px`;
+    list.style.top = up ? 'auto' : `${r.bottom + 3}px`;
+    list.style.bottom = up ? `${window.innerHeight - r.top + 3}px` : 'auto';
+  };
+  const startTracking = () => { window.addEventListener('scroll', place, true); window.addEventListener('resize', place); };
+  function stopTracking() { window.removeEventListener('scroll', place, true); window.removeEventListener('resize', place); }
+  if (opts.fixed) list.classList.add('fixed');
 
   const placeholder = () => [...sel.options].find((o) => o.value === '')?.text || 'Pilih…';
   const sync = () => {
@@ -124,8 +145,8 @@ function enhanceCombo(sel) {
         (items.length > 400 ? `<div class="combo-empty">…${fmt(items.length - 400)} lagi — ketik untuk mempersempit</div>` : '')
       : '<div class="combo-empty">Tidak ada yang cocok</div>';
   };
-  const open = (all) => { hl = -1; render(all); list.hidden = false; };
-  const close = () => { list.hidden = true; sync(); };
+  const open = (all) => { hl = -1; render(all); list.hidden = false; if (opts.fixed) { place(); startTracking(); } };
+  const close = () => { list.hidden = true; stopTracking(); sync(); };
   const pick = (o) => {
     if (!o) return;
     const changed = sel.value !== o.value;
@@ -134,7 +155,7 @@ function enhanceCombo(sel) {
     if (changed) sel.dispatchEvent(new Event('change', { bubbles: true }));
   };
   input.addEventListener('focus', () => { input.select(); open(true); });
-  input.addEventListener('input', () => { hl = 0; render(false); list.hidden = false; });
+  input.addEventListener('input', () => { hl = 0; render(false); list.hidden = false; place(); });
   input.addEventListener('blur', () => setTimeout(close, 150));
   input.addEventListener('keydown', (e) => {
     if (e.key === 'ArrowDown') { hl = Math.min(hl + 1, Math.min(items.length, 400) - 1); render(false); list.children[hl]?.scrollIntoView({ block: 'nearest' }); e.preventDefault(); }
@@ -153,6 +174,12 @@ function enhanceCombo(sel) {
 }
 const syncCombo = (sel) => sel._combo?.sync();
 
+/** Dropdown nama kolom/tabel yang dirender ulang (editor pemetaan, Designer): pasang pencarian di tiap render. */
+function enhanceNames(root, selector, width) {
+  if (!root) return;
+  $$(selector, root).forEach((s) => enhanceCombo(s, { fixed: true, width }));
+}
+
 /* Isi <select> lalu pulihkan pilihan terakhir (diingat per id elemen). */
 function setOptions(sel, html, preferred) {
   sel.innerHTML = html;
@@ -167,8 +194,8 @@ document.addEventListener('change', (e) => {
 });
 
 /* ------------------------------------------------------------- Checklist */
-function checklist(el, items, { placeholder = 'Cari…', emptyText = 'Tidak ada data.' } = {}) {
-  const state = new Set();
+function checklist(el, items, { placeholder = 'Cari…', emptyText = 'Tidak ada data.', selected = [] } = {}) {
+  const state = new Set(selected.filter((v) => items.some((i) => i.value === v)));
   el.innerHTML = `
     <div class="cl-head">
       <input placeholder="${esc(placeholder)}">
@@ -407,8 +434,13 @@ function renderConnList() {
         <div class="t">${esc(c.name)} ${roleBadge(c.role)} ${tlsBadge(c)}</div>
         <div class="s">${esc(c.user)}@${esc(c.host)}:${esc(c.port)}${c.default_db ? ' / ' + esc(c.default_db) : ''}</div>
       </div>
+      <button class="btn icon ghost refresh-btn" data-refresh="${esc(c.id)}" title="Segarkan database &amp; tabel koneksi ini dari server (mis. setelah ada tabel baru)" aria-label="Segarkan ${esc(c.name)}">↻</button>
     </div>`).join('') : '<div class="empty">Belum ada koneksi.<br>Klik <b>+ Koneksi Baru</b>, isi server lama &amp; server baru.</div>';
-  $$('.item', list).forEach((el) => el.addEventListener('click', () => editConn(el.dataset.id)));
+  $$('.item', list).forEach((el) => el.addEventListener('click', (e) => {
+    const r = e.target.closest('[data-refresh]');
+    if (r) { e.stopPropagation(); busy(r, () => refreshConn(r.dataset.refresh)); return; }
+    editConn(el.dataset.id);
+  }));
 }
 
 function fillConnSelects() {
@@ -635,6 +667,78 @@ async function fillTableSelect(connSel, dbSel, tblSel) {
   } finally { tblSel.disabled = false; syncCombo(tblSel); }
 }
 
+/* ------------------------------------------------------------- Segarkan database & tabel per koneksi */
+/* Cache di atas bertahan selama aplikasi terbuka; tabel yang dibuat di luar aplikasi (mis. migrasi Laravel)
+   baru terlihat setelah koneksinya disegarkan. Backend selalu membaca information_schema langsung. */
+
+/** Selisih dua daftar nama (urutan tidak berpengaruh). */
+function diffNames(before, after) {
+  const b = new Set(before || []), a = new Set(after || []);
+  return { added: [...a].filter((x) => !b.has(x)).sort(), removed: [...b].filter((x) => !a.has(x)).sort() };
+}
+
+/** Halaman yang menampilkan database/tabel suatu koneksi mendaftarkan penyegar di sini. */
+const refreshHooks = [];
+const onConnRefresh = (fn) => refreshHooks.push(fn);
+const refreshing = new Set();
+
+/** Pilih kembali nilai lama pada <select> bila masih ada (setOptions bisa memilih default koneksi). */
+function keepSelected(sel, value) {
+  if (value && [...sel.options].some((o) => o.value === value) && sel.value !== value) { sel.value = value; syncCombo(sel); }
+}
+
+/**
+ * Muat ulang daftar database (dan tabel database yang pernah dibuka) satu koneksi, laporkan perubahannya,
+ * lalu segarkan semua halaman yang memakai koneksi itu. `dbName` = hanya satu database.
+ */
+async function refreshConn(connId, { dbName = null } = {}) {
+  if (!connId) throw 'Pilih koneksi dulu.';
+  if (refreshing.has(connId)) return;
+  refreshing.add(connId);
+  try {
+    const name = conns.find((x) => x.id === connId)?.name || connId;
+    // Ambil daftar baru dulu: bila server tidak terjangkau, cache lama tetap dipakai.
+    const freshDbs = await api('list_databases', { connId });
+    const oldDbs = cache.dbs[connId];
+    const pre = connId + '|';
+    const oldTables = {};
+    for (const [k, v] of Object.entries(cache.tables)) {
+      if (!k.startsWith(pre) || !Array.isArray(v)) continue;
+      const db = k.slice(pre.length);
+      if (!dbName || db === dbName) oldTables[db] = v.map((t) => t.name);
+    }
+    sqlCacheDrop(connId, dbName);
+    cache.dbs[connId] = freshDbs;
+    const added = [], removed = [], goneDbs = [];
+    let tableCount = 0;
+    const scope = dbName ? [dbName] : Object.keys(oldTables);
+    for (const db of scope) {
+      if (!freshDbs.includes(db)) { if (oldTables[db]) goneDbs.push(db); continue; }
+      const now = (await getTables(connId, db, true)).map((t) => t.name);
+      tableCount += now.length;
+      if (!oldTables[db]) continue;
+      const d = diffNames(oldTables[db], now);
+      added.push(...d.added.map((t) => `${db}.${t}`));
+      removed.push(...d.removed.map((t) => `${db}.${t}`));
+    }
+    const dbDiff = !dbName && oldDbs ? diffNames(oldDbs, freshDbs) : { added: [], removed: [] };
+    for (const fn of refreshHooks) {
+      try { await fn(connId, dbName); } catch (e) { console.warn('penyegar halaman gagal', e); }
+    }
+    const list = (xs) => xs.slice(0, 5).join(', ') + (xs.length > 5 ? `, … (+${fmt(xs.length - 5)})` : '');
+    const parts = [];
+    if (added.length) parts.push(`+${fmt(added.length)} tabel baru (${list(added)})`);
+    if (removed.length) parts.push(`${fmt(removed.length)} tabel hilang (${list(removed)})`);
+    if (dbDiff.added.length) parts.push(`+${fmt(dbDiff.added.length)} database baru (${list(dbDiff.added)})`);
+    if (dbDiff.removed.length || goneDbs.length) parts.push(`database hilang: ${list([...new Set([...dbDiff.removed, ...goneDbs])])}`);
+    const what = dbName ? `database ${dbName} (${fmt(tableCount)} tabel)` : `${fmt(freshDbs.length)} database`;
+    toast(parts.length ? `${name} disegarkan: ${parts.join(' · ')}.` : `${name} disegarkan: tidak ada perubahan (${what}).`, parts.length ? 'ok' : 'info');
+    return { added, removed, dbs: dbDiff };
+  } finally {
+    refreshing.delete(connId);
+  }
+}
+
 /* ------------------------------------------------------------- Beranda */
 async function renderHome() {
   let reports = [];
@@ -707,6 +811,13 @@ $('audit-src').addEventListener('change', safe(async () => {
   checklist(el, dbs.map((d) => ({ value: d, label: d })), { placeholder: 'Cari database…' });
 }));
 
+onConnRefresh(async (connId) => {
+  if ($('audit-src').value !== connId) return;
+  const keep = $('audit-dbs')._cl?.values() || [];
+  const dbs = await getDbs(connId);
+  checklist($('audit-dbs'), dbs.map((d) => ({ value: d, label: d })), { placeholder: 'Cari database…', selected: keep });
+});
+
 function renderAudit(r, target) {
   const [ne, nw, ni] = r.counts;
   const cls = ne ? 'err' : nw ? 'warn' : 'ok';
@@ -751,14 +862,21 @@ $('audit-run').onclick = (e) => busy(e.currentTarget, async () => {
 $('clone-src').addEventListener('change', safe(async () => { await fillDbSelect($('clone-src'), $('clone-src-db')); await cloneDbChanged(); }));
 $('clone-src-db').addEventListener('change', safe(cloneDbChanged));
 
-async function cloneDbChanged() {
+async function cloneDbChanged({ selected = [] } = {}) {
   const el = $('clone-tables');
   if (!$('clone-src-db').value) { el.innerHTML = '<div class="muted small pad">Pilih database sumber dulu.</div>'; return; }
   el.innerHTML = '<div class="muted small pad">Memuat tabel…</div>';
   const base = (await getTables($('clone-src').value, $('clone-src-db').value)).filter((t) => t.table_type === 'BASE TABLE');
-  checklist(el, base.map((t) => ({ value: t.name, label: t.name, hint: `${t.engine} · ~${fmt(t.rows_estimate)}` })), { placeholder: 'Cari tabel…' });
+  checklist(el, base.map((t) => ({ value: t.name, label: t.name, hint: `${t.engine} · ~${fmt(t.rows_estimate)}` })), { placeholder: 'Cari tabel…', selected });
   if (!$('clone-tgt-db').value) $('clone-tgt-db').value = $('clone-src-db').value;
 }
+onConnRefresh(async (connId) => {
+  if ($('clone-src').value !== connId) return;
+  const db = $('clone-src-db').value, keep = $('clone-tables')._cl?.values() || [];
+  await fillDbSelect($('clone-src'), $('clone-src-db'));
+  keepSelected($('clone-src-db'), db);
+  await cloneDbChanged({ selected: keep });
+});
 
 $('clone-run').onclick = async () => {
   const spec = {
@@ -864,6 +982,14 @@ function mergeDefaultPrefix(db, selected) {
   if (selected.some((o) => o !== db && o.startsWith(db + '_'))) return '';
   return clean(db) + '_';
 }
+
+onConnRefresh(async (connId) => {
+  if ($('merge-src').value !== connId) return;
+  mg.dbs = (await getDbs(connId)).filter((d) => !SYSTEM_DBS.includes(d.toLowerCase()));
+  for (const d of mg.dbs) mg.rows[d] ||= { on: false, prefix: '', edited: false };
+  for (const d of Object.keys(mg.rows)) if (!mg.dbs.includes(d)) delete mg.rows[d];
+  mergeRender();
+});
 
 function mergeSelected() { return mg.dbs.filter((d) => mg.rows[d]?.on); }
 
@@ -1047,6 +1173,25 @@ async function trFetchCols() {
   tr.lkCols = {};
   tr.vmCounts = {};
 }
+
+onConnRefresh(async (connId) => {
+  let touched = false, lost = false;
+  for (const side of ['src', 'tgt']) {
+    if ($(`tr-${side}`).value !== connId) continue;
+    touched = true;
+    const dbSel = $(`tr-${side}-db`), tSel = $(`tr-${side}-table`);
+    const db = dbSel.value, table = tSel.value;
+    await fillDbSelect($(`tr-${side}`), dbSel);
+    keepSelected(dbSel, db);
+    await fillTableSelect($(`tr-${side}`), dbSel, tSel);
+    keepSelected(tSel, table);
+    if (table && tSel.value !== table) lost = true;
+  }
+  if (!touched || !$('tr-src-table').value || !$('tr-tgt-table').value) return;
+  if (lost) { await trLoadCols(); return; }   // tabel yang dipakai sudah tidak ada: tampilkan ulang dari awal
+  await trFetchCols();                          // kolom baru ikut terlihat; pemetaan yang sudah diisi tetap
+  renderMapping();
+});
 
 async function trLoadCols() {
   if (tr.loadingSaved) return;
@@ -1431,6 +1576,10 @@ function renderMapping() {
       <td>${srcCell}</td>
       <td>${tfCell}${ovCell}</td></tr>`;
   }).join('');
+  enhanceNames(body, 'select[data-k="src1"]');
+  enhanceNames(body, 'select[data-k="add"], select[data-k="ff-add"], select[data-k="vm-src"]', 190);
+  enhanceNames(body, 'select[data-k="lk-table"]', 170);
+  enhanceNames(body, 'select[data-k="lk-mcol"], select[data-k="lk-result"]', 150);
   $('tr-map-summary').innerHTML = `<span class="badge ${missing ? 'err' : 'ok'}">${mapped} dari ${tr.tgtCols.length} kolom dipetakan</span> ${missing ? `<span class="danger-text">${missing} kolom wajib belum diisi</span>` : ''}`;
   $('tr-map-filter').dispatchEvent(new Event('input'));
 }
@@ -2167,14 +2316,23 @@ async function dumpSuggestPath() {
 
 $('dump-ex-conn').addEventListener('change', safe(async () => { await fillDbSelect($('dump-ex-conn'), $('dump-ex-db')); await dumpExDbChanged(); }));
 $('dump-ex-db').addEventListener('change', safe(dumpExDbChanged));
-async function dumpExDbChanged() {
+async function dumpExDbChanged({ selected = [] } = {}) {
   const el = $('dump-ex-tables');
   if (!$('dump-ex-db').value) { el.innerHTML = '<div class="muted small pad">Pilih database dulu.</div>'; return; }
   el.innerHTML = '<div class="muted small pad">Memuat tabel…</div>';
   const base = (await getTables($('dump-ex-conn').value, $('dump-ex-db').value)).filter((t) => t.table_type === 'BASE TABLE');
-  checklist(el, base.map((t) => ({ value: t.name, label: t.name, hint: `${t.engine} · ~${fmt(t.rows_estimate)} · ${bytes(t.size_bytes)}` })), { placeholder: 'Cari tabel…' });
+  checklist(el, base.map((t) => ({ value: t.name, label: t.name, hint: `${t.engine} · ~${fmt(t.rows_estimate)} · ${bytes(t.size_bytes)}` })), { placeholder: 'Cari tabel…', selected });
   await dumpSuggestPath();
 }
+onConnRefresh(async (connId) => {
+  if ($('dump-ex-conn').value === connId) {
+    const db = $('dump-ex-db').value, keep = $('dump-ex-tables')._cl?.values() || [];
+    await fillDbSelect($('dump-ex-conn'), $('dump-ex-db'));
+    keepSelected($('dump-ex-db'), db);
+    await dumpExDbChanged({ selected: keep });
+  }
+  if ($('dump-im-conn').value === connId) $('dump-im-conn').dispatchEvent(new Event('change'));
+});
 $('dump-ex-gz').addEventListener('change', () => {
   const inp = $('dump-ex-path'), v = inp.value.trim();
   if (!v) return;
@@ -2434,6 +2592,20 @@ $('ds-conn').addEventListener('change', async () => {
   if (!(await dsConfirmDiscard())) { $('ds-conn').value = ds.conn; syncCombo($('ds-conn')); return; }
   dsConnChanged().catch(fail);
 });
+
+onConnRefresh(async (connId, dbName) => {
+  if (ds.conn !== connId) return;
+  dsRenderDbs();
+  if (!ds.db || (dbName && dbName !== ds.db)) return;
+  if (!(cache.dbs[connId] || []).includes(ds.db)) {
+    toast(`Database ${ds.db} sudah tidak ada di server.`, 'err');
+    await dsConnChanged();
+    return;
+  }
+  await dsSelectDb(ds.db, true);   // database sama: editor yang terbuka tidak ditutup
+});
+$('ds-refresh').onclick = (e) => busy(e.currentTarget, () => refreshConn(ds.conn));
+$('ds-refresh-db').onclick = (e) => busy(e.currentTarget, () => refreshConn(ds.conn, { dbName: ds.db }));
 
 async function dsConnChanged() {
   ds.conn = $('ds-conn').value;
@@ -2833,6 +3005,7 @@ function dsRenderIdx() {
         <td><button class="btn icon ghost danger" data-del="${i}" title="Hapus index">✕</button></td>
       </tr>`).join('') || '<tr><td colspan="4" class="muted">Belum ada index.</td></tr>'}</tbody>
     </table></div>`;
+  enhanceNames($('ds-idx'), 'select[data-add]', 150);
   $('ds-add-idx').onclick = () => {
     let n = 1;
     while (d.indexes.some((x) => x.name === `idx_${d.name}_${n}`)) n++;
@@ -2888,6 +3061,8 @@ async function dsRenderFk() {
         <td><button class="btn icon ghost danger" data-del="${i}">✕</button></td>
       </tr>`).join('') || '<tr><td colspan="7" class="muted">Belum ada foreign key.</td></tr>'}</tbody>
     </table></div>`;
+  enhanceNames($('ds-fk'), 'select[data-add], select[data-addref]', 150);
+  enhanceNames($('ds-fk'), 'select[data-f="ref_table"]');
   $('ds-add-fk').onclick = () => {
     let n = 1;
     while (d.fks.some((f) => f.name === `fk_${d.name}_${n}`)) n++;
@@ -3875,6 +4050,8 @@ $('q-mode').addEventListener('change', () => { qs.mode = $('q-mode').value; qMod
 $('q-max').addEventListener('change', () => { qs.max = $('q-max').value; qPersist(); });
 $('q-conn').addEventListener('change', safe(() => { qs.conn = $('q-conn').value; qs.db = ''; return qApplyConn(qs); }));
 $('q-db').addEventListener('change', () => { qs.db = $('q-db').value; qRenderTabs(); qPersist(); });
+
+onConnRefresh(async (connId) => { if (qs && qs.conn === connId) await qApplyConn(qs); });
 
 /* Samakan pilihan Koneksi/Database di toolbar dengan tab t (abaikan hasil bila tab sudah berganti). */
 async function qApplyConn(t) {

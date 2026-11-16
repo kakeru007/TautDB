@@ -5,9 +5,11 @@ Semua perubahan penting dicatat di sini. Format mengikuti [Keep a Changelog](htt
 ## [Belum dirilis]
 
 ### Ditambahkan
+- Tombol **↻ Segarkan** per koneksi (di explorer dan di tiap baris halaman Koneksi) serta per database (di samping kotak cari tabel): memuat ulang daftar database & tabel dari server tanpa menutup aplikasi, misalnya setelah tabel baru dibuat oleh migrasi Laravel. Aplikasi melaporkan tabel/database yang baru atau hilang, dan pilihan di Transfer Kustom, Clone, Gabung, Audit, Export/Import, serta SQL Query ikut diperbarui tanpa menghapus pilihan/centangan. Bila server tidak terjangkau, daftar lama tetap dipakai.
 - **Pemetaan Tersimpan** (submenu Migrasi): halaman khusus untuk melihat daftar pemetaan kolom Transfer Kustom yang tersimpan, dengan pencarian (nama, tabel, database, koneksi), rincian koneksi/opsi transfer/kolom tujuan beserta cara mengisinya (termasuk Lookup, Ganti nilai, dan Kolom terisi pertama), **ganti nama**, **hapus**, ekspor/impor, dan tombol **Buka di Transfer Kustom**. Ganti nama hanya mengubah nama; nama tidak boleh kosong atau sama dengan pemetaan lain.
 
 ### Diubah
+- **Pilihan nama kolom dan tabel kini bisa dicari** di editor pemetaan Transfer Kustom (kolom asal, kunci gabungan, tabel & kolom Lookup, kolom Ganti nilai, kolom Terisi pertama) dan di DB Designer (**+ kolom** pada Index/Foreign Key, tabel referensi, kolom referensi). Klik, ketik sebagian nama, ↑/↓ lalu Enter. Daftar tidak lagi terpotong di dalam tabel yang bisa digulir.
 - Menghapus pemetaan tersimpan yang sudah tidak ada kini menampilkan pesan *tidak ditemukan*, tidak lagi diam-diam dianggap berhasil.
 
 ## [1.3.0] — 2026-11-12

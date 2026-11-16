@@ -216,6 +216,8 @@ label.check { flex-direction: row; align-items: center; gap: 7px; font-weight: 4
 /* ---------- Combo (dropdown bisa dicari) ---------- */
 .combo-wrap { position: relative; display: block; width: 100%; }
 .combo-wrap > select { display: none; }
+.combo-wrap.inline { display: inline-block; vertical-align: middle; }
+.combo-list.fixed { position: fixed; right: auto; z-index: 60; width: max-content; max-width: min(420px, 90vw); }
 .combo-input { padding-right: 24px; background-image: linear-gradient(45deg, transparent 50%, var(--muted) 50%), linear-gradient(135deg, var(--muted) 50%, transparent 50%); background-position: calc(100% - 13px) 50%, calc(100% - 8px) 50%; background-size: 5px 5px; background-repeat: no-repeat; }
 .combo-list { position: absolute; z-index: 40; left: 0; right: 0; top: calc(100% + 3px); max-height: 280px; overflow: auto; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; box-shadow: var(--shadow); padding: 4px; }
 .combo-item { padding: 5px 8px; border-radius: 5px; cursor: default; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -348,6 +350,11 @@ pre { font-family: var(--mono); font-size: 11.5px; background: var(--bg); border
 /* ---------- Designer ---------- */
 .ds-tree { padding: 10px; position: sticky; top: 0; max-height: calc(100vh - 150px - var(--topbar-h)); overflow: auto; }
 .ds-conn { margin: 2px 2px 10px; }
+.ds-conn-row { display: flex; gap: 6px; align-items: flex-end; }
+.ds-conn-row .ds-conn { flex: 1; min-width: 0; }
+.ds-conn-row .refresh-btn { margin-bottom: 10px; }
+.refresh-btn { font-size: 15px; line-height: 1; }
+.refresh-btn.busy { animation: spin 1s linear infinite; }
 .tree-head { display: flex; justify-content: space-between; align-items: center; margin: 4px 2px 6px; }
 #ds-dbs { max-height: 240px; overflow: auto; margin-bottom: 8px; }
 .ds-editor { min-width: 0; }

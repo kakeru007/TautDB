@@ -28,6 +28,14 @@ async function pickDb(name) {
   await page.locator(`#ds-dbs [data-db="${name}"]`).click();
   await page.locator(`#ds-db-current[data-db="${name}"]`).waitFor();
 }
+// Pilih opsi pada <select> yang diperkaya combo (tanpa id) lewat kotak pencarian, seperti pengguna.
+async function cpick(sel, text) {
+    const input = sel.locator('xpath=..').locator('input.combo-input');
+    await input.click();
+    await input.fill(text);
+    await page.keyboard.press('Enter');
+    await page.waitForTimeout(150);
+  }
 async function pick(id, text) {
     await page.waitForFunction(([id, t]) => [...document.getElementById(id).options].some((o) => o.text.includes(t)), [id, text], { timeout: 15000 });
     const input = page.locator(`#${id}`).locator('xpath=..').locator('input.combo-input');
@@ -180,7 +188,7 @@ async function pick(id, text) {
   await nama.fill('nama_produk'); await nama.press('Tab');
   await page.click('.tab[data-tab=idx]');
   await page.click('#ds-add-idx');
-  await page.locator('#ds-idx tr').last().locator('select[data-add=idx]').selectOption('nama_produk');
+  await cpick(page.locator('#ds-idx tr').last().locator('select[data-add=idx]'), 'nama_produk');
   await page.keyboard.press('Meta+s');
   await page.locator('#dialog-body pre').waitFor();
   const sql2 = await page.locator('#dialog-body pre').innerText();
@@ -533,12 +541,12 @@ async function pick(id, text) {
   await page.locator('#tr-mapping tr').first().waitFor();
   const row = (n) => page.locator(`#tr-mapping tr[data-name="${n}"]`);
   await row('full_name').locator('select[data-k=mode]').selectOption('concat');
-  await row('full_name').locator('select[data-k=add]').selectOption('nama_depan');
-  await row('full_name').locator('select[data-k=add]').selectOption('nama_belakang');
+  await cpick(row('full_name').locator('select[data-k=add]'), 'nama_depan');
+  await cpick(row('full_name').locator('select[data-k=add]'), 'nama_belakang');
   await row('joined').locator('select[data-k=mode]').selectOption('column');
-  await row('joined').locator('select[data-k=src1]').selectOption('tgl_daftar');
+  await cpick(row('joined').locator('select[data-k=src1]'), 'tgl_daftar');
   await row('balance').locator('select[data-k=mode]').selectOption('column');
-  await row('balance').locator('select[data-k=src1]').selectOption('saldo');
+  await cpick(row('balance').locator('select[data-k=src1]'), 'saldo');
   await row('source').locator('select[data-k=mode]').selectOption('constant');
   await row('source').locator('input[data-k=const]').fill('ui-test');
   await row('source').locator('input[data-k=const]').press('Tab');
@@ -579,7 +587,7 @@ async function pick(id, text) {
   // (innerText chip menyisipkan baris baru antar elemen flex, jadi cek lewat locator)
   if ((await row('kota_id').locator('.lk .chip').filter({ hasText: /\bkota\b/ }).count()) !== 1) throw 'saran kolom asal lookup tidak terisi';
   await row('kota_id').locator('select[data-k=lk-mcol] option[value=nama]').waitFor({ state: 'attached' });
-  await row('kota_id').locator('select[data-k=lk-mcol]').selectOption('nama');
+  await cpick(row('kota_id').locator('select[data-k=lk-mcol]'), 'nama');
   await page.click('#tr-preview');
   await page.locator('#tr-result .verdict').waitFor({ timeout: 30000 });
   // Default "blokir": 'Bogor' tidak ada di kotas.
@@ -605,7 +613,7 @@ async function pick(id, text) {
   await pick('tr-tgt-table', 'pegawai2');
   await row('religion').waitFor();
   await row('religion').locator('select[data-k=mode]').selectOption('valuemap');
-  await row('religion').locator('select[data-k=vm-src]').selectOption('agama');
+  await cpick(row('religion').locator('select[data-k=vm-src]'), 'agama');
   await row('religion').locator('button[data-k=vm-fetch]').click();
   const vmRows = row('religion').locator('.vm-row');
   await vmRows.first().waitFor();
@@ -645,7 +653,7 @@ async function pick(id, text) {
   await row('exit_type').waitFor();
   for (const target of ['exit_type', 'exit_date']) {
     await row(target).locator('select[data-k=mode]').selectOption('firstfilled');
-    for (const c of ['tgk', 'tgp', 'tph']) await row(target).locator('select[data-k=ff-add]').selectOption(c);
+    for (const c of ['tgk', 'tgp', 'tph']) await cpick(row(target).locator('select[data-k=ff-add]'), c);
   }
   await row('exit_type').locator('select[data-k=ff-out]').selectOption('label');
   const labels = ['resigned', 'retired', 'terminated'];
@@ -756,6 +764,91 @@ async function pick(id, text) {
   await page.locator('#tr-saved-title', { hasText: 'Pemetaan Keluar v2' }).waitFor({ timeout: 15000 });
   if (!(await page.locator('#view-transfer').evaluate((e) => e.classList.contains('active')))) throw 'Transfer Kustom tidak terbuka';
   if ((await row('exit_type').locator('select[data-k=mode]').inputValue()) !== 'firstfilled') throw 'pemetaan tidak termuat dari halaman Pemetaan Tersimpan';
+
+  step('Pilihan kolom/tabel bisa dicari (editor pemetaan & Lookup)');
+  await page.keyboard.press('Meta+7');
+  await page.locator('#tr-mapping tr').first().waitFor();
+  await pick('tr-src-table', 'pelanggan');
+  await pick('tr-tgt-table', 'customer');
+  await row('full_name').locator('select[data-k=mode]').selectOption('column');
+  const srcSel = row('full_name').locator('select[data-k=src1]');
+  const srcInput = srcSel.locator('xpath=..').locator('input.combo-input');
+  const srcList = srcSel.locator('xpath=..').locator('.combo-list');
+  await srcInput.click();
+  await srcInput.fill('nama');
+  const names = await srcList.locator('.combo-item').allInnerTexts();
+  if (names.length !== 2 || !names.every((t) => t.startsWith('nama_'))) throw `pencarian "nama" harus menyisakan nama_depan & nama_belakang, dapat: ${names}`;
+  // Daftar tidak boleh terpotong oleh overflow tabel: titik tengah item pertama harus benar-benar terlihat di layar.
+  const hit = await srcList.locator('.combo-item').first().evaluate((el) => {
+    const r = el.getBoundingClientRect();
+    return el.contains(document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2));
+  });
+  if (!hit) throw 'daftar pencarian kolom terpotong / tertutup elemen lain';
+  await srcInput.fill('zzz-tidak-ada');
+  if (!(await srcList.innerText()).includes('Tidak ada yang cocok')) throw 'pesan "Tidak ada yang cocok" tidak tampil';
+  await srcInput.fill('tgl');
+  await page.keyboard.press('Enter');
+  await page.waitForTimeout(150);
+  if ((await row('full_name').locator('select[data-k=src1]').inputValue()) !== 'tgl_daftar') throw 'kolom hasil pencarian tidak terpilih';
+  // Lookup: tabel & kolom pencocok juga bisa dicari
+  await row('full_name').locator('select[data-k=mode]').selectOption('lookup');
+  await cpick(row('full_name').locator('select[data-k=lk-table]'), 'cust');
+  if ((await row('full_name').locator('select[data-k=lk-table]').inputValue()) !== 'customer') throw 'tabel lookup hasil pencarian tidak terpilih';
+  await row('full_name').locator('select[data-k=lk-mcol] option[value=full_name]').waitFor({ state: 'attached' });
+  await cpick(row('full_name').locator('select[data-k=lk-mcol]'), 'full');
+  if ((await row('full_name').locator('select[data-k=lk-mcol]').inputValue()) !== 'full_name') throw 'kolom pencocok lookup hasil pencarian tidak terpilih';
+  await shot('14-pilihan-bisa-dicari');
+
+  step('Segarkan tabel per koneksi (tabel baru dibuat di luar aplikasi)');
+  // DDL lewat API langsung (bukan editor SQL), sehingga cache UI tidak ikut dibuang — seperti migrasi Laravel dari terminal.
+  const outside = (connName, db, sql) => page.evaluate(async ([n, d, q]) => {
+    const id = conns.find((c) => c.name.startsWith(n)).id;
+    const r = await api('query_run', { spec: { session: 'e2e-refresh', conn_id: id, db: d, sql: q, mode: 'auto', max_rows: 10, confirmed: true } });
+    await api('query_close', { session: 'e2e-refresh' });
+    return r;
+  }, [connName, db, sql]);
+  // Fungsi selisih nama
+  const dn = await page.evaluate(() => [diffNames(['a', 'b'], ['b', 'c']), diffNames(['x'], ['x']), diffNames(['b', 'a'], ['a', 'b'])]);
+  if (JSON.stringify(dn) !== JSON.stringify([{ added: ['c'], removed: ['a'] }, { added: [], removed: [] }, { added: [], removed: [] }])) throw 'diffNames salah: ' + JSON.stringify(dn);
+  // Explorer: buka app (11.4), buat tabel di luar aplikasi → belum terlihat sampai disegarkan
+  await pick('ds-conn', 'Baru 11.4');
+  await pickDb('app');
+  await page.click('#ds-kind .seg-btn[data-kind="TABLE"]');   // langkah sebelumnya bisa meninggalkan tab Fungsi
+  await page.locator('#ds-tables .item').first().waitFor();
+  await outside('Baru 11.4', 'app', 'DROP TABLE IF EXISTS refresh_probe');
+  await outside('Baru 11.4', 'app', 'CREATE TABLE refresh_probe (id INT PRIMARY KEY)');
+  await pickDb('app');
+  if ((await page.locator('#ds-tables', { hasText: 'refresh_probe' }).count()) !== 0) throw 'tabel baru sudah tampil tanpa disegarkan (uji tidak membuktikan apa-apa)';
+  await page.click('#ds-refresh');
+  await page.locator('.toast', { hasText: 'refresh_probe' }).first().waitFor({ timeout: 10000 });
+  await page.locator('#ds-tables .item', { hasText: 'refresh_probe' }).waitFor({ timeout: 10000 });
+  // Halaman lain ikut segar: pilihan tabel tujuan Transfer (koneksi 11.4 / app) memuat tabel baru
+  if ((await page.locator('#tr-tgt-table option[value="refresh_probe"]').count()) !== 1) throw 'pilihan tabel Transfer tidak ikut tersegarkan';
+  // Clone: centangan tabel bertahan saat koneksi disegarkan dari halaman Koneksi
+  await page.keyboard.press('Meta+6');
+  await pick('clone-src', 'Lama 10.1');
+  await pick('clone-src-db', 'legacy');
+  await page.locator('#clone-tables .cl-item', { hasText: 'kota' }).first().locator('input').check();
+  await outside('Lama 10.1', 'legacy', 'DROP TABLE IF EXISTS refresh_probe2');
+  await outside('Lama 10.1', 'legacy', 'CREATE TABLE refresh_probe2 (id INT PRIMARY KEY)');
+  await page.keyboard.press('Meta+2');
+  const lamaRow = page.locator('#conn-list .item', { hasText: 'Lama 10.1' });
+  await lamaRow.locator('[data-refresh]').click();
+  await page.locator('.toast', { hasText: 'refresh_probe2' }).first().waitFor({ timeout: 10000 });
+  await page.keyboard.press('Meta+6');
+  await page.locator('#clone-tables .cl-item', { hasText: 'refresh_probe2' }).waitFor({ timeout: 10000 });
+  if (!(await page.locator('#clone-tables .cl-item', { hasText: 'kota' }).first().locator('input').isChecked())) throw 'centangan tabel Clone hilang setelah disegarkan';
+  await shot('15b-segarkan-tabel');
+  // Gagal menyegarkan: cache lama tetap utuh
+  const keptCache = await page.evaluate(async () => {
+    const before = Object.keys(cache.tables).length;
+    let err = '';
+    try { await refreshConn('koneksi-tidak-ada'); } catch (e) { err = String(e); }
+    return { err, same: Object.keys(cache.tables).length === before };
+  });
+  if (!keptCache.err || !keptCache.same) throw 'penyegaran yang gagal harus melempar error dan tidak membuang cache: ' + JSON.stringify(keptCache);
+  await outside('Baru 11.4', 'app', 'DROP TABLE IF EXISTS refresh_probe');
+  await outside('Lama 10.1', 'legacy', 'DROP TABLE IF EXISTS refresh_probe2');
 
   step('Laporan & panduan');
   await page.keyboard.press('Meta+8');
