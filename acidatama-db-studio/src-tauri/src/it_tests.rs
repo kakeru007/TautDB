@@ -1436,7 +1436,10 @@ fn it_transfer_bantuan_lewati() {
     let nl = find(&pf.issues, "error", "null", "employee_id").expect("error null");
     assert_eq!(fix_ids(&nl), ["skip_rows"]);
     let ln = find(&pf.issues, "error", "panjang", "ktp").expect("error panjang");
-    assert_eq!((fix_ids(&ln), ln.rows), (vec!["overflow_null".to_string(), "digits_only".into(), "skip_rows".into()], 2));
+    assert_eq!(
+        (fix_ids(&ln), ln.rows),
+        (vec!["overflow_null".to_string(), "overflow_trunc".into(), "digits_only".into(), "skip_rows".into()], 2)
+    );
     assert_eq!(pf.rows_excluded, 0);
 
     // 2. Lewati baris bermasalah di employee_id: 3 baris (2 NIP tak ketemu + NIP kosong) dihitung sekali per baris.
@@ -1461,6 +1464,19 @@ fn it_transfer_bantuan_lewati() {
     let pf = transfer::preflight(&s3, true).unwrap();
     assert!(pf.can_run, "{:#?}", pf.issues);
     assert_eq!((pf.rows_excluded, pf.source_rows), (4, Some(2)));
+
+    // 3b. Potong sesuai panjang kolom: nilai 17 digit dipotong ke 16 karakter ("3201010101010004"), dilaporkan warn, lolos validasi.
+    let mut tr = s2.clone();
+    tr.mappings[2].on_overflow = "truncate".into();
+    let pf = transfer::preflight(&tr, true).unwrap();
+    assert!(pf.can_run, "{:#?}", pf.issues);
+    let wt = pf
+        .issues
+        .iter()
+        .find(|i| i.level == "warn" && i.category == "panjang" && i.message.contains("dipotong"))
+        .unwrap_or_else(|| panic!("peringatan potong panjang kolom {:#?}", pf.issues));
+    assert!(wt.message.contains("16 karakter"), "{}", wt.message);
+    assert!(pf.sample_rows.iter().any(|r| r.iter().any(|v| v.as_deref() == Some("3201010101010004"))), "{:#?}", pf.sample_rows);
 
     // 4. Tanpa konfirmasi: ditolak sebelum menulis. Dengan konfirmasi: terverifikasi untuk baris yang dimigrasikan.
     let r = transfer::execute(&s3, "it", &log);

@@ -779,7 +779,7 @@ let issuesSeq = 0;
 const ISSUE_HELP = {
   lookup: 'Nilai di tabel asal tidak ditemukan (atau cocok ke lebih dari satu baris) di tabel acuan Lookup. Pilihan: perbaiki nilainya di database asal atau tambahkan barisnya ke tabel acuan; lewati baris itu (tidak dimigrasikan, daftarnya bisa disimpan sebagai CSV); atau, bila kolom tujuan boleh NULL, pilih "Isi NULL" di opsi Lookup. Nilai yang cocok ke lebih dari satu baris harus dibuat jelas dulu: pakai pencocokan persis atau rapikan tabel acuan.',
   'ganti-nilai': 'Ada nilai di kolom asal yang belum punya pasangan di daftar Ganti nilai. Tambahkan nilainya ke daftar lalu isi nilai tujuannya, isi NULL, biarkan apa adanya, atau lewati barisnya.',
-  panjang: 'Nilai lebih panjang dari kapasitas kolom tujuan dan akan ditolak server (tidak pernah dipotong diam-diam). Rapikan isinya (mis. "Hapus selain angka" untuk NIK yang berisi titik/spasi), isi NULL bila kolom boleh kosong, atau lewati barisnya. Jangan sekadar memperbesar kolom tujuan bila datanya memang salah.',
+  panjang: 'Nilai lebih panjang dari kapasitas kolom tujuan dan akan ditolak server (tidak pernah dipotong diam-diam). Rapikan isinya (mis. "Hapus selain angka" untuk NIK yang berisi titik/spasi), pilih "Potong sesuai panjang kolom" bila memang boleh dipotong menjadi N karakter, isi NULL bila kolom boleh kosong, atau lewati barisnya. Jangan sekadar memperbesar kolom tujuan bila datanya memang salah.',
   null: 'Hasil pemetaan bernilai NULL padahal kolom tujuan NOT NULL. Isi nilai pengganti (default), lengkapi datanya di database asal, ubah kolom tujuan menjadi boleh NULL di DB Designer, atau lewati baris yang kosong.',
   tanggal: 'Tanggal 0000-00-00 ditolak MariaDB versi baru (strict mode). Ubah menjadi NULL (bila kolom tujuan boleh NULL), isi dengan tanggal pengganti yang valid (mis. 1970-01-01), atau lewati barisnya.',
   angka: 'Ada nilai teks yang bukan angka untuk kolom angka. Coba "Hapus selain angka" bila isinya angka bercampur simbol, atau lewati barisnya.',
@@ -1186,6 +1186,7 @@ const TRANSFORMS = [
   ['digits_only', 'Hapus selain angka (mis. NIK)'],
   ['mmyyyy_to_yyyymm', 'MMYYYY → YYYYMM (032025 → 202503)'],
   ['yyyymm_to_mmyyyy', 'YYYYMM → MMYYYY (202503 → 032025)'],
+  ['truncate_len', 'Potong sesuai panjang kolom (LEFT)'],
 ];
 
 $('tr-src').addEventListener('change', safe(async () => { if (tr.loadingSaved) return; await fillDbSelect($('tr-src'), $('tr-src-db')); await trDbChanged('src'); }));
@@ -1596,12 +1597,19 @@ function renderMapping() {
     else if (m.mode === 'valuemap') srcCell = vmCell(m, idx, t);
     else if (m.mode === 'firstfilled') srcCell = ffCell(m, idx, t);
     else srcCell = `<span class="muted small">${required ? '⚠ wajib diisi — pilih sumber data' : 'tidak diisi (pakai default kolom)'}</span>`;
-    // Nilai yang lebih panjang dari kolom tujuan → NULL (tidak dipotong); hanya untuk kolom teks NULL-able.
-    const ovCell = isMapped && m.mode !== 'null' && m.mode !== 'lookup' && ['str', 'bin'].includes(t.class) && t.nullable && t.max_len
-      ? `<label class="check small" title="Nilai yang lebih panjang dari ${t.max_len} karakter diisi NULL (tidak dipotong) dan dicatat sebagai peringatan dengan contoh barisnya."><input type="checkbox" data-i="${idx}" data-k="overflow" ${m.on_overflow === 'null' ? 'checked' : ''}> &gt; ${t.max_len} karakter → NULL</label>` : '';
+    // Nilai yang lebih panjang dari kolom tujuan → NULL / potong sesuai kapasitas kolom.
     const tfList = m.transforms || [];
-    const tfCell = isMapped && m.mode !== 'null' && m.mode !== 'valuemap' && m.mode !== 'firstfilled' ? `<details class="tf"><summary>${tfList.length ? tfList.length + ' aktif' : '+ tambah'} ▾</summary>
-      ${TRANSFORMS.map(([k, l]) => `<label class="check"><input type="checkbox" data-i="${idx}" data-k="tf" value="${k}" ${tfList.includes(k) ? 'checked' : ''}> ${l}</label>`).join('')}</details>` : '';
+    const isTrunc = m.on_overflow === 'truncate' || tfList.includes('truncate_len');
+    const ovCan = isMapped && m.mode !== 'null' && m.mode !== 'lookup' && ['str', 'bin'].includes(t.class) && t.max_len;
+    const ovCell = ovCan
+      ? (t.nullable
+        ? `<label class="check small" title="Nilai yang lebih panjang dari ${t.max_len} karakter diisi NULL (tidak dipotong) dan dicatat sebagai peringatan dengan contoh barisnya."><input type="checkbox" data-i="${idx}" data-k="overflow" ${m.on_overflow === 'null' ? 'checked' : ''}> &gt; ${t.max_len} karakter → NULL</label>`
+        : '')
+        + `<label class="check small" title="Nilai yang lebih panjang dari ${t.max_len} karakter dipotong menjadi ${t.max_len} karakter dan dicatat sebagai peringatan dengan contoh barisnya."><input type="checkbox" data-i="${idx}" data-k="overflow-trunc" ${isTrunc ? 'checked' : ''}> &gt; ${t.max_len} karakter → potong (${t.max_len})</label>`
+      : '';
+    const tfCount = tfList.filter((x) => x !== 'truncate_len').length + (isTrunc ? 1 : 0);
+    const tfCell = isMapped && m.mode !== 'null' && m.mode !== 'valuemap' && m.mode !== 'firstfilled' ? `<details class="tf"><summary>${tfCount ? tfCount + ' aktif' : '+ tambah'} ▾</summary>
+      ${TRANSFORMS.filter(([k]) => k !== 'truncate_len' || ovCan).map(([k, l]) => `<label class="check"><input type="checkbox" data-i="${idx}" data-k="tf" value="${k}" ${tfList.includes(k) || (k === 'truncate_len' && isTrunc) ? 'checked' : ''}> ${l}</label>`).join('')}</details>` : '';
     return `<tr class="${isMapped ? '' : 'unmapped'} ${required ? 'required' : ''}" data-name="${esc(t.name)}">
       <td><div class="colname">${esc(t.name)}</div><div class="coltype">${esc(t.col_type)}</div><div>${badges}</div></td>
       <td>${generated ? '' : `<select data-i="${idx}" data-k="mode">
@@ -1637,12 +1645,14 @@ $('tr-mapping').addEventListener('change', (e) => {
     if (m.mode === 'concat' && prev !== 'concat' && !m.sources.length) m.sources = [];
     if (m.mode === 'lookup' && prev !== 'lookup') {
       m.transforms = [];
+      m.on_overflow = '';
       m.empty_as_null = !!tr.tgtCols[i].nullable;
       m.lookup = [lkStep()];
       lkSuggest(m, name);
     }
     if (m.mode === 'valuemap' && prev !== 'valuemap') {
       m.transforms = [];
+      m.on_overflow = '';
       m.sources = m.sources.slice(0, 1);
       m.value_map = [];
       m.match_mode = 'loose';
@@ -1650,6 +1660,7 @@ $('tr-mapping').addEventListener('change', (e) => {
     }
     if (m.mode === 'firstfilled' && prev !== 'firstfilled') {
       m.transforms = [];
+      m.on_overflow = '';
       m.conflict_rules = [];
       m.value_map = [];
       m.ff_labels = false;
@@ -1689,17 +1700,37 @@ $('tr-mapping').addEventListener('change', (e) => {
     else if (k === 'lk-match') m.match_mode = el.value;
     else if (k === 'lk-missing') m.on_missing = el.value;
     else if (k === 'lk-empty') m.empty_as_null = el.checked;
-  } else if (k === 'overflow') { m.on_overflow = el.checked ? 'null' : ''; saveMap(); invalidatePreflight(); return; }
-  else if (k === 'src1') m.sources = el.value ? [el.value] : [];
+  } else if (k === 'overflow') {
+    m.on_overflow = el.checked ? 'null' : '';
+    if (el.checked) m.transforms = (m.transforms || []).filter((x) => x !== 'truncate_len');
+    renderMapping();
+    return;
+  } else if (k === 'overflow-trunc') {
+    m.on_overflow = el.checked ? 'truncate' : '';
+    if (!el.checked) m.transforms = (m.transforms || []).filter((x) => x !== 'truncate_len');
+    renderMapping();
+    return;
+  } else if (k === 'src1') m.sources = el.value ? [el.value] : [];
   else if (k === 'add' && el.value) m.sources.push(el.value);
   else if (k === 'sep') { m.separator = el.value; saveMap(); invalidatePreflight(); return; }
   else if (k === 'const') { m.constant = el.value; saveMap(); invalidatePreflight(); return; }
   else if (k === 'tf') {
-    m.transforms = m.transforms.filter((x) => x !== el.value);
+    m.transforms = (m.transforms || []).filter((x) => x !== el.value);
     if (el.checked) m.transforms.push(el.value);
+    if (el.value === 'truncate_len') {
+      const wasOpen = !!el.closest('details')?.open;
+      m.on_overflow = el.checked ? 'truncate' : (m.on_overflow === 'truncate' ? '' : m.on_overflow);
+      renderMapping();
+      if (wasOpen) {
+        const d = document.querySelector(`#tr-mapping tr[data-name="${CSS.escape(name)}"] details.tf`);
+        if (d) d.open = true;
+      }
+      return;
+    }
     saveMap();
     invalidatePreflight();
-    el.closest('details').querySelector('summary').textContent = (m.transforms.length ? m.transforms.length + ' aktif' : '+ tambah') + ' ▾';
+    const sum = (m.transforms.filter((x) => x !== 'truncate_len').length) + (m.on_overflow === 'truncate' ? 1 : 0);
+    el.closest('details').querySelector('summary').textContent = (sum ? sum + ' aktif' : '+ tambah') + ' ▾';
     return;
   }
   renderMapping();
@@ -2012,7 +2043,8 @@ async function trApplyFix(issue, id) {
     case 'exact_match': m.match_mode = 'exact'; break;
     case 'on_missing_null': m.on_missing = 'null'; break;
     case 'on_missing_keep': m.on_missing = 'keep'; break;
-    case 'overflow_null': m.on_overflow = 'null'; break;
+    case 'overflow_null': m.on_overflow = 'null'; m.transforms = (m.transforms || []).filter((x) => x !== 'truncate_len'); break;
+    case 'overflow_trunc': m.on_overflow = 'truncate'; break;
     case 'digits_only':
     case 'zero_date_null':
     case 'mmyyyy_to_yyyymm':
@@ -2207,9 +2239,10 @@ function mapSource(m) {
   if (['lookup', 'valuemap'].includes(m.mode) && m.empty_as_null) tags.push('kosong → NULL');
   if (m.mode === 'lookup' || m.mode === 'valuemap') tags.push({ error: 'blokir bila tak ketemu', null: 'tak ketemu → NULL', keep: 'tak terdaftar dibiarkan' }[m.on_missing || 'error'] || '');
   if (m.on_overflow === 'null') tags.push('terlalu panjang → NULL');
+  if (m.on_overflow === 'truncate' || (m.transforms || []).includes('truncate_len')) tags.push('terlalu panjang → potong');
   if (m.if_null != null) tags.push(`bila kosong → ${JSON.stringify(m.if_null)}`);
   if (m.skip_bad) tags.push('lewati baris bermasalah');
-  for (const t of m.transforms || []) tags.push(TF_LABEL[t] || t);
+  for (const t of (m.transforms || []).filter((x) => x !== 'truncate_len')) tags.push(TF_LABEL[t] || t);
   return `<div class="mp-src">${bits.join(' ')} ${tags.filter(Boolean).map((t) => `<span class="badge">${esc(t)}</span>`).join('')}</div>`;
 }
 
