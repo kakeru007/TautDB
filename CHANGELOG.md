@@ -4,6 +4,8 @@ Semua perubahan penting dicatat di sini. Format mengikuti [Keep a Changelog](htt
 
 ## [Belum dirilis]
 
+## [1.5.0] — 2026-11-17
+
 ### Ditambahkan
 - Transfer Kustom: opsi **Potong sesuai panjang kolom (`LEFT`)** / **`> N karakter → potong (N)`** di menu **Transformasi (`+ tambah ▾`)**, di bawah transformasi kolom teks yang berbatas panjang, dan sebagai aksi 1 klik **Potong sesuai panjang kolom** pada tombol **Perbaiki ▾** error `panjang` (termasuk untuk kolom `NOT NULL`). Nilai yang melebihi kapasitas kolom tujuan dipotong secara eksplisit ke panjang kolom tujuan, dilaporkan sebagai peringatan berisi jumlah serta contoh barisnya di Validasi Penuh, dan tetap diverifikasi checksum.
 
