@@ -229,6 +229,8 @@ pub struct ColPlan {
     pub ff: Option<FirstFilled>,
     /// "Lebih panjang → NULL": (ekspresi sebelum dibungkus, kapasitas) untuk menghitung & menampilkan baris yang di-NULL-kan.
     pub overflow_null: Option<(String, u64)>,
+    /// "Potong sesuai panjang kolom": (ekspresi sebelum dibungkus, kapasitas) untuk menghitung & menampilkan baris yang dipotong.
+    pub overflow_trunc: Option<(String, u64)>,
     /// "Isi nilai pengganti bila NULL/kosong": (ekspresi sebelum dibungkus, nilai pengganti) untuk laporan peringatan.
     pub if_null: Option<(String, String)>,
     /// Mode pemetaan ("column", "concat", "lookup", …) — menentukan aksi perbaikan yang masuk akal.
@@ -395,6 +397,8 @@ fn apply_transforms(e: &mut String, class: &mut String, transforms: &[String]) -
                 let s = format!("TRIM(CAST({e} AS CHAR))");
                 format!("IF(CHAR_LENGTH({s}) = 6, CONCAT(RIGHT({s}, 2), LEFT({s}, 4)), {e})")
             }
+            // Pemotongan berdasarkan kapasitas kolom tujuan dilakukan pada tahap prepare() setelah panjang kolom diketahui.
+            "truncate_len" => e.clone(),
             other => return Err(format!("Transformasi '{other}' tidak dikenal.")),
         };
     }
@@ -1111,6 +1115,7 @@ fn fix(id: &str) -> Fix {
         "on_missing_null" => "Isi NULL untuk nilai tak terdaftar",
         "on_missing_keep" => "Biarkan nilai apa adanya",
         "overflow_null" => "Isi NULL bila terlalu panjang",
+        "overflow_trunc" => "Potong sesuai panjang kolom",
         "digits_only" => "Hapus selain angka",
         "zero_date_null" => "Tanggal 0000-00-00 → NULL",
         "fill_default" => "Isi nilai pengganti (default)…",
@@ -1143,8 +1148,11 @@ pub fn fixes_for(kind: &str, pl: &ColPlan) -> Vec<Fix> {
             f.push(fix("on_missing_keep"));
         }
         "panjang" => {
-            if tc.nullable && pl.tgt_lookup.is_none() && pl.overflow_null.is_none() {
+            if tc.nullable && pl.tgt_lookup.is_none() && pl.overflow_null.is_none() && pl.overflow_trunc.is_none() {
                 f.push(fix("overflow_null"));
+            }
+            if pl.tgt_lookup.is_none() && pl.overflow_null.is_none() && pl.overflow_trunc.is_none() && tc.max_len.is_some() {
+                f.push(fix("overflow_trunc"));
             }
             if raw {
                 f.push(fix("digits_only"));
@@ -1210,7 +1218,7 @@ pub fn bad_predicates(pl: &ColPlan) -> Vec<(String, String)> {
     }
     if pl.tgt_lookup.is_none() {
         if let (Some(cap), true) = (tc.max_len, matches!(tc.class.as_str(), "str" | "bin")) {
-            if pl.overflow_null.is_none() {
+            if pl.overflow_null.is_none() && pl.overflow_trunc.is_none() {
                 v.push((format!("lebih dari {cap} karakter"), overflow_cond(e, cap)));
             }
         }
@@ -1537,8 +1545,15 @@ pub fn prepare(spec: &TransferSpec, src: &mut Conn, tgt: &mut Conn) -> Result<Pr
             Some(ls) => (ls.src_steps, ls.tgt),
             None => (vec![], None),
         };
-        if !matches!(m.on_overflow.as_str(), "" | "error" | "null") {
+        if !matches!(m.on_overflow.as_str(), "" | "error" | "null" | "truncate") {
             return Err(format!("Kolom tujuan '{}': pilihan bila lebih panjang '{}' tidak dikenal.", m.target, m.on_overflow));
+        }
+        let has_trunc_tf = m.transforms.iter().any(|t| t == "truncate_len");
+        if m.on_overflow == "null" && has_trunc_tf {
+            return Err(format!(
+                "Kolom tujuan '{}': opsi 'lebih panjang → NULL' dan 'potong sesuai panjang kolom' tidak bisa dipilih bersamaan.",
+                m.target
+            ));
         }
         let display = match m.mode.as_str() {
             "lookup" | "valuemap" | "firstfilled" => {
@@ -1548,6 +1563,7 @@ pub fn prepare(spec: &TransferSpec, src: &mut Conn, tgt: &mut Conn) -> Result<Pr
         };
         let mut expr = expr;
         let mut overflow_null = None;
+        let mut overflow_trunc = None;
         if m.on_overflow == "null" {
             let cap = match (tc.max_len, tc.class.as_str()) {
                 (Some(c), "str" | "bin") => c,
@@ -1569,6 +1585,24 @@ pub fn prepare(spec: &TransferSpec, src: &mut Conn, tgt: &mut Conn) -> Result<Pr
             }
             overflow_null = Some((expr.clone(), cap));
             expr = overflow_wrap(&expr, cap);
+        } else if m.on_overflow == "truncate" || has_trunc_tf {
+            let cap = match (tc.max_len, tc.class.as_str()) {
+                (Some(c), "str" | "bin") => c,
+                _ => {
+                    return Err(format!(
+                        "Kolom tujuan '{}' ({}) tidak berbatas panjang teks: opsi potong sesuai panjang kolom tidak berlaku.",
+                        m.target, tc.col_type
+                    ))
+                }
+            };
+            if tgt_lookup.is_some() {
+                return Err(format!(
+                    "Kolom tujuan '{}': opsi potong sesuai panjang kolom tidak berlaku untuk lookup ke database tujuan.",
+                    m.target
+                ));
+            }
+            overflow_trunc = Some((expr.clone(), cap));
+            expr = truncate_wrap(&expr, cap);
         }
         let mut if_null = None;
         if let Some(val) = &m.if_null {
@@ -1594,6 +1628,7 @@ pub fn prepare(spec: &TransferSpec, src: &mut Conn, tgt: &mut Conn) -> Result<Pr
             vmap,
             ff,
             overflow_null,
+            overflow_trunc,
             if_null,
             mode: if m.mode.is_empty() { "column".into() } else { m.mode.clone() },
             exact: m.match_mode == "exact",
@@ -1684,6 +1719,11 @@ pub fn begin_snapshot(src: &mut Conn) -> Result<(), String> {
 /// Bungkus ekspresi: nilai yang lebih panjang dari `cap` karakter menjadi NULL (panjang dihitung seperti di analisis).
 pub fn overflow_wrap(e: &str, cap: u64) -> String {
     format!("IF(CHAR_LENGTH(CAST(({e}) AS CHAR)) > {cap}, NULL, ({e}))")
+}
+
+/// Bungkus ekspresi: potong menjadi maksimal `cap` karakter sesuai panjang kolom tujuan.
+pub fn truncate_wrap(e: &str, cap: u64) -> String {
+    format!("LEFT(CAST(({e}) AS CHAR), {cap})")
 }
 
 fn overflow_cond(e: &str, cap: u64) -> String {
@@ -1784,6 +1824,19 @@ pub fn analyze(src: &mut Conn, p: &Prepared, issues: &mut Vec<Issue>, tgt_table:
                         n.unwrap_or(0),
                         tc.col_type
                     ),
+                ));
+            }
+        }
+        if let Some((orig, cap)) = &pl.overflow_trunc {
+            let cond = overflow_cond(orig, *cap);
+            let n: Option<u64> = src.query_first(format!("SELECT COUNT(*) FROM {}", where_and(p, &cond))).unwrap_or(None);
+            if n.unwrap_or(0) > 0 {
+                let ex = error_examples(src, p, &tc.name, orig, &cond, true);
+                issues.push(Issue::new(
+                    "warn",
+                    "panjang",
+                    &obj,
+                    format!("{} baris lebih panjang dari {} ({cap}) -> dipotong menjadi {cap} karakter.{ex}", n.unwrap_or(0), tc.col_type),
                 ));
             }
         }
@@ -2639,6 +2692,7 @@ mod tests {
             vmap: None,
             ff: None,
             overflow_null: None,
+            overflow_trunc: None,
             if_null: None,
             mode: "lookup".into(),
             exact: false,
@@ -2976,6 +3030,7 @@ mod tests {
             vmap: None,
             ff: None,
             overflow_null: None,
+            overflow_trunc: None,
             if_null: None,
             mode: mode.into(),
             exact: false,
@@ -2988,9 +3043,13 @@ mod tests {
     #[test]
     fn fix_catalog_by_kind_and_column() {
         let ids = |kind: &str, pl: &ColPlan| fixes_for(kind, pl).into_iter().map(|f| f.id).collect::<Vec<_>>();
-        assert_eq!(ids("panjang", &plan("column", "str", true)), ["overflow_null", "digits_only", "skip_rows"]);
-        assert_eq!(ids("panjang", &plan("column", "str", false)), ["digits_only", "skip_rows"], "NOT NULL: tidak bisa diisi NULL");
-        assert_eq!(ids("panjang", &plan("valuemap", "str", false)), ["skip_rows"], "transformasi hanya untuk mode kolom/gabungan");
+        assert_eq!(ids("panjang", &plan("column", "str", true)), ["overflow_null", "overflow_trunc", "digits_only", "skip_rows"]);
+        assert_eq!(
+            ids("panjang", &plan("column", "str", false)),
+            ["overflow_trunc", "digits_only", "skip_rows"],
+            "NOT NULL: tidak bisa diisi NULL, tetapi bisa dipotong"
+        );
+        assert_eq!(ids("panjang", &plan("valuemap", "str", false)), ["overflow_trunc", "skip_rows"]);
         assert_eq!(ids("tanggal", &plan("column", "date", true)), ["zero_date_null", "fill_default", "skip_rows"]);
         assert_eq!(ids("tanggal", &plan("column", "date", false)), ["fill_default", "skip_rows"], "NOT NULL: tawarkan nilai pengganti");
         assert_eq!(ids("angka", &plan("concat", "num", false)), ["digits_only", "skip_rows"]);
@@ -2999,6 +3058,7 @@ mod tests {
         assert_eq!(ids("kolom-terisi", &plan("firstfilled", "str", true)), ["ff_first", "skip_rows"]);
         assert_eq!(ids("lookup", &plan("lookup", "num", false)), ["skip_rows"]);
         assert_eq!(ids("null", &plan("column", "str", false)), ["fill_default", "skip_rows"]);
+        assert_eq!(truncate_wrap("`x`", 10), "LEFT(CAST((`x`) AS CHAR), 10)");
         assert_eq!(
             if_null_wrap("`tgl`", "1970-01-01", "date"),
             "IF(((`tgl`) IS NULL OR TRIM(CAST((`tgl`) AS CHAR)) = '' OR CAST((`tgl`) AS CHAR) LIKE '0000-00-00%'), '1970-01-01', (`tgl`))"
@@ -3029,6 +3089,9 @@ mod tests {
         let mut ov = plan("column", "str", true);
         ov.overflow_null = Some(("`x`".into(), 10));
         assert!(reasons(&ov).is_empty(), "nilai terlalu panjang sudah diisi NULL, tidak perlu dilewati");
+        let mut tr = plan("column", "str", true);
+        tr.overflow_trunc = Some(("`x`".into(), 10));
+        assert!(reasons(&tr).is_empty(), "nilai terlalu panjang sudah dipotong, tidak perlu dilewati");
         let (_, cond) = &bad_predicates(&plan("column", "str", true))[0];
         assert_eq!(cond, &overflow_cond("`x`", 10));
         assert_eq!(any_of(&[("a".into(), "c1".into()), ("b".into(), "c2".into())]), "IFNULL((c1), 0) OR IFNULL((c2), 0)");
