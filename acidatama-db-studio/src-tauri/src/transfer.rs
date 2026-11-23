@@ -51,7 +51,7 @@ fn default_batch() -> usize {
 pub struct Mapping {
     /// Kolom tujuan.
     pub target: String,
-    /// "column" | "concat" | "constant" | "null" | "lookup" | "valuemap" | "firstfilled"
+    /// "column" | "concat" | "constant" | "null" | "expr" | "lookup" | "valuemap" | "firstfilled"
     #[serde(default)]
     pub mode: String,
     #[serde(default)]
@@ -60,7 +60,11 @@ pub struct Mapping {
     pub separator: String,
     #[serde(default)]
     pub constant: String,
-    /// Diterapkan berurutan: trim, null_if_empty, zero_date_null, upper, lower, strip_html, digits_only
+    /// Mode "expr": ekspresi SQL kustom untuk mengisi kolom tujuan (mis. `COALESCE(NULLIF(tg2, '0000-00-00'), tgl)`).
+    #[serde(default)]
+    pub expr: String,
+    /// Diterapkan berurutan: trim, null_if_empty, zero_date_null, upper, lower, strip_html, digits_only,
+    /// mmyyyy_to_yyyymm, yyyymm_to_mmyyyy, bool_to_01, truncate_len
     #[serde(default)]
     pub transforms: Vec<String>,
     /// Mode "lookup": 1–2 langkah pencarian; langkah di database tujuan hanya boleh terakhir.
@@ -337,6 +341,125 @@ pub struct Prepared {
 // Ekspresi sumber
 // --------------------------------------------------------------------------
 
+const FORBIDDEN_SQL_WORDS: &[&str] = &[
+    "SELECT",
+    "UNION",
+    "WITH",
+    "INSERT",
+    "UPDATE",
+    "DELETE",
+    "DROP",
+    "ALTER",
+    "CREATE",
+    "TRUNCATE",
+    "INTO",
+    "OUTFILE",
+    "DUMPFILE",
+    "LOAD_FILE",
+    "SLEEP",
+    "BENCHMARK",
+    "CALL",
+    "EXECUTE",
+    "PREPARE",
+    "DEALLOCATE",
+    "GRANT",
+    "REVOKE",
+    "LOCK",
+    "UNLOCK",
+    "KILL",
+    "SHUTDOWN",
+    "FLUSH",
+    "RESET",
+    "PURGE",
+    "SHOW",
+    "USE",
+    "HANDLER",
+    "RENAME",
+    "BEGIN",
+    "COMMIT",
+    "ROLLBACK",
+    "SAVEPOINT",
+    "START",
+    "STOP",
+    "SET",
+];
+
+/// Validasi ekspresi SQL kustom agar tetap berupa ekspresi nilai (bukan subquery/statement/komentar) dan kurung/kutip seimbang.
+pub fn validate_sql_expr(expr: &str, target: &str) -> Result<String, String> {
+    let s = expr.trim();
+    if s.is_empty() {
+        return Err(format!("Kolom tujuan '{target}': ekspresi SQL belum diisi."));
+    }
+    let chars: Vec<char> = s.chars().collect();
+    let mut i = 0;
+    let mut quote: Option<char> = None;
+    let mut depth = 0usize;
+    while i < chars.len() {
+        let c = chars[i];
+        if let Some(qch) = quote {
+            if qch != '`' && c == '\\' && i + 1 < chars.len() {
+                i += 2;
+                continue;
+            }
+            if c == qch {
+                if i + 1 < chars.len() && chars[i + 1] == qch {
+                    i += 2;
+                    continue;
+                }
+                quote = None;
+            }
+            i += 1;
+            continue;
+        }
+        match c {
+            '\'' | '"' | '`' => {
+                quote = Some(c);
+                i += 1;
+            }
+            ';' => return Err(format!("Kolom tujuan '{target}': ekspresi SQL tidak boleh mengandung ';'.")),
+            '#' => return Err(format!("Kolom tujuan '{target}': ekspresi SQL tidak boleh mengandung komentar SQL.")),
+            '-' if i + 1 < chars.len() && chars[i + 1] == '-' => {
+                return Err(format!("Kolom tujuan '{target}': ekspresi SQL tidak boleh mengandung komentar SQL."));
+            }
+            '/' if i + 1 < chars.len() && chars[i + 1] == '*' => {
+                return Err(format!("Kolom tujuan '{target}': ekspresi SQL tidak boleh mengandung komentar SQL."));
+            }
+            '*' if i + 1 < chars.len() && chars[i + 1] == '/' => {
+                return Err(format!("Kolom tujuan '{target}': ekspresi SQL tidak boleh mengandung komentar SQL."));
+            }
+            '(' => {
+                depth += 1;
+                i += 1;
+            }
+            ')' => {
+                if depth == 0 {
+                    return Err(format!("Kolom tujuan '{target}': tanda kurung ')' berlebih pada ekspresi SQL."));
+                }
+                depth -= 1;
+                i += 1;
+            }
+            c if c.is_ascii_alphabetic() || c == '_' => {
+                let start = i;
+                while i < chars.len() && (chars[i].is_ascii_alphanumeric() || chars[i] == '_') {
+                    i += 1;
+                }
+                let word: String = chars[start..i].iter().collect::<String>().to_ascii_uppercase();
+                if FORBIDDEN_SQL_WORDS.contains(&word.as_str()) {
+                    return Err(format!("Kolom tujuan '{target}': ekspresi SQL tidak boleh memakai kata kunci '{word}'."));
+                }
+            }
+            _ => i += 1,
+        }
+    }
+    if quote.is_some() {
+        return Err(format!("Kolom tujuan '{target}': tanda kutip atau backtick pada ekspresi SQL belum ditutup."));
+    }
+    if depth != 0 {
+        return Err(format!("Kolom tujuan '{target}': tanda kurung '(' dan ')' pada ekspresi SQL tidak seimbang."));
+    }
+    Ok(s.to_string())
+}
+
 fn build_expr(m: &Mapping, src: &HashMap<String, ColInfo>) -> Result<(String, String), String> {
     let need = |name: &str| -> Result<&ColInfo, String> {
         src.get(name).ok_or_else(|| format!("Kolom asal '{name}' tidak ada (dipetakan ke '{}').", m.target))
@@ -356,6 +479,10 @@ fn build_expr(m: &Mapping, src: &HashMap<String, ColInfo>) -> Result<(String, St
         }
         "constant" => (lit(&m.constant), "str".to_string()),
         "null" => ("NULL".to_string(), "null".to_string()),
+        "expr" => {
+            let raw = validate_sql_expr(&m.expr, &m.target)?;
+            (format!("({raw})"), "expr".to_string())
+        }
         other => return Err(format!("Mode pemetaan '{other}' tidak dikenal.")),
     };
     apply_transforms(&mut e, &mut class, &m.transforms)?;
@@ -396,6 +523,13 @@ fn apply_transforms(e: &mut String, class: &mut String, transforms: &[String]) -
                 *class = "str".into();
                 let s = format!("TRIM(CAST({e} AS CHAR))");
                 format!("IF(CHAR_LENGTH({s}) = 6, CONCAT(RIGHT({s}, 2), LEFT({s}, 4)), {e})")
+            }
+            "bool_to_01" => {
+                *class = "str".into();
+                let s = format!("LOWER(TRIM(CAST(({e}) AS CHAR)))");
+                format!(
+                    "CASE WHEN ({e}) IS NULL THEN NULL WHEN {s} IN ('1', 'y', 'ya', 'yes', 'true', 't') THEN 1 WHEN {s} IN ('0', 'n', 'tidak', 'tdk', 'no', 'false', 'f') THEN 0 ELSE ({e}) END"
+                )
             }
             // Pemotongan berdasarkan kapasitas kolom tujuan dilakukan pada tahap prepare() setelah panjang kolom diketahui.
             "truncate_len" => e.clone(),
@@ -1107,6 +1241,11 @@ fn looks_like_yyyymm(b: &[u8]) -> bool {
     (19..=21).contains(&yy) && (1..=12).contains(&mm)
 }
 
+fn is_bool_target(tc: &ColInfo) -> bool {
+    let ct = tc.col_type.to_lowercase();
+    ct.starts_with("tinyint(1)") || ct.starts_with("bit(1)") || ct == "boolean" || ct == "bool"
+}
+
 fn fix(id: &str) -> Fix {
     let label = match id {
         "skip_rows" => "Lewati baris yang bermasalah",
@@ -1117,8 +1256,11 @@ fn fix(id: &str) -> Fix {
         "overflow_null" => "Isi NULL bila terlalu panjang",
         "overflow_trunc" => "Potong sesuai panjang kolom",
         "digits_only" => "Hapus selain angka",
+        "bool_to_01" => "Konversi boolean teks (Y/N, Ya/Tidak, true/false → 1/0)",
         "zero_date_null" => "Tanggal 0000-00-00 → NULL",
         "fill_default" => "Isi nilai pengganti (default)…",
+        "fallback_col" => "Ambil dari kolom sumber lain (fallback)…",
+        "custom_expr" => "Tulis ekspresi SQL kustom…",
         "mmyyyy_to_yyyymm" => "Ubah format kunci MMYYYY → YYYYMM (032025 → 202503)",
         "yyyymm_to_mmyyyy" => "Ubah format kunci YYYYMM → MMYYYY (202503 → 032025)",
         "ff_first" => "Pakai kolom pertama pada urutan",
@@ -1132,6 +1274,7 @@ fn fix(id: &str) -> Fix {
 pub fn fixes_for(kind: &str, pl: &ColPlan) -> Vec<Fix> {
     let tc = &pl.target;
     let raw = matches!(pl.mode.as_str(), "column" | "concat");
+    let expr_safe = matches!(pl.mode.as_str(), "column" | "concat" | "constant" | "null" | "expr");
     let mut f = Vec::new();
     match kind {
         "lookup-ambigu" => {
@@ -1165,16 +1308,30 @@ pub fn fixes_for(kind: &str, pl: &ColPlan) -> Vec<Fix> {
             if pl.tgt_lookup.is_none() && pl.if_null.is_none() {
                 f.push(fix("fill_default"));
             }
+            if pl.tgt_lookup.is_none() && expr_safe {
+                f.push(fix("fallback_col"));
+                f.push(fix("custom_expr"));
+            }
         }
         "angka" => {
+            if raw && is_bool_target(tc) {
+                f.push(fix("bool_to_01"));
+            }
             if raw {
                 f.push(fix("digits_only"));
+            }
+            if pl.tgt_lookup.is_none() && expr_safe {
+                f.push(fix("custom_expr"));
             }
         }
         "kolom-terisi" => f.push(fix("ff_first")),
         "null" => {
             if pl.tgt_lookup.is_none() && pl.if_null.is_none() {
                 f.push(fix("fill_default"));
+            }
+            if pl.tgt_lookup.is_none() && expr_safe {
+                f.push(fix("fallback_col"));
+                f.push(fix("custom_expr"));
             }
         }
         "lookup" => {}
@@ -1508,6 +1665,7 @@ pub fn prepare(spec: &TransferSpec, src: &mut Conn, tgt: &mut Conn) -> Result<Pr
         // Kompatibilitas tipe
         let obj = t(&m.target);
         match (src_class.as_str(), tc.class.as_str()) {
+            ("expr", _) => {}
             ("null", _) if !tc.nullable => issues.push(Issue::new("error", "tipe", &obj, "Diisi NULL padahal kolom tujuan NOT NULL.")),
             (a, b) if a == b || a == "null" => {}
             ("str", "num") => issues.push(Issue::new(
@@ -1877,24 +2035,33 @@ pub fn analyze(src: &mut Conn, p: &Prepared, issues: &mut Vec<Issue>, tgt_table:
             }
         }
         if zeros > 0 && tc.class == "date" {
+            let cond = format!("CAST(({}) AS CHAR) LIKE '0000-00-00%'", pl.expr);
+            let ex = error_examples(src, p, &tc.name, &pl.expr, &cond, false);
             issues.push(
                 Issue::new(
                     "error",
                     "tanggal",
                     &obj,
                     format!(
-                        "{zeros} baris bertanggal '0000-00-00'. Tambahkan transformasi 'Tanggal 0000 -> NULL' (kolom tujuan harus NULL-able)."
+                        "{zeros} baris bertanggal '0000-00-00'.{ex} Tambahkan transformasi 'Tanggal 0000 -> NULL' (kolom tujuan harus NULL-able), isi nilai pengganti, atau pakai fallback kolom lain."
                     ),
                 )
                 .with(&tc.name, zeros, fixes_for("tanggal", pl)),
             );
         }
         if nonnum > 0 && tc.class == "num" && pl.src_class != "num" {
-            issues.push(Issue::new("error", "angka", &obj, format!("{nonnum} baris bukan angka valid untuk kolom {}.", tc.col_type)).with(
-                &tc.name,
-                nonnum,
-                fixes_for("angka", pl),
-            ));
+            let cond = format!(
+                "({e}) IS NOT NULL AND CAST(({e}) AS CHAR) NOT REGEXP '^[[:space:]]*-?[0-9]+([.][0-9]+)?([eE][-+]?[0-9]+)?[[:space:]]*$'",
+                e = pl.expr
+            );
+            let ex = error_examples(src, p, &tc.name, &pl.expr, &cond, false);
+            issues.push(
+                Issue::new("error", "angka", &obj, format!("{nonnum} baris bukan angka valid untuk kolom {}.{ex}", tc.col_type)).with(
+                    &tc.name,
+                    nonnum,
+                    fixes_for("angka", pl),
+                ),
+            );
         }
     }
     let base = 1 + p.plans.len() * 4;
@@ -3050,14 +3217,26 @@ mod tests {
             "NOT NULL: tidak bisa diisi NULL, tetapi bisa dipotong"
         );
         assert_eq!(ids("panjang", &plan("valuemap", "str", false)), ["overflow_trunc", "skip_rows"]);
-        assert_eq!(ids("tanggal", &plan("column", "date", true)), ["zero_date_null", "fill_default", "skip_rows"]);
-        assert_eq!(ids("tanggal", &plan("column", "date", false)), ["fill_default", "skip_rows"], "NOT NULL: tawarkan nilai pengganti");
-        assert_eq!(ids("angka", &plan("concat", "num", false)), ["digits_only", "skip_rows"]);
+        assert_eq!(
+            ids("tanggal", &plan("column", "date", true)),
+            ["zero_date_null", "fill_default", "fallback_col", "custom_expr", "skip_rows"]
+        );
+        assert_eq!(
+            ids("tanggal", &plan("column", "date", false)),
+            ["fill_default", "fallback_col", "custom_expr", "skip_rows"],
+            "NOT NULL: tawarkan nilai pengganti & fallback"
+        );
+        let mut bool_col = plan("column", "num", false);
+        bool_col.target.col_type = "tinyint(1)".into();
+        assert_eq!(ids("angka", &bool_col), ["bool_to_01", "digits_only", "custom_expr", "skip_rows"]);
+        assert_eq!(ids("angka", &plan("concat", "num", false)), ["digits_only", "custom_expr", "skip_rows"]);
+        assert_eq!(ids("angka", &plan("expr", "num", false)), ["custom_expr", "skip_rows"]);
         assert_eq!(ids("ganti-nilai", &plan("valuemap", "str", false)), ["add_to_map", "on_missing_keep", "skip_rows"]);
         assert_eq!(ids("ganti-nilai", &plan("valuemap", "str", true)), ["add_to_map", "on_missing_null", "on_missing_keep", "skip_rows"]);
         assert_eq!(ids("kolom-terisi", &plan("firstfilled", "str", true)), ["ff_first", "skip_rows"]);
         assert_eq!(ids("lookup", &plan("lookup", "num", false)), ["skip_rows"]);
-        assert_eq!(ids("null", &plan("column", "str", false)), ["fill_default", "skip_rows"]);
+        assert_eq!(ids("null", &plan("column", "str", false)), ["fill_default", "fallback_col", "custom_expr", "skip_rows"]);
+        assert_eq!(ids("null", &plan("valuemap", "str", false)), ["fill_default", "skip_rows"]);
         assert_eq!(truncate_wrap("`x`", 10), "LEFT(CAST((`x`) AS CHAR), 10)");
         assert_eq!(
             if_null_wrap("`tgl`", "1970-01-01", "date"),
@@ -3120,5 +3299,57 @@ mod tests {
         p.from.push_str(" WHERE (id > 1)");
         p.has_where = true;
         assert_eq!(where_and(&p, "c"), "`db`.`t` AS s WHERE (id > 1) AND (c)");
+    }
+
+    #[test]
+    fn validate_sql_expr_rules() {
+        let ok = |s: &str| validate_sql_expr(s, "tgl").unwrap();
+        assert_eq!(ok("  COALESCE(NULLIF(tg2, '0000-00-00'), tgl) "), "COALESCE(NULLIF(tg2, '0000-00-00'), tgl)");
+        assert_eq!(ok("CASE WHEN ckd = 'Y' THEN 1 ELSE 0 END"), "CASE WHEN ckd = 'Y' THEN 1 ELSE 0 END");
+        assert_eq!(ok("REPLACE(a, ';', '')"), "REPLACE(a, ';', '')");
+        assert_eq!(ok("CONCAT('--SELECT', '/*', `nama`, '\\'ok\\'')"), "CONCAT('--SELECT', '/*', `nama`, '\\'ok\\'')");
+        assert_eq!(ok("`select`"), "`select`");
+
+        let bad = |s: &str| validate_sql_expr(s, "tgl").unwrap_err();
+        assert!(bad("   ").contains("belum diisi"));
+        assert!(bad("a; DROP TABLE x").contains("';'"));
+        assert!(bad("a -- komentar").contains("komentar SQL"));
+        assert!(bad("a /* komentar */").contains("komentar SQL"));
+        assert!(bad("a # komentar").contains("komentar SQL"));
+        assert!(bad("COALESCE(a, b").contains("tidak seimbang"));
+        assert!(bad("COALESCE(a, b))").contains("berlebih"));
+        assert!(bad("'belum tutup").contains("belum ditutup"));
+        assert!(bad("(SELECT id FROM users LIMIT 1)").contains("'SELECT'"));
+        assert!(bad("1 UNION ALL SELECT 2").contains("'UNION'"));
+        assert!(bad("SLEEP(5)").contains("'SLEEP'"));
+        assert!(bad("1 INTO OUTFILE '/tmp/x'").contains("'INTO'"));
+    }
+
+    #[test]
+    fn expr_mode_and_bool_to_01_transform() {
+        let src = HashMap::new();
+        let m = Mapping {
+            target: "tanggal".into(),
+            mode: "expr".into(),
+            expr: "COALESCE(NULLIF(tg2, '0000-00-00'), tgl)".into(),
+            ..Default::default()
+        };
+        let (e, class) = build_expr(&m, &src).unwrap();
+        assert_eq!(e, "(COALESCE(NULLIF(tg2, '0000-00-00'), tgl))");
+        assert_eq!(class, "expr");
+
+        let mut src2 = HashMap::new();
+        src2.insert("ckd".to_string(), col("ckd", "str"));
+        let b = Mapping {
+            target: "aktif".into(),
+            mode: "column".into(),
+            sources: vec!["ckd".into()],
+            transforms: vec!["bool_to_01".into()],
+            ..Default::default()
+        };
+        let (be, bclass) = build_expr(&b, &src2).unwrap();
+        assert_eq!(bclass, "str");
+        assert!(be.contains("IN ('1', 'y', 'ya', 'yes', 'true', 't') THEN 1"), "{be}");
+        assert!(be.contains("IN ('0', 'n', 'tidak', 'tdk', 'no', 'false', 'f') THEN 0 ELSE (`ckd`) END"), "{be}");
     }
 }

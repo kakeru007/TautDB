@@ -1512,7 +1512,7 @@ fn it_transfer_bantuan_lewati() {
     tg.mappings[1].skip_bad = true;
     let pf = transfer::preflight(&tg, true).unwrap();
     let zd = find(&pf.issues, "error", "tanggal", "tgl").expect("error tanggal");
-    assert_eq!(fix_ids(&zd), ["zero_date_null", "fill_default", "skip_rows"]);
+    assert_eq!(fix_ids(&zd), ["zero_date_null", "fill_default", "fallback_col", "custom_expr", "skip_rows"]);
     // Nilai pengganti tanggal '0000-00-00' ditolak; tanggal valid '1970-01-01' menggantikan tanggal nol & NULL dan lolos validasi.
     tg.mappings[2].if_null = Some("0000-00-00".into());
     assert!(transfer::preflight(&tg, false).err().unwrap_or_default().contains("0000-00-00"));
@@ -1547,6 +1547,85 @@ fn it_transfer_bantuan_lewati() {
     }
     assert!(transfer::export_skipped(&base, dir.join("x").to_str().unwrap(), false).unwrap_err().contains("lewati baris"));
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn it_transfer_expr_dan_boolean() {
+    if !enabled() {
+        return;
+    }
+    let (mut src, mut tgt) = setup();
+    let log = |p: transfer::Progress| eprintln!("  [{}] {}", p.stage, p.message);
+    for q in [
+        "SET SESSION sql_mode = ''",
+        "CREATE TABLE legacy.peg_expr_lama (
+            id INT PRIMARY KEY,
+            tg2 DATE NULL,
+            tgl DATE NOT NULL,
+            ckd VARCHAR(10) NULL,
+            aktif VARCHAR(10) NULL
+         ) ENGINE=InnoDB",
+        "INSERT INTO legacy.peg_expr_lama VALUES
+            (1, '2024-02-01', '2020-01-01', 'Y', 'Ya'),
+            (2, '0000-00-00', '2020-01-02', 'N', 'Tidak'),
+            (3, NULL, '2020-01-03', 'Y', 'true'),
+            (4, '2024-04-04', '2020-01-04', 'X', 'false')",
+        "CREATE TABLE app.peg_expr (
+            id INT PRIMARY KEY,
+            tanggal DATE NOT NULL,
+            is_ckd TINYINT(1) NOT NULL,
+            is_aktif TINYINT(1) NOT NULL
+         ) ENGINE=InnoDB",
+    ] {
+        if q.contains("app.") {
+            tgt.query_drop(q).unwrap_or_else(|e| panic!("seed tujuan gagal: {e}\n{q}"));
+        } else {
+            src.query_drop(q).unwrap_or_else(|e| panic!("seed gagal: {e}\n{q}"));
+        }
+    }
+
+    let expr_map =
+        |target: &str, expr: &str| Mapping { target: target.into(), mode: "expr".into(), expr: expr.into(), ..Default::default() };
+    let s = |maps: Vec<Mapping>| TransferSpec { src_table: "peg_expr_lama".into(), ..spec("peg_expr", maps) };
+
+    // 1. Data mentah memblokir: tg2 punya NULL & '0000-00-00', ckd & aktif bukan angka; tombol Perbaiki menawarkan aksi baru.
+    let bad = s(vec![
+        map("id", "column", &["id"], &[]),
+        map("tanggal", "column", &["tg2"], &[]),
+        map("is_ckd", "column", &["ckd"], &[]),
+        map("is_aktif", "column", &["aktif"], &[]),
+    ]);
+    let pf = transfer::preflight(&bad, true).unwrap();
+    assert!(!pf.can_run);
+    let find = |cat: &str, target: &str| pf.issues.iter().find(|i| i.level == "error" && i.category == cat && i.target == target).cloned();
+    let fix_ids = |i: &transfer::Issue| i.fixes.iter().map(|f| f.id.clone()).collect::<Vec<_>>();
+    assert_eq!(fix_ids(&find("null", "tanggal").unwrap()), ["fill_default", "fallback_col", "custom_expr", "skip_rows"]);
+    assert_eq!(fix_ids(&find("tanggal", "tanggal").unwrap()), ["fill_default", "fallback_col", "custom_expr", "skip_rows"]);
+    assert_eq!(fix_ids(&find("angka", "is_ckd").unwrap()), ["bool_to_01", "digits_only", "custom_expr", "skip_rows"]);
+
+    // 2. Ekspresi kustom (COALESCE + NULLIF, CASE WHEN) dan transformasi bool_to_01 dievaluasi saat preflight & sample_rows.
+    let good = s(vec![
+        map("id", "column", &["id"], &[]),
+        expr_map("tanggal", "COALESCE(NULLIF(tg2, '0000-00-00'), tgl)"),
+        expr_map("is_ckd", "CASE WHEN ckd = 'Y' THEN 1 ELSE 0 END"),
+        map("is_aktif", "column", &["aktif"], &["bool_to_01"]),
+    ]);
+    let pf = transfer::preflight(&good, true).unwrap();
+    assert!(pf.can_run, "{:#?}", pf.issues);
+    assert_eq!(
+        pf.sample_rows,
+        vec![
+            vec![Some("1".into()), Some("2024-02-01".into()), Some("1".into()), Some("1".into())],
+            vec![Some("2".into()), Some("2020-01-02".into()), Some("0".into()), Some("0".into())],
+            vec![Some("3".into()), Some("2020-01-03".into()), Some("1".into()), Some("1".into())],
+            vec![Some("4".into()), Some("2024-04-04".into()), Some("0".into()), Some("0".into())],
+        ]
+    );
+
+    // 3. Eksekusi penuh selesai TERVERIFIKASI checksum.
+    let r = transfer::execute(&good, "it", &log);
+    assert_eq!(r.verdict, "TERVERIFIKASI", "{:#?}", r);
+    assert_eq!(r.rows_written, 4);
 }
 
 // ============================================================================

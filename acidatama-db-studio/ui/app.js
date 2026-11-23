@@ -780,11 +780,11 @@ const ISSUE_HELP = {
   lookup: 'Nilai di tabel asal tidak ditemukan (atau cocok ke lebih dari satu baris) di tabel acuan Lookup. Pilihan: perbaiki nilainya di database asal atau tambahkan barisnya ke tabel acuan; lewati baris itu (tidak dimigrasikan, daftarnya bisa disimpan sebagai CSV); atau, bila kolom tujuan boleh NULL, pilih "Isi NULL" di opsi Lookup. Nilai yang cocok ke lebih dari satu baris harus dibuat jelas dulu: pakai pencocokan persis atau rapikan tabel acuan.',
   'ganti-nilai': 'Ada nilai di kolom asal yang belum punya pasangan di daftar Ganti nilai. Tambahkan nilainya ke daftar lalu isi nilai tujuannya, isi NULL, biarkan apa adanya, atau lewati barisnya.',
   panjang: 'Nilai lebih panjang dari kapasitas kolom tujuan dan akan ditolak server (tidak pernah dipotong diam-diam). Rapikan isinya (mis. "Hapus selain angka" untuk NIK yang berisi titik/spasi), pilih "Potong sesuai panjang kolom" bila memang boleh dipotong menjadi N karakter, isi NULL bila kolom boleh kosong, atau lewati barisnya. Jangan sekadar memperbesar kolom tujuan bila datanya memang salah.',
-  null: 'Hasil pemetaan bernilai NULL padahal kolom tujuan NOT NULL. Isi nilai pengganti (default), lengkapi datanya di database asal, ubah kolom tujuan menjadi boleh NULL di DB Designer, atau lewati baris yang kosong.',
-  tanggal: 'Tanggal 0000-00-00 ditolak MariaDB versi baru (strict mode). Ubah menjadi NULL (bila kolom tujuan boleh NULL), isi dengan tanggal pengganti yang valid (mis. 1970-01-01), atau lewati barisnya.',
-  angka: 'Ada nilai teks yang bukan angka untuk kolom angka. Coba "Hapus selain angka" bila isinya angka bercampur simbol, atau lewati barisnya.',
+  null: 'Hasil pemetaan bernilai NULL padahal kolom tujuan NOT NULL. Isi nilai pengganti (default), ambil fallback dari kolom sumber lain, tulis ekspresi SQL kustom (mis. COALESCE), lengkapi datanya di database asal, ubah kolom tujuan menjadi boleh NULL di DB Designer, atau lewati baris yang kosong.',
+  tanggal: 'Tanggal 0000-00-00 ditolak MariaDB versi baru (strict mode). Ubah menjadi NULL (bila kolom tujuan boleh NULL), isi tanggal pengganti yang valid (mis. 1970-01-01), ambil fallback dari kolom sumber lain (mis. COALESCE(NULLIF(tg2, \'0000-00-00\'), tgl)), tulis ekspresi SQL kustom, atau lewati barisnya.',
+  angka: 'Ada nilai teks yang bukan angka untuk kolom angka. Gunakan konversi boolean teks (Y/N, Ya/Tidak, true/false → 1/0) untuk kolom tinyint(1)/bit(1), "Hapus selain angka" bila isinya angka bercampur simbol, tulis ekspresi SQL kustom (mis. CASE WHEN …), atau lewati barisnya.',
   'kolom-terisi': 'Ada baris yang lebih dari satu kolom asalnya terisi. Pilih kolom yang diakui di tabel "Baris dengan lebih dari satu kolom terisi", pakai kolom pertama pada urutan, atau lewati barisnya.',
-  wajib: 'Kolom tujuan NOT NULL tanpa nilai default belum dipetakan. Pilih sumbernya (kolom, nilai tetap, Lookup, dll.) di baris kolom tersebut.',
+  wajib: 'Kolom tujuan NOT NULL tanpa nilai default belum dipetakan. Pilih sumbernya (kolom, nilai tetap, Ekspresi SQL, Lookup, dll.) di baris kolom tersebut.',
   lewati: 'Baris-baris ini tidak akan dimigrasikan; database asal tidak berubah. Simpan daftarnya (CSV) untuk diperbaiki lalu dimigrasikan ulang, atau batalkan opsi lewati untuk kolom ini.',
   tipe: 'Tipe data asal dan tujuan berbeda. Periksa contoh hasil; server menolak nilai yang tidak bisa dikonversi (strict mode).',
   engine: 'Tabel non-InnoDB tidak punya snapshot konsisten/transaksi. Hentikan penulisan ke tabel asal selama transfer, atau ubah engine tujuan ke InnoDB di DB Designer.',
@@ -1184,6 +1184,7 @@ const TRANSFORMS = [
   ['upper', 'HURUF BESAR'],
   ['lower', 'huruf kecil'],
   ['digits_only', 'Hapus selain angka (mis. NIK)'],
+  ['bool_to_01', 'Boolean teks (Y/N, Ya/Tidak, true/false → 1/0)'],
   ['mmyyyy_to_yyyymm', 'MMYYYY → YYYYMM (032025 → 202503)'],
   ['yyyymm_to_mmyyyy', 'YYYYMM → MMYYYY (202503 → 032025)'],
   ['truncate_len', 'Potong sesuai panjang kolom (LEFT)'],
@@ -1461,6 +1462,10 @@ async function vmFetch(m, name) {
 /** Pemetaan ganti nilai yang masih berisi nilai tujuan kosong (belum diisi) tidak boleh dijalankan diam-diam. */
 function vmCheck() {
   for (const [target, m] of Object.entries(tr.map)) {
+    if (m.mode === 'expr') {
+      if (!(m.expr || '').trim()) throw `Kolom ${target}: ekspresi SQL belum diisi.`;
+      continue;
+    }
     if (m.mode === 'firstfilled') {
       if (m.ff_labels && (m.value_map || []).some((x) => x.to === '')) throw `Kolom ${target}: label untuk kolom asal "${m.value_map.find((x) => x.to === '').from}" belum diisi.`;
       continue;
@@ -1566,6 +1571,19 @@ function ffBindConflicts(r) {
 }
 
 const isRequired = (t) => !t.nullable && t.default == null && !/auto_increment/i.test(t.extra) && !/GENERATED|VIRTUAL|PERSISTENT|STORED/i.test(t.extra);
+const sqlCol = (name) => '`' + String(name ?? '').replace(/`/g, '``') + '`';
+const sqlLit = (val) => "'" + String(val ?? '').replace(/\\/g, '\\\\').replace(/'/g, "''") + "'";
+
+function exprCell(m, idx) {
+  const a = `data-i="${idx}"`;
+  return `<div class="expr-box">
+    <textarea class="mono expr-input" ${a} data-k="expr" rows="2" placeholder="COALESCE(NULLIF(tg2, '0000-00-00'), tgl) atau CASE WHEN ckd = 'Y' THEN 1 ELSE 0 END">${esc(m.expr || '')}</textarea>
+    <div class="inline">
+      <select ${a} data-k="expr-ins" style="max-width:190px">${srcOptions('', '+ sisipkan kolom')}</select>
+      <span class="hint">Boleh memakai kolom sumber lain &amp; fungsi SQL.</span>
+    </div>
+  </div>`;
+}
 
 function renderMapping() {
   invalidatePreflight();
@@ -1593,6 +1611,7 @@ function renderMapping() {
         <div class="inline" style="margin-top:4px"><span class="hint">Pemisah</span><input class="sep" data-i="${idx}" data-k="sep" value="${esc(m.separator)}" placeholder="(tanpa)"><span class="hint">mis. spasi, koma, " - "</span></div>`;
     } else if (m.mode === 'constant') srcCell = `<input data-i="${idx}" data-k="const" value="${esc(m.constant)}" placeholder="nilai yang sama untuk semua baris">`;
     else if (m.mode === 'null') srcCell = '<span class="muted">NULL</span>';
+    else if (m.mode === 'expr') srcCell = exprCell(m, idx);
     else if (m.mode === 'lookup') srcCell = lkCell(m, idx, t);
     else if (m.mode === 'valuemap') srcCell = vmCell(m, idx, t);
     else if (m.mode === 'firstfilled') srcCell = ffCell(m, idx, t);
@@ -1618,6 +1637,7 @@ function renderMapping() {
         <option value="concat" ${m.mode === 'concat' ? 'selected' : ''}>Gabung multi-kolom</option>
         <option value="constant" ${m.mode === 'constant' ? 'selected' : ''}>Nilai tetap</option>
         <option value="null" ${m.mode === 'null' ? 'selected' : ''}>NULL</option>
+        <option value="expr" ${m.mode === 'expr' ? 'selected' : ''}>Ekspresi SQL</option>
         <option value="lookup" ${m.mode === 'lookup' ? 'selected' : ''}>Lookup (cari id/nilai)</option>
         <option value="valuemap" ${m.mode === 'valuemap' ? 'selected' : ''}>Ganti nilai (kode → nilai)</option>
         <option value="firstfilled" ${m.mode === 'firstfilled' ? 'selected' : ''}>Pilih kolom terisi pertama</option>
@@ -1626,7 +1646,7 @@ function renderMapping() {
       <td>${tfCell}${ovCell}${m.if_null != null ? `<span class="chip" title="Nilai pengganti bila hasil pemetaan NULL (atau kosong/0000-00-00 pada kolom tanggal)">∅ bila kosong → <span class="mono">${esc(m.if_null === '' ? "''" : m.if_null)}</span><button data-i="${idx}" data-k="ifnull-off" title="Hapus nilai pengganti">✕</button></span>` : ''}${m.skip_bad ? `<span class="chip skip-chip" title="Baris yang akan gagal di kolom ini tidak dimigrasikan">↷ lewati baris bermasalah<button data-i="${idx}" data-k="skip-off" title="Matikan">✕</button></span>` : ''}</td></tr>`;
   }).join('');
   enhanceNames(body, 'select[data-k="src1"]');
-  enhanceNames(body, 'select[data-k="add"], select[data-k="ff-add"], select[data-k="vm-src"]', 190);
+  enhanceNames(body, 'select[data-k="add"], select[data-k="ff-add"], select[data-k="vm-src"], select[data-k="expr-ins"]', 190);
   enhanceNames(body, 'select[data-k="lk-table"]', 170);
   enhanceNames(body, 'select[data-k="lk-mcol"], select[data-k="lk-result"]', 150);
   $('tr-map-summary').innerHTML = `<span class="badge ${missing ? 'err' : 'ok'}">${mapped} dari ${tr.tgtCols.length} kolom dipetakan</span> ${missing ? `<span class="danger-text">${missing} kolom wajib belum diisi</span>` : ''}`;
@@ -1643,6 +1663,12 @@ $('tr-mapping').addEventListener('change', (e) => {
     m.mode = el.value;
     if (m.mode === 'column') m.sources = m.sources.slice(0, 1);
     if (m.mode === 'concat' && prev !== 'concat' && !m.sources.length) m.sources = [];
+    if (m.mode === 'expr' && prev !== 'expr') {
+      if (!(m.expr || '').trim() && m.sources?.length) {
+        m.expr = prev === 'concat' ? `CONCAT_WS(${sqlLit(m.separator ?? '')}, ${m.sources.map(sqlCol).join(', ')})` : sqlCol(m.sources[0]);
+      }
+      m.sources = [];
+    }
     if (m.mode === 'lookup' && prev !== 'lookup') {
       m.transforms = [];
       m.on_overflow = '';
@@ -1710,7 +1736,19 @@ $('tr-mapping').addEventListener('change', (e) => {
     if (!el.checked) m.transforms = (m.transforms || []).filter((x) => x !== 'truncate_len');
     renderMapping();
     return;
-  } else if (k === 'src1') m.sources = el.value ? [el.value] : [];
+  } else if (k === 'expr-ins' && el.value) {
+    const ta = el.closest('tr')?.querySelector('textarea[data-k="expr"]');
+    const ins = sqlCol(el.value);
+    const cur = m.expr || '';
+    const a = ta ? ta.selectionStart : cur.length;
+    const b = ta ? ta.selectionEnd : cur.length;
+    m.expr = cur.slice(0, a) + ins + cur.slice(b);
+    renderMapping();
+    const ta2 = document.querySelector(`#tr-mapping tr[data-name="${CSS.escape(name)}"] textarea[data-k="expr"]`);
+    if (ta2) { ta2.focus(); ta2.setSelectionRange(a + ins.length, a + ins.length); }
+    return;
+  } else if (k === 'expr') { m.expr = el.value; saveMap(); invalidatePreflight(); return; }
+  else if (k === 'src1') m.sources = el.value ? [el.value] : [];
   else if (k === 'add' && el.value) m.sources.push(el.value);
   else if (k === 'sep') { m.separator = el.value; saveMap(); invalidatePreflight(); return; }
   else if (k === 'const') { m.constant = el.value; saveMap(); invalidatePreflight(); return; }
@@ -1746,6 +1784,7 @@ $('tr-mapping').addEventListener('input', (e) => {
   else if (k === 'vm-to') { m.value_map[Number(el.dataset.j)].to = el.value; el.classList.toggle('vm-empty', el.value === ''); }
   else if (k === 'sep') m.separator = el.value;
   else if (k === 'const') m.constant = el.value;
+  else if (k === 'expr') m.expr = el.value;
   else return;
   saveMap();
   invalidatePreflight();
@@ -1821,6 +1860,7 @@ function trSnap(p) {
       sources: m.sources || [],
       separator: m.separator || '',
       constant: m.constant || '',
+      expr: (m.expr || '').trim(),
       transforms: m.transforms || [],
       lookup: m.lookup || [],
       value_map: m.value_map || [],
@@ -2017,6 +2057,15 @@ function trGoto(target) {
   row.classList.add('flash');
 }
 
+/** Ekspresi SQL dasar dari konfigurasi pemetaan kolom saat ini (untuk prefill dialog perbaikan). */
+function baseExprOf(m) {
+  if (m.mode === 'expr' && (m.expr || '').trim()) return m.expr.trim();
+  if (m.mode === 'column' && m.sources?.[0]) return sqlCol(m.sources[0]);
+  if (m.mode === 'concat' && m.sources?.length) return `CONCAT_WS(${sqlLit(m.separator ?? '')}, ${m.sources.map(sqlCol).join(', ')})`;
+  if (m.mode === 'constant') return sqlLit(m.constant ?? '');
+  return m.sources?.[0] ? sqlCol(m.sources[0]) : 'NULL';
+}
+
 /** Terapkan aksi perbaikan dari panel temuan, lalu jalankan Validasi Penuh lagi. */
 async function trApplyFix(issue, id) {
   if (id === 'export_skipped') return trExportSkipped(buildSpec());
@@ -2046,6 +2095,7 @@ async function trApplyFix(issue, id) {
     case 'overflow_null': m.on_overflow = 'null'; m.transforms = (m.transforms || []).filter((x) => x !== 'truncate_len'); break;
     case 'overflow_trunc': m.on_overflow = 'truncate'; break;
     case 'digits_only':
+    case 'bool_to_01':
     case 'zero_date_null':
     case 'mmyyyy_to_yyyymm':
     case 'yyyymm_to_mmyyyy': m.transforms = [...new Set([...(m.transforms || []), id])]; break;
@@ -2072,6 +2122,111 @@ async function trApplyFix(issue, id) {
       if (others.length && $('trf-all')?.checked) {
         for (const o of others) tr.map[o].if_null = val;
       }
+      break;
+    }
+    case 'fallback_col': {
+      const tc = tr.tgtCols.find((c) => c.name === name);
+      const isDate = tc?.class === 'date';
+      const curExpr = baseExprOf(m);
+      const src0 = m.sources?.[0] || '';
+      const sorted = [...tr.srcCols].sort((a, b) => Number(b.class === tc?.class) - Number(a.class === tc?.class));
+      const suggested = sorted.find((c) => c.name !== src0 && c.class === tc?.class)?.name || '';
+      const opts = '<option value="">— tidak ada (pakai nilai default saja) —</option>' +
+        sorted.map((c) => `<option value="${esc(c.name)}" ${c.name === suggested ? 'selected' : ''}>${esc(c.name)}  (${esc(c.col_type)})</option>`).join('');
+      const compose = (fbCol, defVal, cleanEmpty) => {
+        const clean = (e) => {
+          if (!cleanEmpty) return e;
+          return isDate
+            ? `IF((${e}) IS NULL OR TRIM(CAST((${e}) AS CHAR)) = '' OR CAST((${e}) AS CHAR) LIKE '0000-00-00%', NULL, (${e}))`
+            : `IF((${e}) IS NULL OR TRIM(CAST((${e}) AS CHAR)) = '', NULL, (${e}))`;
+        };
+        const parts = m.mode === 'null' ? [] : [clean(curExpr)];
+        if (fbCol) parts.push(clean(sqlCol(fbCol)));
+        if (defVal !== '') parts.push(sqlLit(defVal));
+        return parts.length === 1 ? parts[0] : `COALESCE(${parts.join(', ')})`;
+      };
+      const ok = await dialog({
+        title: `Fallback ke kolom lain untuk ${name}`,
+        wide: true,
+        body: `<p>Jika sumber utama (<span class="mono">${esc(curExpr)}</span>) bernilai kosong/NULL${isDate ? '/<code>0000-00-00</code>' : ''}, ambil nilainya dari kolom sumber lain atau nilai default:</p>
+          <label>Kolom sumber pengganti (fallback)<select id="trfb-col">${opts}</select></label>
+          <label class="check"><input type="checkbox" id="trfb-clean" checked> ${isDate ? 'Anggap tanggal <code>0000-00-00</code> dan teks kosong sebagai NULL' : 'Anggap teks kosong/spasi sebagai NULL'}</label>
+          <label>Nilai default terakhir (opsional)<input id="trfb-def" class="mono" value="${esc(m.if_null ?? '')}" placeholder="${isDate ? 'mis. 1970-01-01' : tc?.class === 'num' ? 'mis. 0' : 'kosongkan bila tidak perlu'}"></label>
+          <p class="hint">Pratinjau ekspresi SQL:</p><pre id="trfb-preview" class="mono small"></pre>`,
+        yes: 'Terapkan',
+        onOpen: () => {
+          const update = () => {
+            $('trfb-preview').textContent = compose($('trfb-col').value, $('trfb-def').value, $('trfb-clean').checked);
+          };
+          $('trfb-col').onchange = update;
+          $('trfb-clean').onchange = update;
+          $('trfb-def').oninput = update;
+          update();
+        },
+      });
+      if (!ok) return;
+      const fbCol = $('trfb-col').value;
+      const defVal = $('trfb-def').value;
+      if (!fbCol && defVal === '') throw 'Pilih kolom fallback atau isi nilai default terakhir.';
+      if (isDate && defVal.trim().startsWith('0000-00-00')) throw "Tanggal '0000-00-00' ditolak MariaDB versi baru (strict mode). Gunakan tanggal valid seperti '1970-01-01' atau '1900-01-01'.";
+      m.mode = 'expr';
+      m.expr = compose(fbCol, defVal, $('trfb-clean').checked);
+      m.sources = [];
+      m.transforms = (m.transforms || []).filter((x) => x !== 'zero_date_null' && x !== 'null_if_empty');
+      if (defVal !== '') delete m.if_null;
+      break;
+    }
+    case 'custom_expr': {
+      const tc = tr.tgtCols.find((c) => c.name === name);
+      const src0 = m.sources?.[0] || '';
+      const base = baseExprOf(m);
+      let tpl = base;
+      if (m.mode === 'expr' && (m.expr || '').trim()) {
+        tpl = m.expr.trim();
+      } else if (issue.category === 'angka' && /tinyint\(1\)|bit\(1\)|bool/i.test(tc?.col_type || '')) {
+        tpl = `CASE WHEN LOWER(TRIM(CAST(${base} AS CHAR))) IN ('1', 'y', 'ya', 'yes', 'true', 't') THEN 1 ELSE 0 END`;
+      } else if ((issue.category === 'null' || issue.category === 'tanggal') && tc?.class === 'date') {
+        const alt = tr.srcCols.find((c) => c.name !== src0 && c.class === 'date')?.name;
+        tpl = alt ? `COALESCE(NULLIF(${base}, '0000-00-00'), ${sqlCol(alt)})` : `COALESCE(NULLIF(${base}, '0000-00-00'), '1970-01-01')`;
+      } else if (issue.category === 'null') {
+        const alt = tr.srcCols.find((c) => c.name !== src0 && c.class === tc?.class)?.name;
+        tpl = `COALESCE(${base}, ${alt ? sqlCol(alt) : sqlLit(tc?.class === 'num' ? '0' : '')})`;
+      }
+      const ok = await dialog({
+        title: `Ekspresi SQL kustom untuk ${name}`,
+        wide: true,
+        body: `<p>Tulis ekspresi SQL untuk kolom <b class="mono">${esc(name)}</b> (${esc(tc?.col_type || '')}). Boleh merujuk kolom sumber lain dan fungsi MariaDB.</p>
+          <textarea id="trex-sql" class="mono expr-input" rows="4">${esc(tpl)}</textarea>
+          <div class="inline" style="margin-top:6px">
+            <select id="trex-ins" style="max-width:240px">${srcOptions('', '+ sisipkan kolom sumber')}</select>
+            <span class="hint">Contoh: <code>COALESCE(NULLIF(tg2, '0000-00-00'), tgl)</code> · <code>CASE WHEN ckd = 'Y' THEN 1 ELSE 0 END</code></span>
+          </div>`,
+        yes: 'Terapkan',
+        onOpen: () => {
+          $('trex-ins').onchange = () => {
+            const sel = $('trex-ins');
+            if (!sel.value) return;
+            const ta = $('trex-sql');
+            const ins = sqlCol(sel.value);
+            const cur = ta.value;
+            const a = ta.selectionStart ?? cur.length;
+            const b = ta.selectionEnd ?? cur.length;
+            ta.value = cur.slice(0, a) + ins + cur.slice(b);
+            sel.value = '';
+            ta.focus();
+            ta.setSelectionRange(a + ins.length, a + ins.length);
+          };
+          setTimeout(() => $('trex-sql')?.focus(), 40);
+        },
+      });
+      if (!ok) return;
+      const val = $('trex-sql').value.trim();
+      if (!val) throw 'Ekspresi SQL belum diisi.';
+      m.mode = 'expr';
+      m.expr = val;
+      m.sources = [];
+      m.transforms = [];
+      delete m.if_null;
       break;
     }
     case 'add_to_map':
@@ -2199,7 +2354,7 @@ $('tr-saved-import').onclick = safe(() => trImportSaved());
 
 /* ------------------------------------------------------------- Halaman Pemetaan Tersimpan */
 const mp = { list: [], id: null };
-const MODE_LABEL = { column: '1 kolom', concat: 'Gabung kolom', constant: 'Nilai tetap', null: 'NULL', lookup: 'Lookup', valuemap: 'Ganti nilai', firstfilled: 'Kolom terisi pertama' };
+const MODE_LABEL = { column: '1 kolom', concat: 'Gabung kolom', constant: 'Nilai tetap', null: 'NULL', expr: 'Ekspresi SQL', lookup: 'Lookup', valuemap: 'Ganti nilai', firstfilled: 'Kolom terisi pertama' };
 const TF_LABEL = Object.fromEntries(TRANSFORMS);
 const connName = (id) => conns.find((c) => c.id === id)?.name;
 
@@ -2213,6 +2368,7 @@ function mapSource(m) {
     case 'concat': bits.push(`← ${src}`, `<span class="hint">pemisah ${code(JSON.stringify(m.separator ?? ''))}</span>`); break;
     case 'constant': bits.push(`= ${code(JSON.stringify(m.constant ?? ''))}`); break;
     case 'null': bits.push('<span class="muted">NULL</span>'); break;
+    case 'expr': bits.push(`= ${code(m.expr || '—')}`); break;
     case 'lookup': {
       const steps = (m.lookup || []).map((s) => `${s.side === 'tgt' ? 'DB tujuan' : 'DB asal'} ${code(`${s.table}.${(s.match_cols || []).join('+')}`)} → ${code(s.result_col)}`);
       bits.push(`${src} ⇒ ${steps.join(' ⇒ ') || '—'}`);
