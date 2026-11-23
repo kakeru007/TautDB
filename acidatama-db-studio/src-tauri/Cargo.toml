@@ -1,6 +1,6 @@
 [package]
 name = "acidatama-db-studio"
-version = "1.5.0"
+version = "1.6.0"
 description = "ACIDATAMA DB STUDIO — MariaDB designer, SQL query, version upgrade & lossless data transfer (macOS, Rust + Tauri)"
 authors = ["Acidatama Engineering"]
 edition = "2021"

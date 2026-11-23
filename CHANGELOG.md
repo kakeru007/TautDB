@@ -4,6 +4,8 @@ Semua perubahan penting dicatat di sini. Format mengikuti [Keep a Changelog](htt
 
 ## [Belum dirilis]
 
+## [1.6.0] — 2026-11-23
+
 ### Ditambahkan
 - Transfer Kustom: mode pemetaan **Ekspresi SQL** (`mode: "expr"`) per kolom tujuan untuk ekspresi SQL kustom dan referensi kolom sumber lain (mis. `COALESCE(NULLIF(tg2, '0000-00-00'), tgl)` dan `CASE WHEN ckd = 'Y' THEN 1 ELSE 0 END`), lengkap dengan validasi keamanan ekspresi SQL, evaluasi hasil di *Contoh hasil 10 baris pertama* & *Validasi Penuh*, serta verifikasi checksum.
 - Transfer Kustom: transformasi **Boolean teks (Y/N, Ya/Tidak, true/false → 1/0)** (`bool_to_01`) di menu **Transformasi (`+ tambah ▾`)**, dan opsi cepat baru di **Perbaiki ▾**: **Ambil dari kolom sumber lain (fallback)…** (untuk error `null`/`tanggal`, termasuk menangani `'0000-00-00'` dan teks kosong), **Konversi boolean teks (Y/N, Ya/Tidak, true/false → 1/0)** (untuk error `angka` pada `tinyint(1)`/`bit(1)`/`bool`), **Tulis ekspresi SQL kustom…**, serta tampilan contoh baris pada error `tanggal` dan `angka`.
