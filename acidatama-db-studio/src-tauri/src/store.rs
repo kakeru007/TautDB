@@ -48,6 +48,9 @@ pub struct ConnConfig {
     /// "source" | "target" | "both" — label bantu di UI.
     #[serde(default)]
     pub role: String,
+    /// "" | "prod" | "staging" | "dev" — penanda warna lingkungan di UI.
+    #[serde(default)]
+    pub env: String,
 }
 
 #[cfg(test)]
@@ -168,6 +171,10 @@ pub fn save(mut c: ConnConfig) -> Result<ConnConfig, String> {
     }
     validate_tls(&c)?;
     c.tls = c.tls_effective() != "off";
+    c.env = match c.env.trim() {
+        "prod" | "staging" | "dev" => c.env.trim().to_string(),
+        _ => String::new(),
+    };
     if c.id.is_empty() {
         c.id = new_id("conn");
     }
@@ -271,4 +278,41 @@ pub fn read_report(file: &str) -> Result<serde_json::Value, String> {
     }
     let s = fs::read_to_string(app_dir().join("reports").join(file)).map_err(|e| e.to_string())?;
     serde_json::from_str(&s).map_err(|e| e.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn conn_config_env_compat_and_normalization() {
+        let legacy: ConnConfig = serde_json::from_str(r#"{"id":"c1","name":"Lama","host":"127.0.0.1","port":3306,"user":"root"}"#).unwrap();
+        assert_eq!(legacy.env, "");
+
+        let _ = fs::remove_file(conn_file());
+        let saved = save(ConnConfig {
+            id: "c_env_1".into(),
+            name: "Prod".into(),
+            host: "127.0.0.1".into(),
+            port: 3306,
+            user: "root".into(),
+            env: "prod".into(),
+            ..Default::default()
+        })
+        .unwrap();
+        assert_eq!(saved.env, "prod");
+
+        let unknown = save(ConnConfig {
+            id: "c_env_2".into(),
+            name: "Unknown".into(),
+            host: "127.0.0.1".into(),
+            port: 3306,
+            user: "root".into(),
+            env: "invalid".into(),
+            ..Default::default()
+        })
+        .unwrap();
+        assert_eq!(unknown.env, "");
+        let _ = fs::remove_file(conn_file());
+    }
 }

@@ -1004,6 +1004,27 @@ pub fn show_create(conn_id: &str, db_name: &str, table: &str) -> Result<String, 
     Ok(r.and_then(|r| row_strings(&r).get(1).cloned().flatten()).unwrap_or_default())
 }
 
+#[derive(Debug, Clone, Deserialize, Default)]
+pub struct TableDataReq {
+    pub conn_id: String,
+    pub db_name: String,
+    pub table: String,
+    #[serde(default)]
+    pub offset: u64,
+    #[serde(default)]
+    pub limit: u64,
+    #[serde(default)]
+    pub sort_col: String,
+    #[serde(default)]
+    pub sort_dir: String,
+    #[serde(default)]
+    pub filter_col: String,
+    #[serde(default)]
+    pub filter_op: String,
+    #[serde(default)]
+    pub filter_val: String,
+}
+
 #[derive(Serialize)]
 pub struct DataPage {
     pub columns: Vec<String>,
@@ -1011,20 +1032,164 @@ pub struct DataPage {
     pub offset: u64,
     pub limit: u64,
     pub has_more: bool,
+    pub total_filtered: Option<u64>,
+    pub sort_col: String,
+    pub sort_dir: String,
 }
 
-/// Pratinjau isi tabel (hanya baca, dalam transaksi READ ONLY).
-pub fn table_data(conn_id: &str, db_name: &str, table: &str, offset: u64, limit: u64) -> Result<DataPage, String> {
-    let c = store::get(conn_id)?;
+fn is_text_searchable(c: &db::ColInfo) -> bool {
+    c.class != "bin"
+        && !matches!(
+            c.data_type.as_str(),
+            "geometry" | "point" | "linestring" | "polygon" | "multipoint" | "multilinestring" | "multipolygon" | "geometrycollection"
+        )
+}
+
+/// Susun klausa `(WHERE, ORDER BY)` yang aman untuk grid data berdasarkan metadata kolom asli tabel.
+pub fn build_data_clauses(cols: &[db::ColInfo], req: &TableDataReq) -> Result<(String, String), String> {
+    let find_col = |name: &str| cols.iter().find(|c| c.name == name);
+
+    let order_sql = if req.sort_col.trim().is_empty() {
+        String::new()
+    } else {
+        let sc = req.sort_col.trim();
+        if find_col(sc).is_none() {
+            return Err(format!("Kolom sortir '{sc}' tidak ditemukan di tabel."));
+        }
+        let dir = if req.sort_dir.eq_ignore_ascii_case("DESC") { "DESC" } else { "ASC" };
+        format!(" ORDER BY {} {dir}", q(sc))
+    };
+
+    let op = req.filter_op.trim();
+    let fcol = req.filter_col.trim();
+    let fval = req.filter_val.as_str();
+
+    let where_sql = if op.is_empty() || (!matches!(op, "is_null" | "not_null") && fval.is_empty()) {
+        String::new()
+    } else {
+        let expr = match op {
+            "is_null" => {
+                if find_col(fcol).is_none() {
+                    return Err("Pilih kolom spesifik untuk filter IS NULL.".into());
+                }
+                format!("{} IS NULL", q(fcol))
+            }
+            "not_null" => {
+                if find_col(fcol).is_none() {
+                    return Err("Pilih kolom spesifik untuk filter IS NOT NULL.".into());
+                }
+                format!("{} IS NOT NULL", q(fcol))
+            }
+            "contains" => {
+                let needle = lit(fval);
+                if fcol.is_empty() {
+                    let preds: Vec<String> = cols
+                        .iter()
+                        .filter(|c| is_text_searchable(c))
+                        .map(|c| format!("INSTR(LOWER(CAST({} AS CHAR)), LOWER({needle})) > 0", q(&c.name)))
+                        .collect();
+                    if preds.is_empty() {
+                        "1 = 0".into()
+                    } else {
+                        format!("({})", preds.join(" OR "))
+                    }
+                } else {
+                    if find_col(fcol).is_none() {
+                        return Err(format!("Kolom filter '{fcol}' tidak ditemukan di tabel."));
+                    }
+                    format!("INSTR(LOWER(CAST({} AS CHAR)), LOWER({needle})) > 0", q(fcol))
+                }
+            }
+            "starts" => {
+                let needle = lit(fval);
+                if fcol.is_empty() {
+                    let preds: Vec<String> = cols
+                        .iter()
+                        .filter(|c| is_text_searchable(c))
+                        .map(|c| format!("LEFT(LOWER(CAST({} AS CHAR)), CHAR_LENGTH({needle})) = LOWER({needle})", q(&c.name)))
+                        .collect();
+                    if preds.is_empty() {
+                        "1 = 0".into()
+                    } else {
+                        format!("({})", preds.join(" OR "))
+                    }
+                } else {
+                    if find_col(fcol).is_none() {
+                        return Err(format!("Kolom filter '{fcol}' tidak ditemukan di tabel."));
+                    }
+                    format!("LEFT(LOWER(CAST({} AS CHAR)), CHAR_LENGTH({needle})) = LOWER({needle})", q(fcol))
+                }
+            }
+            "eq" | "neq" | "gt" | "lt" => {
+                if find_col(fcol).is_none() {
+                    return Err("Pilih kolom spesifik untuk operator perbandingan ini.".into());
+                }
+                let cmp = match op {
+                    "eq" => "=",
+                    "neq" => "!=",
+                    "gt" => ">",
+                    "lt" => "<",
+                    _ => unreachable!(),
+                };
+                format!("{} {cmp} {}", q(fcol), lit(fval))
+            }
+            other => return Err(format!("Operator filter '{other}' tidak dikenal.")),
+        };
+        format!(" WHERE {expr}")
+    };
+
+    Ok((where_sql, order_sql))
+}
+
+/// Pratinjau isi tabel dengan sortir & filter opsional (hanya baca).
+pub fn table_data_query(req: &TableDataReq) -> Result<DataPage, String> {
+    let c = store::get(&req.conn_id)?;
     let mut conn = db::pooled(&c)?;
-    let limit = limit.clamp(1, 1000);
-    let cols: Vec<String> = db::columns(&mut conn, db_name, table)?.into_iter().map(|c| c.name).collect();
+    let limit = req.limit.clamp(1, 1000);
+    let col_infos = db::columns(&mut conn, &req.db_name, &req.table)?;
+    let (where_sql, order_sql) = build_data_clauses(&col_infos, req)?;
+    let cols: Vec<String> = col_infos.into_iter().map(|c| c.name).collect();
+    let table_fq = fq(&req.db_name, &req.table);
+
+    let total_filtered = if where_sql.is_empty() {
+        None
+    } else {
+        conn.query_first(format!("SELECT COUNT(*) FROM {table_fq}{where_sql}")).map_err(db::err)?
+    };
     let select =
         cols.iter().map(|c| format!("IF(LENGTH({0}) > 2000, CONCAT(LEFT({0}, 2000), '…'), {0})", q(c))).collect::<Vec<_>>().join(", ");
-    let rows: Vec<Row> =
-        conn.query(format!("SELECT {select} FROM {} LIMIT {} OFFSET {offset}", fq(db_name, table), limit + 1)).map_err(db::err)?;
+    let sql = format!("SELECT {select} FROM {table_fq}{where_sql}{order_sql} LIMIT {} OFFSET {}", limit + 1, req.offset);
+    let rows: Vec<Row> = conn.query(sql).map_err(db::err)?;
     let has_more = rows.len() as u64 > limit;
-    Ok(DataPage { columns: cols, rows: rows.iter().take(limit as usize).map(row_strings).collect(), offset, limit, has_more })
+    let sort_dir = if req.sort_col.trim().is_empty() {
+        String::new()
+    } else if req.sort_dir.eq_ignore_ascii_case("DESC") {
+        "DESC".into()
+    } else {
+        "ASC".into()
+    };
+    Ok(DataPage {
+        columns: cols,
+        rows: rows.iter().take(limit as usize).map(row_strings).collect(),
+        offset: req.offset,
+        limit,
+        has_more,
+        total_filtered,
+        sort_col: req.sort_col.trim().to_string(),
+        sort_dir,
+    })
+}
+
+/// Pratinjau isi tabel (wrapper kompatibel).
+pub fn table_data(conn_id: &str, db_name: &str, table: &str, offset: u64, limit: u64) -> Result<DataPage, String> {
+    table_data_query(&TableDataReq {
+        conn_id: conn_id.into(),
+        db_name: db_name.into(),
+        table: table.into(),
+        offset,
+        limit,
+        ..Default::default()
+    })
 }
 
 #[cfg(test)]
@@ -1148,5 +1313,73 @@ mod tests {
         assert_eq!(parse_default(Some("NULL".into()), true, true), ("null".into(), String::new()));
         assert_eq!(parse_default(None, true, false), ("null".into(), String::new()));
         assert_eq!(parse_default(Some("0".into()), false, false), ("value".into(), "0".into()));
+    }
+
+    #[test]
+    fn data_grid_clauses_safe_and_valid() {
+        let cols = vec![
+            db::ColInfo {
+                name: "id".into(),
+                col_type: "bigint".into(),
+                data_type: "bigint".into(),
+                nullable: false,
+                key: "PRI".into(),
+                default: None,
+                extra: String::new(),
+                max_len: None,
+                class: "num".into(),
+            },
+            db::ColInfo {
+                name: "nama".into(),
+                col_type: "varchar(100)".into(),
+                data_type: "varchar".into(),
+                nullable: true,
+                key: String::new(),
+                default: None,
+                extra: String::new(),
+                max_len: Some(100),
+                class: "str".into(),
+            },
+            db::ColInfo {
+                name: "foto".into(),
+                col_type: "longblob".into(),
+                data_type: "longblob".into(),
+                nullable: true,
+                key: String::new(),
+                default: None,
+                extra: String::new(),
+                max_len: None,
+                class: "bin".into(),
+            },
+        ];
+
+        let (w, o) = build_data_clauses(
+            &cols,
+            &TableDataReq {
+                sort_col: "id".into(),
+                sort_dir: "desc".into(),
+                filter_op: "contains".into(),
+                filter_val: "o'bri".into(),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        assert_eq!(o, " ORDER BY `id` DESC");
+        assert!(w.contains("`id`"));
+        assert!(w.contains("`nama`"));
+        assert!(!w.contains("`foto`"), "kolom biner dilewati saat cari semua kolom");
+        assert!(w.contains("'o''bri'"));
+
+        let (w2, _) =
+            build_data_clauses(&cols, &TableDataReq { filter_col: "nama".into(), filter_op: "is_null".into(), ..Default::default() })
+                .unwrap();
+        assert_eq!(w2, " WHERE `nama` IS NULL");
+
+        assert!(build_data_clauses(&cols, &TableDataReq { sort_col: "id; DROP TABLE x".into(), ..Default::default() }).is_err());
+        assert!(build_data_clauses(
+            &cols,
+            &TableDataReq { filter_col: String::new(), filter_op: "eq".into(), filter_val: "1".into(), ..Default::default() }
+        )
+        .is_err());
     }
 }

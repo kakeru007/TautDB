@@ -6,18 +6,23 @@ pub mod audit;
 pub mod clone;
 pub mod db;
 pub mod designer;
+pub mod diff;
 pub mod dump;
+pub mod find;
 pub mod grid;
 #[cfg(test)]
 mod it_tests;
 pub mod lifecycle;
 pub mod lock;
 pub mod merge;
+pub mod monitor;
 pub mod objcopy;
 pub mod objects;
+pub mod pipeline;
 pub mod query;
 pub mod serverinfo;
 pub mod store;
+pub mod tabular;
 pub mod transfer;
 
 use serde::de::DeserializeOwned;
@@ -86,6 +91,10 @@ pub mod api {
         let _g = BusyGuard::acquire()?;
         Ok(transfer::execute(&spec, "transfer", emit))
     }
+    pub fn run_pipeline(spec: pipeline::PipelineRunSpec, emit: &dyn Fn(transfer::Progress)) -> Result<pipeline::PipelineReport, String> {
+        let _g = BusyGuard::acquire()?;
+        pipeline::run(&spec, "pipeline", emit)
+    }
     pub fn run_clone(spec: clone::CloneSpec, emit: &dyn Fn(transfer::Progress)) -> Result<clone::CloneReport, String> {
         let _g = BusyGuard::acquire()?;
         Ok(clone::run(&spec, "clone", emit))
@@ -101,6 +110,21 @@ pub mod api {
     pub fn run_import(spec: dump::ImportSpec, emit: &dyn Fn(transfer::Progress)) -> Result<dump::DumpReport, String> {
         let _g = BusyGuard::acquire()?;
         dump::import(&spec, "import", emit)
+    }
+    pub fn export_table_tabular(
+        spec: tabular::ExportTableReq,
+        emit: &dyn Fn(transfer::Progress),
+    ) -> Result<tabular::TabularExportResult, String> {
+        let _g = BusyGuard::acquire()?;
+        tabular::export_table(&spec, emit)
+    }
+    pub fn import_tabular(spec: tabular::ImportRunReq, emit: &dyn Fn(transfer::Progress)) -> Result<tabular::TabularImportResult, String> {
+        let _g = BusyGuard::acquire()?;
+        tabular::import_run(&spec, emit)
+    }
+    pub fn apply_schema_sync(spec: diff::SyncReq) -> Result<diff::SyncResult, String> {
+        let _g = BusyGuard::acquire()?;
+        diff::apply_sync(&spec)
     }
     pub fn cancel_job() {
         transfer::CANCEL.store(true, Ordering::SeqCst);
@@ -160,6 +184,11 @@ pub fn dispatch(cmd: &str, a: &JsonValue, emit: &dyn Fn(transfer::Progress)) -> 
         "transfer_saved_rename" => ok(transfer::saved_rename(&arg::<String>(a, "id")?, &arg::<String>(a, "name")?)),
         "transfer_saved_export" => ok(transfer::saved_export(&arg::<Vec<String>>(a, "ids")?, &arg::<String>(a, "path")?)),
         "transfer_saved_import" => ok(transfer::saved_import(&arg::<String>(a, "path")?)),
+        "pipeline_list" => ok(Ok(pipeline::list())),
+        "pipeline_save" => ok(pipeline::save(arg(a, "pipeline")?)),
+        "pipeline_delete" => ok(pipeline::delete(&arg::<String>(a, "id")?)),
+        "preflight_pipeline" => ok(pipeline::preflight(&arg(a, "req")?, emit)),
+        "run_pipeline" => ok(api::run_pipeline(arg(a, "spec")?, emit)),
         "run_clone" => ok(api::run_clone(arg(a, "spec")?, emit)),
         "preflight_merge" => ok(merge::preflight(&arg(a, "spec")?)),
         "run_merge" => ok(api::run_merge(arg(a, "spec")?, emit)),
@@ -199,13 +228,27 @@ pub fn dispatch(cmd: &str, a: &JsonValue, emit: &dyn Fn(transfer::Progress)) -> 
             &arg::<String>(a, "confirm")?,
         )),
         "show_create" => ok(designer::show_create(&arg::<String>(a, "connId")?, &arg::<String>(a, "dbName")?, &arg::<String>(a, "table")?)),
-        "table_data" => ok(designer::table_data(
-            &arg::<String>(a, "connId")?,
-            &arg::<String>(a, "dbName")?,
-            &arg::<String>(a, "table")?,
-            arg(a, "offset")?,
-            arg(a, "limit")?,
-        )),
+        "table_data" => ok(designer::table_data_query(&designer::TableDataReq {
+            conn_id: arg(a, "connId")?,
+            db_name: arg(a, "dbName")?,
+            table: arg(a, "table")?,
+            offset: arg(a, "offset")?,
+            limit: arg(a, "limit")?,
+            sort_col: arg::<Option<String>>(a, "sortCol")?.unwrap_or_default(),
+            sort_dir: arg::<Option<String>>(a, "sortDir")?.unwrap_or_default(),
+            filter_col: arg::<Option<String>>(a, "filterCol")?.unwrap_or_default(),
+            filter_op: arg::<Option<String>>(a, "filterOp")?.unwrap_or_default(),
+            filter_val: arg::<Option<String>>(a, "filterVal")?.unwrap_or_default(),
+        })),
+        "find_in_db" => ok(find::search(&arg(a, "req")?, emit)),
+        "export_table_tabular" => ok(api::export_table_tabular(arg(a, "spec")?, emit)),
+        "export_rows_tabular" => ok(tabular::export_rows(&arg(a, "spec")?)),
+        "import_tabular_preview" => ok(tabular::import_preview(&arg(a, "req")?)),
+        "import_tabular_run" => ok(api::import_tabular(arg(a, "spec")?, emit)),
+        "schema_diff" => ok(diff::compare(&arg(a, "req")?, emit)),
+        "schema_sync_apply" => ok(api::apply_schema_sync(arg(a, "spec")?)),
+        "monitor_snapshot" => ok(monitor::snapshot(&arg::<String>(a, "connId")?)),
+        "monitor_kill" => ok(monitor::kill(&arg(a, "req")?)),
         "grid_apply" => ok(grid::apply(&arg(a, "spec")?)),
         "query_run" => ok(query::run_logged(&arg(a, "spec")?)),
         "query_finish" => ok(query::finish(&arg::<String>(a, "session")?, arg(a, "commit")?)),

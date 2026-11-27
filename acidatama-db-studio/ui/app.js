@@ -228,11 +228,12 @@ function checklist(el, items, { placeholder = 'Cari…', emptyText = 'Tidak ada 
 /* ------------------------------------------------------------- Navigasi */
 let currentView = 'home';
 // Urutan = pintasan ⌘1…⌘9; view sesudah indeks 9 tidak punya pintasan angka.
-const VIEWS = ['home', 'conn', 'designer', 'query', 'audit', 'clone', 'transfer', 'reports', 'help', 'settings', 'merge', 'dump', 'maps'];
+const VIEWS = ['home', 'conn', 'designer', 'query', 'audit', 'clone', 'transfer', 'reports', 'help', 'settings', 'merge', 'dump', 'maps', 'pipeline', 'find', 'tabular', 'diff', 'monitor'];
 
 async function go(view) {
   if (view === currentView) return;
   if (currentView === 'designer' && !(await dsConfirmDiscard())) return;
+  if (view !== 'monitor') monStopTimer();
   currentView = view;
   $$('.nav[data-view]').forEach((x) => x.classList.toggle('active', x.dataset.view === view));
   $$('.nav-group').forEach((g) => g.querySelector('.nav-parent').classList.toggle('active', !!g.querySelector('.nav-menu .nav.active')));
@@ -243,6 +244,11 @@ async function go(view) {
   if (view === 'home') renderHome().catch(fail);
   if (view === 'reports') loadReports().catch(fail);
   if (view === 'maps') loadMaps().catch(fail);
+  if (view === 'pipeline') loadPipelines().catch(fail);
+  if (view === 'find') findEnter().catch(fail);
+  if (view === 'tabular') tabularEnter().catch(fail);
+  if (view === 'diff') diffEnter().catch(fail);
+  if (view === 'monitor') monEnter().catch(fail);
   if (view === 'designer') dsEnter().catch(fail);
   if (view === 'query') qEnter().catch(fail);
   if (view === 'transfer') trLoadSavedList().catch(fail);
@@ -328,7 +334,17 @@ document.addEventListener('click', (e) => {
 });
 
 document.addEventListener('keydown', (e) => {
-  if (e.key === 'Escape' && dialogResolve) { dialogResolve(false); return; }
+  if (e.key === 'Escape') {
+    if ($('cmdk') && !$('cmdk').hidden) { cmdkClose(); return; }
+    if ($('ctx-menu') && !$('ctx-menu').hidden) { closeCtxMenu(); return; }
+    if (dialogResolve) { dialogResolve(false); return; }
+  }
+  if ((e.metaKey || e.ctrlKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'k') {
+    if (!$('lock').hidden) return;
+    e.preventDefault();
+    cmdkOpen();
+    return;
+  }
   if (!e.metaKey) return;
   if (!$('lock').hidden) { e.preventDefault(); return; }
   if (e.ctrlKey && e.key.toLowerCase() === 'l') { e.preventDefault(); lockNow(); return; }
@@ -340,6 +356,7 @@ document.addEventListener('keydown', (e) => {
   else if (e.key.toLowerCase() === 's' && currentView === 'designer') { e.preventDefault(); if (ds.obj) dsObjSave(); else if (ds.design) dsSave(); }
   else if (e.key.toLowerCase() === 's' && currentView === 'query') { e.preventDefault(); qSave(false).catch(fail); }
   else if (e.key.toLowerCase() === 's' && currentView === 'transfer' && !$('tr-save').disabled) { e.preventDefault(); trSave(e.shiftKey).catch(fail); }
+  else if (e.key.toLowerCase() === 's' && currentView === 'pipeline') { e.preventDefault(); plSave().catch(fail); }
   else if (e.key === 'Enter' && currentView === 'query') { e.preventDefault(); qRun(e.shiftKey); }
   else if (e.key.toLowerCase() === 't' && !e.shiftKey && currentView === 'query') { e.preventDefault(); qNewTab(); }
   else if (e.shiftKey && (e.code === 'BracketLeft' || e.code === 'BracketRight') && currentView === 'query') { e.preventDefault(); qCycle(e.code === 'BracketRight' ? 1 : -1); }
@@ -394,6 +411,7 @@ async function loadConns() {
   conns = await api('list_connections');
   renderConnList();
   fillConnSelects();
+  renderEnvIndicators();
   dsEnter().catch(() => {});   // explorer database di sidebar selalu tampil
 }
 
@@ -423,6 +441,39 @@ function roleBadge(r) {
   if (r === 'target') return '<span class="badge ok">TUJUAN</span>';
   return '<span class="badge">SUMBER/TUJUAN</span>';
 }
+const ENV_META = {
+  prod: { label: 'PRODUKSI', cls: 'err' },
+  staging: { label: 'STAGING', cls: 'warn' },
+  dev: { label: 'LOKAL/DEV', cls: 'ok' },
+};
+function envBadge(env) {
+  const m = ENV_META[env];
+  return m ? `<span class="env-pill ${m.cls}"><i></i>${m.label}</span>` : '';
+}
+function renderEnvIndicators() {
+  const dsBar = $('ds-env-bar');
+  if (dsBar) {
+    const dc = conns.find((x) => x.id === ds.conn);
+    const dm = ENV_META[dc?.env];
+    if (dm) {
+      dsBar.className = 'env-bar ' + dm.cls;
+      dsBar.innerHTML = `<i></i><span>${dm.label} — ${esc(dc.name)}</span>`;
+      dsBar.hidden = false;
+    } else dsBar.hidden = true;
+  }
+  const qp = $('q-env-pill');
+  if (qp) {
+    const qc = conns.find((x) => x.id === ($('q-conn')?.value || qs?.conn));
+    const qm = ENV_META[qc?.env];
+    if (qm) {
+      qp.className = 'env-pill ' + qm.cls;
+      qp.innerHTML = `<i></i>${qm.label}`;
+      qp.hidden = false;
+    } else qp.hidden = true;
+  }
+  if (typeof diffUpdateEnv === 'function') diffUpdateEnv();
+  if (typeof monUpdateEnv === 'function') monUpdateEnv();
+}
 const connLabel = (c) => `${c.name} — ${c.host}:${c.port}`;
 
 function renderConnList() {
@@ -431,7 +482,7 @@ function renderConnList() {
     <div class="item ${c.id === editingId ? 'active' : ''}" data-id="${esc(c.id)}">
       <span class="dot ${connStatus[c.id] || ''}" title="${connStatus[c.id] === 'ok' ? 'Terhubung' : connStatus[c.id] === 'err' ? 'Gagal' : 'Belum dites'}"></span>
       <div class="grow">
-        <div class="t">${esc(c.name)} ${roleBadge(c.role)} ${tlsBadge(c)}</div>
+        <div class="t">${esc(c.name)} ${envBadge(c.env)} ${roleBadge(c.role)} ${tlsBadge(c)}</div>
         <div class="s">${esc(c.user)}@${esc(c.host)}:${esc(c.port)}${c.default_db ? ' / ' + esc(c.default_db) : ''}</div>
       </div>
       <button class="btn icon ghost refresh-btn" data-refresh="${esc(c.id)}" title="Segarkan database &amp; tabel koneksi ini dari server (mis. setelah ada tabel baru)" aria-label="Segarkan ${esc(c.name)}">↻</button>
@@ -456,7 +507,7 @@ function formData() {
   return {
     id: f.id.value, name: f.name.value.trim(), host: f.host.value.trim(), port: Number(f.port.value) || 3306,
     user: f.user.value.trim(), pass: f.pass.value, default_db: f.default_db.value.trim(), role: f.role.value,
-    tls_mode: f.tls_mode.value, tls_ca: f.tls_ca.value.trim(), tls: f.tls_mode.value !== 'off',
+    env: f.env.value, tls_mode: f.tls_mode.value, tls_ca: f.tls_ca.value.trim(), tls: f.tls_mode.value !== 'off',
   };
 }
 
@@ -469,8 +520,9 @@ function editConn(id) {
   if (c) {
     f.name.value = c.name; f.host.value = c.host; f.port.value = c.port; f.user.value = c.user;
     f.default_db.value = c.default_db || ''; f.role.value = c.role || 'both';
+    f.env.value = c.env || '';
     f.tls_mode.value = tlsMode(c); f.tls_ca.value = c.tls_ca || '';
-  } else f.tls_mode.value = 'off';
+  } else { f.env.value = ''; f.tls_mode.value = 'off'; }
   tlsHint();
   f.pass.placeholder = c ? '(kosong = tidak diubah)' : 'password MariaDB';
   $('conn-form-title').textContent = c ? `Edit: ${c.name}` : 'Koneksi Baru';
@@ -487,7 +539,7 @@ $('conn-dup').onclick = () => {
   const c = conns.find((x) => x.id === editingId);
   editConn(null);
   const f = $('conn-form');
-  Object.entries({ name: c.name + ' (salinan)', host: c.host, port: c.port, user: c.user, default_db: c.default_db || '', role: c.role || 'both', tls_mode: tlsMode(c), tls_ca: c.tls_ca || '' }).forEach(([k, v]) => (f[k].value = v));
+  Object.entries({ name: c.name + ' (salinan)', host: c.host, port: c.port, user: c.user, default_db: c.default_db || '', role: c.role || 'both', env: c.env || '', tls_mode: tlsMode(c), tls_ca: c.tls_ca || '' }).forEach(([k, v]) => (f[k].value = v));
   tlsHint();
   toast('Salinan dibuat. Isi password lalu Simpan.');
 };
@@ -1175,6 +1227,7 @@ const tr = {
   srcCols: [], tgtCols: [], map: {},
   lkTables: { src: [], tgt: [] }, lkCols: {}, lkLoading: new Set(), vmCounts: {},
   saved: [], savedId: null, savedBase: '', loadingSaved: false,
+  mapFilter: 'all', issueCols: {},
 };
 const TRANSFORMS = [
   ['trim', 'Hapus spasi tepi (TRIM)'],
@@ -1237,10 +1290,14 @@ onConnRefresh(async (connId) => {
 
 async function trLoadCols() {
   if (tr.loadingSaved) return;
+  tr.issueCols = {};
+  tr.mapFilter = 'all';
+  $$('#tr-map-chips .tr-chip').forEach((b) => b.classList.toggle('active', b.dataset.mfilter === 'all'));
   invalidatePreflight();
   $('tr-result').innerHTML = '';
   const ready = $('tr-src-table').value && $('tr-tgt-table').value;
   $('tr-mapping-card').hidden = $('tr-options-card').hidden = !ready;
+  $('tr-sticky-bar').hidden = !ready;
   if (!ready) { tr.srcCols = []; tr.tgtCols = []; tr.map = {}; tr.savedId = null; tr.savedBase = ''; trRenderSavedBar(); return; }
   await trFetchCols();
   const matchSaved = tr.saved.find((x) =>
@@ -1300,9 +1357,25 @@ $('tr-clear').onclick = () => {
   syncCombo($('tr-saved'));
   renderMapping();
 };
-$('tr-map-filter').addEventListener('input', () => {
-  const qv = $('tr-map-filter').value.toLowerCase();
-  $$('#tr-mapping tr').forEach((row) => row.hidden = qv && !row.dataset.name.toLowerCase().includes(qv));
+function trApplyMapFilter() {
+  const qv = $('tr-map-filter').value.toLowerCase().trim();
+  const mode = tr.mapFilter || 'all';
+  $$('#tr-mapping tr').forEach((row) => {
+    const matchText = !qv || row.dataset.name.toLowerCase().includes(qv);
+    let matchChip = true;
+    if (mode === 'req') matchChip = row.classList.contains('required') && row.classList.contains('unmapped');
+    else if (mode === 'mapped') matchChip = !row.classList.contains('unmapped');
+    else if (mode === 'issues') matchChip = row.classList.contains('has-error') || row.classList.contains('has-issue');
+    row.hidden = !(matchText && matchChip);
+  });
+}
+$('tr-map-filter').addEventListener('input', trApplyMapFilter);
+$('tr-map-chips').addEventListener('click', (e) => {
+  const b = e.target.closest('[data-mfilter]');
+  if (!b) return;
+  tr.mapFilter = b.dataset.mfilter;
+  $$('#tr-map-chips .tr-chip').forEach((x) => x.classList.toggle('active', x === b));
+  trApplyMapFilter();
 });
 
 function srcOptions(selected, placeholder = '— pilih kolom —') {
@@ -1629,7 +1702,9 @@ function renderMapping() {
     const tfCount = tfList.filter((x) => x !== 'truncate_len').length + (isTrunc ? 1 : 0);
     const tfCell = isMapped && m.mode !== 'null' && m.mode !== 'valuemap' && m.mode !== 'firstfilled' ? `<details class="tf"><summary>${tfCount ? tfCount + ' aktif' : '+ tambah'} ▾</summary>
       ${TRANSFORMS.filter(([k]) => k !== 'truncate_len' || ovCan).map(([k, l]) => `<label class="check"><input type="checkbox" data-i="${idx}" data-k="tf" value="${k}" ${tfList.includes(k) || (k === 'truncate_len' && isTrunc) ? 'checked' : ''}> ${l}</label>`).join('')}</details>` : '';
-    return `<tr class="${isMapped ? '' : 'unmapped'} ${required ? 'required' : ''}" data-name="${esc(t.name)}">
+    const iss = tr.issueCols[t.name];
+    const issCls = iss === 'error' ? 'has-error' : iss === 'warn' ? 'has-issue' : '';
+    return `<tr class="${isMapped ? '' : 'unmapped'} ${required ? 'required' : ''} ${issCls}" data-name="${esc(t.name)}">
       <td><div class="colname">${esc(t.name)}</div><div class="coltype">${esc(t.col_type)}</div><div>${badges}</div></td>
       <td>${generated ? '' : `<select data-i="${idx}" data-k="mode">
         <option value="" ${!m.mode ? 'selected' : ''}>Lewati</option>
@@ -1650,7 +1725,9 @@ function renderMapping() {
   enhanceNames(body, 'select[data-k="lk-table"]', 170);
   enhanceNames(body, 'select[data-k="lk-mcol"], select[data-k="lk-result"]', 150);
   $('tr-map-summary').innerHTML = `<span class="badge ${missing ? 'err' : 'ok'}">${mapped} dari ${tr.tgtCols.length} kolom dipetakan</span> ${missing ? `<span class="danger-text">${missing} kolom wajib belum diisi</span>` : ''}`;
-  $('tr-map-filter').dispatchEvent(new Event('input'));
+  trUpdateChips(mapped, missing);
+  trApplyMapFilter();
+  trRenderSticky();
 }
 
 $('tr-mapping').addEventListener('change', (e) => {
@@ -1885,10 +1962,52 @@ function trRenderSavedBar() {
   const dirty = cur ? trSnap(trSavedPayload(cur.id, cur.name)) !== tr.savedBase : false;
   $('tr-saved-dirty').classList.toggle('on', dirty);
   $('tr-save').disabled = !ready || !hasMapped;
+  $('tr-st-save').disabled = !ready || !hasMapped;
   $('tr-save-as').hidden = !cur;
   $('tr-save-as').disabled = !ready || !hasMapped;
   $('tr-saved-del').disabled = !selectedId;
   $('tr-apply-here').disabled = !selectedId || !ready;
+}
+
+function trUpdateChips(mapped, missing) {
+  if ($('tr-cnt-req')) $('tr-cnt-req').textContent = missing ? String(missing) : '0';
+  if ($('tr-cnt-mapped')) $('tr-cnt-mapped').textContent = String(mapped);
+  const issEntries = Object.entries(tr.issueCols).filter(([col]) => tr.tgtCols.some((c) => c.name === col));
+  const issCnt = issEntries.length;
+  const hasErr = issEntries.some(([, lvl]) => lvl === 'error');
+  const chIss = $('tr-chip-issues');
+  if (chIss) {
+    chIss.hidden = !issCnt;
+    chIss.classList.toggle('has-err', hasErr);
+    $('tr-cnt-issues').textContent = String(issCnt);
+    if (!issCnt && tr.mapFilter === 'issues') {
+      tr.mapFilter = 'all';
+      $$('#tr-map-chips .tr-chip').forEach((b) => b.classList.toggle('active', b.dataset.mfilter === 'all'));
+    }
+  }
+}
+
+function trRenderSticky(summary = null) {
+  const bar = $('tr-sticky-bar');
+  if (!bar) return;
+  bar.hidden = $('tr-mapping-card').hidden;
+  $('tr-st-save').disabled = $('tr-save').disabled;
+  $('tr-st-run').disabled = $('tr-run').disabled;
+  const st = $('tr-sticky-status');
+  if (!st) return;
+  if (summary) {
+    st.innerHTML = summary;
+    return;
+  }
+  const missing = tr.tgtCols.filter((t) => isRequired(t) && !tr.map[t.name]?.mode).length;
+  const mapped = tr.tgtCols.filter((t) => tr.map[t.name]?.mode).length;
+  if (lastPreflight) {
+    st.innerHTML = `<span class="badge ok">✓ Siap transfer (${fmt(lastPreflight.rows)} baris)</span>`;
+  } else if (missing) {
+    st.innerHTML = `<span class="danger-text"><b>${missing}</b> kolom wajib belum diisi</span> · ${mapped}/${tr.tgtCols.length} dipetakan`;
+  } else {
+    st.innerHTML = `<span class="muted">${mapped}/${tr.tgtCols.length} kolom dipetakan · klik Validasi Penuh untuk menjalankan</span>`;
+  }
 }
 
 async function trLoadSavedList() {
@@ -1983,10 +2102,14 @@ async function trOpenSaved(id) {
   }
   tr.loadingSaved = true;
   try {
+    tr.issueCols = {};
+    tr.mapFilter = 'all';
+    $$('#tr-map-chips .tr-chip').forEach((b) => b.classList.toggle('active', b.dataset.mfilter === 'all'));
     await trSelectSide('src', x.src_conn, x.src_db, x.src_table);
     await trSelectSide('tgt', x.tgt_conn, x.tgt_db, x.tgt_table);
     const ready = Boolean($('tr-src-table').value && $('tr-tgt-table').value);
     $('tr-mapping-card').hidden = $('tr-options-card').hidden = !ready;
+    $('tr-sticky-bar').hidden = !ready;
     $('tr-result').innerHTML = '';
     if (!ready) {
       tr.savedId = x.id;
@@ -2047,8 +2170,10 @@ async function trDeleteSaved() {
 /* ------------------------------------------------------------- Bantuan perbaikan error (Validasi Penuh) */
 /** Sorot baris kolom tujuan di editor pemetaan. */
 function trGoto(target) {
+  tr.mapFilter = 'all';
+  $$('#tr-map-chips .tr-chip').forEach((b) => b.classList.toggle('active', b.dataset.mfilter === 'all'));
   $('tr-map-filter').value = '';
-  $('tr-map-filter').dispatchEvent(new Event('input'));
+  trApplyMapFilter();
   const row = document.querySelector(`#tr-mapping tr[data-name="${CSS.escape(target)}"]`);
   if (!row) return toast(`Kolom ${target} tidak ditemukan di pemetaan.`, 'err');
   row.scrollIntoView({ behavior: 'smooth', block: 'center' });
@@ -2518,11 +2643,382 @@ $('maps-view').addEventListener('click', (e) => {
 $('maps-export').onclick = safe(async () => { await trLoadSavedList(); await trExportSaved(mp.id || ''); });
 $('maps-import').onclick = safe(async () => { await trImportSaved(); await loadMaps(); });
 
+/* ------------------------------------------------------------- Batch Pipeline */
+const pl = { list: [], id: null, draft: null, preflight: null, preflightSnap: '' };
+const plNewDraft = () => ({ id: '', name: '', description: '', stop_on_error: true, steps: [] });
+const plSnapDraft = (d = pl.draft) => JSON.stringify({
+  stop_on_error: !!d?.stop_on_error,
+  steps: (d?.steps || []).map((s) => ({ mapping_id: s.mapping_id, enabled: !!s.enabled })),
+});
+
+function plInvalidatePreflight() {
+  pl.preflight = null;
+  pl.preflightSnap = '';
+  if ($('pl-run')) $('pl-run').disabled = true;
+  if ($('pl-run-hint')) {
+    const act = (pl.draft?.steps || []).filter((s) => s.enabled).length;
+    $('pl-run-hint').textContent = act
+      ? `${act} langkah aktif siap divalidasi. Klik Validasi Semua Langkah sebelum menjalankan.`
+      : 'Tambahkan minimal satu pemetaan lalu klik Validasi Semua Langkah.';
+  }
+}
+
+function plFillAddSelect() {
+  const sel = $('pl-add-sel');
+  if (!sel) return;
+  const prev = sel.value;
+  sel.innerHTML = `<option value="">— Pilih pemetaan tersimpan (${tr.saved.length}) —</option>` +
+    tr.saved.map((x) => {
+      const pair = [x.src_table, x.tgt_table].filter(Boolean).join(' → ');
+      return `<option value="${esc(x.id)}">${esc(x.name)}${pair ? ` (${esc(pair)} · ${fmt((x.mappings || []).length)} kol)` : ''}</option>`;
+    }).join('');
+  if (prev && [...sel.options].some((o) => o.value === prev)) sel.value = prev;
+  syncCombo(sel);
+}
+
+function plRenderList() {
+  const qv = ($('pl-filter')?.value || '').toLowerCase().trim();
+  const list = pl.list.filter((x) => !qv || [x.name, x.description].some((v) => (v || '').toLowerCase().includes(qv)));
+  $('pl-list').innerHTML = list.length ? list.map((x) => `
+    <div class="item ${x.id === pl.id ? 'active' : ''}" data-pl-id="${esc(x.id)}"><div class="grow">
+      <div class="t">${esc(x.name)}</div>
+      <div class="s">${fmt((x.steps || []).filter((s) => s.enabled).length)}/${fmt((x.steps || []).length)} langkah aktif · ${x.stop_on_error ? 'berhenti bila error' : 'lanjut bila error'}</div>
+      <div class="s">${esc(x.updated || '')}</div>
+    </div></div>`).join('') : `<div class="empty">${pl.list.length ? 'Tidak ada yang cocok.' : 'Belum ada pipeline.<br>Isi di kanan lalu klik <b>Simpan</b>.'}</div>`;
+}
+
+function plRenderSteps(pf = pl.preflight) {
+  if (!pl.draft) pl.draft = plNewDraft();
+  const byId = Object.fromEntries(tr.saved.map((m) => [m.id, m]));
+  const pfSteps = pf?.steps || [];
+  const list = $('pl-steps');
+  if (!pl.draft.steps.length) {
+    list.innerHTML = '<div class="empty" style="border:1px dashed var(--line);border-radius:8px">Belum ada langkah.<br>Pilih pemetaan di atas lalu klik <b>+ Tambah</b> atau <b>＋ Tambah semua</b>.</div>';
+    return;
+  }
+  const stBadge = {
+    siap: '<span class="badge ok">SIAP</span>',
+    peringatan: '<span class="badge warn">PERINGATAN</span>',
+    error: '<span class="badge err">ERROR</span>',
+    hilang: '<span class="badge err">HILANG</span>',
+    nonaktif: '<span class="badge">NONAKTIF</span>',
+    dibatalkan: '<span class="badge warn">DIBATALKAN</span>',
+  };
+  list.innerHTML = pl.draft.steps.map((s, idx) => {
+    const m = byId[s.mapping_id];
+    const p = pfSteps[idx];
+    const cls = [!s.enabled ? 'disabled' : '', p && !p.can_run ? 'st-err' : p && s.enabled ? 'st-ok' : ''].filter(Boolean).join(' ');
+    const pair = m ? `${m.src_db}.${m.src_table} → ${m.tgt_db}.${m.tgt_table}` : 'pemetaan tidak ditemukan';
+    const wm = m?.write_mode || 'INSERT';
+    return `<div class="pl-step ${cls}" data-pl-i="${idx}">
+      <span class="pl-num">${idx + 1}</span>
+      <input type="checkbox" data-pl-en="${idx}" ${s.enabled ? 'checked' : ''} title="Aktifkan/nonaktifkan langkah ini">
+      <div class="grow">
+        <div class="t">
+          <span>${esc(m?.name || s.mapping_id)}</span>
+          <span class="badge">${esc(wm)}</span>
+          ${m?.truncate_first ? '<span class="badge err">TRUNCATE</span>' : ''}
+          ${p ? (stBadge[p.status] || '') : (!m ? '<span class="badge err">HILANG</span>' : '')}
+        </div>
+        <div class="s">${esc(pair)}${m ? ` · ${fmt((m.mappings || []).length)} kolom` : ''}</div>
+        ${p?.message ? `<div class="pl-msg ${p.can_run ? 'muted' : 'danger-text'}">${esc(p.message)}</div>` : ''}
+      </div>
+      <div class="actions tight">
+        <button class="btn icon ghost" type="button" data-pl-up="${idx}" ${idx === 0 ? 'disabled' : ''} title="Naikkan urutan">↑</button>
+        <button class="btn icon ghost" type="button" data-pl-dn="${idx}" ${idx === pl.draft.steps.length - 1 ? 'disabled' : ''} title="Turunkan urutan">↓</button>
+        <button class="btn small ghost" type="button" data-pl-open="${esc(s.mapping_id)}" ${m ? '' : 'disabled'} title="Buka di Transfer Kustom">Buka</button>
+        <button class="btn icon danger ghost" type="button" data-pl-rm="${idx}" title="Hapus dari pipeline">✕</button>
+      </div>
+    </div>`;
+  }).join('');
+}
+
+function plRenderEditor() {
+  if (!pl.draft) pl.draft = plNewDraft();
+  const isNew = !pl.draft.id;
+  $('pl-form-title').textContent = isNew ? 'Pipeline Baru' : `Edit: ${pl.draft.name}`;
+  $('pl-name').value = pl.draft.name || '';
+  $('pl-desc').value = pl.draft.description || '';
+  $('pl-stop-err').checked = pl.draft.stop_on_error !== false;
+  $('pl-dup').hidden = $('pl-del').hidden = isNew;
+  plRenderSteps();
+  plInvalidatePreflight();
+}
+
+function plSelect(id) {
+  const found = pl.list.find((x) => x.id === id);
+  pl.id = found ? found.id : null;
+  pl.draft = found ? clone(found) : plNewDraft();
+  $('pl-result').innerHTML = '';
+  plRenderList();
+  plRenderEditor();
+}
+
+async function loadPipelines() {
+  [pl.list] = await Promise.all([api('pipeline_list'), trLoadSavedList()]);
+  plFillAddSelect();
+  if (pl.id && pl.list.some((x) => x.id === pl.id)) {
+    pl.draft = clone(pl.list.find((x) => x.id === pl.id));
+  } else if (!pl.draft || (pl.draft.id && !pl.list.some((x) => x.id === pl.draft.id))) {
+    const first = pl.list[0] || null;
+    pl.id = first?.id || null;
+    pl.draft = first ? clone(first) : plNewDraft();
+  }
+  plRenderList();
+  plRenderEditor();
+}
+
+async function plSave() {
+  if (!pl.draft) pl.draft = plNewDraft();
+  pl.draft.name = $('pl-name').value.trim();
+  pl.draft.description = $('pl-desc').value.trim();
+  pl.draft.stop_on_error = $('pl-stop-err').checked;
+  const saved = await api('pipeline_save', { pipeline: pl.draft });
+  pl.id = saved.id;
+  pl.draft = clone(saved);
+  pl.list = await api('pipeline_list');
+  plRenderList();
+  $('pl-form-title').textContent = `Edit: ${saved.name}`;
+  $('pl-dup').hidden = $('pl-del').hidden = false;
+  toast(`Pipeline "${saved.name}" disimpan (${saved.steps.length} langkah).`, 'ok');
+}
+
+function plRenderPreflightResult(r) {
+  const cls = r.can_run ? (r.steps.some((s) => s.warnings > 0) ? 'warn' : 'ok') : 'err';
+  const rows = r.steps.map((s) => {
+    const sc = s.status === 'siap' ? 'ok' : s.status === 'peringatan' || s.status === 'dibatalkan' ? 'warn' : s.status === 'nonaktif' ? '' : 'err';
+    const fixBtn = !s.can_run && s.status !== 'hilang'
+      ? ` <button class="btn small" type="button" data-pl-open="${esc(s.mapping_id)}">Perbaiki →</button>`
+      : '';
+    return `<tr>
+      <td class="num">${s.index}</td>
+      <td><b>${esc(s.mapping_name)}</b><div class="small muted mono">${esc(s.source || '—')} → ${esc(s.target || '—')}</div></td>
+      <td><span class="badge ${sc}">${esc(s.status.toUpperCase())}</span></td>
+      <td class="num">${s.source_rows != null ? fmt(s.source_rows) : '—'}</td>
+      <td class="small">${esc(s.message)}${fixBtn}</td>
+    </tr>`;
+  }).join('');
+  $('pl-result').innerHTML = `
+    <div class="card">
+      <div class="verdict ${cls}">
+        <div class="big">${r.can_run ? `✓ ${r.ready_steps} langkah siap dijalankan` : `✕ ${r.failed_steps} langkah bermasalah`}</div>
+        <div class="detail">${fmt(r.total_source_rows)} total baris sumber${r.disabled_steps ? ` · ${r.disabled_steps} nonaktif` : ''}${r.total_excluded ? ` · ${fmt(r.total_excluded)} baris dilewati (opsi lewati)` : ''}</div>
+      </div>
+      <div class="table-wrap" style="max-height:380px"><table>
+        <thead><tr><th>#</th><th>Langkah &amp; Tabel</th><th>Status</th><th>Baris Sumber</th><th>Keterangan</th></tr></thead>
+        <tbody>${rows}</tbody>
+      </table></div>
+    </div>`;
+}
+
+function renderPipelineReport(r, target) {
+  const vc = r.verdict === 'SELESAI' ? 'ok' : r.verdict === 'SEBAGIAN_GAGAL' || r.verdict === 'DIBATALKAN' ? 'warn' : 'err';
+  const rows = (r.steps || []).map((s) => `<tr>
+    <td class="num">${s.index}</td>
+    <td><b>${esc(s.mapping_name)}</b><div class="small muted mono">${esc(s.source || '—')} → ${esc(s.target || '—')}</div></td>
+    <td><span class="badge ${s.verdict === 'NONAKTIF' ? '' : verdictClass(s.verdict)}">${esc(verdictLabel[s.verdict] || s.verdict)}</span></td>
+    <td class="num">${fmt(s.rows_written)}</td>
+    <td class="num">${s.duration_ms ? dur(s.duration_ms) : '—'}</td>
+    <td class="small">${esc(s.message)}${s.rolled_back ? ' <span class="badge warn">ROLLBACK</span>' : ''}</td>
+  </tr>`).join('');
+  target.innerHTML = `
+    <div class="card">
+      <div class="verdict ${vc}">
+        <div class="big">${esc(r.verdict)} — ${esc(r.pipeline_name)}</div>
+        <div class="detail">${esc(r.summary)} · ${dur(r.duration_ms)}</div>
+      </div>
+      <div class="stats">
+        <div class="stat"><div class="k">Berhasil</div><div class="v">${fmt(r.succeeded)} / ${fmt(r.active_steps)}</div></div>
+        <div class="stat ${r.failed ? 'warn' : ''}"><div class="k">Gagal</div><div class="v">${fmt(r.failed)}</div></div>
+        <div class="stat"><div class="k">Dilewati</div><div class="v">${fmt(r.skipped)}</div></div>
+        <div class="stat"><div class="k">Total ditulis</div><div class="v">${fmt(r.total_rows_written)}</div></div>
+        <div class="stat"><div class="k">Durasi</div><div class="v">${dur(r.duration_ms)}</div></div>
+      </div>
+      <div class="table-wrap" style="max-height:420px"><table>
+        <thead><tr><th>#</th><th>Langkah &amp; Tabel</th><th>Hasil</th><th>Ditulis</th><th>Durasi</th><th>Keterangan</th></tr></thead>
+        <tbody>${rows}</tbody>
+      </table></div>
+      <p class="hint" style="margin-top:10px">Laporan gabungan: <span class="mono">${esc(r.report_path || '-')}</span></p>
+    </div>`;
+}
+
+$('pl-filter').addEventListener('input', plRenderList);
+$('pl-refresh').onclick = (e) => busy(e.currentTarget, loadPipelines);
+$('pl-new').onclick = () => {
+  pl.id = null;
+  pl.draft = plNewDraft();
+  $('pl-result').innerHTML = '';
+  plRenderList();
+  plRenderEditor();
+  $('pl-name').focus();
+};
+$('pl-list').addEventListener('click', (e) => {
+  const it = e.target.closest('[data-pl-id]');
+  if (it) plSelect(it.dataset.plId);
+});
+$('pl-stop-err').addEventListener('change', () => {
+  if (!pl.draft) return;
+  pl.draft.stop_on_error = $('pl-stop-err').checked;
+  plInvalidatePreflight();
+});
+$('pl-add-btn').onclick = () => {
+  const id = $('pl-add-sel').value;
+  if (!id) return fail('Pilih pemetaan tersimpan terlebih dahulu.');
+  if (!pl.draft) pl.draft = plNewDraft();
+  pl.draft.steps.push({ mapping_id: id, enabled: true });
+  plInvalidatePreflight();
+  plRenderSteps();
+};
+$('pl-add-all').onclick = () => {
+  if (!tr.saved.length) return fail('Belum ada pemetaan tersimpan.');
+  if (!pl.draft) pl.draft = plNewDraft();
+  const have = new Set(pl.draft.steps.map((s) => s.mapping_id));
+  let added = 0;
+  for (const m of tr.saved) {
+    if (!have.has(m.id)) { pl.draft.steps.push({ mapping_id: m.id, enabled: true }); added++; }
+  }
+  if (!added) return toast('Semua pemetaan tersimpan sudah ada di pipeline ini.');
+  plInvalidatePreflight();
+  plRenderSteps();
+  toast(`${added} pemetaan ditambahkan ke pipeline.`, 'ok');
+};
+$('pl-steps').addEventListener('change', (e) => {
+  const en = e.target.closest('[data-pl-en]');
+  if (!en || !pl.draft) return;
+  pl.draft.steps[Number(en.dataset.plEn)].enabled = en.checked;
+  plInvalidatePreflight();
+  plRenderSteps();
+});
+const plOpenMapping = safe(async (id) => { await trLoadSavedList(); await go('transfer'); await trOpenSaved(id); });
+$('pl-steps').addEventListener('click', (e) => {
+  if (!pl.draft) return;
+  const up = e.target.closest('[data-pl-up]');
+  if (up) {
+    const i = Number(up.dataset.plUp);
+    if (i > 0) [pl.draft.steps[i - 1], pl.draft.steps[i]] = [pl.draft.steps[i], pl.draft.steps[i - 1]];
+    plInvalidatePreflight();
+    plRenderSteps();
+    return;
+  }
+  const dn = e.target.closest('[data-pl-dn]');
+  if (dn) {
+    const i = Number(dn.dataset.plDn);
+    if (i < pl.draft.steps.length - 1) [pl.draft.steps[i], pl.draft.steps[i + 1]] = [pl.draft.steps[i + 1], pl.draft.steps[i]];
+    plInvalidatePreflight();
+    plRenderSteps();
+    return;
+  }
+  const rm = e.target.closest('[data-pl-rm]');
+  if (rm) {
+    pl.draft.steps.splice(Number(rm.dataset.plRm), 1);
+    plInvalidatePreflight();
+    plRenderSteps();
+    return;
+  }
+  const op = e.target.closest('[data-pl-open]');
+  if (op) plOpenMapping(op.dataset.plOpen);
+});
+$('pl-result').addEventListener('click', (e) => {
+  const op = e.target.closest('[data-pl-open]');
+  if (op) plOpenMapping(op.dataset.plOpen);
+});
+$('pl-save').onclick = (e) => busy(e.currentTarget, plSave);
+$('pl-dup').onclick = () => {
+  if (!pl.draft) return;
+  pl.id = null;
+  pl.draft.id = '';
+  pl.draft.name = ($('pl-name').value.trim() || 'Pipeline') + ' (salinan)';
+  plRenderList();
+  plRenderEditor();
+  toast('Salinan pipeline dibuat. Klik Simpan untuk menyimpannya.');
+};
+$('pl-del').onclick = () => busy($('pl-del'), async () => {
+  if (!pl.draft?.id) return;
+  const name = pl.draft.name;
+  const ok = await dialog({
+    title: 'Hapus pipeline?',
+    body: `<p>Pipeline <b>${esc(name)}</b> dihapus dari daftar. Pemetaan tersimpan &amp; database tidak terpengaruh.</p>`,
+    yes: 'Hapus',
+    danger: true,
+  });
+  if (!ok) return;
+  await api('pipeline_delete', { id: pl.draft.id });
+  pl.id = null;
+  pl.draft = plNewDraft();
+  $('pl-result').innerHTML = '';
+  await loadPipelines();
+  toast(`Pipeline "${name}" dihapus.`, 'info');
+});
+$('pl-preflight').onclick = (e) => busy(e.currentTarget, async () => {
+  if (!pl.draft?.steps.length) throw 'Tambahkan minimal satu pemetaan.';
+  if (!pl.draft.steps.some((s) => s.enabled)) throw 'Aktifkan minimal satu langkah.';
+  showProgress('Validasi pipeline…', 'Memeriksa seluruh langkah aktif…');
+  let r;
+  try { r = await api('preflight_pipeline', { req: { steps: pl.draft.steps, deep: true } }); }
+  finally { hideProgress(); }
+  plRenderSteps(r);
+  plRenderPreflightResult(r);
+  if (r.can_run) {
+    pl.preflight = r;
+    pl.preflightSnap = plSnapDraft();
+    $('pl-run').disabled = false;
+    $('pl-run-hint').textContent = `Semua ${r.ready_steps} langkah aktif lolos validasi (${fmt(r.total_source_rows)} baris). Siap dijalankan.`;
+  } else {
+    plInvalidatePreflight();
+    $('pl-run-hint').textContent = `${r.failed_steps} langkah bermasalah — perbaiki pemetaannya lalu validasi ulang.`;
+  }
+  $('pl-result').scrollIntoView({ behavior: 'smooth', block: 'start' });
+});
+$('pl-run').onclick = async () => {
+  if (!pl.preflight || pl.preflightSnap !== plSnapDraft()) {
+    plInvalidatePreflight();
+    return fail('Urutan/opsi pipeline berubah sejak validasi — validasi ulang dulu.');
+  }
+  const pf = pl.preflight;
+  const name = $('pl-name').value.trim() || pl.draft?.name || 'Batch Pipeline';
+  const stopErr = $('pl-stop-err').checked;
+  const ackParts = [];
+  if (pf.has_truncate) ackParts.push('tabel tujuan pada langkah bertanda TRUNCATE akan dikosongkan');
+  if (pf.total_excluded) ackParts.push(`${fmt(pf.total_excluded)} baris bermasalah akan dilewati`);
+  const ok = await dialog({
+    title: `Jalankan pipeline "${name}"?`,
+    body: `<ul>
+      <li><b>${fmt(pf.active_steps)}</b> langkah aktif · total <b>${fmt(pf.total_source_rows)}</b> baris sumber</li>
+      <li>Penanganan error: <b>${stopErr ? 'Berhenti di error pertama' : 'Catat error &amp; lanjut langkah berikutnya'}</b></li>
+      ${pf.has_truncate ? '<li class="danger-text"><b>Ada langkah dengan opsi Kosongkan tabel tujuan (TRUNCATE).</b></li>' : ''}
+      ${pf.total_excluded ? `<li class="danger-text"><b>Total ${fmt(pf.total_excluded)} baris dilewati</b> karena opsi lewati baris bermasalah.</li>` : ''}
+    </ul>`,
+    ack: ackParts.length ? `Saya paham ${ackParts.join(' dan ')}` : null,
+    yes: 'Jalankan Pipeline',
+    danger: pf.has_truncate,
+  });
+  if (!ok) return;
+  showProgress('Menjalankan Batch Pipeline…', `${pf.active_steps} langkah…`);
+  try {
+    const r = await api('run_pipeline', {
+      spec: {
+        id: pl.draft.id || '',
+        name,
+        stop_on_error: stopErr,
+        steps: pl.draft.steps,
+        confirm_overwrite: !!pf.has_truncate,
+        confirm_skip: (pf.total_excluded || 0) > 0,
+      },
+    });
+    renderPipelineReport(r, $('pl-result'));
+    plInvalidatePreflight();
+    toast(r.ok ? `Pipeline "${r.pipeline_name}" selesai.` : `Pipeline selesai: ${r.verdict}.`, r.ok ? 'ok' : 'err');
+  } catch (e) { fail(e); }
+  finally { hideProgress(); }
+};
+
 let lastPreflight = null;
 function invalidatePreflight() {
   lastPreflight = null;
   $('tr-run').disabled = true;
+  if ($('tr-st-run')) $('tr-st-run').disabled = true;
   $('tr-run-hint').textContent = 'Jalankan Validasi Penuh dulu. Tombol transfer aktif bila tidak ada error.';
+  trRenderSticky();
 }
 
 async function preflight(deep, btn) {
@@ -2536,6 +3032,23 @@ async function preflight(deep, btn) {
     finally { if (deep) hideProgress(); }
     const ne = r.issues.filter((i) => i.level === 'error').length;
     const nw = r.issues.filter((i) => i.level === 'warn').length;
+    tr.issueCols = {};
+    for (const iss of r.issues) {
+      if (iss.level !== 'error' && iss.level !== 'warn') continue;
+      const obj = String(iss.object || '');
+      const col = obj.includes('.') ? obj.split('.').slice(1).join('.') : obj;
+      if (!col) continue;
+      if (iss.level === 'error' || tr.issueCols[col] !== 'error') tr.issueCols[col] = iss.level;
+    }
+    $$('#tr-mapping tr').forEach((row) => {
+      const lv = tr.issueCols[row.dataset.name];
+      row.classList.toggle('has-error', lv === 'error');
+      row.classList.toggle('has-issue', lv === 'warn');
+    });
+    const mapped = tr.tgtCols.filter((t) => tr.map[t.name]?.mode).length;
+    const missing = tr.tgtCols.filter((t) => isRequired(t) && !tr.map[t.name]?.mode).length;
+    trUpdateChips(mapped, missing);
+    trApplyMapFilter();
     $('tr-result').innerHTML = `
       <div class="card">
         <div class="verdict ${ne ? 'err' : nw ? 'warn' : 'ok'}">
@@ -2558,13 +3071,21 @@ async function preflight(deep, btn) {
       lastPreflight = { spec: JSON.stringify(spec), rows: r.source_rows, target: r.target_rows, excluded: r.rows_excluded || 0 };
       $('tr-run').disabled = false;
       $('tr-run-hint').textContent = `Validasi lolos (${fmt(r.source_rows)} baris). Transfer siap dijalankan.`;
+      trRenderSticky(`<span class="badge ok">✓ Lolos validasi (${fmt(r.source_rows)} baris)</span>${nw ? ` <span class="badge warn">${nw} peringatan</span>` : ''}`);
     } else {
       invalidatePreflight();
-      if (deep) $('tr-run-hint').textContent = 'Perbaiki error di atas lalu validasi ulang.';
+      if (deep) {
+        $('tr-run-hint').textContent = 'Perbaiki error di atas lalu validasi ulang.';
+        trRenderSticky(`<span class="badge err">✕ ${ne} error</span>${nw ? ` <span class="badge warn">${nw} peringatan</span>` : ''} · klik item di panel hasil untuk langsung melompat`);
+      }
     }
     $('tr-result').scrollIntoView({ behavior: 'smooth', block: 'start' });
   });
 }
+$('tr-st-save').onclick = () => $('tr-save').click();
+$('tr-st-fast').onclick = () => $('tr-preview-fast').click();
+$('tr-st-preview').onclick = () => $('tr-preview').click();
+$('tr-st-run').onclick = () => $('tr-run').click();
 $('tr-result').addEventListener('click', (e) => {
   if (e.target.closest('[data-skip-csv]') && tr.lastRunSpec) safe(() => trExportSkipped(tr.lastRunSpec))();
 });
@@ -2878,12 +3399,13 @@ function renderDump(r, target) {
 
 /* ------------------------------------------------------------- Laporan */
 const reportKind = (f) => {
-  const k = f.startsWith('transfer_') ? ['TRANSFER', 'acc'] : f.startsWith('clone_') ? ['CLONE', 'ok']
-    : f.startsWith('merge_') ? ['GABUNG', 'ok'] : f.startsWith('audit_') ? ['AUDIT', 'info']
-    : f.startsWith('export_') ? ['EXPORT', 'info'] : f.startsWith('import_') ? ['IMPORT', 'acc'] : ['', ''];
+  const k = f.startsWith('transfer_') ? ['TRANSFER', 'acc'] : f.startsWith('pipeline_') ? ['PIPELINE', 'acc']
+    : f.startsWith('clone_') ? ['CLONE', 'ok'] : f.startsWith('merge_') ? ['GABUNG', 'ok']
+    : f.startsWith('audit_') ? ['AUDIT', 'info'] : f.startsWith('export_') ? ['EXPORT', 'info']
+    : f.startsWith('import_') ? ['IMPORT', 'acc'] : ['', ''];
   return `<span class="badge ${k[1]}">${k[0]}</span>`;
 };
-const reportName = (f) => f.replace(/^(transfer|clone|merge|audit|export|import)_/, '').replace(/\.json$/, '');
+const reportName = (f) => f.replace(/^(transfer|pipeline|clone|merge|audit|export|import)_/, '').replace(/\.json$/, '');
 let reportsAll = [];
 
 async function loadReports() {
@@ -2909,6 +3431,7 @@ async function openReport(file) {
   const r = await api('read_report', { file });
   const view = $('report-view');
   if (r.kind === 'transfer') renderTransferReport(r, view);
+  else if (r.kind === 'pipeline') renderPipelineReport(r, view);
   else if (r.kind === 'clone' || r.kind === 'merge') renderClone(r, view);
   else if (r.kind === 'audit') renderAudit(r, view);
   else if (r.kind === 'export' || r.kind === 'import') renderDump(r, view);
@@ -2918,7 +3441,11 @@ async function openReport(file) {
 /* =====================================================================
    DB Designer
    ===================================================================== */
-const ds = { conn: '', db: '', table: null, meta: null, design: null, base: null, tab: 'cols', dataOffset: 0, refCols: {}, metaCache: {}, kind: 'TABLE', obj: null, dbOpen: true };
+const ds = {
+  conn: '', db: '', table: null, meta: null, design: null, base: null, tab: 'cols',
+  dataOffset: 0, dataSortCol: '', dataSortDir: '', dataFilterCol: '', dataFilterOp: 'contains', dataFilterVal: '',
+  refCols: {}, metaCache: {}, kind: 'TABLE', obj: null, dbOpen: true,
+};
 const NUMERIC = ['TINYINT', 'SMALLINT', 'MEDIUMINT', 'INT', 'INTEGER', 'BIGINT', 'DECIMAL', 'NUMERIC', 'FLOAT', 'DOUBLE', 'REAL'];
 const DATETIME = ['TIMESTAMP', 'DATETIME'];
 const TYPE_GROUPS = [
@@ -2968,9 +3495,11 @@ $('ds-refresh-db').onclick = (e) => busy(e.currentTarget, () => refreshConn(ds.c
 async function dsConnChanged() {
   ds.conn = $('ds-conn').value;
   ds.db = ''; ds.table = null; ds.design = null; ds.base = null; ds.refCols = {}; ds.obj = null;
+  ds.dataSortCol = ''; ds.dataSortDir = ''; ds.dataFilterCol = ''; ds.dataFilterOp = 'contains'; ds.dataFilterVal = '';
   $('ds-tables').innerHTML = ''; $('ds-tables-head').hidden = true;
   dsDbPane(false);
   dsEmptyEditor();
+  renderEnvIndicators();
   if (!ds.conn) return;
   $('ds-dbs').innerHTML = '<div class="empty">Memuat…</div>';
   try {
@@ -3026,7 +3555,11 @@ $('ds-dbs').addEventListener('click', (e) => {
 
 async function dsSelectDb(dbName, force = false) {
   if (dbName !== ds.db && !(await dsConfirmDiscard())) return;
-  if (dbName !== ds.db) { ds.design = null; ds.base = null; ds.table = null; ds.obj = null; dsEmptyEditor(); }
+  if (dbName !== ds.db) {
+    ds.design = null; ds.base = null; ds.table = null; ds.obj = null;
+    ds.dataSortCol = ''; ds.dataSortDir = ''; ds.dataFilterCol = ''; ds.dataFilterOp = 'contains'; ds.dataFilterVal = '';
+    dsEmptyEditor();
+  }
   ds.db = dbName;
   ds.refCols = {};
   dsRenderDbs();
@@ -3067,14 +3600,17 @@ async function dsShow() {
   return currentView === 'designer';
 }
 
-async function dsOpenTable(name) {
+async function dsOpenTable(name, opts = {}) {
   if (!(await dsShow())) return;
-  if (name === ds.table && ds.design && !ds.obj) return;
-  if (!(await dsConfirmDiscard())) return;
+  if (name === ds.table && ds.design && !ds.obj && !opts.keepFilter) return;
+  if (name !== ds.table && !(await dsConfirmDiscard())) return;
   $('ds-editor').innerHTML = '<div class="card muted">Memuat struktur tabel…</div>';
   const design = await api('designer_load', { connId: ds.conn, dbName: ds.db, table: name });
   ds.obj = null;
   ds.table = name; ds.design = design; ds.base = JSON.stringify(design); ds.dataOffset = 0;
+  if (!opts.keepFilter) {
+    ds.dataSortCol = ''; ds.dataSortDir = ''; ds.dataFilterCol = ''; ds.dataFilterOp = 'contains'; ds.dataFilterVal = '';
+  }
   if (ds.tab === 'ddl' || ds.tab === 'data') { /* tetap */ } else ds.tab = 'cols';
   dsRenderTables();
   dsRender();
@@ -3512,21 +4048,146 @@ function dataCell(v, isNum, extraCls = '', attrs = '') {
   return `<td class="mono ${isNum ? 'num' : ''} ${extraCls}" title="${esc(v.length > 4000 ? v.slice(0, 4000) + '…' : v)}" ${attrs}>${esc(cellText(one))}</td>`;
 }
 
+function attachColResize(tableEl) {
+  if (!tableEl) return;
+  let moved = false;
+  tableEl._wasResizing = () => moved;
+  $$('thead th', tableEl).forEach((th) => {
+    if (th.classList.contains('rn') || !th.textContent.trim()) return;
+    if (th.querySelector('.col-resizer')) return;
+    const h = document.createElement('span');
+    h.className = 'col-resizer';
+    h.title = 'Seret untuk mengubah lebar kolom';
+    th.appendChild(h);
+    h.addEventListener('mousedown', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      moved = false;
+      if (!tableEl.classList.contains('col-resized')) {
+        $$('thead th', tableEl).forEach((c) => { c.style.width = `${Math.max(44, Math.round(c.getBoundingClientRect().width))}px`; });
+        tableEl.classList.add('col-resized');
+      }
+      const startX = e.clientX;
+      const startW = th.getBoundingClientRect().width;
+      const onMove = (ev) => {
+        moved = true;
+        th.style.width = `${Math.max(60, Math.round(startW + ev.clientX - startX))}px`;
+      };
+      const onUp = () => {
+        document.removeEventListener('mousemove', onMove);
+        document.removeEventListener('mouseup', onUp);
+        setTimeout(() => { moved = false; }, 40);
+      };
+      document.addEventListener('mousemove', onMove);
+      document.addEventListener('mouseup', onUp);
+    });
+  });
+}
+
+async function pickSaveTabularPath(fileFmt, baseName) {
+  const dir = await api('default_export_dir').catch(() => '');
+  const clean = (baseName || 'data').replace(/[^\w.-]/g, '_');
+  const def = `${dir ? dir.replace(/\/$/, '') + '/' : ''}${clean}_${dumpStamp()}.${fileFmt}`;
+  const filters = fileFmt === 'xlsx' ? [{ name: 'Excel (.xlsx)', extensions: ['xlsx'] }] : [{ name: 'CSV (.csv)', extensions: ['csv'] }];
+  const picked = await nativeFileDialog('save', { title: `Simpan sebagai ${fileFmt.toUpperCase()}`, defaultPath: def, filters });
+  if (picked) return picked;
+  const ok = await dialog({
+    title: `Simpan sebagai ${fileFmt.toUpperCase()}`,
+    body: trPathField('txp-path', def),
+    yes: 'Simpan',
+  });
+  if (!ok) return null;
+  const p = $('txp-path').value.trim();
+  if (!p) throw 'Path file wajib diisi.';
+  return p;
+}
+
+async function exportRowsViaDialog(fileFmt, columns, rows, baseName) {
+  const path = await pickSaveTabularPath(fileFmt, baseName);
+  if (!path) return;
+  let r;
+  try {
+    r = await api('export_rows_tabular', { spec: { path, format: fileFmt, sheet_name: baseName || 'Hasil', delimiter: ',', bom: true, columns, rows, overwrite: false } });
+  } catch (e) {
+    if (!/sudah ada/.test(String(e))) throw e;
+    if (!(await dialog({ title: 'Timpa file?', body: `<p>${esc(String(e))} Timpa file tersebut?</p>`, yes: 'Timpa', danger: true }))) return;
+    r = await api('export_rows_tabular', { spec: { path, format: fileFmt, sheet_name: baseName || 'Hasil', delimiter: ',', bom: true, columns, rows, overwrite: true } });
+  }
+  toast(`${fmt(r.rows)} baris diekspor ke ${r.path} (${bytes(r.bytes)}).`, 'ok');
+}
+
+async function exportTableViaDialog(fileFmt, connId, dbName, table, opts = {}) {
+  const path = await pickSaveTabularPath(fileFmt, table);
+  if (!path) return;
+  const spec = {
+    conn_id: connId, db_name: dbName, table, path, format: fileFmt,
+    delimiter: ',', bom: true,
+    where_clause: opts.where_clause || '',
+    sort_col: opts.sort_col || '', sort_dir: opts.sort_dir || '',
+    filter_col: opts.filter_col || '', filter_op: opts.filter_op || '', filter_val: opts.filter_val || '',
+    overwrite: false,
+  };
+  showProgress(`Export ${fileFmt.toUpperCase()}…`, `${dbName}.${table}`);
+  let r;
+  try {
+    r = await api('export_table_tabular', { spec });
+  } catch (e) {
+    if (!/sudah ada/.test(String(e))) throw e;
+    hideProgress();
+    if (!(await dialog({ title: 'Timpa file?', body: `<p>${esc(String(e))} Timpa file tersebut?</p>`, yes: 'Timpa', danger: true }))) return;
+    showProgress(`Export ${fileFmt.toUpperCase()}…`, `${dbName}.${table}`);
+    r = await api('export_table_tabular', { spec: { ...spec, overwrite: true } });
+  } finally {
+    hideProgress();
+  }
+  toast(`${fmt(r.rows)} baris (${fmt(r.columns)} kolom) diekspor ke ${r.path} (${bytes(r.bytes)}).`, 'ok');
+}
+
 async function dataView(targetId, table, stillHere, rerender) {
   const limit = ls.get('data.limit', 100);
   $(targetId).innerHTML = '<div class="muted">Memuat data…</div>';
   let page;
-  try { page = await api('table_data', { connId: ds.conn, dbName: ds.db, table, offset: ds.dataOffset, limit }); }
-  catch (e) { $(targetId).innerHTML = `<div class="callout err">${esc(e)}</div>`; return; }
+  try {
+    page = await api('table_data', {
+      connId: ds.conn, dbName: ds.db, table, offset: ds.dataOffset, limit,
+      sortCol: ds.dataSortCol, sortDir: ds.dataSortDir,
+      filterCol: ds.dataFilterCol, filterOp: ds.dataFilterOp, filterVal: ds.dataFilterVal,
+    });
+  } catch (e) { $(targetId).innerHTML = `<div class="callout err">${esc(e)}</div>`; return; }
   if (!stillHere() || !$(targetId)) return;
   const est = (cache.tables[ds.conn + '|' + ds.db] || []).find((t) => t.name === table)?.rows_estimate;
   const types = Object.fromEntries((ds.design?.columns || []).map((c) => [c.name, c.data_type + (c.length ? `(${c.length})` : '')]));
   const num = numericCols(page.columns, page.rows);
   const from = page.rows.length ? page.offset + 1 : 0, to = page.offset + page.rows.length;
+  const hasFilter = !!(ds.dataFilterVal || ds.dataFilterOp === 'is_null' || ds.dataFilterOp === 'not_null');
+  const fops = [
+    ['contains', 'mengandung'],
+    ['starts', 'diawali'],
+    ['eq', 'sama dengan (=)'],
+    ['neq', 'tidak sama (!=)'],
+    ['gt', 'lebih dari (>)'],
+    ['lt', 'kurang dari (<)'],
+    ['is_null', 'IS NULL'],
+    ['not_null', 'IS NOT NULL'],
+  ];
+  const needVal = ds.dataFilterOp !== 'is_null' && ds.dataFilterOp !== 'not_null';
   $(targetId).innerHTML = `
+    <div class="data-filter-bar">
+      <select id="ds-fcol" title="Kolom filter">
+        <option value="">Semua kolom</option>
+        ${page.columns.map((c) => `<option value="${esc(c)}" ${c === ds.dataFilterCol ? 'selected' : ''}>${esc(c)}</option>`).join('')}
+      </select>
+      <select id="ds-fop" title="Operator filter">
+        ${fops.map(([k, l]) => `<option value="${k}" ${k === ds.dataFilterOp ? 'selected' : ''}>${l}</option>`).join('')}
+      </select>
+      <input id="ds-fval" value="${esc(ds.dataFilterVal)}" placeholder="Nilai filter…" ${needVal ? '' : 'hidden'}>
+      <button class="btn small primary" type="button" id="ds-fapply">Terapkan</button>
+      <button class="btn small ghost" type="button" id="ds-freset" ${hasFilter || ds.dataSortCol ? '' : 'disabled'}>Reset</button>
+      ${page.total_filtered != null ? `<span class="badge info">${fmt(page.total_filtered)} cocok</span>` : ''}
+    </div>
     <div class="data-bar">
       <button class="btn small" id="ds-prev" ${ds.dataOffset ? '' : 'disabled'} title="Halaman sebelumnya">←</button>
-      <span class="small"><b>${fmt(from)}–${fmt(to)}</b>${est ? ` <span class="muted">dari ±${fmt(Math.max(est, to))} baris</span>` : ''}</span>
+      <span class="small"><b>${fmt(from)}–${fmt(to)}</b>${page.total_filtered != null ? ` <span class="muted">dari ${fmt(page.total_filtered)} cocok</span>` : est ? ` <span class="muted">dari ±${fmt(Math.max(est, to))} baris</span>` : ''}</span>
       <button class="btn small" id="ds-next" ${page.has_more ? '' : 'disabled'} title="Halaman berikutnya">→</button>
       <label class="inline-label small muted">per halaman
         <select id="ds-limit" class="slim-select">${[50, 100, 250, 500, 1000].map((n) => `<option ${n === limit ? 'selected' : ''}>${n}</option>`).join('')}</select>
@@ -3534,12 +4195,51 @@ async function dataView(targetId, table, stillHere, rerender) {
       <span class="spacer"></span>
       <span class="badge" title="Tab ini hanya membaca data">HANYA BACA</span>
       <button class="btn small" id="ds-copy-page" ${page.rows.length ? '' : 'disabled'}>Salin halaman</button>
+      <button class="btn small" id="ds-exp-csv" title="Ekspor seluruh hasil tabel/filter ini ke CSV">CSV</button>
+      <button class="btn small" id="ds-exp-xlsx" title="Ekspor seluruh hasil tabel/filter ini ke Excel (.xlsx)">Excel</button>
       <button class="btn small" id="ds-open-query" title="Buka di SQL Query — data bisa diedit langsung di grid">⌨ Buka di SQL Query</button>
     </div>
     <div class="table-wrap data"><table class="data-table">
-      <thead><tr><th class="rn">#</th>${page.columns.map((c, i) => `<th class="${num[i] ? 'num' : ''}" title="${esc(types[c] || '')}">${esc(c)}${types[c] ? `<span class="ty">${esc(types[c].toLowerCase())}</span>` : ''}</th>`).join('')}</tr></thead>
-      <tbody>${page.rows.map((r, i) => `<tr><td class="rn">${fmt(page.offset + i + 1)}</td>${r.map((v, c) => dataCell(v, num[c])).join('')}</tr>`).join('') || `<tr><td colspan="${page.columns.length + 1}" class="muted">Tabel kosong.</td></tr>`}</tbody>
+      <thead><tr><th class="rn">#</th>${page.columns.map((c, i) => {
+        const ind = page.sort_col === c ? `<span class="sort-ind">${page.sort_dir === 'DESC' ? '▼' : '▲'}</span>` : '';
+        return `<th class="sortable ${num[i] ? 'num' : ''}" data-sort="${esc(c)}" title="${esc((types[c] ? types[c] + ' · ' : '') + 'Klik untuk urutkan')}">${esc(c)}${ind}${types[c] ? `<span class="ty">${esc(types[c].toLowerCase())}</span>` : ''}</th>`;
+      }).join('')}</tr></thead>
+      <tbody>${page.rows.map((r, i) => `<tr><td class="rn">${fmt(page.offset + i + 1)}</td>${r.map((v, c) => dataCell(v, num[c])).join('')}</tr>`).join('') || `<tr><td colspan="${page.columns.length + 1}" class="muted">Tidak ada data.</td></tr>`}</tbody>
     </table></div>`;
+
+  const dt = $(targetId).querySelector('table.data-table');
+  attachColResize(dt);
+  $$('th[data-sort]', dt).forEach((th) => th.addEventListener('click', (e) => {
+    if (e.target.closest('.col-resizer') || dt._wasResizing?.()) return;
+    const col = th.dataset.sort;
+    if (ds.dataSortCol !== col) { ds.dataSortCol = col; ds.dataSortDir = 'ASC'; }
+    else if (ds.dataSortDir === 'ASC') { ds.dataSortDir = 'DESC'; }
+    else { ds.dataSortCol = ''; ds.dataSortDir = ''; }
+    ds.dataOffset = 0;
+    rerender();
+  }));
+
+  const applyFilter = () => {
+    ds.dataFilterCol = $('ds-fcol').value;
+    ds.dataFilterOp = $('ds-fop').value;
+    ds.dataFilterVal = $('ds-fval').value;
+    ds.dataOffset = 0;
+    rerender();
+  };
+  $('ds-fop').onchange = () => {
+    const op = $('ds-fop').value;
+    const need = op !== 'is_null' && op !== 'not_null';
+    $('ds-fval').hidden = !need;
+    if (!need) { ds.dataFilterCol = $('ds-fcol').value; ds.dataFilterOp = op; ds.dataOffset = 0; rerender(); }
+  };
+  $('ds-fapply').onclick = applyFilter;
+  $('ds-fval').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); applyFilter(); } });
+  $('ds-freset').onclick = () => {
+    ds.dataSortCol = ''; ds.dataSortDir = ''; ds.dataFilterCol = ''; ds.dataFilterOp = 'contains'; ds.dataFilterVal = '';
+    ds.dataOffset = 0;
+    rerender();
+  };
+
   $('ds-prev').onclick = () => { ds.dataOffset = Math.max(0, ds.dataOffset - limit); rerender(); };
   $('ds-next').onclick = () => { ds.dataOffset += limit; rerender(); };
   $('ds-limit').onchange = (e) => { ls.set('data.limit', Number(e.target.value)); ds.dataOffset = 0; rerender(); };
@@ -3548,6 +4248,9 @@ async function dataView(targetId, table, stillHere, rerender) {
     const tsv = [page.columns.join('\t'), ...page.rows.map((r) => r.map(clean).join('\t'))].join('\n');
     navigator.clipboard.writeText(tsv).then(() => toast(`${fmt(page.rows.length)} baris disalin — bisa ditempel ke Excel/Numbers.`), () => fail('Gagal menyalin.'));
   };
+  const expOpts = { sort_col: ds.dataSortCol, sort_dir: ds.dataSortDir, filter_col: ds.dataFilterCol, filter_op: ds.dataFilterOp, filter_val: ds.dataFilterVal };
+  $('ds-exp-csv').onclick = () => safe(() => exportTableViaDialog('csv', ds.conn, ds.db, table, expOpts))();
+  $('ds-exp-xlsx').onclick = () => safe(() => exportTableViaDialog('xlsx', ds.conn, ds.db, table, expOpts))();
   $('ds-open-query').onclick = () => qOpenWith(ds.conn, ds.db, `SELECT *\nFROM ${qid(table)}\nLIMIT ${limit} OFFSET ${ds.dataOffset};`).catch(fail);
 }
 
@@ -3592,21 +4295,28 @@ async function dsSave() {
   });
 }
 
-async function dsDropTable() {
-  const d = ds.design;
-  const t = (cache.tables[ds.conn + '|' + ds.db] || []).find((x) => x.name === d.original);
+async function dsDropTableNamed(tableName) {
+  if (!tableName || !ds.conn || !ds.db) return;
+  if (ds.table === tableName && isDirty() && !(await dsConfirmDiscard())) return;
+  const t = (cache.tables[ds.conn + '|' + ds.db] || []).find((x) => x.name === tableName);
   const ok = await dialog({
-    title: `Hapus tabel ${d.original}?`,
-    body: `<div class="callout err">⚠ Tabel <b>${esc(ds.db)}.${esc(d.original)}</b>${t ? ` (~${fmt(t.rows_estimate)} baris)` : ''} beserta seluruh datanya akan dihapus permanen.</div>`,
-    typeWord: d.original, yes: 'Hapus Tabel', danger: true,
+    title: `Hapus tabel ${tableName}?`,
+    body: `<div class="callout err">⚠ Tabel <b>${esc(ds.db)}.${esc(tableName)}</b>${t ? ` (~${fmt(t.rows_estimate)} baris)` : ''} beserta seluruh datanya akan dihapus permanen.</div>`,
+    typeWord: tableName, yes: 'Hapus Tabel', danger: true,
   });
   if (!ok) return;
-  await api('drop_table', { connId: ds.conn, dbName: ds.db, table: d.original, confirm: d.original });
-  toast(`Tabel ${d.original} dihapus.`, 'ok');
-  ds.design = null; ds.base = null; ds.table = null;
+  await api('drop_table', { connId: ds.conn, dbName: ds.db, table: tableName, confirm: tableName });
+  toast(`Tabel ${tableName} dihapus.`, 'ok');
+  if (ds.table === tableName || ds.design?.original === tableName) {
+    ds.design = null; ds.base = null; ds.table = null;
+    dsEmptyEditor();
+  }
   await getTables(ds.conn, ds.db, true);
   dsRenderTables();
-  dsEmptyEditor();
+}
+
+async function dsDropTable() {
+  if (ds.design?.original) return dsDropTableNamed(ds.design.original);
 }
 
 /* =====================================================================
@@ -4406,7 +5116,7 @@ function qModeClass() {
 }
 $('q-mode').addEventListener('change', () => { qs.mode = $('q-mode').value; qModeClass(); qPersist(); });
 $('q-max').addEventListener('change', () => { qs.max = $('q-max').value; qPersist(); });
-$('q-conn').addEventListener('change', safe(() => { qs.conn = $('q-conn').value; qs.db = ''; return qApplyConn(qs); }));
+$('q-conn').addEventListener('change', safe(() => { qs.conn = $('q-conn').value; qs.db = ''; renderEnvIndicators(); return qApplyConn(qs); }));
 $('q-db').addEventListener('change', () => { qs.db = $('q-db').value; qRenderTabs(); qPersist(); });
 
 onConnRefresh(async (connId) => { if (qs && qs.conn === connId) await qApplyConn(qs); });
@@ -4417,6 +5127,7 @@ async function qApplyConn(t) {
   const c = $('q-conn'), d = $('q-db');
   if (!t.conn || !conns.some((x) => x.id === t.conn)) t.conn = c.value || (conns.find((x) => x.role !== 'source') || conns[0]).id;
   if (c.value !== t.conn) { c.value = t.conn; syncCombo(c); }
+  renderEnvIndicators();
   const tok = (t.applyTok = (t.applyTok || 0) + 1);
   const current = () => qs === t && t.applyTok === tok;   // hanya pemanggilan terakhir untuk tab aktif yang dipakai
   d.disabled = true;
@@ -4661,7 +5372,7 @@ function qRenderPanel() {
 
   $('q-res-panel').innerHTML = `
     <div class="res-sql" title="${esc(x.sql)}">${esc(x.sql)}</div>
-    <div class="res-meta">${meta.join(' · ')}${x.columns.length ? '<span class="spacer"></span><button class="btn small" id="q-copy">Salin hasil</button>' : ''}</div>
+    <div class="res-meta">${meta.join(' · ')}${x.columns.length ? '<span class="spacer"></span><button class="btn small" id="q-copy">Salin hasil</button><button class="btn small" id="q-exp-csv">CSV</button><button class="btn small" id="q-exp-xlsx">Excel</button>' : ''}</div>
     ${x.error ? `<div class="callout err" style="white-space:pre-wrap">${esc(x.error)}</div>` : ''}
     ${bar ? `<div class="grid-bar">${bar}</div>` : ''}
     ${x.columns.length ? `<div class="table-wrap data"><table class="datagrid data-table ${editing ? 'editing-grid' : ''}">
@@ -4669,6 +5380,7 @@ function qRenderPanel() {
       <tbody id="g-body">${body}${added}${!x.rows.length && !g.added.length ? `<tr><td colspan="${x.columns.length + 2}" class="muted">0 baris.</td></tr>` : ''}</tbody>
     </table></div>` : ''}`;
 
+  attachColResize($('q-res-panel').querySelector('table.data-table'));
   $('q-prev')?.addEventListener('click', () => qPage(-1).catch(fail));
   $('q-next')?.addEventListener('click', () => qPage(1).catch(fail));
   $('q-copy')?.addEventListener('click', () => {
@@ -4676,6 +5388,8 @@ function qRenderPanel() {
     const tsv = [x.columns.join('\t'), ...x.rows.map((r) => r.map(clean).join('\t'))].join('\n');
     navigator.clipboard.writeText(tsv).then(() => toast(`${fmt(x.rows.length)} baris disalin — bisa ditempel ke Excel/Numbers.`), () => fail('Gagal menyalin.'));
   });
+  $('q-exp-csv')?.addEventListener('click', () => safe(() => exportRowsViaDialog('csv', x.columns, x.rows, 'hasil_query'))());
+  $('q-exp-xlsx')?.addEventListener('click', () => safe(() => exportRowsViaDialog('xlsx', x.columns, x.rows, 'hasil_query'))());
   $('g-edit')?.addEventListener('click', () => {
     if (qs.inTx) return fail('Selesaikan transaksi terbuka (Commit/Rollback) dulu sebelum mengedit data di grid.');
     g.editing = true; qRenderPanel();
@@ -5118,6 +5832,1073 @@ applyTheme(currentTheme(), { save: false });
   }, { passive: true });
 })();
 
+/* ------------------------------------------------------------- Resizable Explorer */
+(function initExplorerResizer() {
+  const MIN_W = 210, MAX_W = 480, DEF_W = 272;
+  const applyW = (w, save = false) => {
+    const clamped = Math.min(MAX_W, Math.max(MIN_W, Math.round(Number(w) || DEF_W)));
+    document.documentElement.style.setProperty('--explorer-w', clamped + 'px');
+    if (save) ls.set('explorer.width', clamped);
+    return clamped;
+  };
+  applyW(ls.get('explorer.width', DEF_W), false);
+  const resizer = $('explorer-resizer');
+  const app = document.querySelector('.app');
+  if (!resizer || !app) return;
+  let dragging = false, lastW = DEF_W;
+  resizer.addEventListener('mousedown', (e) => {
+    if (e.button !== 0) return;
+    e.preventDefault();
+    dragging = true;
+    resizer.classList.add('dragging');
+    app.classList.add('resizing');
+  });
+  document.addEventListener('mousemove', (e) => {
+    if (!dragging) return;
+    lastW = applyW(e.clientX, false);
+  });
+  document.addEventListener('mouseup', () => {
+    if (!dragging) return;
+    dragging = false;
+    resizer.classList.remove('dragging');
+    app.classList.remove('resizing');
+    ls.set('explorer.width', lastW);
+  });
+  resizer.addEventListener('dblclick', () => { lastW = applyW(DEF_W, true); });
+})();
+
+/* ------------------------------------------------------------- Context Menu Explorer */
+let ctxActions = [];
+function closeCtxMenu() {
+  const m = $('ctx-menu');
+  if (!m || m.hidden) return;
+  m.hidden = true;
+  m.innerHTML = '';
+  ctxActions = [];
+}
+function openCtxMenu(x, y, header, items) {
+  const m = $('ctx-menu');
+  if (!m) return;
+  ctxActions = [];
+  const html = [header ? `<div class="ctx-head">${esc(header)}</div>` : ''];
+  for (const it of items) {
+    if (it === '-') { html.push('<div class="ctx-sep" role="separator"></div>'); continue; }
+    const idx = ctxActions.length;
+    ctxActions.push(it.run);
+    html.push(`<button class="ctx-item ${it.danger ? 'danger' : ''}" type="button" role="menuitem" data-ctx-i="${idx}">${esc(it.label)}</button>`);
+  }
+  m.innerHTML = html.join('');
+  m.hidden = false;
+  m.style.left = '0px';
+  m.style.top = '0px';
+  const r = m.getBoundingClientRect();
+  m.style.left = `${Math.max(6, Math.min(x, window.innerWidth - r.width - 8))}px`;
+  m.style.top = `${Math.max(6, Math.min(y, window.innerHeight - r.height - 8))}px`;
+}
+$('ctx-menu').addEventListener('click', (e) => {
+  const b = e.target.closest('[data-ctx-i]');
+  if (!b) return;
+  const fn = ctxActions[Number(b.dataset.ctxI)];
+  closeCtxMenu();
+  if (fn) Promise.resolve().then(fn).catch(fail);
+});
+$('ctx-menu').addEventListener('keydown', (e) => {
+  const items = $$('.ctx-item', $('ctx-menu'));
+  if (!items.length) return;
+  const i = items.indexOf(document.activeElement);
+  if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+    e.preventDefault();
+    items[(i + (e.key === 'ArrowDown' ? 1 : -1) + items.length) % items.length].focus();
+  }
+});
+document.addEventListener('click', (e) => { if (!e.target.closest('#ctx-menu')) closeCtxMenu(); });
+window.addEventListener('scroll', closeCtxMenu, true);
+window.addEventListener('resize', closeCtxMenu);
+
+function copyText(text, msg) {
+  if (!navigator.clipboard) return fail('Clipboard tidak tersedia.');
+  navigator.clipboard.writeText(text).then(() => toast(msg, 'ok'), () => fail('Gagal menyalin ke clipboard.'));
+}
+
+async function dumpOpenDb(connId, dbName) {
+  await go('dump');
+  dumpSetMode('export');
+  if (connId && [...$('dump-ex-conn').options].some((o) => o.value === connId)) {
+    $('dump-ex-conn').value = connId;
+    syncCombo($('dump-ex-conn'));
+  }
+  await fillDbSelect($('dump-ex-conn'), $('dump-ex-db'));
+  if (dbName && [...$('dump-ex-db').options].some((o) => o.value === dbName)) {
+    $('dump-ex-db').value = dbName;
+    syncCombo($('dump-ex-db'));
+  }
+  await dumpExDbChanged();
+}
+
+$('ds-tables').addEventListener('contextmenu', (e) => {
+  const it = e.target.closest('[data-table]');
+  if (!it || !ds.conn || !ds.db) return;
+  e.preventDefault();
+  const t = it.dataset.table;
+  openCtxMenu(e.clientX, e.clientY, `${ds.db}.${t}`, [
+    { label: 'Buka Struktur', run: () => { ds.tab = 'cols'; return dsOpenTable(t); } },
+    { label: 'Lihat Data', run: () => { ds.tab = 'data'; return dsOpenTable(t); } },
+    { label: 'Lihat DDL', run: () => { ds.tab = 'ddl'; return dsOpenTable(t); } },
+    { label: 'Buka di SQL Query (SELECT 100)', run: () => qOpenWith(ds.conn, ds.db, `SELECT * FROM ${qid(t)} LIMIT 100;`) },
+    '-',
+    { label: 'Jadikan Sumber Transfer Kustom', run: async () => { await go('transfer'); await trSelectSide('src', ds.conn, ds.db, t); await trLoadCols(); } },
+    { label: 'Jadikan Tujuan Transfer Kustom', run: async () => { await go('transfer'); await trSelectSide('tgt', ds.conn, ds.db, t); await trLoadCols(); } },
+    { label: 'Export CSV / Excel (.xlsx)…', run: () => tabularOpenExport(ds.conn, ds.db, t) },
+    { label: 'Salin Nama Tabel', run: () => copyText(t, `Disalin: ${t}`) },
+    '-',
+    { label: 'Hapus Tabel…', danger: true, run: () => dsDropTableNamed(t) },
+  ]);
+});
+
+$('ds-dbs').addEventListener('contextmenu', (e) => {
+  const it = e.target.closest('[data-db]');
+  if (!it || !ds.conn) return;
+  e.preventDefault();
+  const db = it.dataset.db;
+  openCtxMenu(e.clientX, e.clientY, db, [
+    { label: 'Buka Database', run: () => dsSelectDb(db) },
+    { label: 'Buka di SQL Query', run: async () => { await go('query'); await qSetConnDb(ds.conn, db); } },
+    { label: 'Cari di Database ini…', run: () => findOpenDb(ds.conn, db) },
+    { label: 'Bandingkan Skema…', run: () => diffOpenSrc(ds.conn, db) },
+    { label: 'Monitor Server…', run: () => monOpenConn(ds.conn) },
+    { label: 'Export Database (.sql)…', run: () => dumpOpenDb(ds.conn, db) },
+    { label: 'Salin Nama Database', run: () => copyText(db, `Disalin: ${db}`) },
+    '-',
+    { label: 'Hapus Database…', danger: true, run: () => dsDropDb(db) },
+  ]);
+});
+
+/* ------------------------------------------------------------- Command Palette (⌘K) */
+const CMDK_VIEWS = [
+  ['home', 'Beranda', 'Ringkasan alur & aktivitas', '⌘1'],
+  ['conn', 'Koneksi Database', 'Kelola koneksi & cek status server', '⌘2'],
+  ['designer', 'DB Designer', 'Edit struktur tabel, index, FK, & data', '⌘3'],
+  ['query', 'SQL Query', 'Editor SQL multi-tab, transaksi, grid edit', '⌘4'],
+  ['audit', 'Audit Upgrade', 'Cek kesiapan server sebelum upgrade', '⌘5'],
+  ['clone', 'Clone Database', 'Salin penuh database ke server tujuan', '⌘6'],
+  ['merge', 'Gabung Database', 'Konsolidasi multi-database dengan prefix', ''],
+  ['transfer', 'Transfer Kustom', 'Pemetaan kolom, ekspresi SQL & validasi', '⌘7'],
+  ['maps', 'Pemetaan Tersimpan', 'Daftar konfigurasi transfer yang disimpan', ''],
+  ['pipeline', 'Batch Pipeline', 'Jalankan banyak pemetaan tersimpan berurutan', ''],
+  ['dump', 'Export / Import Database', 'Cadangkan & muat file .sql / .sql.gz', ''],
+  ['find', 'Cari di Database', 'Cari teks/kolom lintas tabel dalam 1 database', ''],
+  ['tabular', 'Export / Import CSV & Excel', 'Ekspor & impor file .csv dan .xlsx', ''],
+  ['diff', 'Bandingkan Skema', 'Structure Sync: bandingkan & sinkronkan DDL antar database', ''],
+  ['monitor', 'Monitor Server', 'Lihat proses aktif (SHOW PROCESSLIST) & hentikan query lambat', ''],
+  ['reports', 'Laporan', 'Riwayat hasil audit, clone & transfer', '⌘8'],
+  ['settings', 'Pengaturan', 'Tema, kunci aplikasi & folder data', '⌘,'],
+  ['help', 'Panduan', 'Dokumentasi & pintasan keyboard', '⌘9'],
+];
+let cmdkItems = [], cmdkHl = 0, cmdkPrevFocus = null;
+
+function cmdkBuildItems(query) {
+  const qv = query.toLowerCase().trim();
+  const out = [];
+  for (const [view, title, sub, kbd] of CMDK_VIEWS) {
+    if (!qv || title.toLowerCase().includes(qv) || sub.toLowerCase().includes(qv) || view.includes(qv)) {
+      out.push({ group: 'Menu', icon: `ico-${view === 'tabular' ? 'sheet' : view}`, title, sub, kbd, run: () => go(view) });
+    }
+  }
+  if (ds.conn && ds.db) {
+    const tbls = (cache.tables[ds.conn + '|' + ds.db] || []).filter((t) => t.table_type === 'BASE TABLE');
+    const matched = tbls.filter((t) => !qv || t.name.toLowerCase().includes(qv)).slice(0, 60);
+    for (const t of matched) {
+      out.push({
+        group: `Tabel di ${ds.db}`,
+        icon: 'ico-table',
+        title: t.name,
+        sub: `${t.engine || ''} · ~${fmt(t.rows_estimate)} baris`,
+        kbd: '',
+        run: (shift) => { ds.tab = shift ? 'data' : 'cols'; return dsOpenTable(t.name); },
+      });
+    }
+  }
+  for (const c of conns) {
+    const lbl = `${c.name} ${c.host}:${c.port} ${c.default_db || ''}`;
+    if (!qv || lbl.toLowerCase().includes(qv)) {
+      out.push({
+        group: 'Koneksi',
+        icon: 'ico-conn',
+        title: c.name,
+        sub: `${c.user}@${c.host}:${c.port}${c.env ? ' · ' + (ENV_META[c.env]?.label || c.env) : ''}`,
+        kbd: '',
+        run: async (shift) => {
+          if (shift && $('ds-conn')) {
+            $('ds-conn').value = c.id;
+            syncCombo($('ds-conn'));
+            await dsConnChanged();
+          } else {
+            await go('conn');
+            editConn(c.id);
+          }
+        },
+      });
+    }
+  }
+  for (const m of tr.saved) {
+    const hay = `${m.name} ${m.src_table} ${m.tgt_table}`;
+    if (!qv || hay.toLowerCase().includes(qv)) {
+      out.push({
+        group: 'Pemetaan Tersimpan',
+        icon: 'ico-maps',
+        title: m.name,
+        sub: `${m.src_table || '?'} → ${m.tgt_table || '?'} · ${fmt((m.mappings || []).length)} kolom`,
+        kbd: '',
+        run: async () => { await go('transfer'); await trOpenSaved(m.id); },
+      });
+    }
+  }
+  for (const p of pl.list) {
+    const hay = `${p.name} ${p.description || ''}`;
+    if (!qv || hay.toLowerCase().includes(qv)) {
+      out.push({
+        group: 'Batch Pipeline',
+        icon: 'ico-pipeline',
+        title: p.name,
+        sub: `${fmt((p.steps || []).filter((s) => s.enabled).length)} langkah aktif`,
+        kbd: '',
+        run: async () => { await go('pipeline'); plSelect(p.id); },
+      });
+    }
+  }
+  return out;
+}
+
+function cmdkRender() {
+  cmdkItems = cmdkBuildItems($('cmdk-input').value);
+  if (cmdkHl >= cmdkItems.length) cmdkHl = Math.max(0, cmdkItems.length - 1);
+  const list = $('cmdk-list');
+  if (!cmdkItems.length) {
+    list.innerHTML = '<div class="empty">Tidak ada item yang cocok.</div>';
+    return;
+  }
+  let html = '', curGroup = null;
+  cmdkItems.forEach((it, idx) => {
+    if (it.group !== curGroup) {
+      curGroup = it.group;
+      html += `<div class="cmdk-group">${esc(curGroup)}</div>`;
+    }
+    html += `<div class="cmdk-item ${idx === cmdkHl ? 'hl' : ''}" role="option" aria-selected="${idx === cmdkHl}" data-cmdk-i="${idx}">
+      <svg class="ico-svg" aria-hidden="true"><use href="#${esc(it.icon)}"/></svg>
+      <div class="grow"><div class="t">${esc(it.title)}</div>${it.sub ? `<div class="s">${esc(it.sub)}</div>` : ''}</div>
+      ${it.kbd ? `<kbd>${esc(it.kbd)}</kbd>` : ''}
+    </div>`;
+  });
+  list.innerHTML = html;
+  list.querySelector('.cmdk-item.hl')?.scrollIntoView({ block: 'nearest' });
+}
+
+function cmdkOpen() {
+  closeCtxMenu();
+  cmdkPrevFocus = document.activeElement;
+  cmdkHl = 0;
+  $('cmdk-input').value = '';
+  $('cmdk').hidden = false;
+  cmdkRender();
+  setTimeout(() => $('cmdk-input').focus(), 0);
+}
+
+function cmdkClose() {
+  const el = $('cmdk');
+  if (!el || el.hidden) return;
+  el.hidden = true;
+  if (cmdkPrevFocus && cmdkPrevFocus.isConnected && typeof cmdkPrevFocus.focus === 'function') cmdkPrevFocus.focus();
+  cmdkPrevFocus = null;
+}
+
+function cmdkRun(idx, shift = false) {
+  const it = cmdkItems[idx];
+  if (!it) return;
+  cmdkClose();
+  Promise.resolve().then(() => it.run(shift)).catch(fail);
+}
+
+$('cmd-open')?.addEventListener('click', cmdkOpen);
+$('cmdk').addEventListener('click', (e) => { if (e.target === $('cmdk')) cmdkClose(); });
+$('cmdk-input').addEventListener('input', () => { cmdkHl = 0; cmdkRender(); });
+$('cmdk-input').addEventListener('keydown', (e) => {
+  if (!cmdkItems.length) return;
+  if (e.key === 'ArrowDown') { e.preventDefault(); cmdkHl = (cmdkHl + 1) % cmdkItems.length; cmdkRender(); }
+  else if (e.key === 'ArrowUp') { e.preventDefault(); cmdkHl = (cmdkHl - 1 + cmdkItems.length) % cmdkItems.length; cmdkRender(); }
+  else if (e.key === 'Enter') { e.preventDefault(); cmdkRun(cmdkHl, e.shiftKey); }
+});
+$('cmdk-list').addEventListener('mousemove', (e) => {
+  const it = e.target.closest('[data-cmdk-i]');
+  if (!it) return;
+  const i = Number(it.dataset.cmdkI);
+  if (i !== cmdkHl) {
+    cmdkHl = i;
+    $$('.cmdk-item', $('cmdk-list')).forEach((el, k) => el.classList.toggle('hl', k === cmdkHl));
+  }
+});
+$('cmdk-list').addEventListener('click', (e) => {
+  const it = e.target.closest('[data-cmdk-i]');
+  if (it) cmdkRun(Number(it.dataset.cmdkI), e.shiftKey);
+});
+
+/* ------------------------------------------------------------- Cari di Database */
+let findLastReport = null;
+
+async function findLoadTables() {
+  const c = $('find-conn').value, d = $('find-db').value, box = $('find-tables');
+  if (!c || !d) { box.innerHTML = '<div class="muted small pad">Pilih database dulu.</div>'; return; }
+  box.innerHTML = '<div class="muted small pad">Memuat tabel…</div>';
+  const tbls = (await getTables(c, d)).filter((t) => t.table_type === 'BASE TABLE');
+  checklist(box, tbls.map((t) => ({ value: t.name, label: t.name, hint: fmt(t.rows_estimate) })), { placeholder: 'Cari nama tabel…' });
+}
+
+async function findEnter() {
+  if (!$('find-conn').value && conns.length) {
+    const pref = ds.conn || conns[0].id;
+    $('find-conn').value = pref;
+    syncCombo($('find-conn'));
+    await fillDbSelect($('find-conn'), $('find-db'));
+    if (ds.db && [...$('find-db').options].some((o) => o.value === ds.db)) {
+      $('find-db').value = ds.db;
+      syncCombo($('find-db'));
+    }
+    await findLoadTables();
+  } else if ($('find-conn').value && !$('find-db').options.length) {
+    await fillDbSelect($('find-conn'), $('find-db'));
+    await findLoadTables();
+  }
+}
+
+async function findOpenDb(connId, dbName) {
+  await go('find');
+  if (connId && [...$('find-conn').options].some((o) => o.value === connId)) {
+    $('find-conn').value = connId;
+    syncCombo($('find-conn'));
+  }
+  await fillDbSelect($('find-conn'), $('find-db'));
+  if (dbName && [...$('find-db').options].some((o) => o.value === dbName)) {
+    $('find-db').value = dbName;
+    syncCombo($('find-db'));
+  }
+  await findLoadTables();
+  setTimeout(() => $('find-q').focus(), 20);
+}
+
+$('find-conn').addEventListener('change', safe(async () => { await fillDbSelect($('find-conn'), $('find-db')); await findLoadTables(); }));
+$('find-db').addEventListener('change', safe(findLoadTables));
+$('find-q').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); $('find-run').click(); } });
+$('find-run').onclick = () => busy($('find-run'), async () => {
+  const conn_id = $('find-conn').value, db_name = $('find-db').value, query = $('find-q').value.trim();
+  if (!conn_id || !db_name) throw 'Pilih koneksi dan database terlebih dahulu.';
+  if (!query) throw 'Masukkan kata kunci pencarian.';
+  const req = {
+    conn_id, db_name, query,
+    scope: $('find-scope').value,
+    tables: $('find-tables')._cl?.values() || [],
+    case_sensitive: $('find-case').checked,
+    exact: $('find-exact').checked,
+    max_per_table: 20, max_total: 200,
+  };
+  showProgress('Mencari di database…', `${db_name} · "${query}"`);
+  let r;
+  try { r = await api('find_in_db', { req }); }
+  finally { hideProgress(); }
+  findLastReport = { conn_id, db_name, r };
+  const total = r.schema_hits.length + r.data_hits.length;
+  const schemaRows = r.schema_hits.map((h) => `<tr>
+    <td><span class="badge">${esc(h.kind)}</span></td>
+    <td class="mono">${esc(h.table || '—')}</td>
+    <td class="mono">${esc(h.name)}</td>
+    <td class="small muted">${esc(h.detail)}</td>
+    <td class="act">${h.table && (h.kind === 'TABLE' || h.kind === 'COLUMN') ? `<button class="btn small" type="button" data-fschema="${esc(h.table)}">Buka Tabel →</button>` : ''}</td>
+  </tr>`).join('');
+  const dataRows = r.data_hits.map((h, i) => `<tr>
+    <td class="mono">${esc(h.table)}</td>
+    <td><div class="find-hit-cols">${h.matched_cols.map((c) => `<span class="badge acc">${esc(c)}</span>`).join('')}</div></td>
+    <td class="small mono">${esc(h.preview)}</td>
+    <td class="act"><button class="btn small" type="button" data-fdata="${i}">Lihat Data →</button></td>
+  </tr>`).join('');
+  $('find-result').innerHTML = `
+    <div class="card">
+      <div class="verdict ${r.cancelled ? 'warn' : total ? 'ok' : 'warn'}">
+        <div class="big">${r.cancelled ? 'Pencarian dibatalkan' : `${fmt(total)} temuan di ${esc(r.db_name)}`}</div>
+        <div class="detail">${fmt(r.schema_hits.length)} skema · ${fmt(r.data_hits.length)} baris data (${fmt(r.tables_scanned)}/${fmt(r.total_tables)} tabel dipindai · ${dur(r.duration_ms)})${r.truncated ? ' · dibatasi maks hasil' : ''}</div>
+      </div>
+      ${r.schema_hits.length ? `<h3>Temuan Skema (${fmt(r.schema_hits.length)})</h3>
+      <div class="table-wrap" style="max-height:280px"><table>
+        <thead><tr><th>Jenis</th><th>Tabel</th><th>Nama</th><th>Detail</th><th></th></tr></thead>
+        <tbody>${schemaRows}</tbody>
+      </table></div>` : ''}
+      ${r.data_hits.length ? `<h3>Temuan Isi Data (${fmt(r.data_hits.length)})</h3>
+      <div class="table-wrap" style="max-height:360px"><table>
+        <thead><tr><th>Tabel</th><th>Kolom Cocok</th><th>Cuplikan Baris</th><th></th></tr></thead>
+        <tbody>${dataRows}</tbody>
+      </table></div>` : ''}
+      ${!total ? '<p class="muted small">Tidak ada yang cocok dengan kata kunci tersebut.</p>' : ''}
+    </div>`;
+});
+
+$('find-result').addEventListener('click', (e) => {
+  if (!findLastReport) return;
+  const fs = e.target.closest('[data-fschema]');
+  if (fs) {
+    safe(async () => {
+      if ($('ds-conn').value !== findLastReport.conn_id) { $('ds-conn').value = findLastReport.conn_id; syncCombo($('ds-conn')); await dsConnChanged(); }
+      if (ds.db !== findLastReport.db_name) await dsSelectDb(findLastReport.db_name);
+      ds.tab = 'cols';
+      await dsOpenTable(fs.dataset.fschema);
+    })();
+    return;
+  }
+  const fd = e.target.closest('[data-fdata]');
+  if (fd) {
+    const h = findLastReport.r.data_hits[Number(fd.dataset.fdata)];
+    if (!h) return;
+    safe(async () => {
+      if ($('ds-conn').value !== findLastReport.conn_id) { $('ds-conn').value = findLastReport.conn_id; syncCombo($('ds-conn')); await dsConnChanged(); }
+      if (ds.db !== findLastReport.db_name) await dsSelectDb(findLastReport.db_name);
+      ds.tab = 'data';
+      ds.dataFilterCol = h.filter_col || '';
+      ds.dataFilterOp = h.filter_col ? 'eq' : 'contains';
+      ds.dataFilterVal = h.filter_val || '';
+      ds.dataSortCol = '';
+      ds.dataSortDir = '';
+      await dsOpenTable(h.table, { keepFilter: true });
+    })();
+  }
+});
+
+/* ------------------------------------------------------------- Export / Import CSV & Excel */
+const tabState = { autoPath: '', dir: '', preview: null, tgtCols: [], map: [] };
+
+function tabularSetMode(mode) {
+  $$('#tab-mode .seg-btn').forEach((b) => {
+    const on = b.dataset.tmode === mode;
+    b.classList.toggle('active', on);
+    b.setAttribute('aria-selected', String(on));
+  });
+  $('tab-export').hidden = mode !== 'export';
+  $('tab-import').hidden = mode !== 'import';
+}
+$('tab-mode').addEventListener('click', (e) => { const b = e.target.closest('[data-tmode]'); if (b) tabularSetMode(b.dataset.tmode); });
+
+function tabularSyncExFmt() {
+  const isCsv = $('tab-ex-fmt').value === 'csv';
+  $('tab-ex-delim-wrap').hidden = !isCsv;
+  $('tab-ex-bom-wrap').hidden = !isCsv;
+  const p = $('tab-ex-path').value.trim();
+  if (p) $('tab-ex-path').value = p.replace(/\.(csv|xlsx)$/i, '') + (isCsv ? '.csv' : '.xlsx');
+}
+$('tab-ex-fmt').addEventListener('change', tabularSyncExFmt);
+
+async function tabularSuggestExPath() {
+  const tbl = $('tab-ex-table').value;
+  const cur = $('tab-ex-path').value.trim();
+  if (!tbl || (cur && cur !== tabState.autoPath)) return;
+  if (!tabState.dir) tabState.dir = await api('default_export_dir').catch(() => '');
+  if (!tabState.dir) return;
+  const ext = $('tab-ex-fmt').value === 'csv' ? '.csv' : '.xlsx';
+  tabState.autoPath = `${tabState.dir.replace(/\/$/, '')}/${tbl.replace(/[^\w.-]/g, '_')}_${dumpStamp()}${ext}`;
+  $('tab-ex-path').value = tabState.autoPath;
+}
+
+async function tabularEnter() {
+  if (!$('tab-ex-conn').value && conns.length) {
+    $('tab-ex-conn').value = ds.conn || conns[0].id;
+    syncCombo($('tab-ex-conn'));
+    await fillDbSelect($('tab-ex-conn'), $('tab-ex-db'));
+    await fillTableSelect($('tab-ex-conn'), $('tab-ex-db'), $('tab-ex-table'));
+    await tabularSuggestExPath();
+  }
+  if (!$('tab-im-conn').value && conns.length) {
+    $('tab-im-conn').value = ds.conn || conns.find((x) => x.role !== 'source')?.id || conns[0].id;
+    syncCombo($('tab-im-conn'));
+    await fillDbSelect($('tab-im-conn'), $('tab-im-db'));
+    await fillTableSelect($('tab-im-conn'), $('tab-im-db'), $('tab-im-table'));
+  }
+}
+
+async function tabularOpenExport(connId, dbName, tableName) {
+  await go('tabular');
+  tabularSetMode('export');
+  if (connId && [...$('tab-ex-conn').options].some((o) => o.value === connId)) {
+    $('tab-ex-conn').value = connId;
+    syncCombo($('tab-ex-conn'));
+  }
+  await fillDbSelect($('tab-ex-conn'), $('tab-ex-db'));
+  if (dbName && [...$('tab-ex-db').options].some((o) => o.value === dbName)) {
+    $('tab-ex-db').value = dbName;
+    syncCombo($('tab-ex-db'));
+  }
+  await fillTableSelect($('tab-ex-conn'), $('tab-ex-db'), $('tab-ex-table'));
+  if (tableName && [...$('tab-ex-table').options].some((o) => o.value === tableName)) {
+    $('tab-ex-table').value = tableName;
+    syncCombo($('tab-ex-table'));
+  }
+  tabState.autoPath = '';
+  $('tab-ex-path').value = '';
+  await tabularSuggestExPath();
+}
+
+$('tab-ex-conn').addEventListener('change', safe(async () => { await fillDbSelect($('tab-ex-conn'), $('tab-ex-db')); await fillTableSelect($('tab-ex-conn'), $('tab-ex-db'), $('tab-ex-table')); await tabularSuggestExPath(); }));
+$('tab-ex-db').addEventListener('change', safe(async () => { await fillTableSelect($('tab-ex-conn'), $('tab-ex-db'), $('tab-ex-table')); await tabularSuggestExPath(); }));
+$('tab-ex-table').addEventListener('change', safe(tabularSuggestExPath));
+$('tab-ex-browse').onclick = safe(async () => {
+  const f = $('tab-ex-fmt').value;
+  const p = await nativeFileDialog('save', {
+    title: 'Simpan file export',
+    defaultPath: $('tab-ex-path').value || undefined,
+    filters: f === 'xlsx' ? [{ name: 'Excel (.xlsx)', extensions: ['xlsx'] }] : [{ name: 'CSV (.csv)', extensions: ['csv'] }],
+  });
+  if (p) $('tab-ex-path').value = p;
+});
+$('tab-ex-run').onclick = () => busy($('tab-ex-run'), async () => {
+  const conn_id = $('tab-ex-conn').value, db_name = $('tab-ex-db').value, table = $('tab-ex-table').value;
+  const path = $('tab-ex-path').value.trim(), fileFmt = $('tab-ex-fmt').value;
+  if (!conn_id || !db_name || !table) throw 'Pilih koneksi, database, dan tabel sumber.';
+  if (!path) throw 'Pilih lokasi file tujuan.';
+  const spec = {
+    conn_id, db_name, table, path, format: fileFmt,
+    delimiter: $('tab-ex-delim').value === '\\t' ? '\t' : $('tab-ex-delim').value,
+    bom: $('tab-ex-bom').checked,
+    where_clause: $('tab-ex-where').value.trim(),
+    overwrite: false,
+  };
+  showProgress(`Export ${fileFmt.toUpperCase()}…`, `${db_name}.${table}`);
+  let r;
+  try { r = await api('export_table_tabular', { spec }); }
+  catch (e) {
+    if (!/sudah ada/.test(String(e))) throw e;
+    hideProgress();
+    if (!(await dialog({ title: 'Timpa file?', body: `<p>${esc(String(e))} Timpa file tersebut?</p>`, yes: 'Timpa', danger: true }))) return;
+    showProgress(`Export ${fileFmt.toUpperCase()}…`, `${db_name}.${table}`);
+    r = await api('export_table_tabular', { spec: { ...spec, overwrite: true } });
+  } finally { hideProgress(); }
+  $('tab-ex-result').innerHTML = `<div class="card"><div class="verdict ok"><div class="big">✓ Export ${esc(r.format.toUpperCase())} selesai</div><div class="detail">${fmt(r.rows)} baris · ${fmt(r.columns)} kolom · ${bytes(r.bytes)} · ${dur(r.duration_ms)}</div></div><p class="small mono">${esc(r.path)}</p></div>`;
+  toast(`${fmt(r.rows)} baris diekspor.`, 'ok');
+});
+
+$('tab-im-conn').addEventListener('change', safe(async () => { await fillDbSelect($('tab-im-conn'), $('tab-im-db')); await fillTableSelect($('tab-im-conn'), $('tab-im-db'), $('tab-im-table')); }));
+$('tab-im-db').addEventListener('change', safe(async () => { await fillTableSelect($('tab-im-conn'), $('tab-im-db'), $('tab-im-table')); }));
+$('tab-im-browse').onclick = safe(async () => {
+  const p = await nativeFileDialog('open', {
+    title: 'Pilih file Excel (.xlsx) atau CSV (.csv)',
+    multiple: false, directory: false,
+    filters: [{ name: 'Spreadsheet (Excel / CSV)', extensions: ['xlsx', 'csv', 'tsv', 'txt'] }],
+  });
+  if (p) { $('tab-im-path').value = p; $('tab-im-sheet-wrap').hidden = !p.toLowerCase().endsWith('.xlsx'); $('tab-im-delim-wrap').hidden = p.toLowerCase().endsWith('.xlsx'); }
+});
+
+function tabularRenderImportMap() {
+  const p = tabState.preview;
+  if (!p) return;
+  const tgtOpts = (sel) => '<option value="">— Lewati kolom ini —</option>' + tabState.tgtCols.map((c) =>
+    `<option value="${esc(c.name)}" ${c.name === sel ? 'selected' : ''}>${esc(c.name)} (${esc(c.col_type)})</option>`).join('');
+  $('tab-im-map').innerHTML = p.columns.map((cname, idx) => {
+    const m = tabState.map[idx] || { target_col: '', empty_as_null: true, trim: true };
+    const sampleVal = p.sample_rows.map((r) => r[idx]).find((v) => v != null && v !== '') || '';
+    return `<tr data-tim-i="${idx}">
+      <td class="mono"><b>${esc(cname)}</b></td>
+      <td class="small muted mono">${esc(sampleVal.length > 40 ? sampleVal.slice(0, 40) + '…' : sampleVal || '(kosong)')}</td>
+      <td><select data-tim-tgt="${idx}">${tgtOpts(m.target_col)}</select></td>
+      <td>
+        <label class="check small"><input type="checkbox" data-tim-null="${idx}" ${m.empty_as_null ? 'checked' : ''}> Kosong → NULL</label>
+        <label class="check small"><input type="checkbox" data-tim-trim="${idx}" ${m.trim ? 'checked' : ''}> TRIM spasi</label>
+      </td>
+    </tr>`;
+  }).join('');
+  enhanceNames($('tab-im-map'), 'select[data-tim-tgt]');
+}
+
+function tabularAutoMapImport() {
+  const p = tabState.preview;
+  if (!p) return;
+  const byLower = Object.fromEntries(tabState.tgtCols.map((c) => [c.name.toLowerCase(), c.name]));
+  tabState.map = p.columns.map((cname) => ({
+    target_col: byLower[cname.toLowerCase().trim()] || '',
+    empty_as_null: true,
+    trim: true,
+  }));
+  tabularRenderImportMap();
+}
+
+async function tabularLoadImportPreview(sheetOverride = '') {
+  const path = $('tab-im-path').value.trim();
+  const connId = $('tab-im-conn').value, dbName = $('tab-im-db').value, table = $('tab-im-table').value;
+  if (!path) throw 'Pilih file Excel (.xlsx) atau CSV terlebih dahulu.';
+  if (!connId || !dbName || !table) throw 'Pilih koneksi, database, dan tabel tujuan.';
+  const delim = $('tab-im-delim').value === '\\t' ? '\t' : $('tab-im-delim').value;
+  const [p, cols] = await Promise.all([
+    api('import_tabular_preview', { req: { path, format: '', sheet: sheetOverride, delimiter: delim, has_header: $('tab-im-header').checked } }),
+    api('list_columns', { connId, dbName, table }),
+  ]);
+  tabState.preview = p;
+  tabState.tgtCols = cols;
+  $('tab-im-sheet-wrap').hidden = p.format !== 'xlsx';
+  $('tab-im-delim-wrap').hidden = p.format === 'xlsx';
+  if (p.format === 'xlsx') {
+    $('tab-im-sheet').innerHTML = p.sheets.map((s) => `<option value="${esc(s)}" ${s === p.active_sheet ? 'selected' : ''}>${esc(s)}</option>`).join('');
+  }
+  $('tab-im-meta').textContent = `${p.format.toUpperCase()}${p.active_sheet ? ` · Sheet "${p.active_sheet}"` : ''} · ${fmt(p.total_rows)} baris data · ${fmt(p.columns.length)} kolom file → ${dbName}.${table}`;
+  tabularAutoMapImport();
+  $('tab-im-sample').innerHTML = `<h3>Contoh isi file (maks 10 baris)</h3>
+    <div class="table-wrap" style="max-height:220px"><table class="data-table">
+      <thead><tr>${p.columns.map((c) => `<th>${esc(c)}</th>`).join('')}</tr></thead>
+      <tbody>${p.sample_rows.map((r) => `<tr>${p.columns.map((_, i) => `<td class="mono">${esc(r[i] ?? '')}</td>`).join('')}</tr>`).join('') || '<tr><td class="muted">Tidak ada baris data.</td></tr>'}</tbody>
+    </table></div>`;
+  $('tab-im-map-card').hidden = false;
+  $('tab-im-result').innerHTML = '';
+}
+
+$('tab-im-preview').onclick = (e) => busy(e.currentTarget, () => tabularLoadImportPreview($('tab-im-sheet').value || ''));
+$('tab-im-sheet').addEventListener('change', () => safe(() => tabularLoadImportPreview($('tab-im-sheet').value))());
+$('tab-im-automap').onclick = tabularAutoMapImport;
+$('tab-im-map').addEventListener('change', (e) => {
+  const el = e.target;
+  if (el.dataset.timTgt != null) tabState.map[Number(el.dataset.timTgt)].target_col = el.value;
+  if (el.dataset.timNull != null) tabState.map[Number(el.dataset.timNull)].empty_as_null = el.checked;
+  if (el.dataset.timTrim != null) tabState.map[Number(el.dataset.timTrim)].trim = el.checked;
+});
+
+$('tab-im-run').onclick = async () => {
+  if (!tabState.preview) throw 'Klik Pratinjau & Petakan Kolom terlebih dahulu.';
+  const mappings = tabState.map.map((m, idx) => ({ file_col: idx, target_col: m.target_col, empty_as_null: m.empty_as_null, trim: m.trim })).filter((m) => m.target_col);
+  if (!mappings.length) throw 'Petakan minimal satu kolom tujuan.';
+  const conn_id = $('tab-im-conn').value, db_name = $('tab-im-db').value, table = $('tab-im-table').value;
+  const write_mode = $('tab-im-mode').value, atomic = $('tab-im-atomic').checked;
+  const ok = await dialog({
+    title: `Impor ${fmt(tabState.preview.total_rows)} baris ke ${table}?`,
+    body: `<ul>
+      <li>Tujuan: <span class="mono">${esc(db_name)}.${esc(table)}</span></li>
+      <li>${fmt(mappings.length)} kolom dipetakan · Mode <b>${esc(write_mode)}</b></li>
+      <li>${atomic ? 'Atomik: jika gagal, seluruh baris di-ROLLBACK.' : 'Non-atomik: batch yang sudah ditulis tetap tersimpan.'}</li>
+    </ul>`,
+    yes: 'Mulai Import',
+  });
+  if (!ok) return;
+  showProgress('Mengimpor data…', `${fmt(tabState.preview.total_rows)} baris → ${table}`);
+  try {
+    const r = await api('import_tabular_run', {
+      spec: {
+        conn_id, db_name, table,
+        path: $('tab-im-path').value.trim(),
+        format: '',
+        sheet: $('tab-im-sheet').value || '',
+        delimiter: $('tab-im-delim').value === '\\t' ? '\t' : $('tab-im-delim').value,
+        has_header: $('tab-im-header').checked,
+        write_mode, atomic, batch_size: 500, mappings,
+      },
+    });
+    $('tab-im-result').innerHTML = `
+      <div class="card">
+        <div class="verdict ${r.ok ? 'ok' : 'err'}">
+          <div class="big">${r.ok ? '✓ Import selesai' : '✕ Import gagal'}</div>
+          <div class="detail">${r.error ? esc(r.error) : `${fmt(r.rows_written)} ditulis · ${fmt(r.rows_skipped)} dilewati · ${dur(r.duration_ms)}`}</div>
+        </div>
+        ${r.rolled_back ? '<div class="callout warn">↩ <b>ROLLBACK</b> — seluruh perubahan dibatalkan karena gagal di tengah.</div>' : ''}
+      </div>`;
+    toast(r.ok ? `${fmt(r.rows_written)} baris berhasil diimpor.` : 'Import gagal — lihat detail.', r.ok ? 'ok' : 'err');
+  } catch (e) { fail(e); }
+  finally { hideProgress(); }
+};
+
+/* ------------------------------------------------------------- Bandingkan Skema (Structure Sync) */
+const diffState = { report: null, req: null, selected: new Set(), filter: 'actionable' };
+
+function diffUpdateEnv() {
+  const s = conns.find((x) => x.id === $('diff-src-conn')?.value);
+  const t = conns.find((x) => x.id === $('diff-tgt-conn')?.value);
+  if ($('diff-src-env')) $('diff-src-env').innerHTML = envBadge(s?.env);
+  if ($('diff-tgt-env')) $('diff-tgt-env').innerHTML = envBadge(t?.env);
+}
+
+async function diffEnter() {
+  if (!$('diff-src-conn').value && conns.length) {
+    $('diff-src-conn').value = ds.conn || conns.find((x) => x.role === 'source')?.id || conns[0].id;
+    syncCombo($('diff-src-conn'));
+    await fillDbSelect($('diff-src-conn'), $('diff-src-db'));
+    if (ds.db && ds.conn === $('diff-src-conn').value && [...$('diff-src-db').options].some((o) => o.value === ds.db)) {
+      $('diff-src-db').value = ds.db;
+      syncCombo($('diff-src-db'));
+    }
+  } else if ($('diff-src-conn').value && !$('diff-src-db').options.length) {
+    await fillDbSelect($('diff-src-conn'), $('diff-src-db'));
+  }
+  if (!$('diff-tgt-conn').value && conns.length) {
+    const tgtPref = conns.find((x) => x.role === 'target')?.id || conns.find((x) => x.id !== $('diff-src-conn').value)?.id || conns[0].id;
+    $('diff-tgt-conn').value = tgtPref;
+    syncCombo($('diff-tgt-conn'));
+    await fillDbSelect($('diff-tgt-conn'), $('diff-tgt-db'));
+  } else if ($('diff-tgt-conn').value && !$('diff-tgt-db').options.length) {
+    await fillDbSelect($('diff-tgt-conn'), $('diff-tgt-db'));
+  }
+  diffUpdateEnv();
+}
+
+async function diffOpenSrc(connId, dbName) {
+  await go('diff');
+  if (connId && [...$('diff-src-conn').options].some((o) => o.value === connId)) {
+    $('diff-src-conn').value = connId;
+    syncCombo($('diff-src-conn'));
+  }
+  await fillDbSelect($('diff-src-conn'), $('diff-src-db'));
+  if (dbName && [...$('diff-src-db').options].some((o) => o.value === dbName)) {
+    $('diff-src-db').value = dbName;
+    syncCombo($('diff-src-db'));
+  }
+  diffUpdateEnv();
+}
+
+$('diff-src-conn').addEventListener('change', safe(async () => { diffUpdateEnv(); await fillDbSelect($('diff-src-conn'), $('diff-src-db')); }));
+$('diff-tgt-conn').addEventListener('change', safe(async () => { diffUpdateEnv(); await fillDbSelect($('diff-tgt-conn'), $('diff-tgt-db')); }));
+
+function diffSelectedPlan() {
+  const rep = diffState.report;
+  if (!rep) return { tables: [], statements: [], destructive: false };
+  const rank = { ONLY_SRC: 0, DIFF: 1, ONLY_TGT: 2, SAME: 3 };
+  const chosen = rep.tables
+    .filter((t) => diffState.selected.has(t.table) && t.statements.length)
+    .sort((a, b) => (rank[a.status] ?? 9) - (rank[b.status] ?? 9) || a.table.localeCompare(b.table));
+  const statements = [];
+  let destructive = false;
+  for (const t of chosen) {
+    if (t.destructive) destructive = true;
+    for (const s of t.statements) statements.push(s);
+  }
+  return { tables: chosen, statements, destructive };
+}
+
+function diffRenderResult() {
+  const rep = diffState.report;
+  const box = $('diff-result');
+  if (!rep) { box.innerHTML = ''; return; }
+  const totalDiff = rep.only_src + rep.modified + rep.only_tgt;
+  const stLabel = {
+    ONLY_SRC: ['ok', '+ BARU DI SUMBER'],
+    DIFF: ['warn', '~ BERBEDA'],
+    ONLY_TGT: ['err', '− HANYA DI TUJUAN'],
+    SAME: ['', '= IDENTIK'],
+  };
+  const visible = rep.tables.filter((t) => {
+    if (diffState.filter === 'actionable') return t.status !== 'SAME';
+    if (diffState.filter === 'all') return true;
+    return t.status === diffState.filter;
+  });
+  const plan = diffSelectedPlan();
+  const sqlPreview = plan.statements.map((s) => s.trim().replace(/;+$/, '') + ';').join('\n\n');
+  const filterBtn = (k, label, n) => `<button type="button" class="btn small tr-chip ${diffState.filter === k ? 'active' : ''}" data-df="${k}">${label} <span class="cnt">${fmt(n)}</span></button>`;
+
+  const listHtml = visible.length ? visible.map((t) => {
+    const [bcls, blbl] = stLabel[t.status] || ['', t.status];
+    const hasSql = t.statements.length > 0;
+    const checked = hasSql && diffState.selected.has(t.table);
+    return `<div class="diff-item ${t.destructive ? 'is-destructive' : ''}">
+      <div class="diff-item-head">
+        ${hasSql
+          ? `<label class="diff-pick"><input type="checkbox" data-dtbl="${esc(t.table)}" ${checked ? 'checked' : ''}> ${esc(t.table)}</label>`
+          : `<span class="mono" style="font-weight:650">${esc(t.table)}</span>`}
+        <span class="badge ${bcls}">${blbl}</span>
+        ${t.destructive ? '<span class="badge err">DESTRUKTIF</span>' : ''}
+        <span class="grow"></span>
+        ${hasSql ? `<span class="small muted mono">${fmt(t.statements.length)} SQL</span>` : ''}
+      </div>
+      ${t.changes.length ? `<ul class="diff-changes">${t.changes.map((c) => `<li>${esc(c)}</li>`).join('')}</ul>` : ''}
+      ${t.warnings.map((w) => `<div class="small ${w.level === 'danger' ? 'danger-text' : 'muted'}" style="margin:4px 0 0 24px">⚠ ${esc(w.message)}</div>`).join('')}
+    </div>`;
+  }).join('') : `<div class="muted small pad">${totalDiff === 0 && diffState.filter === 'actionable' ? 'Semua tabel sudah identik.' : 'Tidak ada tabel pada filter ini.'}</div>`;
+
+  box.innerHTML = `
+    <div class="card">
+      <div class="verdict ${totalDiff === 0 ? 'ok' : rep.modified || rep.only_src ? 'warn' : 'info'}">
+        <div class="big">${totalDiff === 0 ? '✓ Struktur database identik' : `${fmt(rep.only_src + rep.modified)} tabel siap disinkronkan`}</div>
+        <div class="detail">${esc(rep.src_db)} → ${esc(rep.tgt_db)} · ${fmt(rep.same)} identik · ${fmt(rep.modified)} berbeda · ${fmt(rep.only_src)} baru · ${fmt(rep.only_tgt)} hanya di tujuan · ${dur(rep.duration_ms)}</div>
+      </div>
+      <div class="card-head" style="margin-bottom:8px">
+        <div class="tr-chips">
+          ${filterBtn('actionable', 'Perlu perhatian', totalDiff)}
+          ${filterBtn('DIFF', 'Berbeda', rep.modified)}
+          ${filterBtn('ONLY_SRC', 'Baru di sumber', rep.only_src)}
+          ${filterBtn('ONLY_TGT', 'Hanya di tujuan', rep.only_tgt)}
+          ${filterBtn('SAME', 'Identik', rep.same)}
+          ${filterBtn('all', 'Semua', rep.tables.length)}
+        </div>
+        <div class="actions tight">
+          <button type="button" class="btn small" id="diff-sel-safe">Pilih non-destruktif</button>
+          <button type="button" class="btn small ghost" id="diff-sel-none">Kosongkan</button>
+        </div>
+      </div>
+      <div>${listHtml}</div>
+      <div class="diff-sql-card">
+        <div class="card-head">
+          <h3>Pratinjau SQL Sinkronisasi (${fmt(plan.statements.length)} statement dari ${fmt(plan.tables.length)} tabel)</h3>
+          <button type="button" class="btn small" id="diff-copy" ${plan.statements.length ? '' : 'disabled'}>Salin SQL</button>
+        </div>
+        <div class="pre-wrap diff-sql-pre"><pre>${sqlPreview ? esc(sqlPreview) : '(Pilih minimal satu tabel yang memiliki perubahan SQL di atas.)'}</pre></div>
+        <div class="actions" style="margin-top:10px">
+          <button type="button" class="btn ${plan.destructive ? 'danger' : 'go'}" id="diff-apply" ${plan.statements.length ? '' : 'disabled'}>▶ Jalankan Sinkronisasi (${fmt(plan.statements.length)})</button>
+        </div>
+      </div>
+      <div id="diff-sync-res"></div>
+    </div>`;
+}
+
+async function diffRunCompare() {
+  const src_conn = $('diff-src-conn').value, src_db = $('diff-src-db').value;
+  const tgt_conn = $('diff-tgt-conn').value, tgt_db = $('diff-tgt-db').value;
+  if (!src_conn || !src_db) throw 'Pilih koneksi dan database sumber.';
+  if (!tgt_conn || !tgt_db) throw 'Pilih koneksi dan database tujuan.';
+  const req = {
+    src_conn, src_db, tgt_conn, tgt_db,
+    ignore_collation: $('diff-ignore-collation').checked,
+    ignore_engine: $('diff-ignore-engine').checked,
+    include_drops: $('diff-include-drops').checked,
+    tables: [],
+  };
+  showProgress('Membandingkan skema…', `${src_db} → ${tgt_db}`);
+  let rep;
+  try { rep = await api('schema_diff', { req }); }
+  finally { hideProgress(); }
+  diffState.req = req;
+  diffState.report = rep;
+  diffState.filter = (rep.only_src + rep.modified + rep.only_tgt) > 0 ? 'actionable' : 'all';
+  diffState.selected = new Set(rep.tables.filter((t) => t.statements.length && !t.destructive).map((t) => t.table));
+  diffRenderResult();
+}
+
+$('diff-run').onclick = (e) => busy(e.currentTarget, diffRunCompare);
+$('diff-result').addEventListener('click', (e) => {
+  const fb = e.target.closest('[data-df]');
+  if (fb) { diffState.filter = fb.dataset.df; diffRenderResult(); return; }
+  if (e.target.id === 'diff-sel-safe') {
+    diffState.selected = new Set((diffState.report?.tables || []).filter((t) => t.statements.length && !t.destructive).map((t) => t.table));
+    diffRenderResult();
+    return;
+  }
+  if (e.target.id === 'diff-sel-none') {
+    diffState.selected.clear();
+    diffRenderResult();
+    return;
+  }
+  if (e.target.id === 'diff-copy') {
+    const plan = diffSelectedPlan();
+    if (plan.statements.length) copyText(plan.statements.map((s) => s.trim().replace(/;+$/, '') + ';').join('\n\n'), 'SQL sinkronisasi disalin ke clipboard.');
+    return;
+  }
+  if (e.target.id === 'diff-apply') {
+    safe(async () => {
+      const plan = diffSelectedPlan();
+      const req = diffState.req;
+      if (!req || !plan.statements.length) throw 'Pilih minimal satu tabel untuk disinkronkan.';
+      const tc = conns.find((x) => x.id === req.tgt_conn);
+      const isProd = tc?.env === 'prod';
+      const needAck = plan.destructive || isProd;
+      const previewSql = plan.statements.map((s) => s.trim().replace(/;+$/, '') + ';').join('\n\n');
+      const ok = await dialog({
+        title: `Sinkronkan ${fmt(plan.tables.length)} tabel ke ${req.tgt_db}?`,
+        wide: true,
+        danger: plan.destructive || isProd,
+        yes: 'Jalankan DDL Sekarang',
+        ack: needAck ? `Saya sudah meninjau ${fmt(plan.statements.length)} perintah DDL di atas${isProd ? ' pada server PRODUKSI' : ''}.` : null,
+        body: `
+          <p>Target: <b>${esc(tc?.name || req.tgt_conn)}</b> ${envBadge(tc?.env)} · <span class="mono">${esc(req.tgt_db)}</span></p>
+          <p class="hint">Perintah DDL dijalankan dalam strict mode. Catatan MariaDB: DDL meng-commit otomatis per statement.</p>
+          <div class="pre-wrap" style="max-height:240px;overflow:auto"><pre>${esc(previewSql)}</pre></div>`,
+      });
+      if (!ok) return;
+      const res = await busy($('diff-apply'), () => api('schema_sync_apply', {
+        spec: {
+          tgt_conn: req.tgt_conn,
+          tgt_db: req.tgt_db,
+          statements: plan.statements,
+          confirm_destructive: needAck,
+        },
+      }));
+      if (!res) return;
+      dropTableCache(req.tgt_conn, req.tgt_db);
+      $('diff-sync-res').innerHTML = `
+        <div class="verdict ${res.ok ? 'ok' : 'err'}" style="margin-top:12px">
+          <div class="big">${res.ok ? `✓ ${fmt(res.executed.length)} statement berhasil dijalankan` : '✕ Sinkronisasi berhenti karena error'}</div>
+          <div class="detail">${res.error ? `${esc(res.error)} (${fmt(res.executed.length)} selesai sebelum gagal)` : dur(res.duration_ms)}</div>
+        </div>
+        ${res.failed_statement ? `<div class="pre-wrap"><pre>${esc(res.failed_statement)}</pre></div>` : ''}
+        <div class="actions tight"><button type="button" class="btn small" id="diff-recheck">Bandingkan Ulang</button></div>`;
+      if ($('diff-recheck')) $('diff-recheck').onclick = () => busy($('diff-recheck'), diffRunCompare);
+      toast(res.ok ? 'Sinkronisasi skema selesai.' : 'Sinkronisasi gagal — periksa detail error.', res.ok ? 'ok' : 'err');
+    })();
+  }
+});
+$('diff-result').addEventListener('change', (e) => {
+  const cb = e.target.closest('input[data-dtbl]');
+  if (!cb) return;
+  cb.checked ? diffState.selected.add(cb.dataset.dtbl) : diffState.selected.delete(cb.dataset.dtbl);
+  diffRenderResult();
+});
+
+/* ------------------------------------------------------------- Monitor Server (Process List) */
+const monState = { snapshot: null, filter: 'active', timer: null, busy: false };
+
+function monStopTimer() {
+  if (monState.timer) { clearInterval(monState.timer); monState.timer = null; }
+}
+
+function monStartTimer() {
+  monStopTimer();
+  const sec = Number($('mon-auto')?.value || 0);
+  if (!sec || currentView !== 'monitor') return;
+  monState.timer = setInterval(() => {
+    if (currentView !== 'monitor' || !$('lock')?.hidden) { monStopTimer(); return; }
+    if (!monState.busy && $('mon-conn')?.value) monLoad(true).catch(() => {});
+  }, sec * 1000);
+}
+
+function monUpdateEnv() {
+  const c = conns.find((x) => x.id === $('mon-conn')?.value);
+  if ($('mon-env')) $('mon-env').innerHTML = envBadge(c?.env);
+}
+
+function monRender() {
+  const snap = monState.snapshot;
+  if (!snap) { $('mon-stats').innerHTML = ''; $('mon-body').innerHTML = ''; return; }
+  const st = snap.stats;
+  $('mon-stats').innerHTML = `<div class="mon-stats">
+    <div class="stat"><div class="k">Koneksi aktif</div><div class="v">${fmt(st.threads_connected)}<span class="small muted"> / ${fmt(st.max_connections)}</span></div></div>
+    <div class="stat"><div class="k">Query berjalan</div><div class="v">${fmt(st.threads_running)}</div></div>
+    <div class="stat"><div class="k">Antre row lock</div><div class="v">${st.row_lock_waits ? `<span class="danger-text">${fmt(st.row_lock_waits)}</span>` : '0'}</div></div>
+    <div class="stat"><div class="k">Slow queries</div><div class="v">${fmt(st.slow_queries)}</div></div>
+    <div class="stat"><div class="k">Uptime</div><div class="v small">${esc(uptime(st.uptime_s))}</div><div class="small muted">${esc(snap.version)}</div></div>
+  </div>`;
+
+  const qv = ($('mon-q')?.value || '').toLowerCase().trim();
+  const rows = snap.processes.filter((p) => {
+    if (monState.filter === 'active' && p.command.toLowerCase() === 'sleep') return false;
+    if (monState.filter === 'slow' && (p.command.toLowerCase() === 'sleep' || p.time < 5)) return false;
+    if (!qv) return true;
+    return [String(p.id), p.user, p.host, p.db, p.command, p.state, p.info].some((v) => (v || '').toLowerCase().includes(qv));
+  });
+
+  $('mon-body').innerHTML = `<div class="card">
+    <div class="card-head">
+      <h3>Daftar Proses (${fmt(rows.length)} dari ${fmt(snap.processes.length)})</h3>
+      <span class="small muted">Waktu server: <span class="mono">${esc(snap.server_time || '—')}</span></span>
+    </div>
+    <div class="table-wrap" style="max-height:520px"><table>
+      <thead><tr><th>ID</th><th>User / Host</th><th>DB</th><th>Command</th><th>Waktu</th><th>State</th><th>Query SQL</th><th>Aksi</th></tr></thead>
+      <tbody>${rows.length ? rows.map((p) => {
+        const tcls = p.command.toLowerCase() === 'sleep' ? '' : p.time >= 30 ? 'mon-time-crit' : p.time >= 5 ? 'mon-time-slow' : '';
+        const dis = p.is_self || p.is_system;
+        const whyDis = p.is_self ? 'Sesi monitor sendiri' : p.is_system ? 'Proses internal server' : '';
+        const tags = (p.is_self ? ' <span class="badge info">Sesi ini</span>' : '') + (p.is_system ? ' <span class="badge">Sistem</span>' : '');
+        return `<tr>
+          <td class="mono num">${esc(p.id)}</td>
+          <td><div><b>${esc(p.user)}</b>${tags}</div><div class="small muted mono">${esc(p.host)}</div></td>
+          <td class="mono small">${esc(p.db || '—')}</td>
+          <td><span class="badge ${p.command.toLowerCase() === 'sleep' ? '' : 'ok'}">${esc(p.command)}</span></td>
+          <td class="num mon-time ${tcls}">${fmt(p.time)} dtk</td>
+          <td class="small muted">${esc(p.state || '—')}</td>
+          <td>${p.info ? `<button type="button" class="mon-sql-btn" data-msql="${esc(p.id)}" title="Klik untuk melihat SQL lengkap">${esc(p.info)}</button>` : '<span class="muted small">—</span>'}</td>
+          <td class="actions tight">
+            <button type="button" class="btn small" data-mkill="query" data-mid="${esc(p.id)}" ${dis ? `disabled title="${esc(whyDis)}"` : 'title="Hentikan query yang sedang berjalan (KILL QUERY)"'}>Stop Query</button>
+            <button type="button" class="btn small danger ghost" data-mkill="connection" data-mid="${esc(p.id)}" ${dis ? `disabled title="${esc(whyDis)}"` : 'title="Putuskan koneksi ini (KILL CONNECTION)"'}>Putus</button>
+          </td>
+        </tr>`;
+      }).join('') : '<tr><td colspan="8" class="muted">Tidak ada proses yang cocok dengan filter.</td></tr>'}</tbody>
+    </table></div>
+  </div>`;
+}
+
+async function monLoad(quiet = false) {
+  const connId = $('mon-conn')?.value;
+  if (!connId) { monState.snapshot = null; monRender(); return; }
+  if (monState.busy) return;
+  monState.busy = true;
+  try {
+    monUpdateEnv();
+    monState.snapshot = await api('monitor_snapshot', { connId });
+    monRender();
+  } catch (e) {
+    if (!quiet) throw e;
+  } finally {
+    monState.busy = false;
+  }
+}
+
+async function monEnter() {
+  if (!$('mon-conn').value && conns.length) {
+    $('mon-conn').value = ds.conn || conns[0].id;
+    syncCombo($('mon-conn'));
+  }
+  monUpdateEnv();
+  await monLoad();
+  monStartTimer();
+}
+
+async function monOpenConn(connId) {
+  await go('monitor');
+  if (connId && [...$('mon-conn').options].some((o) => o.value === connId)) {
+    $('mon-conn').value = connId;
+    syncCombo($('mon-conn'));
+  }
+  monUpdateEnv();
+  await monLoad();
+}
+
+$('mon-conn').addEventListener('change', safe(async () => { monUpdateEnv(); await monLoad(); }));
+$('mon-refresh').onclick = (e) => busy(e.currentTarget, () => monLoad(false));
+$('mon-auto').addEventListener('change', monStartTimer);
+$('mon-q').addEventListener('input', monRender);
+$('mon-filter').addEventListener('click', (e) => {
+  const b = e.target.closest('[data-mf]');
+  if (!b) return;
+  monState.filter = b.dataset.mf;
+  $$('#mon-filter .seg-btn').forEach((x) => {
+    const on = x === b;
+    x.classList.toggle('active', on);
+    x.setAttribute('aria-selected', String(on));
+  });
+  monRender();
+});
+
+$('mon-body').addEventListener('click', (e) => {
+  const sqlBtn = e.target.closest('[data-msql]');
+  if (sqlBtn) {
+    const p = monState.snapshot?.processes.find((x) => String(x.id) === sqlBtn.dataset.msql);
+    if (!p) return;
+    dialog({
+      title: `SQL Proses #${p.id} (${p.user}@${p.host})`,
+      wide: true,
+      yes: 'Salin SQL',
+      no: 'Tutup',
+      body: `<div class="pre-wrap" style="max-height:360px;overflow:auto"><pre>${esc(p.info)}</pre></div>`,
+    }).then((yes) => { if (yes) copyText(p.info, 'SQL proses disalin.'); });
+    return;
+  }
+  const killBtn = e.target.closest('[data-mkill]');
+  if (!killBtn) return;
+  const connId = $('mon-conn').value;
+  const pid = Number(killBtn.dataset.mid);
+  const mode = killBtn.dataset.mkill;
+  const p = monState.snapshot?.processes.find((x) => x.id === pid);
+  const c = conns.find((x) => x.id === connId);
+  const isProd = c?.env === 'prod';
+  safe(async () => {
+    const ok = await dialog({
+      title: mode === 'query' ? `Hentikan query proses #${pid}?` : `Putuskan koneksi proses #${pid}?`,
+      danger: true,
+      yes: mode === 'query' ? 'Stop Query' : 'Putus Koneksi',
+      ack: isProd ? `Saya yakin menghentikan proses #${pid} di server PRODUKSI` : null,
+      body: `<ul>
+        <li>Server: <b>${esc(c?.name || connId)}</b> ${envBadge(c?.env)}</li>
+        <li>User: <span class="mono">${esc(p?.user || '-')}@${esc(p?.host || '-')}</span> · DB: <span class="mono">${esc(p?.db || '-')}</span> · Durasi: ${fmt(p?.time || 0)} dtk</li>
+        ${p?.info ? `<li>SQL: <span class="mono small">${esc(p.info.slice(0, 220))}${p.info.length > 220 ? '…' : ''}</span></li>` : ''}
+      </ul>`,
+    });
+    if (!ok) return;
+    const msg = await busy(killBtn, () => api('monitor_kill', { req: { conn_id: connId, process_id: pid, mode } }));
+    if (msg) toast(msg, 'ok');
+    await monLoad(false);
+  })();
+});
+
 /* ------------------------------------------------------------- Init */
 window.addEventListener('error', (e) => fail('Kesalahan tak terduga: ' + e.message));
 window.addEventListener('unhandledrejection', (e) => fail(e.reason));
@@ -5132,6 +6913,7 @@ window.addEventListener('beforeunload', (e) => { if (isDirty() || qg.tabs.some((
   } catch (e) { fail(e); }
   try { await loadConns(); } catch (e) { fail(e); }
   await trLoadSavedList().catch(() => {});
+  api('pipeline_list').then((v) => { pl.list = v || []; }).catch(() => {});
   qInit();
   editConn(null);
   invalidatePreflight();
