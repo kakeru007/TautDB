@@ -4,6 +4,20 @@ Semua perubahan penting dicatat di sini. Format mengikuti [Keep a Changelog](htt
 
 ## [Belum dirilis]
 
+## [1.7.0] — 2026-11-27
+
+### Ditambahkan
+- **Batch Pipeline** (**Migrasi → Batch Pipeline**): jalankan banyak **Pemetaan Tersimpan** secara berurutan dalam satu antrean, lengkap dengan *Preflight semua langkah*, opsi *Hentikan pipeline jika ada langkah gagal* (`stop_on_error`), pembatalan aman di tengah proses, serta laporan gabungan tersimpan di folder `reports/`.
+- **Data Grid Interaktif** (tab Data pada **DB Designer**): sortir klik header kolom (`ASC`/`DESC`/`reset`), filter kolom dengan berbagai operator (`mengandung`, `diawali`, `=`, `!=`, `>`, `<`, `IS NULL`, `IS NOT NULL`) & hitung total cocok, serta ubah lebar kolom dengan menyeret pembatas header.
+- **Cari di Database** (**Alat → Cari di Database**): pencarian cepat lintas skema (tabel, view, kolom, routine) dan isi data seluruh tabel dalam 1 database secara `READ ONLY`, dilengkapi tautan langsung ke struktur tabel atau tab Data terfilter.
+- **Export / Import CSV & Excel (`.xlsx`)** (**Alat → CSV & Excel (.xlsx)**, juga dari tombol cepat di tab Data & hasil **SQL Query**): ekspor ke `.xlsx` murni Rust (header tebal, baris atas *freeze*, nilai string seperti NIP berawal nol `00123` terjaga) maupun `.csv` (pemisah koma/titik koma/tab, UTF-8 BOM opsional), serta impor `.xlsx`/`.csv` dengan pemilih sheet/pemisah, pemetaan kolom otomatis (`Auto-map`), pratinjau sampel, dan mode `INSERT` / `INSERT IGNORE` / `UPSERT` atomik.
+- **Bandingkan & Sinkronkan Skema / Structure Sync** (**Alat → Bandingkan Skema**): bandingkan tabel, kolom, index, dan foreign key antara dua database/server dengan opsi *Abaikan perbedaan collation*, *Abaikan perbedaan engine*, *Sertakan perintah DROP*, pratinjau DDL gabungan, dan konfirmasi eksplisit pada perintah destruktif atau koneksi `PRODUKSI`.
+- **Monitor Server** (**Alat → Monitor Server**): pantau statistik beban server (`Threads_connected`, `Threads_running`, `Slow_queries`, `Innodb_row_lock_current_waits`, `Uptime`) dan daftar proses `SHOW FULL PROCESSLIST` dengan auto-refresh (`3/5/10 dtk`), inspeksi SQL penuh, serta aksi `Stop Query` (`KILL QUERY`) & `Putus` (`KILL CONNECTION`) (sesi monitor sendiri dan proses sistem terlindungi).
+- **Command Palette (`⌘K`)**, **menu klik kanan Explorer** (tabel & database), **penanda lingkungan koneksi** (`PRODUKSI` / `STAGING` / `LOKAL/DEV`), **Explorer sidebar resizable**, serta **chip filter & sticky action bar** di Transfer Kustom.
+
+### Diubah
+- Navigasi bar atas memakai set ikon SVG monoline yang konsisten dan menambahkan tombol langsung **Designer** serta dropdown **Alat ▾** tanpa mengubah pintasan `⌘1..⌘9`; dukungan `@media (prefers-reduced-motion: reduce)` ditambahkan di stylesheet.
+
 ## [1.6.0] — 2026-11-23
 
 ### Ditambahkan
