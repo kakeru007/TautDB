@@ -4,6 +4,15 @@ Semua perubahan penting dicatat di sini. Format mengikuti [Keep a Changelog](htt
 
 ## [Belum dirilis]
 
+## [1.8.0] — 2026-11-30
+
+### Ditambahkan
+- Transfer Kustom: dukungan **gabung tabel sumber (`LEFT JOIN` / `INNER JOIN`)** di DB asal (`+ Tambah LEFT JOIN`), mendukung multi-tabel berantai (`j1`, `j2`, …), multi-kunci `ON`, saran kunci `ON` otomatis, opsi pencocokan *Abaikan spasi & huruf*, pemakaian seluruh kolom join (`j1.kolom`) di semua mode pemetaan (**1 kolom**, **Gabung multi-kolom**, **Ekspresi SQL**, **Ganti nilai**, **Lookup**, dan **Kolom terisi pertama**), ikut tersimpan di **Pemetaan Tersimpan** & **Batch Pipeline**, kualifikasi otomatis kolom (`s.`/`j1.`) agar kolom bernama sama tidak ambigu, deteksi otomatis *fan-out* (baris ganda) saat Validasi Penuh, serta verifikasi checksum penuh.
+- Transfer Kustom: **`VIEW` di database sumber** kini dapat dipilih langsung pada dropdown sumber **Tabel / View**.
+
+### Diperbaiki
+- Perbaikan ekspansi variabel `${UPLOAD_TAG}` dan `${VER}` di `acidatama-db-studio/scripts/build-signed.sh` agar kompatibel dengan Bash 3.2 bawaan macOS.
+
 ## [1.7.0] — 2026-11-27
 
 ### Ditambahkan
