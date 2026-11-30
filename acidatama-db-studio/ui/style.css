@@ -681,6 +681,16 @@ table.data-table.editing-grid .rn { position: static; }
   padding: 10px 14px; background: var(--panel); border: 1px solid var(--line); border-radius: 10px;
   box-shadow: 0 4px 8px rgba(0,0,0,.12);
 }
+.tr-joins-wrap { margin-top: 12px; padding-top: 10px; border-top: 1px solid var(--line); }
+.tr-joins-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+.tr-joins-list { display: flex; flex-direction: column; gap: 8px; margin-top: 8px; }
+.tr-joins-list:empty { margin-top: 0; }
+.tr-join-row { border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; background: var(--bg); }
+.tr-join-top { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.tr-join-top select, .tr-join-top input { width: auto; min-width: 0; }
+.tr-join-alias { width: 72px !important; font-family: var(--mono); }
+.tr-join-on-list { display: flex; flex-direction: column; gap: 5px; margin-top: 6px; padding-left: 10px; }
+.tr-join-on-row { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
 
 /* ---------- Context menu explorer ---------- */
 .ctx-menu {

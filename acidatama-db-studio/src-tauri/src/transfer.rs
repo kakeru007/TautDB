@@ -129,11 +129,41 @@ pub struct LookupStep {
     pub result_col: String,
 }
 
+fn default_join_kind() -> String {
+    "LEFT".into()
+}
+
+/// Kondisi pencocokan satu pasang kolom pada JOIN sumber.
+#[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq)]
+pub struct JoinOn {
+    /// Kolom dari tabel utama (atau tabel join sebelumnya dengan format `alias.kolom`).
+    pub left: String,
+    /// Kolom di tabel yang di-JOIN.
+    pub right: String,
+}
+
+/// Penggabungan tabel tambahan di database asal (`LEFT JOIN` / `INNER JOIN`).
+#[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq)]
+pub struct SourceJoin {
+    /// "LEFT" (default: seluruh baris tabel utama tetap terbawa) | "INNER"
+    #[serde(default = "default_join_kind")]
+    pub kind: String,
+    pub table: String,
+    pub alias: String,
+    #[serde(default)]
+    pub on: Vec<JoinOn>,
+    /// Cocokkan tanpa peka spasi tepi & huruf besar/kecil.
+    #[serde(default)]
+    pub loose: bool,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct TransferSpec {
     pub src_conn: String,
     pub src_db: String,
     pub src_table: String,
+    #[serde(default)]
+    pub joins: Vec<SourceJoin>,
     pub tgt_conn: String,
     pub tgt_db: String,
     pub tgt_table: String,
@@ -329,6 +359,9 @@ pub struct Prepared {
     pub pk: Vec<String>,
     /// `from` sudah memuat klausa WHERE di tingkat teratas (filter pengguna atau filter "lewati baris").
     pub has_where: bool,
+    /// true bila sumber memakai JOIN (kolom tabel utama di-qualify dengan alias `s`).
+    pub qualify_base: bool,
+    pub has_joins: bool,
     pub plans: Vec<ColPlan>,
     pub issues: Vec<Issue>,
     pub from: String,
@@ -460,7 +493,96 @@ pub fn validate_sql_expr(expr: &str, target: &str) -> Result<String, String> {
     Ok(s.to_string())
 }
 
-fn build_expr(m: &Mapping, src: &HashMap<String, ColInfo>) -> Result<(String, String), String> {
+/// Format rujukan kolom SQL yang aman: `alias.kolom` → `` `alias`.`kolom` ``,
+/// sedangkan kolom polos di-qualify sebagai `` `s`.`kolom` `` bila `qualify_base` aktif.
+pub fn col_ref(name: &str, qualify_base: bool) -> String {
+    if let Some((alias, col)) = name.split_once('.') {
+        format!("{}.{}", q(alias), q(col))
+    } else if qualify_base {
+        format!("{}.{}", q("s"), q(name))
+    } else {
+        q(name)
+    }
+}
+
+fn valid_join_alias(alias: &str) -> bool {
+    let mut chars = alias.chars();
+    let Some(first) = chars.next() else {
+        return false;
+    };
+    !alias.is_empty()
+        && alias.chars().count() <= 32
+        && (first.is_ascii_alphabetic() || first == '_')
+        && chars.all(|c| c.is_ascii_alphanumeric() || c == '_')
+}
+
+/// Susun klausa `LEFT JOIN` / `INNER JOIN` pada database sumber sekaligus perluas `src_map` dengan `alias.kolom`.
+pub fn build_source_joins_sql(
+    src_db: &str,
+    joins: &[SourceJoin],
+    base_cols: &[ColInfo],
+    join_cols: &HashMap<String, Vec<ColInfo>>,
+) -> Result<(String, HashMap<String, ColInfo>), String> {
+    let mut src_map: HashMap<String, ColInfo> = base_cols.iter().map(|c| (c.name.clone(), c.clone())).collect();
+    let mut used_aliases: HashSet<String> = HashSet::from(["s".to_string()]);
+    let mut sql = String::new();
+
+    for (idx, j) in joins.iter().enumerate() {
+        let kind = match j.kind.trim().to_ascii_uppercase().as_str() {
+            "" | "LEFT" => "LEFT",
+            "INNER" => "INNER",
+            other => return Err(format!("JOIN #{}: jenis '{other}' tidak dikenal (gunakan LEFT atau INNER).", idx + 1)),
+        };
+        let table = j.table.trim();
+        if table.is_empty() {
+            return Err(format!("JOIN #{}: pilih tabel yang akan digabungkan.", idx + 1));
+        }
+        let alias = j.alias.trim();
+        if !valid_join_alias(alias) {
+            return Err(format!("JOIN #{} ({table}): alias '{alias}' hanya boleh huruf, angka, atau '_' (maks 32 karakter).", idx + 1));
+        }
+        let alias_lc = alias.to_ascii_lowercase();
+        if alias_lc.starts_with("__lk") || !used_aliases.insert(alias_lc) {
+            return Err(format!("JOIN #{} ({table}): alias '{alias}' bentrok atau tidak diizinkan (gunakan mis. j1, j2).", idx + 1));
+        }
+        let cols = join_cols.get(table).ok_or_else(|| format!("JOIN #{} ({table}): kolom tabel tidak ditemukan.", idx + 1))?;
+        let rmap: HashMap<&str, &ColInfo> = cols.iter().map(|c| (c.name.as_str(), c)).collect();
+        if j.on.is_empty() {
+            return Err(format!("JOIN '{alias}' ({table}): isi minimal satu pasangan kunci ON."));
+        }
+        let mut conds = Vec::with_capacity(j.on.len());
+        for pair in &j.on {
+            let l = pair.left.trim();
+            let r = pair.right.trim();
+            if l.is_empty() || r.is_empty() {
+                return Err(format!("JOIN '{alias}' ({table}): lengkapi pasangan kolom kiri & kanan pada kunci ON."));
+            }
+            if !src_map.contains_key(l) {
+                return Err(format!("JOIN '{alias}' ({table}): kolom kiri '{l}' tidak ada di tabel utama / join sebelumnya."));
+            }
+            if !rmap.contains_key(r) {
+                return Err(format!("JOIN '{alias}' ({table}): kolom kanan '{r}' tidak ada di tabel '{table}'."));
+            }
+            let lsql = col_ref(l, true);
+            let rsql = format!("{}.{}", q(alias), q(r));
+            if j.loose {
+                conds.push(format!("LOWER(TRIM(CAST({lsql} AS CHAR))) = LOWER(TRIM(CAST({rsql} AS CHAR)))"));
+            } else {
+                conds.push(format!("{lsql} = {rsql}"));
+            }
+        }
+        sql.push_str(&format!(" {kind} JOIN {} AS {} ON {}", fq(src_db, table), q(alias), conds.join(" AND ")));
+        for c in cols {
+            let mut jc = c.clone();
+            let full = format!("{alias}.{}", c.name);
+            jc.name = full.clone();
+            src_map.insert(full, jc);
+        }
+    }
+    Ok((sql, src_map))
+}
+
+fn build_expr_with(m: &Mapping, src: &HashMap<String, ColInfo>, qualify_base: bool) -> Result<(String, String), String> {
     let need = |name: &str| -> Result<&ColInfo, String> {
         src.get(name).ok_or_else(|| format!("Kolom asal '{name}' tidak ada (dipetakan ke '{}').", m.target))
     };
@@ -468,13 +590,13 @@ fn build_expr(m: &Mapping, src: &HashMap<String, ColInfo>) -> Result<(String, St
         "column" | "" => {
             let name = m.sources.first().ok_or_else(|| format!("Kolom tujuan '{}': pilih 1 kolom asal.", m.target))?;
             let c = need(name)?;
-            (q(&c.name), c.class.clone())
+            (col_ref(&c.name, qualify_base), c.class.clone())
         }
         "concat" => {
             if m.sources.is_empty() {
                 return Err(format!("Kolom tujuan '{}': pilih minimal 1 kolom asal untuk digabung.", m.target));
             }
-            let parts: Result<Vec<String>, String> = m.sources.iter().map(|s| need(s).map(|c| q(&c.name))).collect();
+            let parts: Result<Vec<String>, String> = m.sources.iter().map(|s| need(s).map(|c| col_ref(&c.name, qualify_base))).collect();
             (format!("CONCAT_WS({}, {})", lit(&m.separator), parts?.join(", ")), "str".to_string())
         }
         "constant" => (lit(&m.constant), "str".to_string()),
@@ -487,6 +609,11 @@ fn build_expr(m: &Mapping, src: &HashMap<String, ColInfo>) -> Result<(String, St
     };
     apply_transforms(&mut e, &mut class, &m.transforms)?;
     Ok((e, class))
+}
+
+#[cfg_attr(not(test), allow(dead_code))]
+fn build_expr(m: &Mapping, src: &HashMap<String, ColInfo>) -> Result<(String, String), String> {
+    build_expr_with(m, src, false)
 }
 
 fn apply_transforms(e: &mut String, class: &mut String, transforms: &[String]) -> Result<(), String> {
@@ -553,6 +680,14 @@ pub fn filled_cond(c: &str) -> String {
 /// `conflict_rules` menentukan kolom yang diakui untuk kombinasi tertentu (mis. tgk+tgp terisi → akui tgp);
 /// cabangnya diletakkan paling depan dan hanya cocok bila PERSIS kolom-kolom itu yang terisi.
 pub fn firstfilled_sql(m: &Mapping, src: &HashMap<String, ColInfo>) -> Result<(String, String, FirstFilled), String> {
+    firstfilled_sql_with(m, src, false)
+}
+
+pub fn firstfilled_sql_with(
+    m: &Mapping,
+    src: &HashMap<String, ColInfo>,
+    qualify_base: bool,
+) -> Result<(String, String, FirstFilled), String> {
     let col = &m.target;
     if !matches!(m.on_conflict.as_str(), "" | "error" | "first") {
         return Err(format!("Kolom tujuan '{col}': pilihan bila lebih dari satu kolom terisi '{}' tidak dikenal.", m.on_conflict));
@@ -578,7 +713,7 @@ pub fn firstfilled_sql(m: &Mapping, src: &HashMap<String, ColInfo>) -> Result<(S
         }
         classes.insert(c.class.clone());
     }
-    let filled: Vec<String> = m.sources.iter().map(|s| filled_cond(&q(s))).collect();
+    let filled: Vec<String> = m.sources.iter().map(|s| filled_cond(&col_ref(s, qualify_base))).collect();
     let labels = !m.value_map.is_empty();
     if labels {
         for e in &m.value_map {
@@ -597,7 +732,7 @@ pub fn firstfilled_sql(m: &Mapping, src: &HashMap<String, ColInfo>) -> Result<(S
         if labels {
             lit(m.value_map.iter().find(|e| e.from == s).and_then(|e| e.to.as_deref()).unwrap_or(""))
         } else {
-            q(s)
+            col_ref(s, qualify_base)
         }
     };
     // Aturan bentrok: kunci = nama kolom terisi, urut sesuai urutan kolom asal, dipisah koma.
@@ -657,12 +792,13 @@ pub fn check_firstfilled(src: &mut Conn, p: &Prepared, issues: &mut Vec<Issue>, 
         let obj = format!("{tgt_table}.{}", pl.target.name);
         let many = ff.many();
         let combo = ff.combo();
-        let mut disp: Vec<String> = p.pk.iter().map(|k| format!("CONCAT({}, CAST({} AS CHAR))", lit(&format!("{k}=")), q(k))).collect();
+        let mut disp: Vec<String> =
+            p.pk.iter().map(|k| format!("CONCAT({}, CAST({} AS CHAR))", lit(&format!("{k}=")), col_ref(k, p.qualify_base))).collect();
         disp.extend(
             ff.cols
                 .iter()
                 .zip(&ff.filled)
-                .map(|(c, f)| format!("IF({f}, CONCAT({}, CAST({} AS CHAR)), NULL)", lit(&format!("{c}=")), q(c))),
+                .map(|(c, f)| format!("IF({f}, CONCAT({}, CAST({} AS CHAR)), NULL)", lit(&format!("{c}=")), col_ref(c, p.qualify_base))),
         );
         // `from` bisa sudah memuat WHERE filter pengguna: saring di luar derived table.
         let inner = format!("SELECT {combo} AS combo, {many} AS n, CONCAT_WS(', ', {}) AS d FROM {}", disp.join(", "), p.from);
@@ -715,6 +851,10 @@ pub fn check_firstfilled(src: &mut Conn, p: &Prepared, issues: &mut Vec<Issue>, 
 
 /// Susun `CASE` pengganti nilai. Pencocokan memakai normalisasi yang sama dengan lookup, dihitung server.
 pub fn valuemap_sql(m: &Mapping, src: &HashMap<String, ColInfo>) -> Result<(String, VMap), String> {
+    valuemap_sql_with(m, src, false)
+}
+
+pub fn valuemap_sql_with(m: &Mapping, src: &HashMap<String, ColInfo>, qualify_base: bool) -> Result<(String, VMap), String> {
     let col = &m.target;
     if !matches!(m.match_mode.as_str(), "" | "loose" | "exact") {
         return Err(format!("Kolom tujuan '{col}': mode pencocokan '{}' tidak dikenal.", m.match_mode));
@@ -747,7 +887,8 @@ pub fn valuemap_sql(m: &Mapping, src: &HashMap<String, ColInfo>) -> Result<(Stri
         }
     }
     // Nilai kosong/spasi → NULL: tidak perlu didaftarkan dan tidak dihitung "belum terdaftar".
-    let src_q = if m.empty_as_null { format!("IF(TRIM(CAST({c} AS CHAR)) = '', NULL, {c})", c = q(&c.name)) } else { q(&c.name) };
+    let raw_col = col_ref(&c.name, qualify_base);
+    let src_q = if m.empty_as_null { format!("IF(TRIM(CAST({raw_col} AS CHAR)) = '', NULL, {raw_col})") } else { raw_col };
     let key = lookup_norm(&src_q, loose);
     let known: Vec<String> = m.value_map.iter().map(|e| lookup_norm(&lit(&e.from), loose)).collect();
     let arms: String = m
@@ -876,6 +1017,10 @@ pub struct LookupSql {
 
 /// Susun SQL lookup (tanpa koneksi). `n` = penghitung alias agar tiap langkah punya alias unik.
 pub fn lookup_sql(m: &Mapping, n: &mut usize, src_db: &str, tgt_db: &str) -> Result<LookupSql, String> {
+    lookup_sql_with(m, n, src_db, tgt_db, false)
+}
+
+pub fn lookup_sql_with(m: &Mapping, n: &mut usize, src_db: &str, tgt_db: &str, qualify_base: bool) -> Result<LookupSql, String> {
     let col = &m.target;
     let loose = m.match_mode != "exact";
     if !matches!(m.match_mode.as_str(), "" | "loose" | "exact") {
@@ -893,7 +1038,8 @@ pub fn lookup_sql(m: &Mapping, n: &mut usize, src_db: &str, tgt_db: &str) -> Res
     // Nilai kosong/spasi → NULL (kunci NULL = tidak dicari, bukan "tidak ketemu"), lalu terapkan transformasi (mis. MMYYYY → YYYYMM).
     let mut inputs = Vec::with_capacity(m.sources.len());
     for s in &m.sources {
-        let mut e = if m.empty_as_null { format!("IF(TRIM(CAST({c} AS CHAR)) = '', NULL, {c})", c = q(s)) } else { q(s) };
+        let cr = col_ref(s, qualify_base);
+        let mut e = if m.empty_as_null { format!("IF(TRIM(CAST({cr} AS CHAR)) = '', NULL, {cr})") } else { cr };
         let mut cls = "str".to_string();
         apply_transforms(&mut e, &mut cls, &m.transforms)?;
         inputs.push(e);
@@ -1512,7 +1658,7 @@ pub fn export_skipped(spec: &TransferSpec, path: &str, overwrite: bool) -> Resul
             "CONCAT_WS('; ', {})",
             v.iter().map(|(r, c)| format!("IF(IFNULL(({c}), 0), {}, NULL)", lit(r))).collect::<Vec<_>>().join(", ")
         );
-        let pk = p.pk.iter().map(|k| format!("CAST({} AS CHAR)", q(k))).collect::<Vec<_>>();
+        let pk = p.pk.iter().map(|k| format!("CAST({} AS CHAR)", col_ref(k, p.qualify_base))).collect::<Vec<_>>();
         let cols = pk.iter().cloned().chain([reason, format!("CAST(({}) AS CHAR)", pl.display)]).collect::<Vec<_>>().join(", ");
         let left = MAX_ROWS.saturating_sub(rows);
         if left == 0 {
@@ -1588,8 +1734,11 @@ pub fn prepare(spec: &TransferSpec, src: &mut Conn, tgt: &mut Conn) -> Result<Pr
     let mut issues = Vec::new();
     let t = |s: &str| format!("{}.{}", spec.tgt_table, s);
 
-    if spec.src_conn == spec.tgt_conn && spec.src_db == spec.tgt_db && spec.src_table == spec.tgt_table {
-        return Err("Tabel asal dan tabel tujuan tidak boleh sama.".into());
+    if spec.src_conn == spec.tgt_conn
+        && spec.src_db == spec.tgt_db
+        && (spec.src_table == spec.tgt_table || spec.joins.iter().any(|j| j.table.trim() == spec.tgt_table))
+    {
+        return Err("Tabel asal/join dan tabel tujuan tidak boleh sama.".into());
     }
     if spec.where_clause.contains(';') {
         return Err("Filter WHERE tidak boleh mengandung ';'.".into());
@@ -1603,7 +1752,16 @@ pub fn prepare(spec: &TransferSpec, src: &mut Conn, tgt: &mut Conn) -> Result<Pr
 
     let src_cols = db::columns(src, &spec.src_db, &spec.src_table)?;
     let tgt_cols = db::columns(tgt, &spec.tgt_db, &spec.tgt_table)?;
-    let src_map: HashMap<String, ColInfo> = src_cols.iter().map(|c| (c.name.clone(), c.clone())).collect();
+    let mut join_cols_map: HashMap<String, Vec<ColInfo>> = HashMap::new();
+    for j in &spec.joins {
+        let jt = j.table.trim();
+        if !jt.is_empty() && !join_cols_map.contains_key(jt) {
+            join_cols_map.insert(jt.to_string(), db::columns(src, &spec.src_db, jt)?);
+        }
+    }
+    let (src_joins_sql, src_map) = build_source_joins_sql(&spec.src_db, &spec.joins, &src_cols, &join_cols_map)?;
+    let has_joins = !spec.joins.is_empty();
+    let qualify_base = has_joins;
     let tgt_map: HashMap<String, ColInfo> = tgt_cols.iter().map(|c| (c.name.clone(), c.clone())).collect();
 
     let active: Vec<&Mapping> = spec.mappings.iter().filter(|m| m.mode != "skip").collect();
@@ -1627,7 +1785,7 @@ pub fn prepare(spec: &TransferSpec, src: &mut Conn, tgt: &mut Conn) -> Result<Pr
         let mut vmap = None;
         let mut ff = None;
         let (expr, src_class) = if m.mode == "firstfilled" {
-            let (e, class, f) = firstfilled_sql(m, &src_map)?;
+            let (e, class, f) = firstfilled_sql_with(m, &src_map, qualify_base)?;
             ff = Some(f);
             (e, class)
         } else if m.mode == "valuemap" {
@@ -1640,7 +1798,7 @@ pub fn prepare(spec: &TransferSpec, src: &mut Conn, tgt: &mut Conn) -> Result<Pr
             if !tc.nullable && m.value_map.iter().any(|e| e.to.is_none()) {
                 return Err(format!("Kolom tujuan '{}' NOT NULL: ada nilai asal yang dipetakan ke NULL.", m.target));
             }
-            let (e, vm) = valuemap_sql(m, &src_map)?;
+            let (e, vm) = valuemap_sql_with(m, &src_map, qualify_base)?;
             vmap = Some(vm);
             (e, "str".to_string())
         } else if m.mode == "lookup" {
@@ -1652,14 +1810,14 @@ pub fn prepare(spec: &TransferSpec, src: &mut Conn, tgt: &mut Conn) -> Result<Pr
             if m.on_missing == "null" && !tc.nullable {
                 return Err(format!("Kolom tujuan '{}' NOT NULL: pilihan 'isi NULL bila tidak ketemu' tidak bisa dipakai.", m.target));
             }
-            let mut ls = lookup_sql(m, &mut lk_n, &spec.src_db, &spec.tgt_db)?;
+            let mut ls = lookup_sql_with(m, &mut lk_n, &spec.src_db, &spec.tgt_db, qualify_base)?;
             let class = prepare_lookup(m, &mut ls, spec, src, tgt)?;
             joins.push_str(&ls.joins);
             let expr = std::mem::take(&mut ls.expr);
             lookup = Some(ls);
             (expr, class)
         } else {
-            build_expr(m, &src_map)?
+            build_expr_with(m, &src_map, qualify_base)?
         };
 
         // Kompatibilitas tipe
@@ -1715,7 +1873,7 @@ pub fn prepare(spec: &TransferSpec, src: &mut Conn, tgt: &mut Conn) -> Result<Pr
         }
         let display = match m.mode.as_str() {
             "lookup" | "valuemap" | "firstfilled" => {
-                format!("CONCAT_WS(' | ', {})", m.sources.iter().map(|s| q(s)).collect::<Vec<_>>().join(", "))
+                format!("CONCAT_WS(' | ', {})", m.sources.iter().map(|s| col_ref(s, qualify_base)).collect::<Vec<_>>().join(", "))
             }
             _ => expr.clone(),
         };
@@ -1805,15 +1963,35 @@ pub fn prepare(spec: &TransferSpec, src: &mut Conn, tgt: &mut Conn) -> Result<Pr
         }
     }
 
-    let src_engine = db::table_engine(src, &spec.src_db, &spec.src_table)?;
+    let mut src_engine = db::table_engine(src, &spec.src_db, &spec.src_table)?;
     let tgt_engine = db::table_engine(tgt, &spec.tgt_db, &spec.tgt_table)?;
-    if !src_engine.eq_ignore_ascii_case("InnoDB") {
+    if src_engine.is_empty() {
+        src_engine = "VIEW".into();
+        issues.push(Issue::new(
+            "info",
+            "engine",
+            &spec.src_table,
+            "Sumber berupa VIEW: pembacaan berjalan dalam snapshot READ ONLY; pastikan tabel pembentuk view tidak sedang ditulis jika non-InnoDB.",
+        ));
+    } else if !src_engine.eq_ignore_ascii_case("InnoDB") {
         issues.push(Issue::new(
             "warn",
             "engine",
             &spec.src_table,
             format!("Tabel asal ber-engine {src_engine}: tidak ada snapshot konsisten. Hentikan penulisan ke tabel asal selama transfer."),
         ));
+    }
+    for j in &spec.joins {
+        let jt = j.table.trim();
+        let je = db::table_engine(src, &spec.src_db, jt)?;
+        if !je.is_empty() && !je.eq_ignore_ascii_case("InnoDB") {
+            issues.push(Issue::new(
+                "warn",
+                "engine",
+                jt,
+                format!("Tabel join {jt} ber-engine {je}: tidak transaksional. Hentikan penulisan ke {jt} selama transfer."),
+            ));
+        }
     }
     if !tgt_engine.eq_ignore_ascii_case("InnoDB") {
         issues.push(Issue::new(
@@ -1842,17 +2020,21 @@ pub fn prepare(spec: &TransferSpec, src: &mut Conn, tgt: &mut Conn) -> Result<Pr
 
     let pk = db::primary_key(src, &spec.src_db, &spec.src_table)?;
     let base = fq(&spec.src_db, &spec.src_table);
+    let all_joins = format!("{src_joins_sql}{joins}");
     let w = if spec.where_clause.trim().is_empty() { String::new() } else { format!(" WHERE ({})", spec.where_clause.trim()) };
-    let from = if spec.limit > 0 {
+    let from = if spec.limit > 0 && !has_joins {
         let order = if pk.is_empty() { "1".to_string() } else { pk.iter().map(|c| q(c)).collect::<Vec<_>>().join(", ") };
-        format!("(SELECT * FROM {base}{w} ORDER BY {order} LIMIT {}) AS s{joins}", spec.limit)
+        format!("(SELECT * FROM {base}{w} ORDER BY {order} LIMIT {}) AS s{all_joins}", spec.limit)
+    } else if spec.limit > 0 {
+        let order = if pk.is_empty() { "1".to_string() } else { pk.iter().map(|c| q(c)).collect::<Vec<_>>().join(", ") };
+        format!("(SELECT * FROM {base} ORDER BY {order} LIMIT {}) AS s{all_joins}{w}", spec.limit)
     } else {
-        format!("{base} AS s{joins}{w}")
+        format!("{base} AS s{all_joins}{w}")
     };
     let select_sql = select_sql(&plans, &from);
 
-    let has_where = spec.limit == 0 && !spec.where_clause.trim().is_empty();
-    Ok(Prepared { pk, has_where, plans, issues, from, select_sql, src_engine, tgt_engine })
+    let has_where = (spec.limit == 0 || has_joins) && !spec.where_clause.trim().is_empty();
+    Ok(Prepared { pk, has_where, qualify_base, has_joins, plans, issues, from, select_sql, src_engine, tgt_engine })
 }
 
 // --------------------------------------------------------------------------
@@ -1916,7 +2098,8 @@ fn where_and(p: &Prepared, cond: &str) -> String {
 /// Hanya dipanggil bila sudah ada error, jadi satu query tambahan murah. Gagal membaca contoh tidak menggagalkan analisis.
 fn error_examples(src: &mut Conn, p: &Prepared, target: &str, expr: &str, cond: &str, with_len: bool) -> String {
     const MAX: usize = 5;
-    let mut parts: Vec<String> = p.pk.iter().map(|k| format!("CONCAT({}, CAST({} AS CHAR))", lit(&format!("{k}=")), q(k))).collect();
+    let mut parts: Vec<String> =
+        p.pk.iter().map(|k| format!("CONCAT({}, CAST({} AS CHAR))", lit(&format!("{k}=")), col_ref(k, p.qualify_base))).collect();
     let val = format!("CAST(({expr}) AS CHAR)");
     let len = if with_len { format!(", ' (', CHAR_LENGTH({val}), ' karakter)'") } else { String::new() };
     parts.push(format!("CONCAT({}, {val}{len})", lit(&format!("{target}="))));
@@ -2094,6 +2277,39 @@ pub struct Preflight {
     pub rows_excluded: u64,
 }
 
+fn check_join_fanout(src: &mut Conn, spec: &TransferSpec, joined_total: u64, issues: &mut Vec<Issue>) -> Result<(), String> {
+    if spec.joins.is_empty() || spec.limit > 0 {
+        return Ok(());
+    }
+    let base_rows = db::count_rows(src, &spec.src_db, &spec.src_table)?;
+    if joined_total > base_rows {
+        issues.push(Issue::new(
+            "warn",
+            "join",
+            &spec.src_table,
+            format!(
+                "Hasil JOIN menghasilkan {joined_total} baris, lebih banyak dari tabel utama ({base_rows} baris, +{} baris ganda / fan-out). Periksa kunci ON apakah ada duplikat di tabel join.",
+                joined_total - base_rows
+            ),
+        ));
+    } else if joined_total == base_rows {
+        issues.push(Issue::new(
+            "info",
+            "join",
+            &spec.src_table,
+            format!("JOIN 1-ke-1 bersih: {joined_total} baris cocok tepat dengan tabel utama ({base_rows} baris, tanpa fan-out)."),
+        ));
+    } else {
+        issues.push(Issue::new(
+            "info",
+            "join",
+            &spec.src_table,
+            format!("Tabel utama memiliki {base_rows} baris; setelah JOIN/filter menghasilkan {joined_total} baris."),
+        ));
+    }
+    Ok(())
+}
+
 pub fn preflight(spec: &TransferSpec, deep: bool) -> Result<Preflight, String> {
     let sc = store::get(&spec.src_conn)?;
     let tc = store::get(&spec.tgt_conn)?;
@@ -2118,7 +2334,13 @@ pub fn preflight(spec: &TransferSpec, deep: bool) -> Result<Preflight, String> {
         .into_iter()
         .map(|r| translate(&p.plans, r.unwrap(), true).map(|v| v.iter().map(db::vs).collect()))
         .collect::<Result<Vec<Vec<Option<String>>>, String>>()?;
-    let source_rows = if deep { Some(analyze(&mut src, &p, &mut issues, &spec.tgt_table)?.total) } else { None };
+    let source_rows = if deep {
+        let an = analyze(&mut src, &p, &mut issues, &spec.tgt_table)?;
+        check_join_fanout(&mut src, spec, an.total, &mut issues)?;
+        Some(an.total)
+    } else {
+        None
+    };
     if has_lookup && !deep {
         issues.push(Issue::new(
             "info",
@@ -2294,6 +2516,7 @@ fn run(spec: &TransferSpec, job: &str, progress: &dyn Fn(Progress), rep: &mut Re
             e
         }
     })?;
+    check_join_fanout(&mut src, spec, an.total, &mut rep.issues)?;
     rep.rows_source = an.total;
     if rep.issues.iter().any(|i| i.level == "error") {
         let _ = src.query_drop("ROLLBACK");
@@ -2521,6 +2744,8 @@ pub struct SavedMapping {
     pub src_db: String,
     #[serde(default)]
     pub src_table: String,
+    #[serde(default)]
+    pub joins: Vec<SourceJoin>,
     #[serde(default)]
     pub tgt_conn: String,
     #[serde(default)]
@@ -3288,6 +3513,8 @@ mod tests {
         let mut p = Prepared {
             pk: vec![],
             has_where: false,
+            qualify_base: false,
+            has_joins: false,
             plans: vec![],
             issues: vec![],
             from: "`db`.`t` AS s".into(),
@@ -3351,5 +3578,131 @@ mod tests {
         assert_eq!(bclass, "str");
         assert!(be.contains("IN ('1', 'y', 'ya', 'yes', 'true', 't') THEN 1"), "{be}");
         assert!(be.contains("IN ('0', 'n', 'tidak', 'tdk', 'no', 'false', 'f') THEN 0 ELSE (`ckd`) END"), "{be}");
+    }
+
+    #[test]
+    fn source_joins_sql_and_qualify_col_refs() {
+        assert_eq!(col_ref("nama", false), "`nama`");
+        assert_eq!(col_ref("nama", true), "`s`.`nama`");
+        assert_eq!(col_ref("j1.alamat", true), "`j1`.`alamat`");
+        assert_eq!(col_ref("j1.alamat", false), "`j1`.`alamat`");
+
+        let base = vec![col("id", "num"), col("nik", "str"), col("kota_id", "num")];
+        let mut join_cols = HashMap::new();
+        join_cols.insert("peg_detail".to_string(), vec![col("nik", "str"), col("alamat", "str"), col("prop_id", "num")]);
+        join_cols.insert("propinsi".to_string(), vec![col("id", "num"), col("nama", "str")]);
+
+        let joins = vec![
+            SourceJoin {
+                kind: "LEFT".into(),
+                table: "peg_detail".into(),
+                alias: "j1".into(),
+                on: vec![JoinOn { left: "nik".into(), right: "nik".into() }],
+                loose: true,
+            },
+            SourceJoin {
+                kind: "INNER".into(),
+                table: "propinsi".into(),
+                alias: "j2".into(),
+                on: vec![JoinOn { left: "j1.prop_id".into(), right: "id".into() }],
+                loose: false,
+            },
+        ];
+        let (sql, smap) = build_source_joins_sql("legacy", &joins, &base, &join_cols).unwrap();
+        assert!(sql.contains(
+            "LEFT JOIN `legacy`.`peg_detail` AS `j1` ON LOWER(TRIM(CAST(`s`.`nik` AS CHAR))) = LOWER(TRIM(CAST(`j1`.`nik` AS CHAR)))"
+        ));
+        assert!(sql.contains("INNER JOIN `legacy`.`propinsi` AS `j2` ON `j1`.`prop_id` = `j2`.`id`"));
+        assert!(smap.contains_key("nik") && smap.contains_key("j1.alamat") && smap.contains_key("j2.nama"));
+
+        // Validasi alias & kolom yang tidak valid ditolak.
+        let mut dup = joins.clone();
+        dup[1].alias = "j1".into();
+        assert!(build_source_joins_sql("legacy", &dup, &base, &join_cols).unwrap_err().contains("bentrok"));
+
+        let res_s = vec![SourceJoin { alias: "s".into(), ..joins[0].clone() }];
+        assert!(build_source_joins_sql("legacy", &res_s, &base, &join_cols).unwrap_err().contains("bentrok"));
+
+        let bad_col = vec![SourceJoin { on: vec![JoinOn { left: "tidak_ada".into(), right: "nik".into() }], ..joins[0].clone() }];
+        assert!(build_source_joins_sql("legacy", &bad_col, &base, &join_cols).unwrap_err().contains("tidak ada"));
+
+        let empty_on = vec![SourceJoin { on: vec![], ..joins[0].clone() }];
+        assert!(build_source_joins_sql("legacy", &empty_on, &base, &join_cols).unwrap_err().contains("minimal satu"));
+    }
+
+    #[test]
+    fn source_joins_with_all_mapping_modes() {
+        let base = vec![col("id", "num"), col("nama", "str"), col("nik", "str")];
+        let mut join_cols = HashMap::new();
+        join_cols
+            .insert("peg_detail".to_string(), vec![col("nik", "str"), col("gelar", "str"), col("agama_kd", "str"), col("tgl1", "date")]);
+        let joins = vec![SourceJoin {
+            kind: "LEFT".into(),
+            table: "peg_detail".into(),
+            alias: "j1".into(),
+            on: vec![JoinOn { left: "nik".into(), right: "nik".into() }],
+            loose: false,
+        }];
+        let (_, smap) = build_source_joins_sql("legacy", &joins, &base, &join_cols).unwrap();
+
+        let mc = Mapping {
+            target: "nama_full".into(),
+            mode: "concat".into(),
+            sources: vec!["nama".into(), "j1.gelar".into()],
+            separator: ", ".into(),
+            ..Default::default()
+        };
+        let (ec, _) = build_expr_with(&mc, &smap, true).unwrap();
+        assert_eq!(ec, "CONCAT_WS(', ', `s`.`nama`, `j1`.`gelar`)");
+
+        let (evm, _) = valuemap_sql_with(&vm(&["j1.agama_kd"], &[("1", Some("islam"))]), &smap, true).unwrap();
+        assert!(evm.contains("`j1`.`agama_kd`"));
+
+        let (eff, _, _) = firstfilled_sql_with(
+            &Mapping {
+                target: "tgl".into(),
+                mode: "firstfilled".into(),
+                sources: vec!["nama".into(), "j1.gelar".into()],
+                ..Default::default()
+            },
+            &smap,
+            true,
+        )
+        .unwrap();
+        assert!(eff.contains("`s`.`nama`") && eff.contains("`j1`.`gelar`"));
+
+        let lk_m = lk(&["j1.gelar"], vec![step("tgt", "kotas", &["nama"], "id")]);
+        let lres = lookup_sql_with(&lk_m, &mut 0, "legacy", "app", true).unwrap();
+        assert!(lres.expr.contains("`j1`.`gelar`"));
+    }
+
+    #[test]
+    fn saved_mapping_preserves_joins_and_defaults_empty() {
+        let legacy_json = r#"{"id":"m1","name":"Lama","mappings":[{"target":"a","mode":"column","sources":["a"]}]}"#;
+        let leg: SavedMapping = serde_json::from_str(legacy_json).unwrap();
+        assert!(leg.joins.is_empty());
+
+        let m = SavedMapping {
+            id: "m2".into(),
+            name: "Dengan Join".into(),
+            src_table: "pegawai".into(),
+            joins: vec![SourceJoin {
+                kind: "LEFT".into(),
+                table: "peg_detail".into(),
+                alias: "j1".into(),
+                on: vec![JoinOn { left: "nik".into(), right: "nik".into() }],
+                loose: true,
+            }],
+            mappings: vec![Mapping {
+                target: "alamat".into(),
+                mode: "column".into(),
+                sources: vec!["j1.alamat".into()],
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        let raw = serde_json::to_string(&m).unwrap();
+        let back: SavedMapping = serde_json::from_str(&raw).unwrap();
+        assert_eq!(back.joins, m.joins);
     }
 }

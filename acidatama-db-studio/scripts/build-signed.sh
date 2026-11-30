@@ -50,7 +50,7 @@ if [ -n "$UPLOAD_TAG" ]; then
 fi
 
 # 3. Build dengan identitas tetap (menimpa signingIdentity "-" di tauri.conf.json).
-echo "→ Build v$VER, ditandatangani \"$IDENTITY\"…"
+echo "→ Build v${VER}, ditandatangani \"$IDENTITY\"…"
 (cd "$TAURI" && APPLE_SIGNING_IDENTITY="$IDENTITY" cargo tauri build)
 
 APP="$TAURI/target/release/bundle/macos/ACIDATAMA DB STUDIO.app"
@@ -76,7 +76,7 @@ tar -czf "$OUT/$BASE.app.tar.gz" -C "$(dirname "$APP")" "$(basename "$APP")"
 (cd "$OUT" && shasum -a 256 "$BASE.dmg" "$BASE.app.tar.gz")
 
 if [ -n "$UPLOAD_TAG" ]; then
-  echo "→ Mengganti aset di draf release $UPLOAD_TAG…"
+  echo "→ Mengganti aset di draf release ${UPLOAD_TAG}…"
   gh release upload "$UPLOAD_TAG" "$OUT/$BASE.dmg" "$OUT/$BASE.app.tar.gz" --clobber
   echo "✓ Selesai. Periksa draf di GitHub, lalu klik Publish."
 else

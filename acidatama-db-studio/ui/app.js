@@ -709,12 +709,15 @@ async function fillDbSelect(connSel, dbSel) {
     setOptions(dbSel, '<option value="">Pilih database…</option>' + dbs.map((d) => `<option>${esc(d)}</option>`).join(''), c?.default_db);
   } finally { dbSel.disabled = false; syncCombo(dbSel); }
 }
-async function fillTableSelect(connSel, dbSel, tblSel) {
+async function fillTableSelect(connSel, dbSel, tblSel, { includeViews = false } = {}) {
   if (!connSel.value || !dbSel.value) { setOptions(tblSel, ''); return []; }
   tblSel.disabled = true;
   try {
-    const base = (await getTables(connSel.value, dbSel.value)).filter((t) => t.table_type === 'BASE TABLE');
-    setOptions(tblSel, `<option value="">Pilih tabel (${fmt(base.length)})…</option>` + base.map((t) => `<option value="${esc(t.name)}">${esc(t.name)}  ·  ${esc(t.engine)} · ~${fmt(t.rows_estimate)} baris</option>`).join(''));
+    const base = (await getTables(connSel.value, dbSel.value))
+      .filter((t) => t.table_type === 'BASE TABLE' || (includeViews && t.table_type === 'VIEW'));
+    const ph = includeViews ? `Pilih tabel / view (${fmt(base.length)})…` : `Pilih tabel (${fmt(base.length)})…`;
+    setOptions(tblSel, `<option value="">${ph}</option>` + base.map((t) =>
+      `<option value="${esc(t.name)}">${esc(t.name)}  ·  ${t.table_type === 'VIEW' ? 'VIEW' : `${esc(t.engine)} · ~${fmt(t.rows_estimate)} baris`}</option>`).join(''));
     return base;
   } finally { tblSel.disabled = false; syncCombo(tblSel); }
 }
@@ -841,6 +844,7 @@ const ISSUE_HELP = {
   tipe: 'Tipe data asal dan tujuan berbeda. Periksa contoh hasil; server menolak nilai yang tidak bisa dikonversi (strict mode).',
   engine: 'Tabel non-InnoDB tidak punya snapshot konsisten/transaksi. Hentikan penulisan ke tabel asal selama transfer, atau ubah engine tujuan ke InnoDB di DB Designer.',
   kunci: 'UPSERT butuh PRIMARY/UNIQUE key di tabel tujuan agar baris yang sama diperbarui, bukan ditambah.',
+  join: 'LEFT JOIN menggandakan baris jika satu baris di tabel utama cocok ke lebih dari satu baris di tabel join (fan-out). Periksa keunikan kunci ON pada tabel join, atau pakai VIEW dengan GROUP BY sebagai sumber.',
 };
 
 function issuesView(issues, { onFix = null, onGoto = null } = {}) {
@@ -1224,7 +1228,8 @@ $('merge-run').onclick = async () => {
 /* ------------------------------------------------------------- Transfer kustom */
 // lkTables/lkCols: daftar tabel & kolom untuk langkah lookup, per sisi ('src' | 'tgt').
 const tr = {
-  srcCols: [], tgtCols: [], map: {},
+  baseSrcCols: [], srcCols: [], tgtCols: [], map: {},
+  joins: [], joinCols: {}, joinLoading: new Set(),
   lkTables: { src: [], tgt: [] }, lkCols: {}, lkLoading: new Set(), vmCounts: {},
   saved: [], savedId: null, savedBase: '', loadingSaved: false,
   mapFilter: 'all', issueCols: {},
@@ -1251,22 +1256,129 @@ $('tr-src-table').addEventListener('change', safe(() => { if (!tr.loadingSaved) 
 $('tr-tgt-table').addEventListener('change', safe(() => { if (!tr.loadingSaved) return trLoadCols(); }));
 
 async function trDbChanged(side) {
-  await fillTableSelect($(`tr-${side}`), $(`tr-${side}-db`), $(`tr-${side}-table`));
+  await fillTableSelect($(`tr-${side}`), $(`tr-${side}-db`), $(`tr-${side}-table`), { includeViews: side === 'src' });
   await trLoadCols();
 }
 
 const mapKey = () => `map:${$('tr-src').value}|${$('tr-src-db').value}.${$('tr-src-table').value}->${$('tr-tgt').value}|${$('tr-tgt-db').value}.${$('tr-tgt-table').value}`;
-const saveMap = () => { ls.set(mapKey(), tr.map); trRenderSavedBar(); };
+const saveMap = () => {
+  const activeJoins = tr.joins.filter((j) => j.table && j.alias);
+  ls.set(mapKey(), activeJoins.length ? { map: tr.map, joins: activeJoins } : tr.map);
+  trRenderSavedBar();
+};
+
+function trRebuildSrcCols() {
+  const cols = [...tr.baseSrcCols];
+  for (const j of tr.joins) {
+    if (!j.table || !j.alias) continue;
+    for (const c of (tr.joinCols[j.table] || [])) {
+      cols.push({ ...c, name: `${j.alias}.${c.name}`, _joinTable: j.table, _bare: c.name });
+    }
+  }
+  tr.srcCols = cols;
+}
+
+function trNextJoinAlias() {
+  const used = new Set(['s', ...tr.joins.map((j) => (j.alias || '').toLowerCase())]);
+  let n = 1;
+  while (used.has(`j${n}`)) n++;
+  return `j${n}`;
+}
+
+async function trFetchJoinCols(table) {
+  if (!table || tr.joinCols[table] || tr.joinLoading.has(table)) return;
+  tr.joinLoading.add(table);
+  try {
+    tr.joinCols[table] = await getCols($('tr-src').value, $('tr-src-db').value, table);
+    trRebuildSrcCols();
+  } catch (e) { fail(e); } finally { tr.joinLoading.delete(table); }
+}
+
+async function trEnsureAllJoinCols(joins) {
+  const tables = [...new Set((joins || []).map((j) => j.table).filter(Boolean))];
+  await Promise.all(tables.map((t) => trFetchJoinCols(t)));
+  trRebuildSrcCols();
+}
+
+function trLeftColsBefore(idx) {
+  const cols = [...tr.baseSrcCols];
+  for (let i = 0; i < idx; i++) {
+    const j = tr.joins[i];
+    if (!j?.table || !j.alias) continue;
+    for (const c of (tr.joinCols[j.table] || [])) cols.push({ ...c, name: `${j.alias}.${c.name}` });
+  }
+  return cols;
+}
+
+function trSuggestJoinOn(j, idx) {
+  const leftCols = trLeftColsBefore(idx);
+  const rightCols = tr.joinCols[j.table] || [];
+  if (!rightCols.length) return;
+  const rByLower = new Map(rightCols.map((c) => [c.name.toLowerCase(), c.name]));
+  const matches = leftCols.filter((c) => rByLower.has(c.name.toLowerCase()));
+  const pick = matches.find((c) => c.name.toLowerCase() !== 'id') || matches[0];
+  if (pick) j.on = [{ left: pick.name, right: rByLower.get(pick.name.toLowerCase()) }];
+}
+
+function renderJoins() {
+  const wrap = $('tr-joins-wrap'), list = $('tr-joins-list');
+  if (!wrap || !list) return;
+  const ready = Boolean($('tr-src-table').value && $('tr-tgt-table').value);
+  wrap.hidden = !ready;
+  if (!ready || !tr.joins.length) { list.innerHTML = ''; return; }
+  const srcTables = tr.lkTables.src || [];
+  list.innerHTML = tr.joins.map((j, idx) => {
+    const leftCols = trLeftColsBefore(idx);
+    const rightCols = j.table ? (tr.joinCols[j.table] || []) : [];
+    const onPairs = j.on?.length ? j.on : [{ left: '', right: '' }];
+    const tblOpts = '<option value="">— pilih tabel join —</option>' + srcTables.map((t) =>
+      `<option value="${esc(t)}" ${t === j.table ? 'selected' : ''}>${esc(t)}</option>`).join('');
+    const leftOpts = (sel) => '<option value="">— kolom kiri (s) —</option>' + leftCols.map((c) =>
+      `<option value="${esc(c.name)}" ${c.name === sel ? 'selected' : ''}>${esc(c.name)} (${esc(c.col_type)})</option>`).join('');
+    const rightOpts = (sel) => '<option value="">— kolom kanan —</option>' + rightCols.map((c) =>
+      `<option value="${esc(c.name)}" ${c.name === sel ? 'selected' : ''}>${esc(c.name)} (${esc(c.col_type)})</option>`).join('');
+    return `<div class="tr-join-row" data-ji="${idx}">
+      <div class="tr-join-top">
+        <select data-ji="${idx}" data-jk="kind">
+          <option value="LEFT" ${j.kind !== 'INNER' ? 'selected' : ''}>LEFT JOIN (full data utama)</option>
+          <option value="INNER" ${j.kind === 'INNER' ? 'selected' : ''}>INNER JOIN (hanya yang cocok)</option>
+        </select>
+        <select data-ji="${idx}" data-jk="table">${tblOpts}</select>
+        <span class="hint">AS</span>
+        <input class="tr-join-alias" data-ji="${idx}" data-jk="alias" value="${esc(j.alias)}" placeholder="j1" maxlength="32" title="Alias tabel join (contoh: j1, j2)">
+        <label class="check small" title="Cocokkan kunci tanpa peka spasi tepi dan huruf besar/kecil"><input type="checkbox" data-ji="${idx}" data-jk="loose" ${j.loose ? 'checked' : ''}> Abaikan spasi &amp; huruf</label>
+        <span class="spacer"></span>
+        <button class="btn small ghost" type="button" data-ji="${idx}" data-jk="add-on">+ kunci ON</button>
+        <button class="btn small danger ghost" type="button" data-ji="${idx}" data-jk="rm-join" title="Hapus JOIN ini">✕</button>
+      </div>
+      <div class="tr-join-on-list">
+        ${onPairs.map((p, oi) => `<div class="tr-join-on-row">
+          <span class="hint mono">${oi === 0 ? 'ON' : 'AND'}</span>
+          <select data-ji="${idx}" data-oi="${oi}" data-jk="on-left">${leftOpts(p.left)}</select>
+          <span class="hint">=</span>
+          <select data-ji="${idx}" data-oi="${oi}" data-jk="on-right">${rightOpts(p.right)}</select>
+          ${onPairs.length > 1 ? `<button class="btn small ghost" type="button" data-ji="${idx}" data-oi="${oi}" data-jk="rm-on" title="Hapus kunci">✕</button>` : ''}
+        </div>`).join('')}
+      </div>
+    </div>`;
+  }).join('');
+  enhanceNames(list, 'select[data-jk="table"]', 220);
+  enhanceNames(list, 'select[data-jk="on-left"], select[data-jk="on-right"]', 210);
+}
 
 async function trFetchCols() {
-  [tr.srcCols, tr.tgtCols] = await Promise.all([
+  [tr.baseSrcCols, tr.tgtCols] = await Promise.all([
     api('list_columns', { connId: $('tr-src').value, dbName: $('tr-src-db').value, table: $('tr-src-table').value }),
     api('list_columns', { connId: $('tr-tgt').value, dbName: $('tr-tgt-db').value, table: $('tr-tgt-table').value }),
   ]);
   const [ts, tt] = await Promise.all([getTables($('tr-src').value, $('tr-src-db').value), getTables($('tr-tgt').value, $('tr-tgt-db').value)]);
-  tr.lkTables = { src: ts.map((t) => t.name), tgt: tt.map((t) => t.name) };
+  tr.lkTables = {
+    src: ts.filter((t) => t.table_type === 'BASE TABLE' || t.table_type === 'VIEW').map((t) => t.name),
+    tgt: tt.filter((t) => t.table_type === 'BASE TABLE').map((t) => t.name),
+  };
   tr.lkCols = {};
   tr.vmCounts = {};
+  trRebuildSrcCols();
 }
 
 onConnRefresh(async (connId) => {
@@ -1278,13 +1390,16 @@ onConnRefresh(async (connId) => {
     const db = dbSel.value, table = tSel.value;
     await fillDbSelect($(`tr-${side}`), dbSel);
     keepSelected(dbSel, db);
-    await fillTableSelect($(`tr-${side}`), dbSel, tSel);
+    await fillTableSelect($(`tr-${side}`), dbSel, tSel, { includeViews: side === 'src' });
     keepSelected(tSel, table);
     if (table && tSel.value !== table) lost = true;
   }
   if (!touched || !$('tr-src-table').value || !$('tr-tgt-table').value) return;
   if (lost) { await trLoadCols(); return; }   // tabel yang dipakai sudah tidak ada: tampilkan ulang dari awal
+  tr.joinCols = {};
   await trFetchCols();                          // kolom baru ikut terlihat; pemetaan yang sudah diisi tetap
+  await trEnsureAllJoinCols(tr.joins);
+  renderJoins();
   renderMapping();
 });
 
@@ -1296,18 +1411,32 @@ async function trLoadCols() {
   invalidatePreflight();
   $('tr-result').innerHTML = '';
   const ready = $('tr-src-table').value && $('tr-tgt-table').value;
+  if ($('tr-joins-wrap')) $('tr-joins-wrap').hidden = !ready;
   $('tr-mapping-card').hidden = $('tr-options-card').hidden = !ready;
   $('tr-sticky-bar').hidden = !ready;
-  if (!ready) { tr.srcCols = []; tr.tgtCols = []; tr.map = {}; tr.savedId = null; tr.savedBase = ''; trRenderSavedBar(); return; }
+  tr.joins = [];
+  tr.joinCols = {};
+  if (!ready) {
+    tr.baseSrcCols = []; tr.srcCols = []; tr.tgtCols = []; tr.map = {}; tr.savedId = null; tr.savedBase = '';
+    renderJoins();
+    trRenderSavedBar();
+    return;
+  }
   await trFetchCols();
   const matchSaved = tr.saved.find((x) =>
     x.src_db === $('tr-src-db').value && x.src_table === $('tr-src-table').value &&
     x.tgt_db === $('tr-tgt-db').value && x.tgt_table === $('tr-tgt-table').value);
-  const saved = ls.get(mapKey());
+  const rawSaved = ls.get(mapKey());
+  const savedMap = rawSaved && rawSaved.map && Array.isArray(rawSaved.joins) ? rawSaved.map : rawSaved;
+  const savedJoins = rawSaved && rawSaved.map && Array.isArray(rawSaved.joins) ? rawSaved.joins : [];
   tr.map = {};
-  if (saved && Object.keys(saved).length) {
+  if (savedMap && Object.keys(savedMap).length) {
+    if (savedJoins.length) {
+      tr.joins = savedJoins;
+      await trEnsureAllJoinCols(tr.joins);
+    }
     const srcNames = new Set(tr.srcCols.map((c) => c.name));
-    for (const [t, m] of Object.entries(saved)) {
+    for (const [t, m] of Object.entries(savedMap)) {
       if (tr.tgtCols.some((c) => c.name === t) && (m.sources || []).every((s) => srcNames.has(s))) tr.map[t] = m;
     }
     if (matchSaved) {
@@ -1319,24 +1448,30 @@ async function trLoadCols() {
       tr.savedId = null;
       tr.savedBase = '';
     }
+    renderJoins();
     renderMapping();
     toast('Pemetaan terakhir untuk pasangan tabel ini dipulihkan.');
   } else if (matchSaved) {
-    trApplySaved(matchSaved, { keepId: true });
+    await trApplySaved(matchSaved, { keepId: true });
   } else {
     tr.savedId = null;
     tr.savedBase = '';
     $('tr-saved').value = '';
     syncCombo($('tr-saved'));
+    renderJoins();
     autoMap();
   }
 }
 
 function autoMap() {
-  const byLower = Object.fromEntries(tr.srcCols.map((c) => [c.name.toLowerCase(), c]));
+  const byLower = Object.fromEntries(tr.baseSrcCols.map((c) => [c.name.toLowerCase(), c]));
+  const joinByLower = {};
+  for (const c of tr.srcCols) {
+    if (c._bare && !joinByLower[c._bare.toLowerCase()]) joinByLower[c._bare.toLowerCase()] = c;
+  }
   let n = 0;
   tr.tgtCols.forEach((t) => {
-    const s = byLower[t.name.toLowerCase()];
+    const s = byLower[t.name.toLowerCase()] || joinByLower[t.name.toLowerCase()];
     if (s && !tr.map[t.name]?.mode && !/GENERATED|VIRTUAL|PERSISTENT|STORED/i.test(t.extra)) {
       const tf = [];
       if (t.class === 'date' && t.nullable && s.class === 'date') tf.push('zero_date_null');
@@ -1510,8 +1645,14 @@ function vmCell(m, idx, t) {
 
 async function vmFetch(m, name) {
   if (!m.sources[0]) throw 'Pilih kolom asal dulu.';
+  let table = $('tr-src-table').value, column = m.sources[0];
+  if (column.includes('.')) {
+    const [alias, bare] = column.split('.', 2);
+    const j = tr.joins.find((x) => x.alias === alias && x.table);
+    if (j) { table = j.table; column = bare; }
+  }
   const r = await api('distinct_values', {
-    connId: $('tr-src').value, dbName: $('tr-src-db').value, table: $('tr-src-table').value, column: m.sources[0], limit: 200,
+    connId: $('tr-src').value, dbName: $('tr-src-db').value, table, column, limit: 200,
   });
   // Pencocokan longgar menganggap 'K' dan 'k ' sama (backend menolak keduanya terdaftar): gabungkan jadi satu baris.
   const norm = (v) => (m.match_mode === 'exact' ? v : v.trim().toLowerCase());
@@ -1644,7 +1785,13 @@ function ffBindConflicts(r) {
 }
 
 const isRequired = (t) => !t.nullable && t.default == null && !/auto_increment/i.test(t.extra) && !/GENERATED|VIRTUAL|PERSISTENT|STORED/i.test(t.extra);
-const sqlCol = (name) => '`' + String(name ?? '').replace(/`/g, '``') + '`';
+const qIdent = (s) => '`' + String(s ?? '').replace(/`/g, '``') + '`';
+const sqlCol = (name) => {
+  const s = String(name ?? '');
+  const dot = s.indexOf('.');
+  if (dot > 0) return `${qIdent(s.slice(0, dot))}.${qIdent(s.slice(dot + 1))}`;
+  return tr.joins.some((j) => j.table && j.alias) ? `\`s\`.${qIdent(s)}` : qIdent(s);
+};
 const sqlLit = (val) => "'" + String(val ?? '').replace(/\\/g, '\\\\').replace(/'/g, "''") + "'";
 
 function exprCell(m, idx) {
@@ -1889,9 +2036,22 @@ $('tr-mapping').addEventListener('click', (e) => {
   trRenderSavedBar();
 }));
 
+function trJoinsPayload() {
+  return tr.joins
+    .filter((j) => j.table && j.alias)
+    .map((j) => ({
+      kind: j.kind === 'INNER' ? 'INNER' : 'LEFT',
+      table: j.table,
+      alias: (j.alias || '').trim(),
+      on: (j.on || []).map((p) => ({ left: p.left || '', right: p.right || '' })),
+      loose: !!j.loose,
+    }));
+}
+
 function buildSpec() {
   return {
     src_conn: $('tr-src').value, src_db: $('tr-src-db').value, src_table: $('tr-src-table').value,
+    joins: trJoinsPayload(),
     tgt_conn: $('tr-tgt').value, tgt_db: $('tr-tgt-db').value, tgt_table: $('tr-tgt-table').value,
     where_clause: $('tr-where').value.trim(),
     write_mode: $('tr-mode').value,
@@ -1909,6 +2069,7 @@ function trSavedPayload(id, name) {
   return {
     id, name,
     src_conn: s.src_conn, src_db: s.src_db, src_table: s.src_table,
+    joins: s.joins,
     tgt_conn: s.tgt_conn, tgt_db: s.tgt_db, tgt_table: s.tgt_table,
     where_clause: s.where_clause,
     write_mode: s.write_mode,
@@ -1924,6 +2085,10 @@ function trSnap(p) {
   if (!p) return '';
   return JSON.stringify({
     src_db: p.src_db || '', src_table: p.src_table || '',
+    joins: (p.joins || []).map((j) => ({
+      kind: j.kind || 'LEFT', table: j.table || '', alias: j.alias || '',
+      on: (j.on || []).map((o) => ({ left: o.left || '', right: o.right || '' })), loose: !!j.loose,
+    })),
     tgt_db: p.tgt_db || '', tgt_table: p.tgt_table || '',
     where_clause: (p.where_clause || '').trim(),
     write_mode: p.write_mode || 'insert',
@@ -2039,7 +2204,7 @@ async function trSelectSide(side, connId, dbName, tableName) {
     ls.set('sel.' + dEl.id, dbName);
     syncCombo(dEl);
   }
-  await fillTableSelect(cEl, dEl, tEl);
+  await fillTableSelect(cEl, dEl, tEl, { includeViews: side === 'src' });
   if (tableName && [...tEl.options].some((o) => o.value === tableName)) {
     tEl.value = tableName;
     ls.set('sel.' + tEl.id, tableName);
@@ -2047,7 +2212,10 @@ async function trSelectSide(side, connId, dbName, tableName) {
   }
 }
 
-function trApplySaved(x, { keepId = true } = {}) {
+async function trApplySaved(x, { keepId = true } = {}) {
+  tr.joins = JSON.parse(JSON.stringify(x.joins || []));
+  tr.joinCols = {};
+  await trEnsureAllJoinCols(tr.joins);
   const srcNames = new Set(tr.srcCols.map((c) => c.name));
   const tgtNames = new Set(tr.tgtCols.map((c) => c.name));
   tr.map = {};
@@ -2084,6 +2252,7 @@ function trApplySaved(x, { keepId = true } = {}) {
     $('tr-saved').value = x.id;
     syncCombo($('tr-saved'));
   }
+  renderJoins();
   renderMapping();
   invalidatePreflight();
   const notes = [];
@@ -2119,7 +2288,7 @@ async function trOpenSaved(id) {
       return;
     }
     await trFetchCols();
-    trApplySaved(x, { keepId: true });
+    await trApplySaved(x, { keepId: true });
   } finally {
     tr.loadingSaved = false;
   }
@@ -2469,7 +2638,85 @@ $('tr-apply-here').onclick = safe(async () => {
   const x = tr.saved.find((item) => item.id === id);
   if (!x) throw 'Pilih pemetaan tersimpan terlebih dahulu.';
   if (!$('tr-src-table').value || !$('tr-tgt-table').value) throw 'Pilih tabel sumber dan tujuan terlebih dahulu.';
-  trApplySaved(x, { keepId: false });
+  await trApplySaved(x, { keepId: false });
+});
+
+$('tr-add-join').onclick = () => {
+  tr.joins.push({ kind: 'LEFT', table: '', alias: trNextJoinAlias(), on: [{ left: '', right: '' }], loose: false });
+  renderJoins();
+  invalidatePreflight();
+  saveMap();
+};
+$('tr-joins-list').addEventListener('change', safe(async (e) => {
+  const el = e.target, ji = el.dataset.ji, jk = el.dataset.jk;
+  if (ji == null) return;
+  const idx = Number(ji), j = tr.joins[idx];
+  if (!j) return;
+  if (jk === 'kind') j.kind = el.value;
+  else if (jk === 'loose') j.loose = el.checked;
+  else if (jk === 'alias') {
+    const oldAlias = j.alias;
+    const nextAlias = el.value.trim();
+    if (!nextAlias) { el.value = oldAlias; return; }
+    j.alias = nextAlias;
+    if (oldAlias && oldAlias !== nextAlias) {
+      const oldPfx = oldAlias + '.', newPfx = nextAlias + '.';
+      for (const m of Object.values(tr.map)) {
+        if (m.sources) m.sources = m.sources.map((s) => s.startsWith(oldPfx) ? newPfx + s.slice(oldPfx.length) : s);
+      }
+      for (let k = idx + 1; k < tr.joins.length; k++) {
+        for (const p of (tr.joins[k].on || [])) {
+          if (p.left?.startsWith(oldPfx)) p.left = newPfx + p.left.slice(oldPfx.length);
+        }
+      }
+    }
+    trRebuildSrcCols();
+    renderMapping();
+  } else if (jk === 'table') {
+    const oldTable = j.table;
+    j.table = el.value;
+    j.on = [{ left: '', right: '' }];
+    if (j.table) {
+      await trFetchJoinCols(j.table);
+      trSuggestJoinOn(j, idx);
+    } else if (oldTable) {
+      trRebuildSrcCols();
+    }
+    renderJoins();
+    renderMapping();
+    return;
+  } else if (jk === 'on-left') {
+    j.on[Number(el.dataset.oi)].left = el.value;
+  } else if (jk === 'on-right') {
+    j.on[Number(el.dataset.oi)].right = el.value;
+  }
+  saveMap();
+  invalidatePreflight();
+}));
+$('tr-joins-list').addEventListener('click', (e) => {
+  const el = e.target.closest('[data-jk]');
+  if (!el || el.dataset.ji == null) return;
+  const idx = Number(el.dataset.ji), j = tr.joins[idx];
+  if (!j) return;
+  if (el.dataset.jk === 'add-on') {
+    j.on.push({ left: '', right: '' });
+  } else if (el.dataset.jk === 'rm-on') {
+    j.on.splice(Number(el.dataset.oi), 1);
+  } else if (el.dataset.jk === 'rm-join') {
+    const rmAlias = j.alias;
+    tr.joins.splice(idx, 1);
+    trRebuildSrcCols();
+    if (rmAlias) {
+      const pfx = rmAlias + '.';
+      for (const m of Object.values(tr.map)) {
+        if (m.sources) m.sources = m.sources.filter((s) => !s.startsWith(pfx));
+      }
+    }
+    renderMapping();
+  } else return;
+  renderJoins();
+  saveMap();
+  invalidatePreflight();
 });
 $('tr-save').onclick = safe(() => trSave(false));
 $('tr-save-as').onclick = safe(() => trSave(true));
@@ -2567,7 +2814,7 @@ function renderMapView() {
       </div>
     </div>
     <dl class="mp-meta">
-      <dt>Asal</dt><dd>${side(x.src_conn, x.src_db, x.src_table)}</dd>
+      <dt>Asal</dt><dd>${side(x.src_conn, x.src_db, x.src_table)}${(x.joins || []).map((j) => ` <span class="badge acc">${esc(j.kind || 'LEFT')} JOIN ${esc(j.table)} AS ${esc(j.alias)}</span>`).join('')}</dd>
       <dt>Tujuan</dt><dd>${side(x.tgt_conn, x.tgt_db, x.tgt_table)}</dd>
       <dt>Mode tulis</dt><dd>${esc(x.write_mode || 'INSERT')}${x.truncate_first ? ' · kosongkan tujuan dulu' : ''}${x.atomic === false ? ' · non-atomik' : ' · atomik'} · batch ${fmt(x.batch_size || 1000)}${x.limit ? ` · batas ${fmt(x.limit)} baris` : ''}</dd>
       <dt>Filter baris</dt><dd>${x.where_clause ? `<span class="mono">${esc(x.where_clause)}</span>` : '<span class="muted">tanpa filter</span>'}</dd>

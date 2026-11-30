@@ -91,6 +91,7 @@ pub fn saved_to_spec(m: &transfer::SavedMapping, confirm_overwrite: bool, confir
         src_conn: m.src_conn.clone(),
         src_db: m.src_db.clone(),
         src_table: m.src_table.clone(),
+        joins: m.joins.clone(),
         tgt_conn: m.tgt_conn.clone(),
         tgt_db: m.tgt_db.clone(),
         tgt_table: m.tgt_table.clone(),

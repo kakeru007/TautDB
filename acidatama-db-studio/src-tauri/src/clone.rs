@@ -306,6 +306,7 @@ pub(crate) fn create_and_copy(
         src_conn: c.src_conn.into(),
         src_db: c.src_db.into(),
         src_table: c.src_table.into(),
+        joins: vec![],
         tgt_conn: c.tgt_conn.into(),
         tgt_db: c.tgt_db.into(),
         tgt_table: c.tgt_table.into(),

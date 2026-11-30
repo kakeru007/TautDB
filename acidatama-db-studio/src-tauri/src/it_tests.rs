@@ -135,6 +135,7 @@ fn spec(tgt_table: &str, mappings: Vec<Mapping>) -> TransferSpec {
         src_conn: "src".into(),
         src_db: "legacy".into(),
         src_table: "pelanggan".into(),
+        joins: vec![],
         tgt_conn: "tgt".into(),
         tgt_db: "app".into(),
         tgt_table: tgt_table.into(),
@@ -1954,4 +1955,103 @@ fn it_export_import() {
         tgt.query_drop(format!("DROP DATABASE {d}")).unwrap();
     }
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn it_transfer_left_join_and_view() {
+    if !enabled() {
+        return;
+    }
+    let (mut src, mut tgt) = setup();
+    let log = |p: transfer::Progress| eprintln!("  [{}] {}", p.stage, p.message);
+    for q in [
+        "DROP VIEW IF EXISTS legacy.v_peg_join",
+        "DROP TABLE IF EXISTS legacy.peg_induk",
+        "DROP TABLE IF EXISTS legacy.peg_kontak",
+        "CREATE TABLE legacy.peg_induk (id INT PRIMARY KEY, nik VARCHAR(20) NOT NULL, nama VARCHAR(60) NOT NULL) ENGINE=InnoDB",
+        "INSERT INTO legacy.peg_induk VALUES (1,'001','Budi'),(2,'002','Siti'),(3,'003','Agus')",
+        "CREATE TABLE legacy.peg_kontak (id INT PRIMARY KEY, nik VARCHAR(20) NOT NULL, hp VARCHAR(30) NULL, kota VARCHAR(40) NULL) ENGINE=InnoDB",
+        "INSERT INTO legacy.peg_kontak VALUES (10,'001','08111','Jakarta'),(11,'002 ','08222','Bandung')",
+        "CREATE VIEW legacy.v_peg_join AS SELECT i.id, i.nik, i.nama, IFNULL(k.kota,'-') AS kota FROM legacy.peg_induk i LEFT JOIN legacy.peg_kontak k ON LOWER(TRIM(i.nik)) = LOWER(TRIM(k.nik))",
+    ] {
+        src.query_drop(q).unwrap_or_else(|e| panic!("seed join gagal: {e}\n{q}"));
+    }
+    tgt.query_drop("DROP TABLE IF EXISTS app.peg_gabung").unwrap();
+    tgt.query_drop(
+        "CREATE TABLE app.peg_gabung (id INT PRIMARY KEY, nik VARCHAR(20) NOT NULL, nama VARCHAR(60) NOT NULL, hp VARCHAR(30) NULL, info_kota VARCHAR(60) NOT NULL) ENGINE=InnoDB",
+    )
+    .unwrap();
+
+    // 1) LEFT JOIN (loose): semua 3 baris induk masuk (baris 3 tanpa pasangan tetap terbawa dengan hp NULL & info_kota fallback),
+    //    kolom id & nik sama-sama ada di kedua tabel namun tetap terverifikasi 100%.
+    let mut s = TransferSpec {
+        src_conn: "src".into(),
+        src_db: "legacy".into(),
+        src_table: "peg_induk".into(),
+        joins: vec![transfer::SourceJoin {
+            kind: "LEFT".into(),
+            table: "peg_kontak".into(),
+            alias: "j1".into(),
+            on: vec![transfer::JoinOn { left: "nik".into(), right: "nik".into() }],
+            loose: true,
+        }],
+        tgt_conn: "tgt".into(),
+        tgt_db: "app".into(),
+        tgt_table: "peg_gabung".into(),
+        where_clause: String::new(),
+        write_mode: "INSERT".into(),
+        truncate_first: true,
+        confirm_overwrite: true,
+        atomic: true,
+        batch_size: 100,
+        limit: 0,
+        confirm_skip: false,
+        mappings: vec![
+            map("id", "column", &["id"], &[]),
+            map("nik", "column", &["nik"], &[]),
+            map("nama", "column", &["nama"], &[]),
+            map("hp", "column", &["j1.hp"], &[]),
+            Mapping {
+                target: "info_kota".into(),
+                mode: "column".into(),
+                sources: vec!["j1.kota".into()],
+                if_null: Some("-".into()),
+                ..Default::default()
+            },
+        ],
+    };
+    let pf = transfer::preflight(&s, true).unwrap();
+    assert!(pf.can_run, "{:#?}", pf.issues);
+    assert_eq!(pf.source_rows, Some(3));
+    assert!(pf.issues.iter().any(|i| i.category == "join" && i.level == "info"), "{:#?}", pf.issues);
+    let rep = transfer::execute(&s, "it", &log);
+    assert_eq!(rep.verdict, "TERVERIFIKASI", "{:#?}", rep);
+    assert_eq!(rep.rows_written, 3);
+    let agus: (Option<String>, String) = tgt.query_first("SELECT hp, info_kota FROM app.peg_gabung WHERE id=3").unwrap().unwrap();
+    assert_eq!(agus, (None, "-".to_string()));
+
+    // 2) Fan-out warning terdeteksi bila tabel join punya baris ganda.
+    src.query_drop("INSERT INTO legacy.peg_kontak VALUES (12,'001','08999','Surabaya')").unwrap();
+    let pf_fan = transfer::preflight(&s, true).unwrap();
+    assert_eq!(pf_fan.source_rows, Some(4));
+    assert!(
+        pf_fan.issues.iter().any(|i| i.category == "join" && i.level == "warn" && i.message.contains("fan-out")),
+        "{:#?}",
+        pf_fan.issues
+    );
+
+    // 3) VIEW sebagai sumber Transfer Kustom.
+    src.query_drop("DELETE FROM legacy.peg_kontak WHERE id = 12").unwrap();
+    s.joins.clear();
+    s.src_table = "v_peg_join".into();
+    s.mappings = vec![
+        map("id", "column", &["id"], &[]),
+        map("nik", "column", &["nik"], &[]),
+        map("nama", "column", &["nama"], &[]),
+        Mapping { target: "hp".into(), mode: "null".into(), ..Default::default() },
+        map("info_kota", "column", &["kota"], &[]),
+    ];
+    let rep_view = transfer::execute(&s, "it", &log);
+    assert_eq!(rep_view.verdict, "TERVERIFIKASI", "{:#?}", rep_view);
+    assert_eq!(rep_view.rows_written, 3);
 }

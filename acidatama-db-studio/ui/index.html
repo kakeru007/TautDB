@@ -527,7 +527,7 @@
             <label>Koneksi<select id="tr-src" class="conn-select combo"></select></label>
             <div class="row2">
               <label>Database<select id="tr-src-db" class="combo"></select></label>
-              <label>Tabel<select id="tr-src-table" class="combo"></select></label>
+              <label>Tabel / View<select id="tr-src-table" class="combo"></select></label>
             </div>
           </fieldset>
           <fieldset>
@@ -538,6 +538,13 @@
               <label>Tabel<select id="tr-tgt-table" class="combo"></select></label>
             </div>
           </fieldset>
+        </div>
+        <div id="tr-joins-wrap" class="tr-joins-wrap" hidden>
+          <div class="tr-joins-head">
+            <div><b>Gabung tabel sumber (LEFT JOIN)</b> <span class="hint">— opsional, gabungkan tabel lain di DB asal agar seluruh baris utama tetap terbawa (full data)</span></div>
+            <button class="btn small" type="button" id="tr-add-join">+ Tambah LEFT JOIN</button>
+          </div>
+          <div id="tr-joins-list" class="tr-joins-list"></div>
         </div>
       </div>
 
@@ -570,7 +577,7 @@
       <div class="card" id="tr-options-card" hidden>
         <h2>4 · Opsi &amp; Jalankan</h2>
         <div class="grid3">
-          <label>Filter baris <span class="hint">(WHERE, opsional)</span><input id="tr-where" placeholder="tgl >= '2024-01-01' AND status = 1"></label>
+          <label>Filter baris <span class="hint">(WHERE, opsional)</span><input id="tr-where" placeholder="tgl >= '2024-01-01' AND status = 1" title="Bila memakai LEFT JOIN, Anda bisa merujuk kolom dengan alias s.kolom atau j1.kolom"></label>
           <label>Mode tulis
             <select id="tr-mode">
               <option value="INSERT">INSERT — gagal bila duplikat (paling aman)</option>
