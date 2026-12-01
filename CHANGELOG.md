@@ -4,6 +4,16 @@ Semua perubahan penting dicatat di sini. Format mengikuti [Keep a Changelog](htt
 
 ## [Belum dirilis]
 
+### Ditambahkan
+- **Dukungan Multi-Database (MariaDB, MySQL, PostgreSQL, SQLite)**:
+  - Profil koneksi kini memiliki pilihan jenis database (`mariadb` default, `mysql`, `postgres`, `sqlite`) dengan abstraksi driver & dialek SQL (`src-tauri/src/driver/`), port default otomatis (`3306`/`5432`), pemilih file lokal `.db`/`.sqlite` (dibuka dengan `SQLITE_OPEN_READ_WRITE` agar typo path tidak membuat file kosong), dukungan TLS untuk PostgreSQL (`native-tls` + CA kustom), dan jadwal siklus hidup EOL resmi PostgreSQL (11–18).
+  - Untuk **PostgreSQL** dan **SQLite**, kini tersedia: Tes Koneksi & Detail Server, Explorer schema/database/tabel/view/kolom, pratinjau Data Grid (sortir, filter, paginasi) & DDL read-only, **SQL Query** multi-tab (mode Baca saja / Transaksi / Auto-commit, dollar-quoting `$$...$$`, `PRAGMA`, pembatalan query), **edit grid langsung** bertransaksi (`grid_apply` dengan optimistic locking), serta **Export & Import CSV / Excel (`.xlsx`)**.
+  - **Transfer Kustom & Batch Pipeline Lintas-Engine** (`src-tauri/src/xtransfer.rs`): kini mendukung seluruh kombinasi antara **MariaDB**, **MySQL**, **PostgreSQL**, dan **SQLite**, lengkap dengan validasi pratinjau, `LEFT/INNER JOIN`, seluruh 11 transformasi, Lookup 1–2 langkah, Ganti Nilai (`distinct_values`), Pilih Kolom Terisi Pertama, opsi lewati baris bermasalah + CSV (`export_skipped`), `INSERT` / `INSERT IGNORE` / `UPSERT`, transaksi atomik (`ROLLBACK`), penanganan deadlock file SQLite yang sama, dan verifikasi checksum CRC32 terkanonikalisasi.
+  - Penjaga eksplisit (`require_mysql_family`) tetap berlaku pada alat migrasi & DDL yang masih khusus MariaDB/MySQL (*DB Designer*, *Audit Upgrade*, *Clone*, *Gabung*, *Export/Import SQL*, *Bandingkan Skema*, *Monitor Server*, *Cari di Database*).
+- **Pembaruan Katalog LTS/EOL Hybrid & Penyiapan Server Tujuan LTS (`src-tauri/src/lifecycle.rs`, `src-tauri/src/provision.rs`)**:
+  - **Pengaturan → Jadwal Versi LTS & EOL**: mendukung pembaruan jadwal EOL/LTS MariaDB, MySQL, dan PostgreSQL secara daring dari `endoflife.date` maupun URL katalog JSON / mirror kustom (disimpan lokal di `lifecycle_cache.json`), tombol kembalikan ke katalog bawaan offline, serta pemilihan target LTS terbaik otomatis.
+  - **🚀 Siapkan Server Tujuan LTS…** (dari halaman **Koneksi** maupun **Detail Server**): membuat rancangan *side-by-side* (`docker-compose.yml`, perintah `docker run`, serta panduan repositori resmi Ubuntu/Debian `apt`, RHEL/Rocky `dnf`, macOS `brew`) sekaligus mengelola **Staging Docker Lokal** aman (khusus prefix `ads-lts-*`, hanya terikat ke `127.0.0.1`, password acak 20 karakter, menunggu kesiapan server, serta opsi simpan otomatis ke daftar koneksi sebagai `Tujuan · Staging`).
+
 ## [1.8.0] — 2026-11-30
 
 ### Ditambahkan

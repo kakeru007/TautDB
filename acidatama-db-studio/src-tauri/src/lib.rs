@@ -7,6 +7,7 @@ pub mod clone;
 pub mod db;
 pub mod designer;
 pub mod diff;
+pub mod driver;
 pub mod dump;
 pub mod find;
 pub mod grid;
@@ -19,14 +20,16 @@ pub mod monitor;
 pub mod objcopy;
 pub mod objects;
 pub mod pipeline;
+pub mod provision;
 pub mod query;
 pub mod serverinfo;
 pub mod store;
 pub mod tabular;
 pub mod transfer;
+pub mod xtransfer;
 
 use serde::de::DeserializeOwned;
-use serde_json::{json, Value as JsonValue};
+use serde_json::Value as JsonValue;
 use std::sync::atomic::{AtomicBool, Ordering};
 use store::ConnConfig;
 
@@ -57,34 +60,27 @@ pub mod api {
 
     pub fn test_connection(conn: ConnConfig) -> Result<JsonValue, String> {
         let mut c = conn;
-        if c.pass.is_empty() && !c.id.is_empty() {
+        c.engine = store::normalize_engine(&c.engine)?.into();
+        if c.pass.is_empty() && !c.id.is_empty() && c.engine != "sqlite" {
             c.pass = store::get_password(&c.id)?;
         }
-        store::validate_tls(&c)?;
-        let t0 = std::time::Instant::now();
-        let mut m = db::connect(&c, None)?;
-        let latency = t0.elapsed().as_millis();
-        let info = db::server_info(&mut m)?;
-        let dbs = db::databases(&mut m)?;
-        use mysql::prelude::Queryable;
-        let grants: Vec<String> = m.query("SHOW GRANTS").unwrap_or_default();
-        let (tls_version, tls_cipher) = db::tls_status(&mut m);
-        let life = lifecycle::assess_today(info.major, info.minor, info.is_mariadb);
-        Ok(json!({ "info": info, "lifecycle": life, "databases": dbs, "grants": grants, "latency_ms": latency,
-                   "tls_mode": c.tls_effective(), "tls_version": tls_version, "tls_cipher": tls_cipher }))
+        if c.engine != "sqlite" {
+            store::validate_tls(&c)?;
+        }
+        driver::test_connection(&c)
     }
 
     pub fn server_info(conn_id: &str) -> Result<db::ServerInfo, String> {
-        db::server_info(&mut db::pooled(&store::get(conn_id)?)?)
+        driver::server_info(&store::get(conn_id)?)
     }
     pub fn list_databases(conn_id: &str) -> Result<Vec<String>, String> {
-        db::databases(&mut db::pooled(&store::get(conn_id)?)?)
+        driver::databases(&store::get(conn_id)?)
     }
     pub fn list_tables(conn_id: &str, db_name: &str) -> Result<Vec<db::TableInfo>, String> {
-        db::tables(&mut db::pooled(&store::get(conn_id)?)?, db_name)
+        driver::tables(&store::get(conn_id)?, db_name)
     }
     pub fn list_columns(conn_id: &str, db_name: &str, table: &str) -> Result<Vec<db::ColInfo>, String> {
-        db::columns(&mut db::pooled(&store::get(conn_id)?)?, db_name, table)
+        driver::columns(&store::get(conn_id)?, db_name, table)
     }
 
     pub fn run_transfer(spec: transfer::TransferSpec, emit: &dyn Fn(transfer::Progress)) -> Result<transfer::Report, String> {
@@ -129,6 +125,7 @@ pub mod api {
     pub fn cancel_job() {
         transfer::CANCEL.store(true, Ordering::SeqCst);
         std::thread::spawn(db::kill_running);
+        std::thread::spawn(xtransfer::cancel_running);
     }
 }
 
@@ -156,8 +153,16 @@ pub fn dispatch(cmd: &str, a: &JsonValue, emit: &dyn Fn(transfer::Progress)) -> 
         "save_connection" => ok(store::save(arg(a, "conn")?)),
         "delete_connection" => ok(store::delete(&arg::<String>(a, "id")?)),
         "test_connection" => api::test_connection(arg(a, "conn")?),
+        "engine_capabilities" => ok(Ok(driver::Engine::from_str_loose(&arg::<String>(a, "engine")?).capabilities())),
         "server_info" => ok(api::server_info(&arg::<String>(a, "connId")?)),
         "server_detail" => ok(serverinfo::detail(&arg::<String>(a, "connId")?)),
+        "lifecycle_status" => ok(Ok(lifecycle::status())),
+        "lifecycle_refresh" => ok(lifecycle::refresh(arg::<Option<String>>(a, "url")?.as_deref())),
+        "lifecycle_reset" => ok(lifecycle::reset()),
+        "provision_plan" => ok(provision::plan(&arg(a, "spec")?)),
+        "provision_docker_status" => ok(Ok(provision::docker_status())),
+        "provision_docker_start" => ok(provision::docker_start(&arg(a, "spec")?)),
+        "provision_docker_stop" => ok(provision::docker_stop(&arg::<String>(a, "containerName")?)),
         "list_databases" => ok(api::list_databases(&arg::<String>(a, "connId")?)),
         "list_tables" => ok(api::list_tables(&arg::<String>(a, "connId")?, &arg::<String>(a, "dbName")?)),
         "distinct_values" => ok(transfer::distinct_values(

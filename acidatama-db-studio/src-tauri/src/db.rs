@@ -194,6 +194,8 @@ pub fn row_strings(row: &Row) -> Vec<Option<String>> {
 
 #[derive(Debug, Clone, Serialize)]
 pub struct ServerInfo {
+    #[serde(default)]
+    pub engine: String,
     pub version: String,
     pub comment: String,
     pub is_mariadb: bool,
@@ -226,8 +228,10 @@ pub fn server_info(conn: &mut impl Queryable) -> Result<ServerInfo, String> {
     let version = r[0].clone().unwrap_or_default();
     let comment = r[1].clone().unwrap_or_default();
     let (major, minor, patch, m) = parse_version(&version);
+    let is_mariadb = m || comment.to_lowercase().contains("mariadb");
     Ok(ServerInfo {
-        is_mariadb: m || comment.to_lowercase().contains("mariadb"),
+        engine: if is_mariadb { "mariadb" } else { "mysql" }.into(),
+        is_mariadb,
         version,
         comment,
         major,
@@ -317,13 +321,33 @@ impl ColInfo {
 }
 
 pub fn classify(data_type: &str) -> &'static str {
-    match data_type.to_lowercase().as_str() {
+    let base = data_type.split('(').next().unwrap_or(data_type).trim().to_lowercase();
+    match base.as_str() {
         "tinyint" | "smallint" | "mediumint" | "int" | "integer" | "bigint" | "decimal" | "numeric" | "float" | "double" | "real"
-        | "bit" | "year" => "num",
-        "char" | "varchar" | "tinytext" | "text" | "mediumtext" | "longtext" | "enum" | "set" => "str",
-        "date" | "datetime" | "timestamp" => "date",
-        "binary" | "varbinary" | "tinyblob" | "blob" | "mediumblob" | "longblob" => "bin",
-        "json" => "json",
+        | "bit" | "year" | "int2" | "int4" | "int8" | "serial" | "smallserial" | "bigserial" | "float4" | "float8" | "double precision"
+        | "money" | "bool" | "boolean" | "oid" | "unsigned big int" => "num",
+        "char" | "varchar" | "tinytext" | "text" | "mediumtext" | "longtext" | "enum" | "set" | "character varying" | "character"
+        | "bpchar" | "citext" | "name" | "uuid" | "inet" | "cidr" | "macaddr" | "xml" | "clob" | "nvarchar" | "nchar"
+        | "varying character" | "native character" => "str",
+        "date"
+        | "datetime"
+        | "timestamp"
+        | "time"
+        | "timetz"
+        | "timestamptz"
+        | "timestamp without time zone"
+        | "timestamp with time zone"
+        | "time without time zone"
+        | "time with time zone"
+        | "interval" => "date",
+        "binary" | "varbinary" | "tinyblob" | "blob" | "mediumblob" | "longblob" | "bytea" => "bin",
+        "json" | "jsonb" => "json",
+        _ if base.contains("int") => "num",
+        _ if base.contains("char") || base.contains("text") || base.contains("clob") => "str",
+        _ if base.contains("blob") || base.contains("bytea") => "bin",
+        _ if base.contains("floa") || base.contains("doub") || base.contains("real") || base.contains("dec") || base.contains("num") => {
+            "num"
+        }
         _ => "other",
     }
 }

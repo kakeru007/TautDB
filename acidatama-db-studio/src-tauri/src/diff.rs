@@ -325,6 +325,8 @@ pub fn compare(req: &DiffReq, emit: &dyn Fn(transfer::Progress)) -> Result<DiffR
 
     let sc = store::get(&req.src_conn)?;
     let tc = store::get(&req.tgt_conn)?;
+    crate::driver::require_mysql_family(&sc, "Bandingkan Skema")?;
+    crate::driver::require_mysql_family(&tc, "Bandingkan Skema")?;
     let mut sconn = db::pooled(&sc)?;
     let mut tconn = db::pooled(&tc)?;
 
@@ -473,6 +475,7 @@ pub fn apply_sync(req: &SyncReq) -> Result<SyncResult, String> {
 
     let t0 = Instant::now();
     let tc = store::get(&req.tgt_conn)?;
+    crate::driver::require_mysql_family(&tc, "Sinkronisasi Skema")?;
     let mut conn = db::connect(&tc, Some(&req.tgt_db))?;
     db::enforce_strict(&mut conn)?;
 

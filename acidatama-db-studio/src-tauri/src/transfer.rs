@@ -956,7 +956,13 @@ pub struct DistinctValues {
 /// Nilai berbeda sebuah kolom beserta jumlah barisnya (untuk mengisi tabel "ganti nilai"). Hanya membaca.
 pub fn distinct_values(conn_id: &str, db_name: &str, table: &str, column: &str, limit: usize) -> Result<DistinctValues, String> {
     let limit = limit.clamp(1, 1000);
-    let mut conn = db::pooled(&store::get(conn_id)?)?;
+    let c = store::get(conn_id)?;
+    match c.engine_kind() {
+        crate::driver::Engine::Postgres => return crate::driver::pg::distinct_values(&c, db_name, table, column, limit),
+        crate::driver::Engine::Sqlite => return crate::driver::sqlite::distinct_values(&c, db_name, table, column, limit),
+        crate::driver::Engine::MariaDb | crate::driver::Engine::MySql => {}
+    }
+    let mut conn = db::pooled(&c)?;
     if !db::columns(&mut conn, db_name, table)?.iter().any(|c| c.name == column) {
         return Err(format!("Kolom '{column}' tidak ada di {db_name}.{table}."));
     }
@@ -1124,7 +1130,7 @@ fn hex_lit(b: &[u8]) -> String {
     s
 }
 
-fn show_key(b: &[u8]) -> String {
+pub(crate) fn show_key(b: &[u8]) -> String {
     let s = String::from_utf8_lossy(b).replace('\u{1F}', " | ");
     if s.chars().count() > 60 {
         format!("'{}…'", s.chars().take(60).collect::<String>())
@@ -1369,7 +1375,7 @@ pub fn resolve_lookups(src: &mut Conn, p: &mut Prepared, issues: &mut Vec<Issue>
 // --------------------------------------------------------------------------
 
 /// Deteksi kode periode 6 digit `MMYYYY` (mis. `032025`, `012008`) agar tombol Perbaiki bisa menawarkan konversi ke `YYYYMM`.
-fn looks_like_mmyyyy(b: &[u8]) -> bool {
+pub(crate) fn looks_like_mmyyyy(b: &[u8]) -> bool {
     if b.len() != 6 || !b.iter().all(|c| c.is_ascii_digit()) {
         return false;
     }
@@ -1378,7 +1384,7 @@ fn looks_like_mmyyyy(b: &[u8]) -> bool {
     (1..=12).contains(&mm) && (19..=21).contains(&yy)
 }
 
-fn looks_like_yyyymm(b: &[u8]) -> bool {
+pub(crate) fn looks_like_yyyymm(b: &[u8]) -> bool {
     if b.len() != 6 || !b.iter().all(|c| c.is_ascii_digit()) {
         return false;
     }
@@ -1387,12 +1393,12 @@ fn looks_like_yyyymm(b: &[u8]) -> bool {
     (19..=21).contains(&yy) && (1..=12).contains(&mm)
 }
 
-fn is_bool_target(tc: &ColInfo) -> bool {
+pub(crate) fn is_bool_target(tc: &ColInfo) -> bool {
     let ct = tc.col_type.to_lowercase();
     ct.starts_with("tinyint(1)") || ct.starts_with("bit(1)") || ct == "boolean" || ct == "bool"
 }
 
-fn fix(id: &str) -> Fix {
+pub(crate) fn fix(id: &str) -> Fix {
     let label = match id {
         "skip_rows" => "Lewati baris yang bermasalah",
         "exact_match" => "Pakai pencocokan persis",
@@ -1632,6 +1638,9 @@ pub fn export_skipped(spec: &TransferSpec, path: &str, overwrite: bool) -> Resul
     }
     let sc = store::get(&spec.src_conn)?;
     let tc = store::get(&spec.tgt_conn)?;
+    if !sc.is_mysql_family() || !tc.is_mysql_family() {
+        return crate::xtransfer::export_skipped(spec, &sc, &tc, path, overwrite);
+    }
     let mut src = db::connect(&sc, Some(&spec.src_db))?;
     let mut tgt = db::connect(&tc, Some(&spec.tgt_db))?;
     let _running = Running::new(&[(&sc, src.connection_id()), (&tc, tgt.connection_id())]);
@@ -2313,6 +2322,9 @@ fn check_join_fanout(src: &mut Conn, spec: &TransferSpec, joined_total: u64, iss
 pub fn preflight(spec: &TransferSpec, deep: bool) -> Result<Preflight, String> {
     let sc = store::get(&spec.src_conn)?;
     let tc = store::get(&spec.tgt_conn)?;
+    if !sc.is_mysql_family() || !tc.is_mysql_family() {
+        return crate::xtransfer::preflight(spec, &sc, &tc, deep);
+    }
     let mut src = db::connect(&sc, Some(&spec.src_db))?;
     let mut tgt = db::connect(&tc, Some(&spec.tgt_db))?;
     let _running = Running::new(&[(&sc, src.connection_id()), (&tc, tgt.connection_id())]);
@@ -2485,6 +2497,9 @@ fn run(spec: &TransferSpec, job: &str, progress: &dyn Fn(Progress), rep: &mut Re
     };
     let sc = store::get(&spec.src_conn)?;
     let tc = store::get(&spec.tgt_conn)?;
+    if !sc.is_mysql_family() || !tc.is_mysql_family() {
+        return crate::xtransfer::run(spec, &sc, &tc, job, progress, rep);
+    }
     let mut src = db::connect(&sc, Some(&spec.src_db))?;
     let mut tgt = db::connect(&tc, Some(&spec.tgt_db))?;
     let tgt_conn_id = tgt.connection_id();

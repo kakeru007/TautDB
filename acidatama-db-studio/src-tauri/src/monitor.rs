@@ -80,6 +80,7 @@ fn truncate_sql(s: String, max_chars: usize) -> String {
 
 pub fn snapshot(conn_id: &str) -> Result<MonitorSnapshot, String> {
     let c = store::get(conn_id)?;
+    crate::driver::require_mysql_family(&c, "Monitor Server")?;
     let mut conn = db::pooled(&c)?;
     let self_id = conn.connection_id() as u64;
 
@@ -141,6 +142,7 @@ pub fn snapshot(conn_id: &str) -> Result<MonitorSnapshot, String> {
 
 pub fn kill(req: &KillReq) -> Result<String, String> {
     let c = store::get(&req.conn_id)?;
+    crate::driver::require_mysql_family(&c, "Monitor Server")?;
     let mut conn = db::pooled(&c)?;
     let self_id = conn.connection_id() as u64;
     let sql = build_kill_sql(req.process_id, &req.mode, self_id)?;

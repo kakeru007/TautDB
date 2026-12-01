@@ -682,12 +682,20 @@ pub fn read_xlsx_workbook(path: &str, want_sheet: &str) -> Result<XlsxWorkbook, 
 // API Export & Import Tabular
 // --------------------------------------------------------------------------
 
+pub(crate) fn parse_delim_char(s: &str) -> char {
+    parse_delim(s)
+}
+
 fn parse_delim(s: &str) -> char {
     match s {
         ";" | "semicolon" => ';',
         "\t" | "tab" | "\\t" => '\t',
         _ => ',',
     }
+}
+
+pub(crate) fn ensure_writable_path(path: &str, overwrite: bool) -> Result<(), String> {
+    ensure_writable(path, overwrite)
 }
 
 fn ensure_writable(path: &str, overwrite: bool) -> Result<(), String> {
@@ -745,6 +753,12 @@ pub struct TabularExportResult {
 }
 
 pub fn export_table(req: &ExportTableReq, progress: &dyn Fn(transfer::Progress)) -> Result<TabularExportResult, String> {
+    let sc = store::get(&req.conn_id)?;
+    match sc.engine_kind() {
+        crate::driver::Engine::Postgres => return crate::driver::pg::export_table(&sc, req, progress),
+        crate::driver::Engine::Sqlite => return crate::driver::sqlite::export_table(&sc, req, progress),
+        crate::driver::Engine::MariaDb | crate::driver::Engine::MySql => {}
+    }
     let fmt = req.format.trim().to_lowercase();
     if !matches!(fmt.as_str(), "csv" | "xlsx") {
         return Err(format!("Format '{fmt}' tidak dikenal (gunakan csv atau xlsx)."));
@@ -755,7 +769,6 @@ pub fn export_table(req: &ExportTableReq, progress: &dyn Fn(transfer::Progress))
     ensure_writable(req.path.trim(), req.overwrite)?;
 
     let t0 = Instant::now();
-    let sc = store::get(&req.conn_id)?;
     let mut conn = db::connect(&sc, Some(&req.db_name))?;
     let col_infos = db::columns(&mut conn, &req.db_name, &req.table)?;
     let (filter_where, order_sql) = build_data_clauses(
@@ -927,15 +940,15 @@ fn detect_format(path: &str, hint: &str) -> String {
     }
 }
 
-struct TabularSource {
-    format: String,
-    sheets: Vec<String>,
-    active_sheet: String,
-    delimiter: String,
-    rows: Vec<Vec<String>>,
+pub(crate) struct TabularSource {
+    pub(crate) format: String,
+    pub(crate) sheets: Vec<String>,
+    pub(crate) active_sheet: String,
+    pub(crate) delimiter: String,
+    pub(crate) rows: Vec<Vec<String>>,
 }
 
-fn read_tabular_data(path: &str, format: &str, sheet: &str, delimiter: &str) -> Result<TabularSource, String> {
+pub(crate) fn read_tabular_data(path: &str, format: &str, sheet: &str, delimiter: &str) -> Result<TabularSource, String> {
     let fmt = detect_format(path, format);
     if !Path::new(path).is_file() {
         return Err(format!("File tidak ditemukan: {path}"));
@@ -1033,6 +1046,12 @@ pub struct TabularImportResult {
 }
 
 pub fn import_run(req: &ImportRunReq, progress: &dyn Fn(transfer::Progress)) -> Result<TabularImportResult, String> {
+    let tc = store::get(&req.conn_id)?;
+    match tc.engine_kind() {
+        crate::driver::Engine::Postgres => return crate::driver::pg::import_run(&tc, req, progress),
+        crate::driver::Engine::Sqlite => return crate::driver::sqlite::import_run(&tc, req, progress),
+        crate::driver::Engine::MariaDb | crate::driver::Engine::MySql => {}
+    }
     let write_mode = if req.write_mode.trim().is_empty() { "INSERT" } else { req.write_mode.trim() };
     if !matches!(write_mode, "INSERT" | "INSERT_IGNORE" | "UPSERT") {
         return Err(format!("Mode tulis '{write_mode}' tidak dikenal."));
@@ -1045,7 +1064,6 @@ pub fn import_run(req: &ImportRunReq, progress: &dyn Fn(transfer::Progress)) -> 
     let src = read_tabular_data(req.path.trim(), &req.format, &req.sheet, &req.delimiter)?;
     let data_rows: &[Vec<String>] = if req.has_header && !src.rows.is_empty() { &src.rows[1..] } else { &src.rows[..] };
 
-    let tc = store::get(&req.conn_id)?;
     let mut tgt = db::connect(&tc, Some(&req.db_name))?;
     let tgt_cols = db::columns(&mut tgt, &req.db_name, &req.table)?;
     let valid: std::collections::HashSet<&str> = tgt_cols.iter().map(|c| c.name.as_str()).collect();

@@ -50,7 +50,7 @@ pub struct DbStat {
 #[derive(Debug, Clone, Serialize)]
 pub struct ServerDetail {
     pub info: ServerInfo,
-    pub lifecycle: Lifecycle,
+    pub lifecycle: Option<Lifecycle>,
     /// true bila status "kritis" atau "segera".
     pub upgrade_needed: bool,
     pub uptime_s: u64,
@@ -79,6 +79,11 @@ fn num(v: Option<&String>) -> u64 {
 
 pub fn detail(conn_id: &str) -> Result<ServerDetail, String> {
     let c = store::get(conn_id)?;
+    match c.engine_kind() {
+        crate::driver::Engine::Postgres => return crate::driver::pg::server_detail(&c),
+        crate::driver::Engine::Sqlite => return crate::driver::sqlite::server_detail(&c),
+        crate::driver::Engine::MariaDb | crate::driver::Engine::MySql => {}
+    }
     let mut m = db::pooled(&c)?;
     let info = db::server_info(&mut m)?;
     let life = lifecycle::assess_today(info.major, info.minor, info.is_mariadb);
@@ -204,7 +209,7 @@ pub fn detail(conn_id: &str) -> Result<ServerDetail, String> {
     let upgrade_steps = steps(&life, &info);
     Ok(ServerDetail {
         upgrade_needed: matches!(life.status.as_str(), "kritis" | "segera"),
-        lifecycle: life,
+        lifecycle: Some(life),
         uptime_s: num(status.get("uptime")),
         threads_connected: num(status.get("threads_connected")),
         variables,

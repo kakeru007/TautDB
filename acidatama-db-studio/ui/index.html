@@ -130,7 +130,7 @@
 <div class="app">
   <header class="topbar">
     <button class="btn icon ghost explorer-toggle" id="explorer-toggle" title="Sembunyikan explorer database (⌘B)" aria-label="Explorer database" aria-controls="explorer" aria-pressed="true"><svg class="sidebar-ico" viewBox="0 0 16 16" aria-hidden="true"><rect x="1.5" y="2.5" width="13" height="11" rx="2" fill="none" stroke="currentColor" stroke-width="1.3"/><path class="pane" d="M2.2 3.2h3.6v9.6H2.2z" fill="currentColor"/><path d="M6 2.5v11" stroke="currentColor" stroke-width="1.3"/></svg></button>
-    <div class="brand" title="ACIDATAMA DB STUDIO · MariaDB toolkit&#10;🔒 Password di macOS Keychain&#10;🛡 Strict mode &amp; verifikasi checksum">
+    <div class="brand" title="ACIDATAMA DB STUDIO · MariaDB, MySQL, PostgreSQL &amp; SQLite toolkit&#10;🔒 Password di macOS Keychain&#10;🛡 Strict mode &amp; verifikasi checksum">
       <svg class="logo" role="img" aria-label="Logo ACIDATAMA DB STUDIO"><use href="#logo-db"/></svg>
       <div>
         <div class="brand-kicker">ACIDATAMA</div>
@@ -192,7 +192,7 @@
     </button>
     <div id="ds-db-pane">
       <div class="tree-head">
-        <b>Database</b>
+        <b id="ds-ns-title">Database</b>
         <button class="btn small" id="ds-new-db" title="Buat database baru">+ Database</button>
       </div>
       <input class="filter" id="ds-db-filter" placeholder="Cari database…">
@@ -221,7 +221,7 @@
       <header class="view-head">
         <div>
           <h1>Selamat datang 👋</h1>
-          <p class="muted">Rancang struktur database, jalankan query, upgrade versi MariaDB, dan pindahkan data tanpa rusak — dalam satu aplikasi.</p>
+          <p class="muted">Kelola MariaDB, MySQL, PostgreSQL, dan SQLite — jalankan query, edit data langsung, rancang struktur, upgrade versi MariaDB, dan pindahkan data tanpa rusak.</p>
         </div>
         <button class="btn" data-goto-help="mulai">Panduan singkat</button>
       </header>
@@ -245,7 +245,10 @@
           <h1>Koneksi Database <button class="help-btn" data-goto-help="koneksi" title="Bantuan">?</button></h1>
           <p class="muted">Simpan server lama (sumber) dan server baru (tujuan). Semua menu lain memakai koneksi dari sini.</p>
         </div>
-        <button class="btn primary" id="conn-new">+ Koneksi Baru</button>
+        <div class="actions tight">
+          <button class="btn" id="conn-provision-btn" title="Buat docker-compose / panduan repo OS atau jalankan container staging LTS lokal">🚀 Siapkan Server Tujuan LTS…</button>
+          <button class="btn primary" id="conn-new">+ Koneksi Baru</button>
+        </div>
       </header>
       <div class="split">
         <div class="card list-card">
@@ -255,19 +258,34 @@
           <h2 id="conn-form-title">Koneksi Baru</h2>
           <form id="conn-form" class="form" autocomplete="off">
             <input type="hidden" name="id">
-            <label>Nama koneksi<input name="name" required placeholder="mis. Produksi 10.1 (lama)"></label>
-            <div class="row-host">
-              <label>Host / IP<input name="host" required placeholder="192.168.74.48"></label>
-              <label>Port<input name="port" type="number" required value="3306" min="1" max="65535"></label>
-            </div>
             <div class="row2">
+              <label>Nama koneksi<input name="name" required placeholder="mis. Produksi 10.1 (lama)"></label>
+              <label>Jenis Database
+                <select name="engine">
+                  <option value="mariadb">MariaDB</option>
+                  <option value="mysql">MySQL</option>
+                  <option value="postgres">PostgreSQL</option>
+                  <option value="sqlite">SQLite (file lokal)</option>
+                </select>
+              </label>
+            </div>
+            <div class="row-host">
+              <label><span id="conn-host-lbl">Host / IP</span>
+                <span class="path-row">
+                  <input name="host" required placeholder="192.168.74.48">
+                  <button type="button" class="btn small" id="conn-sqlite-browse" hidden>Pilih File…</button>
+                </span>
+              </label>
+              <label id="conn-port-wrap">Port<input name="port" type="number" required value="3306" min="1" max="65535"></label>
+            </div>
+            <div class="row2" id="conn-auth-row">
               <label>User<input name="user" required value="root"></label>
               <label>Password
                 <span class="pass-wrap"><input name="pass" type="password" placeholder="(kosong = tidak diubah)"><button type="button" class="eye" id="pass-toggle" title="Tampilkan">👁</button></span>
               </label>
             </div>
             <div class="row3">
-              <label>Database default <span class="hint">(opsional)</span><input name="default_db" placeholder="mis. iac"></label>
+              <label id="conn-db-wrap"><span id="conn-db-lbl">Database default <span class="hint">(opsional)</span></span><input name="default_db" placeholder="mis. iac"></label>
               <label>Peran
                 <select name="role">
                   <option value="source">Sumber — server lama</option>
@@ -284,7 +302,7 @@
                 </select>
               </label>
             </div>
-            <div class="row2">
+            <div class="row2" id="conn-tls-row">
               <label>Enkripsi (TLS/SSL)
                 <select name="tls_mode">
                   <option value="off">Tidak — koneksi tanpa enkripsi</option>
@@ -526,7 +544,7 @@
             <legend>1 · Asal</legend>
             <label>Koneksi<select id="tr-src" class="conn-select combo"></select></label>
             <div class="row2">
-              <label>Database<select id="tr-src-db" class="combo"></select></label>
+              <label><span id="tr-src-db-lbl">Database</span><select id="tr-src-db" class="combo"></select></label>
               <label>Tabel / View<select id="tr-src-table" class="combo"></select></label>
             </div>
           </fieldset>
@@ -534,7 +552,7 @@
             <legend>2 · Tujuan</legend>
             <label>Koneksi<select id="tr-tgt" class="conn-select combo"></select></label>
             <div class="row2">
-              <label>Database<select id="tr-tgt-db" class="combo"></select></label>
+              <label><span id="tr-tgt-db-lbl">Database</span><select id="tr-tgt-db" class="combo"></select></label>
               <label>Tabel<select id="tr-tgt-table" class="combo"></select></label>
             </div>
           </fieldset>
@@ -1048,6 +1066,18 @@
           <button class="btn danger ghost" id="set-pw-del" hidden>Hapus password</button>
         </div>
       </div>
+      <div class="card" id="set-lts-card">
+        <h2>🔄 Jadwal Versi LTS &amp; EOL</h2>
+        <p class="small muted">Menentukan rekomendasi target upgrade untuk MariaDB, MySQL, dan PostgreSQL (bawaan offline, dapat diperbarui dari <span class="mono">endoflife.date</span> atau URL katalog JSON kustom).</p>
+        <div id="set-lts-status" class="small" style="margin:8px 0 12px">Memuat katalog LTS…</div>
+        <label>URL Sumber Kustom <span class="hint">(opsional — kosongkan untuk memakai https://endoflife.date/api)</span>
+          <input id="set-lts-url" placeholder="https://endoflife.date/api atau https://intranet.contoh/eol-catalog.json" spellcheck="false" autocomplete="off">
+        </label>
+        <div class="actions">
+          <button class="btn primary" id="set-lts-refresh">↻ Perbarui Data LTS Sekarang</button>
+          <button class="btn ghost" id="set-lts-reset">Kembalikan Bawaan</button>
+        </div>
+      </div>
       <div class="card">
         <h2>💾 Data lokal</h2>
         <p class="small">Profil koneksi, query tersimpan, riwayat, pengaturan, dan laporan disimpan di Mac ini:</p>
@@ -1100,26 +1130,28 @@
 
 <section data-help="koneksi">
 <h2>2. Koneksi</h2>
+<p>Aplikasi mendukung <b>MariaDB</b>, <b>MySQL</b>, <b>PostgreSQL</b>, dan <b>SQLite</b> (file lokal). Untuk PostgreSQL dan SQLite, kini tersedia: Explorer (schema/database, tabel/view/kolom), Pratinjau Data (sortir &amp; filter), <b>SQL Query</b> (lengkap dengan edit grid langsung), <b>Export / Import CSV &amp; Excel</b>, serta <b>Transfer Kustom</b> &amp; <b>Batch Pipeline</b> (termasuk migrasi data <b>antar jenis database</b>: MariaDB ↔ MySQL ↔ PostgreSQL ↔ SQLite). Alat migrasi/DDL lain (<i>Audit Upgrade</i>, <i>Clone</i>, <i>Gabung</i>, <i>Bandingkan Skema</i>, <i>Monitor</i>, <i>Dump .sql</i>, dan <i>DB Designer</i> pengubah skema) saat ini khusus untuk <b>MariaDB / MySQL</b>.</p>
 <table class="doc">
 <tr><th>Isian</th><th>Penjelasan</th></tr>
+<tr><td>Jenis Database</td><td>Pilih <b>MariaDB</b>, <b>MySQL</b>, <b>PostgreSQL</b>, atau <b>SQLite (file lokal)</b>.</td></tr>
 <tr><td>Nama</td><td>Label bebas, mis. "Produksi 10.1 (lama)".</td></tr>
-<tr><td>Host / IP &amp; Port</td><td>Alamat server MariaDB, mis. <code>192.168.74.48</code> port <code>3366</code> (lama) atau <code>3311</code> (baru).</td></tr>
+<tr><td>Host / IP &amp; Port</td><td>Alamat server (port default: <code>3306</code> MariaDB/MySQL, <code>5432</code> PostgreSQL). Untuk SQLite, isi path file <code>.db</code>/<code>.sqlite</code> yang sudah ada.</td></tr>
 <tr><td>User &amp; Password</td><td>Akun MariaDB. Password disimpan di <b>macOS Keychain</b>, tidak di file. Saat mengedit, biarkan kosong bila password tidak berubah.</td></tr>
 <tr><td>Database default</td><td>Database yang otomatis terpilih di menu lain (opsional).</td></tr>
 <tr><td>Peran</td><td>Hanya label penanda: Sumber, Tujuan, atau Keduanya.</td></tr>
 <tr><td>Enkripsi (TLS)</td><td><b>Verifikasi penuh</b> (disarankan): sertifikat server harus dari CA tepercaya <i>dan</i> cocok dengan host/IP. Untuk sertifikat internal (self-signed), isi <b>File sertifikat CA</b>. <b>Verifikasi CA saja</b>: bila sertifikat tidak memuat IP yang Anda pakai. <b>Tanpa verifikasi</b>: tetap terenkripsi tapi rentan disadap (man-in-the-middle) — hindari. <b>Tidak</b>: lalu lintas data &amp; password terbaca di jaringan.</td></tr>
 </table>
-<h3>Perlu upgrade? (siklus hidup versi)</h3>
-<p>Setelah <b>Tes Koneksi</b>, aplikasi menilai versi server berdasarkan jadwal dukungan resmi MariaDB/MySQL:</p>
+<h3>Perlu upgrade? (siklus hidup versi LTS &amp; Server Tujuan)</h3>
+<p>Setelah <b>Tes Koneksi</b>, aplikasi menilai versi server berdasarkan jadwal dukungan resmi MariaDB, MySQL, dan PostgreSQL (katalog bawaan offline, atau diperbarui dari <b>Pengaturan → Jadwal Versi LTS &amp; EOL</b> memakai <code>endoflife.date</code> / URL JSON kustom):</p>
 <table class="doc">
 <tr><th>Status</th><th>Arti</th></tr>
 <tr><td><span class="badge err">KRITIS</span></td><td>Sudah End Of Life: tidak ada lagi patch keamanan. Harus segera di-upgrade (mis. MariaDB 10.1–10.5).</td></tr>
 <tr><td><span class="badge warn">Segera</span></td><td>Dukungan berakhir dalam 12 bulan, atau rilis jangka pendek (bukan LTS).</td></tr>
 <tr><td><span class="badge info">Disarankan</span></td><td>Masih didukung, tetapi ada LTS yang lebih baru. Upgrade bisa dijadwalkan dengan tenang.</td></tr>
-<tr><td><span class="badge ok">Direkomendasikan</span></td><td>Sudah di seri LTS yang direkomendasikan (MariaDB 11.4). Cukup pasang rilis patch terbaru.</td></tr>
+<tr><td><span class="badge ok">Direkomendasikan</span></td><td>Sudah di seri LTS yang direkomendasikan (mis. MariaDB 11.4, MySQL 8.4, PostgreSQL 17+). Cukup pasang rilis patch terbaru.</td></tr>
 </table>
 <p><b>Urgensi</b> 0–100 menunjukkan seberapa mendesak. Tombol <b>ℹ Detail Server</b> (koneksi tersimpan) menampilkan juga: lama server aktif, ukuran &amp; isi tiap database (tabel, non-InnoDB, view, routine, trigger, event), engine, variabel penting, temuan kesiapan, dan <b>langkah upgrade</b>.</p>
-<div class="callout">💡 Aplikasi ini <b>tidak mengganti versi server</b> — upgrade dilakukan mandiri oleh admin di mesin server (butuh akses ke mesin tersebut). Cara paling aman: siapkan server versi baru di samping server lama, lalu pindahkan data dengan <a data-view-link="clone">Clone Database</a>. Server lama hanya dibaca dan tetap utuh sebagai jalur rollback.</div>
+<div class="callout">💡 Aplikasi ini <b>tidak menimpa server produksi</b> secara langsung. Gunakan tombol <b>🚀 Siapkan Server Tujuan LTS…</b> (di Koneksi atau Detail Server) untuk membuat konfigurasi <code>docker-compose.yml</code>, perintah <code>docker run</code>, panduan repo OS resmi, atau menjalankan container staging LTS lokal secara <i>side-by-side</i> di port terpisah lalu memindahkan data dengan <a data-view-link="clone">Clone Database</a> atau <a data-view-link="transfer">Transfer Kustom</a>.</div>
 <p><b>Tes Koneksi</b> menampilkan versi server, vendor, waktu respons, <code>sql_mode</code>, charset, dan hak akses user (<code>SHOW GRANTS</code>). Pastikan user punya hak yang cukup: <code>SELECT</code> di sumber; <code>CREATE, ALTER, INSERT, DELETE, DROP, INDEX, REFERENCES</code> di tujuan.</p>
 <div class="callout warn">⚠ <b>Izin "Local Network" macOS</b>. Saat pertama kali konek ke server di jaringan lokal, macOS menampilkan dialog izin. Pilih <b>Allow</b>. Bila terlanjur ditolak, koneksi gagal dengan <code>No route to host (os error 65)</code>. Buka <i>System Settings → Privacy &amp; Security → Local Network</i>, aktifkan <b>ACIDATAMA DB STUDIO</b>, lalu buka ulang aplikasi.</div>
 <div class="callout">💡 <b>Tabel baru tidak muncul?</b> Daftar database &amp; tabel disimpan sementara selama aplikasi terbuka. Klik <b>↻</b> pada baris koneksi (atau di explorer) untuk menyegarkannya dari server tanpa menutup aplikasi. Aplikasi memberi tahu tabel/database yang baru atau hilang, dan pilihan di Transfer Kustom, Clone, Gabung, Audit, Export/Import, serta SQL Query ikut terbarui tanpa menghapus pilihan Anda. Bila server tidak terjangkau, daftar lama tetap dipakai.</div>
@@ -1277,9 +1309,9 @@
 </section>
 <section data-help="transfer">
 <h2>9. Transfer Kustom</h2>
-<p>Buka dari <b>Migrasi</b> → <b>Transfer Kustom</b> (<kbd>⌘7</kbd>).</p>
+<p>Buka dari <b>Migrasi</b> → <b>Transfer Kustom</b> (<kbd>⌘7</kbd>). Mendukung transfer satu tabel ke tabel lain pada server yang sama, beda server, maupun <b>beda jenis database</b> (MariaDB, MySQL, PostgreSQL, SQLite) dengan verifikasi checksum CRC32 per kolom dan per baris.</p>
 <ol>
-  <li>Pilih tabel <b>asal</b> dan tabel <b>tujuan</b> (bisa beda server). Kolom yang namanya sama otomatis dipetakan.</li>
+  <li>Pilih tabel <b>asal</b> dan tabel <b>tujuan</b> (bisa beda server atau beda engine; untuk PostgreSQL, daftar pemilih menampilkan <i>Schema</i>). Kolom yang namanya sama otomatis dipetakan.</li>
   <li>Untuk tiap kolom tujuan, pilih <b>Diisi dengan</b>:
     <ul>
       <li><b>1 kolom</b>: salin dari satu kolom asal.</li>

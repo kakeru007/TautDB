@@ -23,6 +23,9 @@ pub struct ObjectInfo {
 
 pub fn list(conn_id: &str, db_name: &str) -> Result<Vec<ObjectInfo>, String> {
     let c = store::get(conn_id)?;
+    if !c.is_mysql_family() {
+        return crate::driver::objects_list(&c, db_name);
+    }
     let mut conn = db::pooled(&c)?;
     let mut out = Vec::new();
     let views: Vec<Row> = conn
@@ -82,6 +85,9 @@ fn check_kind(kind: &str) -> Result<&'static str, String> {
 pub fn ddl(conn_id: &str, db_name: &str, kind: &str, name: &str) -> Result<String, String> {
     let kind = check_kind(kind)?;
     let c = store::get(conn_id)?;
+    if !c.is_mysql_family() {
+        return crate::driver::object_ddl(&c, db_name, kind, name);
+    }
     let mut conn = db::pooled(&c)?;
     let r: Option<Row> = conn.query_first(format!("SHOW CREATE {kind} {}", db::fq(db_name, name))).map_err(db::err)?;
     let s = row_strings(&r.ok_or("Objek tidak ditemukan.")?);
@@ -277,6 +283,7 @@ pub fn prepare_sql(spec: &SaveSpec, mariadb: bool) -> Result<(String, Header), S
 
 pub fn save(spec: &SaveSpec) -> Result<SaveResult, String> {
     let c = store::get(&spec.conn_id)?;
+    crate::driver::require_mysql_family(&c, "Editor View/Routine")?;
     let mut conn = db::pooled(&c)?;
     let info = db::server_info(&mut conn)?;
     let mariadb_or_replace = info.is_mariadb && (info.major, info.minor, info.patch) >= (10, 1, 3);
@@ -345,6 +352,7 @@ pub fn drop(conn_id: &str, db_name: &str, kind: &str, name: &str, confirm: &str)
         return Err(format!("Konfirmasi tidak cocok: ketik '{name}' persis untuk melanjutkan."));
     }
     let c = store::get(conn_id)?;
+    crate::driver::require_mysql_family(&c, "Hapus View/Routine")?;
     let mut conn = db::pooled(&c)?;
     let sql = format!("DROP {kind} {}", db::fq(db_name, name));
     conn.query_drop(&sql).map_err(db::err)?;
@@ -368,6 +376,7 @@ pub struct Param {
 pub fn params(conn_id: &str, db_name: &str, kind: &str, name: &str) -> Result<Vec<Param>, String> {
     let kind = check_routine(kind)?;
     let c = store::get(conn_id)?;
+    crate::driver::require_mysql_family(&c, "Parameter Routine")?;
     let mut conn = db::pooled(&c)?;
     read_params(&mut conn, db_name, kind, name)
 }
@@ -609,6 +618,7 @@ pub fn run(spec: &RoutineRunSpec) -> Result<RoutineRunResult, String> {
         return Err(format!("Mode '{mode}' tidak dikenal."));
     }
     let cfg = store::get(&spec.conn_id)?;
+    crate::driver::require_mysql_family(&cfg, "Eksekusi Routine")?;
     let params = {
         let mut pc = db::pooled(&cfg)?;
         read_params(&mut pc, &spec.db, kind, &spec.name)?

@@ -232,6 +232,11 @@ pub fn apply(spec: &GridSpec) -> Result<GridResult, String> {
         return Err("Tidak ada perubahan.".into());
     }
     let cfg = store::get(&spec.conn_id)?;
+    match cfg.engine_kind() {
+        crate::driver::Engine::Postgres => return crate::driver::pg::grid_apply(&cfg, spec),
+        crate::driver::Engine::Sqlite => return crate::driver::sqlite::grid_apply(&cfg, spec),
+        crate::driver::Engine::MariaDb | crate::driver::Engine::MySql => {}
+    }
     let mut conn = db::connect_found_rows(&cfg)?;
     // Validasi ulang di server: tabel, kunci, kolom.
     let key = table_key(&mut conn, &spec.schema, &spec.table)?;

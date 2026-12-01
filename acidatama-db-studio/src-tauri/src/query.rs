@@ -112,15 +112,36 @@ pub fn split_sql(sql: &str) -> Vec<String> {
             '/' if i + 1 < n && chars[i + 1] == '*' => {
                 cur.push_str("/*");
                 i += 2;
-                while i < n && !(chars[i] == '*' && i + 1 < n && chars[i + 1] == '/') {
+                while i + 1 < n && !(chars[i] == '*' && chars[i + 1] == '/') {
                     cur.push(chars[i]);
                     i += 1;
                 }
-                if i < n {
+                if i + 1 < n {
                     cur.push_str("*/");
                     i += 2;
                 }
                 continue;
+            }
+            '$' if delim == ";" => {
+                if let Some(tag_len) = dollar_tag_len(&chars[i..]) {
+                    let tag: Vec<char> = chars[i..i + tag_len].to_vec();
+                    for &tc in &tag {
+                        cur.push(tc);
+                    }
+                    i += tag_len;
+                    while i < n {
+                        if i + tag.len() <= n && chars[i..i + tag.len()] == tag[..] {
+                            for &tc in &tag {
+                                cur.push(tc);
+                            }
+                            i += tag.len();
+                            break;
+                        }
+                        cur.push(chars[i]);
+                        i += 1;
+                    }
+                    continue;
+                }
             }
             _ => {}
         }
@@ -135,6 +156,31 @@ pub fn split_sql(sql: &str) -> Vec<String> {
     }
     flush(&mut cur, &mut out);
     out
+}
+
+fn dollar_tag_len(slice: &[char]) -> Option<usize> {
+    if slice.first() != Some(&'$') {
+        return None;
+    }
+    let mut j = 1;
+    if j < slice.len() && slice[j] == '$' {
+        return Some(2);
+    }
+    if j >= slice.len() || !(slice[j].is_ascii_alphabetic() || slice[j] == '_') {
+        return None;
+    }
+    j += 1;
+    while j < slice.len() {
+        let ch = slice[j];
+        if ch == '$' {
+            return Some(j + 1);
+        }
+        if !(ch.is_ascii_alphanumeric() || ch == '_') {
+            return None;
+        }
+        j += 1;
+    }
+    None
 }
 
 fn is_only_comments(s: &str) -> bool {
@@ -209,7 +255,7 @@ pub fn referenced_tables(stmt: &str) -> Vec<(Option<String>, String)> {
     let body = strip_leading_comments(stmt);
     let mut toks: Vec<String> = Vec::new();
     let mut cur = String::new();
-    let mut in_bt = false;
+    let mut in_bt: Option<char> = None;
     let mut in_str: Option<char> = None;
     for c in body.chars() {
         if let Some(q) = in_str {
@@ -218,19 +264,19 @@ pub fn referenced_tables(stmt: &str) -> Vec<(Option<String>, String)> {
             }
             continue;
         }
-        if in_bt {
+        if let Some(q) = in_bt {
             cur.push(c);
-            if c == '`' {
-                in_bt = false;
+            if c == q {
+                in_bt = None;
             }
             continue;
         }
         match c {
-            '`' => {
+            '`' | '"' => {
                 cur.push(c);
-                in_bt = true;
+                in_bt = Some(c);
             }
-            '\'' | '"' => {
+            '\'' => {
                 if !cur.is_empty() {
                     toks.push(std::mem::take(&mut cur));
                 }
@@ -253,7 +299,16 @@ pub fn referenced_tables(stmt: &str) -> Vec<(Option<String>, String)> {
     for w in toks.windows(2) {
         if KEYS.contains(&w[0].to_uppercase().as_str()) && !SKIP.contains(&w[1].to_uppercase().as_str()) {
             let raw = &w[1];
-            let parts: Vec<String> = raw.split('.').map(|p| p.trim_matches('`').replace("``", "`")).filter(|p| !p.is_empty()).collect();
+            let unquote = |p: &str| {
+                if p.starts_with('`') && p.ends_with('`') && p.len() >= 2 {
+                    p[1..p.len() - 1].replace("``", "`")
+                } else if p.starts_with('"') && p.ends_with('"') && p.len() >= 2 {
+                    p[1..p.len() - 1].replace("\"\"", "\"")
+                } else {
+                    p.to_string()
+                }
+            };
+            let parts: Vec<String> = raw.split('.').map(unquote).filter(|p| !p.is_empty()).collect();
             match parts.as_slice() {
                 [t] => out.push((None, t.clone())),
                 [d, t] => out.push((Some(d.clone()), t.clone())),
@@ -289,6 +344,13 @@ pub fn classify(stmt: &str) -> Classified {
             }
         }
         "SHOW" | "DESCRIBE" | "DESC" | "EXPLAIN" | "HELP" | "ANALYZE" if first != "ANALYZE" || has("SELECT") => c("read", None),
+        "PRAGMA" => {
+            if stmt.contains('=') {
+                c("write", None)
+            } else {
+                c("read", None)
+            }
+        }
         "USE" => c("use", None),
         "UPDATE" | "DELETE" => {
             let risk = if has("WHERE") { None } else { Some(format!("{first} tanpa WHERE — mengubah/menghapus SEMUA baris tabel.")) };
@@ -319,8 +381,21 @@ pub fn classify(stmt: &str) -> Classified {
 // Sesi
 // --------------------------------------------------------------------------
 
+enum SessionConn {
+    MySql(Conn),
+    Postgres(Box<postgres::Client>),
+    Sqlite(rusqlite::Connection),
+}
+
+#[derive(Clone)]
+enum RunningCancel {
+    MySql(ConnConfig, u32),
+    Postgres(postgres::CancelToken, ConnConfig),
+    Sqlite(std::sync::Arc<rusqlite::InterruptHandle>),
+}
+
 struct Session {
-    conn: Conn,
+    conn: SessionConn,
     cfg_fp: String,
     db: String,
     in_tx: bool,
@@ -334,8 +409,8 @@ fn busy() -> &'static Mutex<HashSet<String>> {
     static B: OnceLock<Mutex<HashSet<String>>> = OnceLock::new();
     B.get_or_init(|| Mutex::new(HashSet::new()))
 }
-fn running() -> &'static Mutex<HashMap<String, (ConnConfig, u32)>> {
-    static R: OnceLock<Mutex<HashMap<String, (ConnConfig, u32)>>> = OnceLock::new();
+fn running() -> &'static Mutex<HashMap<String, RunningCancel>> {
+    static R: OnceLock<Mutex<HashMap<String, RunningCancel>>> = OnceLock::new();
     R.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
@@ -357,11 +432,22 @@ pub(crate) fn claim(session: &str) -> Result<BusyGuard, String> {
 
 /// Daftarkan koneksi yang sedang bekerja agar `cancel(session)` bisa mengirim KILL QUERY.
 pub(crate) fn track(session: &str, cfg: &ConnConfig, conn_id: u32) {
-    running().lock().unwrap().insert(session.to_string(), (cfg.clone(), conn_id));
+    running().lock().unwrap().insert(session.to_string(), RunningCancel::MySql(cfg.clone(), conn_id));
 }
 
 fn fingerprint(c: &ConnConfig) -> String {
-    format!("{}|{}|{}|{}|{}|{}|{}", c.id, c.host, c.port, c.user, c.pass, c.tls_effective(), c.tls_ca)
+    format!(
+        "{}|{}|{}|{}|{}|{}|{}|{}|{}",
+        c.id,
+        c.engine_kind().as_str(),
+        c.host,
+        c.port,
+        c.user,
+        c.pass,
+        c.default_db,
+        c.tls_effective(),
+        c.tls_ca
+    )
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -588,30 +674,35 @@ pub fn run(spec: &RunSpec) -> Result<RunResult, String> {
     let mut plan = plan;
     if mode != "read" && plan.iter().any(|(_, c)| c.kind == "write") {
         if let Ok(cfg) = store::get(&spec.conn_id) {
-            if let Ok(mut pc) = db::pooled(&cfg) {
-                for (i, s) in stmts.iter().enumerate() {
-                    if plan[i].1.kind != "write" {
-                        continue;
-                    }
-                    for (d, t) in referenced_tables(s) {
-                        let schema = d.unwrap_or_else(|| spec.db.clone());
-                        if schema.is_empty() {
+            if cfg.is_mysql_family() {
+                if let Ok(mut pc) = db::pooled(&cfg) {
+                    for (i, s) in stmts.iter().enumerate() {
+                        if plan[i].1.kind != "write" {
                             continue;
                         }
-                        let eng: Option<Option<String>> = pc
-                            .exec_first("SELECT ENGINE FROM information_schema.TABLES WHERE TABLE_SCHEMA=? AND TABLE_NAME=?", (&schema, &t))
-                            .unwrap_or(None);
-                        if let Some(Some(e)) = eng {
-                            if !e.eq_ignore_ascii_case("InnoDB") {
-                                let msg = format!(
-                                    "Tabel {schema}.{t} ber-engine {e} (non-transaksional): perubahan LANGSUNG PERMANEN{}",
-                                    if mode == "tx" { " — tombol Rollback TIDAK bisa membatalkannya." } else { "." }
-                                );
-                                let c = &mut plan[i].1;
-                                c.risk = Some(match &c.risk {
-                                    Some(r) => format!("{r} {msg}"),
-                                    None => msg,
-                                });
+                        for (d, t) in referenced_tables(s) {
+                            let schema = d.unwrap_or_else(|| spec.db.clone());
+                            if schema.is_empty() {
+                                continue;
+                            }
+                            let eng: Option<Option<String>> = pc
+                                .exec_first(
+                                    "SELECT ENGINE FROM information_schema.TABLES WHERE TABLE_SCHEMA=? AND TABLE_NAME=?",
+                                    (&schema, &t),
+                                )
+                                .unwrap_or(None);
+                            if let Some(Some(e)) = eng {
+                                if !e.eq_ignore_ascii_case("InnoDB") {
+                                    let msg = format!(
+                                        "Tabel {schema}.{t} ber-engine {e} (non-transaksional): perubahan LANGSUNG PERMANEN{}",
+                                        if mode == "tx" { " — tombol Rollback TIDAK bisa membatalkannya." } else { "." }
+                                    );
+                                    let c = &mut plan[i].1;
+                                    c.risk = Some(match &c.risk {
+                                        Some(r) => format!("{r} {msg}"),
+                                        None => msg,
+                                    });
+                                }
                             }
                         }
                     }
@@ -644,76 +735,107 @@ pub fn run(spec: &RunSpec) -> Result<RunResult, String> {
             sessions().lock().unwrap().insert(spec.session.clone(), s);
             return Err("Masih ada transaksi terbuka di koneksi sebelumnya. Commit atau Rollback dulu sebelum ganti koneksi.".into());
         }
-        _ => Session { conn: db::connect(&cfg, None)?, cfg_fp: fp, db: String::new(), in_tx: false },
+        _ => {
+            let conn = match cfg.engine_kind() {
+                crate::driver::Engine::MariaDb | crate::driver::Engine::MySql => SessionConn::MySql(db::connect(&cfg, None)?),
+                crate::driver::Engine::Postgres => SessionConn::Postgres(Box::new(crate::driver::pg::connect(&cfg)?)),
+                crate::driver::Engine::Sqlite => SessionConn::Sqlite(crate::driver::sqlite::connect(&cfg)?),
+            };
+            Session { conn, cfg_fp: fp, db: String::new(), in_tx: false }
+        }
     };
     if mode == "read" && sess.in_tx {
         sessions().lock().unwrap().insert(spec.session.clone(), sess);
         return Err("Ada transaksi terbuka. Commit atau Rollback dulu sebelum memakai mode \"Baca saja\".".into());
     }
-    running().lock().unwrap().insert(spec.session.clone(), (cfg.clone(), sess.conn.connection_id()));
 
-    let t0 = Instant::now();
-    let res = (|| -> Result<(), String> {
-        if !spec.db.is_empty() && spec.db != sess.db {
-            sess.conn.query_drop(format!("USE {}", db::q(&spec.db))).map_err(db::err)?;
-            sess.db = spec.db.clone();
+    let cancel_handle = match &sess.conn {
+        SessionConn::MySql(c) => RunningCancel::MySql(cfg.clone(), c.connection_id()),
+        SessionConn::Postgres(c) => RunningCancel::Postgres(c.cancel_token(), cfg.clone()),
+        SessionConn::Sqlite(c) => RunningCancel::Sqlite(std::sync::Arc::new(c.get_interrupt_handle())),
+    };
+    running().lock().unwrap().insert(spec.session.clone(), cancel_handle);
+
+    let (res, healthy) = match &mut sess.conn {
+        SessionConn::Postgres(client) => {
+            let r = crate::driver::pg::exec_query_session(client, &mut sess.db, &mut sess.in_tx, spec, &stmts, &plan, max_rows);
+            let ok = !client.is_closed();
+            (r, ok)
         }
-        db::enforce_strict(&mut sess.conn)?;
-        match mode {
-            "read" => sess.conn.query_drop("START TRANSACTION READ ONLY").map_err(db::err)?,
-            "tx" if !sess.in_tx => {
-                sess.conn.query_drop("START TRANSACTION").map_err(db::err)?;
-                sess.in_tx = true;
-            }
-            _ => {}
+        SessionConn::Sqlite(conn) => {
+            let r = crate::driver::sqlite::exec_query_session(conn, &mut sess.db, &mut sess.in_tx, spec, &stmts, &plan, max_rows);
+            (r, true)
         }
-        let stop = spec.stop_on_error.unwrap_or(true);
-        for (i, s) in stmts.iter().enumerate() {
-            let mut r = StmtResult { index: i, sql: preview(s), kind: plan[i].1.kind.clone(), full_sql: s.clone(), ..Default::default() };
-            let st = Instant::now();
-            if let Err(e) = exec_one(&mut sess.conn, s, if stmts.len() == 1 { spec.offset } else { 0 }, max_rows, &mut r) {
-                r.error = Some(e);
-            }
-            r.ms = st.elapsed().as_millis();
-            if r.error.is_none() && !r.columns.is_empty() {
-                let cur_db = sess.db.clone();
-                match crate::grid::edit_info(&mut sess.conn, s, &cur_db, &r.col_meta) {
-                    Ok(info) => r.edit = Some(info),
-                    Err(reason) => r.edit_reason = Some(reason),
+        SessionConn::MySql(conn) => {
+            let t0 = Instant::now();
+            let mut my_out = out;
+            let res = (|| -> Result<(), String> {
+                if !spec.db.is_empty() && spec.db != sess.db {
+                    conn.query_drop(format!("USE {}", db::q(&spec.db))).map_err(db::err)?;
+                    sess.db = spec.db.clone();
                 }
-            }
-            if plan[i].1.kind == "use" {
-                if let Ok(Some(d)) = sess.conn.query_first::<Option<String>, _>("SELECT DATABASE()") {
-                    sess.db = d.unwrap_or_default();
+                db::enforce_strict(conn)?;
+                match mode {
+                    "read" => conn.query_drop("START TRANSACTION READ ONLY").map_err(db::err)?,
+                    "tx" if !sess.in_tx => {
+                        conn.query_drop("START TRANSACTION").map_err(db::err)?;
+                        sess.in_tx = true;
+                    }
+                    _ => {}
                 }
+                let stop = spec.stop_on_error.unwrap_or(true);
+                for (i, s) in stmts.iter().enumerate() {
+                    let mut r =
+                        StmtResult { index: i, sql: preview(s), kind: plan[i].1.kind.clone(), full_sql: s.clone(), ..Default::default() };
+                    let st = Instant::now();
+                    if let Err(e) = exec_one(conn, s, if stmts.len() == 1 { spec.offset } else { 0 }, max_rows, &mut r) {
+                        r.error = Some(e);
+                    }
+                    r.ms = st.elapsed().as_millis();
+                    if r.error.is_none() && !r.columns.is_empty() {
+                        let cur_db = sess.db.clone();
+                        match crate::grid::edit_info(conn, s, &cur_db, &r.col_meta) {
+                            Ok(info) => r.edit = Some(info),
+                            Err(reason) => r.edit_reason = Some(reason),
+                        }
+                    }
+                    if plan[i].1.kind == "use" {
+                        if let Ok(Some(d)) = conn.query_first::<Option<String>, _>("SELECT DATABASE()") {
+                            sess.db = d.unwrap_or_default();
+                        }
+                    }
+                    if mode == "tx" && plan[i].1.kind == "ddl" && r.error.is_none() {
+                        // DDL meng-commit transaksi secara implisit; mulai transaksi baru agar sisa statement tetap tertahan.
+                        r.info = format!("{} Catatan: DDL meng-commit transaksi secara otomatis.", r.info).trim().to_string();
+                        conn.query_drop("START TRANSACTION").map_err(db::err)?;
+                    }
+                    let failed = r.error.is_some();
+                    my_out.results.push(r);
+                    if failed && stop {
+                        my_out.not_run = stmts.len() - i - 1;
+                        break;
+                    }
+                }
+                Ok(())
+            })();
+            if mode == "read" {
+                let _ = conn.query_drop("ROLLBACK");
             }
-            if mode == "tx" && plan[i].1.kind == "ddl" && r.error.is_none() {
-                // DDL meng-commit transaksi secara implisit; mulai transaksi baru agar sisa statement tetap tertahan.
-                r.info = format!("{} Catatan: DDL meng-commit transaksi secara otomatis.", r.info).trim().to_string();
-                sess.conn.query_drop("START TRANSACTION").map_err(db::err)?;
-            }
-            let failed = r.error.is_some();
-            out.results.push(r);
-            if failed && stop {
-                out.not_run = stmts.len() - i - 1;
-                break;
-            }
+            my_out.total_ms = t0.elapsed().as_millis();
+            my_out.in_tx = sess.in_tx;
+            let ok = conn.ping().is_ok();
+            (res.map(|()| my_out), ok)
         }
-        Ok(())
-    })();
-    if mode == "read" {
-        let _ = sess.conn.query_drop("ROLLBACK");
-    }
-    out.total_ms = t0.elapsed().as_millis();
-    out.in_tx = sess.in_tx;
-    let healthy = sess.conn.ping().is_ok();
+    };
+
     if healthy {
         sessions().lock().unwrap().insert(spec.session.clone(), sess);
-    } else {
-        out.in_tx = false;
     }
-    res?;
-    Ok(out)
+    let mut final_out = res?;
+    if !healthy {
+        final_out.in_tx = false;
+    }
+    Ok(final_out)
 }
 
 fn session_in_tx(session: &str) -> bool {
@@ -728,31 +850,68 @@ pub fn finish(session: &str, commit: bool) -> Result<Option<String>, String> {
     }
     let mut map = sessions().lock().unwrap();
     let s = map.get_mut(session).ok_or("Tidak ada sesi aktif.")?;
-    s.conn.query_drop(if commit { "COMMIT" } else { "ROLLBACK" }).map_err(db::err)?;
-    s.in_tx = false;
-    if !commit {
-        let warns: Vec<mysql::Row> = s.conn.query("SHOW WARNINGS").unwrap_or_default();
-        if warns.iter().any(|w| db::row_strings(w).get(1).cloned().flatten().as_deref() == Some("1196")) {
-            return Ok(Some(
-                "Sebagian perubahan TIDAK bisa dibatalkan karena mengenai tabel non-transaksional (MyISAM/Aria). Perubahan pada tabel InnoDB sudah dibatalkan.".into(),
-            ));
+    let cmd = if commit { "COMMIT" } else { "ROLLBACK" };
+    let warn = match &mut s.conn {
+        SessionConn::MySql(conn) => {
+            conn.query_drop(cmd).map_err(db::err)?;
+            if !commit {
+                let warns: Vec<mysql::Row> = conn.query("SHOW WARNINGS").unwrap_or_default();
+                if warns.iter().any(|w| db::row_strings(w).get(1).cloned().flatten().as_deref() == Some("1196")) {
+                    Some(
+                        "Sebagian perubahan TIDAK bisa dibatalkan karena mengenai tabel non-transaksional (MyISAM/Aria). Perubahan pada tabel InnoDB sudah dibatalkan."
+                            .into(),
+                    )
+                } else {
+                    None
+                }
+            } else {
+                None
+            }
         }
-    }
-    Ok(None)
+        SessionConn::Postgres(client) => {
+            client.batch_execute(cmd).map_err(|e| e.to_string())?;
+            None
+        }
+        SessionConn::Sqlite(conn) => {
+            conn.execute_batch(cmd).map_err(|e| e.to_string())?;
+            None
+        }
+    };
+    s.in_tx = false;
+    Ok(warn)
 }
 
 pub fn cancel(session: &str) {
     let r = running().lock().unwrap().get(session).cloned();
-    if let Some((cfg, id)) = r {
-        if let Ok(mut k) = db::connect(&cfg, None) {
-            let _ = k.query_drop(format!("KILL QUERY {id}"));
+    match r {
+        Some(RunningCancel::MySql(cfg, id)) => {
+            if let Ok(mut k) = db::connect(&cfg, None) {
+                let _ = k.query_drop(format!("KILL QUERY {id}"));
+            }
         }
+        Some(RunningCancel::Postgres(token, cfg)) => {
+            crate::driver::pg::cancel_query(&cfg, &token);
+        }
+        Some(RunningCancel::Sqlite(handle)) => {
+            handle.interrupt();
+        }
+        None => {}
     }
 }
 
 pub fn close(session: &str) {
     if let Some(mut s) = sessions().lock().unwrap().remove(session) {
-        let _ = s.conn.query_drop("ROLLBACK");
+        match &mut s.conn {
+            SessionConn::MySql(conn) => {
+                let _ = conn.query_drop("ROLLBACK");
+            }
+            SessionConn::Postgres(client) => {
+                let _ = client.batch_execute("ROLLBACK");
+            }
+            SessionConn::Sqlite(conn) => {
+                let _ = conn.execute_batch("ROLLBACK");
+            }
+        }
     }
 }
 
@@ -919,5 +1078,19 @@ mod tests {
         );
         assert_eq!(referenced_tables("INSERT IGNORE INTO t2 SELECT * FROM t1"), vec![(None, "t1".to_string()), (None, "t2".to_string())]);
         assert_eq!(referenced_tables("UPDATE LOW_PRIORITY t SET a=1"), vec![]);
+        assert_eq!(referenced_tables("SELECT * FROM \"public\".\"users\""), vec![(Some("public".to_string()), "users".to_string())]);
+        assert_eq!(classify("PRAGMA table_info(users)").kind, "read");
+        assert_eq!(classify("PRAGMA foreign_keys = ON").kind, "write");
+    }
+
+    #[test]
+    fn split_handles_pg_dollar_quotes() {
+        let sql = "CREATE FUNCTION f() RETURNS int AS $$ BEGIN RETURN 1; END; $$ LANGUAGE plpgsql;\n\
+                   SELECT $tag$a;b$tag$;\nSELECT 3;";
+        let s = split_sql(sql);
+        assert_eq!(s.len(), 3, "{s:#?}");
+        assert!(s[0].contains("RETURN 1; END;"));
+        assert_eq!(s[1], "SELECT $tag$a;b$tag$");
+        assert_eq!(s[2], "SELECT 3");
     }
 }

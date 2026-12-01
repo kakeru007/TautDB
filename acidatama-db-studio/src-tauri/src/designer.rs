@@ -875,6 +875,14 @@ pub struct Meta {
 
 pub fn meta(conn_id: &str) -> Result<Meta, String> {
     let c = store::get(conn_id)?;
+    if !c.is_mysql_family() {
+        return Ok(Meta {
+            server: crate::driver::server_info(&c)?,
+            collations: vec![],
+            engines: vec![(c.engine_kind().label().into(), true)],
+            types: vec![],
+        });
+    }
     let mut conn = db::pooled(&c)?;
     let server = db::server_info(&mut conn)?;
     let rows: Vec<Row> = conn.query("SHOW COLLATION").map_err(db::err)?;
@@ -898,15 +906,17 @@ pub fn meta(conn_id: &str) -> Result<Meta, String> {
 
 pub fn load(conn_id: &str, db_name: &str, table: &str) -> Result<TableDesign, String> {
     let c = store::get(conn_id)?;
+    crate::driver::require_mysql_family(&c, "DB Designer")?;
     let mut conn = db::pooled(&c)?;
     load_table(&mut conn, db_name, table)
 }
 
 pub fn plan(conn_id: &str, db_name: &str, d: &TableDesign) -> Result<Plan, String> {
+    let c = store::get(conn_id)?;
+    crate::driver::require_mysql_family(&c, "DB Designer")?;
     match &d.original {
         None => plan_create(db_name, d),
         Some(orig) => {
-            let c = store::get(conn_id)?;
             let mut conn = db::pooled(&c)?;
             let old = load_table(&mut conn, db_name, orig)?;
             plan_alter(db_name, &old, d)
@@ -951,6 +961,7 @@ pub fn apply(conn_id: &str, db_name: &str, d: &TableDesign, expected: &[String],
 }
 
 pub fn create_database(conn_id: &str, name: &str, collation: &str) -> Result<String, String> {
+    crate::driver::require_mysql_family(&store::get(conn_id)?, "Buat Database")?;
     check_name("database", name)?;
     if !collation.is_empty() && !is_word(collation) {
         return Err("Collation tidak valid.".into());
@@ -975,6 +986,7 @@ fn require_confirm(name: &str, confirm: &str) -> Result<(), String> {
 }
 
 pub fn drop_database(conn_id: &str, name: &str, confirm: &str) -> Result<String, String> {
+    crate::driver::require_mysql_family(&store::get(conn_id)?, "Hapus Database")?;
     require_confirm(name, confirm)?;
     if db::SYSTEM_DBS.contains(&name.to_lowercase().as_str()) {
         return Err("Database sistem tidak boleh dihapus.".into());
@@ -988,6 +1000,7 @@ pub fn drop_database(conn_id: &str, name: &str, confirm: &str) -> Result<String,
 }
 
 pub fn drop_table(conn_id: &str, db_name: &str, table: &str, confirm: &str) -> Result<String, String> {
+    crate::driver::require_mysql_family(&store::get(conn_id)?, "Hapus Tabel")?;
     require_confirm(table, confirm)?;
     let sql = format!("DROP TABLE {}", fq(db_name, table));
     let r = exec_strict(conn_id, std::slice::from_ref(&sql))?;
@@ -998,10 +1011,7 @@ pub fn drop_table(conn_id: &str, db_name: &str, table: &str, confirm: &str) -> R
 }
 
 pub fn show_create(conn_id: &str, db_name: &str, table: &str) -> Result<String, String> {
-    let c = store::get(conn_id)?;
-    let mut conn = db::pooled(&c)?;
-    let r: Option<Row> = conn.query_first(format!("SHOW CREATE TABLE {}", fq(db_name, table))).map_err(db::err)?;
-    Ok(r.and_then(|r| row_strings(&r).get(1).cloned().flatten()).unwrap_or_default())
+    crate::driver::show_create(&store::get(conn_id)?, db_name, table)
 }
 
 #[derive(Debug, Clone, Deserialize, Default)]
@@ -1045,9 +1055,11 @@ fn is_text_searchable(c: &db::ColInfo) -> bool {
         )
 }
 
-/// Susun klausa `(WHERE, ORDER BY)` yang aman untuk grid data berdasarkan metadata kolom asli tabel.
-pub fn build_data_clauses(cols: &[db::ColInfo], req: &TableDataReq) -> Result<(String, String), String> {
+/// Susun klausa `(WHERE, ORDER BY)` yang aman untuk grid data berdasarkan metadata kolom asli tabel & dialek engine.
+pub fn build_data_clauses_for(engine: crate::driver::Engine, cols: &[db::ColInfo], req: &TableDataReq) -> Result<(String, String), String> {
     let find_col = |name: &str| cols.iter().find(|c| c.name == name);
+    let qi = |ident: &str| engine.quote_ident(ident);
+    let ql = |val: &str| engine.quote_lit(val);
 
     let order_sql = if req.sort_col.trim().is_empty() {
         String::new()
@@ -1057,7 +1069,7 @@ pub fn build_data_clauses(cols: &[db::ColInfo], req: &TableDataReq) -> Result<(S
             return Err(format!("Kolom sortir '{sc}' tidak ditemukan di tabel."));
         }
         let dir = if req.sort_dir.eq_ignore_ascii_case("DESC") { "DESC" } else { "ASC" };
-        format!(" ORDER BY {} {dir}", q(sc))
+        format!(" ORDER BY {} {dir}", qi(sc))
     };
 
     let op = req.filter_op.trim();
@@ -1072,22 +1084,19 @@ pub fn build_data_clauses(cols: &[db::ColInfo], req: &TableDataReq) -> Result<(S
                 if find_col(fcol).is_none() {
                     return Err("Pilih kolom spesifik untuk filter IS NULL.".into());
                 }
-                format!("{} IS NULL", q(fcol))
+                format!("{} IS NULL", qi(fcol))
             }
             "not_null" => {
                 if find_col(fcol).is_none() {
                     return Err("Pilih kolom spesifik untuk filter IS NOT NULL.".into());
                 }
-                format!("{} IS NOT NULL", q(fcol))
+                format!("{} IS NOT NULL", qi(fcol))
             }
             "contains" => {
-                let needle = lit(fval);
+                let needle = ql(fval);
                 if fcol.is_empty() {
-                    let preds: Vec<String> = cols
-                        .iter()
-                        .filter(|c| is_text_searchable(c))
-                        .map(|c| format!("INSTR(LOWER(CAST({} AS CHAR)), LOWER({needle})) > 0", q(&c.name)))
-                        .collect();
+                    let preds: Vec<String> =
+                        cols.iter().filter(|c| is_text_searchable(c)).map(|c| engine.contains_pred(&qi(&c.name), &needle)).collect();
                     if preds.is_empty() {
                         "1 = 0".into()
                     } else {
@@ -1097,17 +1106,14 @@ pub fn build_data_clauses(cols: &[db::ColInfo], req: &TableDataReq) -> Result<(S
                     if find_col(fcol).is_none() {
                         return Err(format!("Kolom filter '{fcol}' tidak ditemukan di tabel."));
                     }
-                    format!("INSTR(LOWER(CAST({} AS CHAR)), LOWER({needle})) > 0", q(fcol))
+                    engine.contains_pred(&qi(fcol), &needle)
                 }
             }
             "starts" => {
-                let needle = lit(fval);
+                let needle = ql(fval);
                 if fcol.is_empty() {
-                    let preds: Vec<String> = cols
-                        .iter()
-                        .filter(|c| is_text_searchable(c))
-                        .map(|c| format!("LEFT(LOWER(CAST({} AS CHAR)), CHAR_LENGTH({needle})) = LOWER({needle})", q(&c.name)))
-                        .collect();
+                    let preds: Vec<String> =
+                        cols.iter().filter(|c| is_text_searchable(c)).map(|c| engine.starts_pred(&qi(&c.name), &needle)).collect();
                     if preds.is_empty() {
                         "1 = 0".into()
                     } else {
@@ -1117,7 +1123,7 @@ pub fn build_data_clauses(cols: &[db::ColInfo], req: &TableDataReq) -> Result<(S
                     if find_col(fcol).is_none() {
                         return Err(format!("Kolom filter '{fcol}' tidak ditemukan di tabel."));
                     }
-                    format!("LEFT(LOWER(CAST({} AS CHAR)), CHAR_LENGTH({needle})) = LOWER({needle})", q(fcol))
+                    engine.starts_pred(&qi(fcol), &needle)
                 }
             }
             "eq" | "neq" | "gt" | "lt" => {
@@ -1131,7 +1137,7 @@ pub fn build_data_clauses(cols: &[db::ColInfo], req: &TableDataReq) -> Result<(S
                     "lt" => "<",
                     _ => unreachable!(),
                 };
-                format!("{} {cmp} {}", q(fcol), lit(fval))
+                format!("{} {cmp} {}", qi(fcol), ql(fval))
             }
             other => return Err(format!("Operator filter '{other}' tidak dikenal.")),
         };
@@ -1141,9 +1147,17 @@ pub fn build_data_clauses(cols: &[db::ColInfo], req: &TableDataReq) -> Result<(S
     Ok((where_sql, order_sql))
 }
 
+/// Susun klausa `(WHERE, ORDER BY)` yang aman untuk grid data berdasarkan metadata kolom asli tabel.
+pub fn build_data_clauses(cols: &[db::ColInfo], req: &TableDataReq) -> Result<(String, String), String> {
+    build_data_clauses_for(crate::driver::Engine::MariaDb, cols, req)
+}
+
 /// Pratinjau isi tabel dengan sortir & filter opsional (hanya baca).
 pub fn table_data_query(req: &TableDataReq) -> Result<DataPage, String> {
     let c = store::get(&req.conn_id)?;
+    if !c.is_mysql_family() {
+        return crate::driver::table_data_query(&c, req);
+    }
     let mut conn = db::pooled(&c)?;
     let limit = req.limit.clamp(1, 1000);
     let col_infos = db::columns(&mut conn, &req.db_name, &req.table)?;

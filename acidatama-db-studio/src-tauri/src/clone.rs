@@ -352,6 +352,8 @@ fn run_inner(spec: &CloneSpec, job: &str, progress: &dyn Fn(Progress), rep: &mut
     }
     let sc = store::get(&spec.src_conn)?;
     let tc = store::get(&spec.tgt_conn)?;
+    crate::driver::require_mysql_family(&sc, "Clone Database")?;
+    crate::driver::require_mysql_family(&tc, "Clone Database")?;
     let mut src = db::connect(&sc, Some(&spec.src_db))?;
     let mut tgt = db::connect(&tc, None)?;
 

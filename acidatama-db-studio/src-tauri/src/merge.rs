@@ -524,8 +524,12 @@ pub fn preflight(spec: &MergeSpec) -> Result<MergePlan, String> {
     let mut s = spec.clone();
     s.confirm_drop = true;
     validate(&s)?;
-    let mut src = db::connect(&store::get(&spec.src_conn)?, None)?;
-    let mut tgt = db::connect(&store::get(&spec.tgt_conn)?, None)?;
+    let sc = store::get(&spec.src_conn)?;
+    let tc = store::get(&spec.tgt_conn)?;
+    crate::driver::require_mysql_family(&sc, "Gabung Database")?;
+    crate::driver::require_mysql_family(&tc, "Gabung Database")?;
+    let mut src = db::connect(&sc, None)?;
+    let mut tgt = db::connect(&tc, None)?;
     Ok(plan_with(&mut src, &mut tgt, spec)?.0)
 }
 
@@ -542,8 +546,12 @@ pub fn run(spec: &MergeSpec, job: &str, progress: &dyn Fn(Progress)) -> CloneRep
 
 fn run_inner(spec: &MergeSpec, job: &str, progress: &dyn Fn(Progress), rep: &mut CloneReport) -> Result<(), String> {
     validate(spec)?;
-    let mut src = db::connect(&store::get(&spec.src_conn)?, None)?;
-    let mut tgt = db::connect(&store::get(&spec.tgt_conn)?, None)?;
+    let sc = store::get(&spec.src_conn)?;
+    let tc = store::get(&spec.tgt_conn)?;
+    crate::driver::require_mysql_family(&sc, "Gabung Database")?;
+    crate::driver::require_mysql_family(&tc, "Gabung Database")?;
+    let mut src = db::connect(&sc, None)?;
+    let mut tgt = db::connect(&tc, None)?;
 
     // Rencana dihitung ulang dari keadaan server saat ini — bukan dari pratinjau di UI.
     let (plan, srcs) = plan_with(&mut src, &mut tgt, spec)?;

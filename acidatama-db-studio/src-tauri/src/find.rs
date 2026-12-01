@@ -123,6 +123,7 @@ pub fn search(req: &FindReq, progress: &dyn Fn(transfer::Progress)) -> Result<Fi
     transfer::CANCEL.store(false, Ordering::SeqCst);
 
     let sc = store::get(&req.conn_id)?;
+    crate::driver::require_mysql_family(&sc, "Cari di Database")?;
     let mut conn = db::connect(&sc, Some(&req.db_name))?;
     db::register_running(&sc, conn.connection_id());
     let conn_id_num = conn.connection_id();

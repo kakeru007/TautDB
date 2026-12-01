@@ -385,6 +385,7 @@ pub fn export(spec: &ExportSpec, job: &str, progress: &dyn Fn(Progress)) -> Resu
         return Err("Pilih minimal satu isi export: struktur, data, atau objek program.".into());
     }
     let c = store::get(&spec.conn)?;
+    crate::driver::require_mysql_family(&c, "Export SQL Dump")?;
     let mut rep = new_report("export", &c.name, &spec.db, &path.to_string_lossy());
     rep.compressed = is_gz_name(&spec.path);
     let t0 = Instant::now();
@@ -1128,6 +1129,7 @@ pub fn import_preview(spec: &ImportSpec) -> Result<ImportPreview, String> {
     p.verify_tables = rd.manifest.len() as u64;
 
     let c = store::get(&spec.conn)?;
+    crate::driver::require_mysql_family(&c, "Import SQL Dump")?;
     let mut conn = db::pooled(&c)?;
     p.target_exists = db::databases(&mut conn)?.iter().any(|d| d == &spec.db);
     if p.target_exists {
@@ -1148,6 +1150,7 @@ pub fn import(spec: &ImportSpec, job: &str, progress: &dyn Fn(Progress)) -> Resu
         return Err("Isi nama database tujuan.".into());
     }
     let c = store::get(&spec.conn)?;
+    crate::driver::require_mysql_family(&c, "Import SQL Dump")?;
     let mut rep = new_report("import", &c.name, &spec.db, &path.to_string_lossy());
     let t0 = Instant::now();
     if let Err(e) = import_inner(spec, &c, &path, job, progress, &mut rep) {

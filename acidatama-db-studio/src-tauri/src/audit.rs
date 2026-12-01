@@ -62,6 +62,7 @@ fn s(v: &Option<String>) -> String {
 
 pub fn run(src_id: &str, dbs: &[String], tgt_id: Option<&str>) -> Result<AuditReport, String> {
     let sc = store::get(src_id)?;
+    crate::driver::require_mysql_family(&sc, "Audit Upgrade")?;
     let mut src = db::connect(&sc, None)?;
     let source = db::server_info(&mut src)?;
     let mut issues: Vec<Issue> = Vec::new();
@@ -70,6 +71,7 @@ pub fn run(src_id: &str, dbs: &[String], tgt_id: Option<&str>) -> Result<AuditRe
     let target = match tgt_id.filter(|t| !t.is_empty()) {
         Some(t) => {
             let tc = store::get(t)?;
+            crate::driver::require_mysql_family(&tc, "Audit Upgrade")?;
             let mut tgt = db::connect(&tc, None)?;
             let ti = db::server_info(&mut tgt)?;
             let sv = (source.major, source.minor, source.patch);

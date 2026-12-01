@@ -272,6 +272,13 @@ label.check { flex-direction: row; align-items: center; gap: 7px; font-weight: 4
 .badge.err, .badge.error, .badge.danger { background: var(--err-soft); color: var(--err); border-color: transparent; }
 .badge.info { background: var(--info-soft); color: var(--info); border-color: transparent; }
 .badge.acc { background: var(--accent-soft); color: var(--accent); border-color: transparent; }
+.badge.eng-mariadb { background: var(--accent-soft); color: var(--accent); border-color: transparent; }
+.badge.eng-mysql { background: var(--info-soft); color: var(--info); border-color: transparent; }
+.badge.eng-postgres { background: #e6eefc; color: #2457a7; border-color: transparent; }
+.badge.eng-sqlite { background: var(--warn-soft); color: var(--warn); border-color: transparent; }
+:root[data-theme="dark"] .badge.eng-postgres { background: #1d2d4a; color: #8fb8ff; }
+.path-row { display: flex; gap: 6px; align-items: center; }
+.path-row input { flex: 1; min-width: 0; }
 
 /* ---------- Tables ---------- */
 .table-wrap { overflow: auto; border: 1px solid var(--line); border-radius: 8px; max-height: 560px; }

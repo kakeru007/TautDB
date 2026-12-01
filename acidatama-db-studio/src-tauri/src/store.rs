@@ -28,6 +28,9 @@ pub struct ConnConfig {
     #[serde(default)]
     pub id: String,
     pub name: String,
+    /// Jenis database: "mariadb" (default, kompatibel profil lama) | "mysql" | "postgres" | "sqlite".
+    #[serde(default)]
+    pub engine: String,
     pub host: String,
     pub port: u16,
     pub user: String,
@@ -57,6 +60,22 @@ pub struct ConnConfig {
 pub static TEST_CONNS: std::sync::Mutex<Vec<ConnConfig>> = std::sync::Mutex::new(Vec::new());
 
 impl ConnConfig {
+    pub fn engine_kind(&self) -> crate::driver::Engine {
+        crate::driver::Engine::from_str_loose(&self.engine)
+    }
+
+    pub fn is_mysql_family(&self) -> bool {
+        self.engine_kind().is_mysql_family()
+    }
+
+    pub fn effective_port(&self) -> u16 {
+        if self.port > 0 {
+            self.port
+        } else {
+            self.engine_kind().default_port()
+        }
+    }
+
     pub fn tls_effective(&self) -> &str {
         match self.tls_mode.as_str() {
             "" => {
@@ -68,6 +87,16 @@ impl ConnConfig {
             }
             m => m,
         }
+    }
+}
+
+pub fn normalize_engine(raw: &str) -> Result<&'static str, String> {
+    match raw.trim().to_ascii_lowercase().as_str() {
+        "" | "mariadb" => Ok("mariadb"),
+        "mysql" => Ok("mysql"),
+        "postgres" | "postgresql" => Ok("postgres"),
+        "sqlite" | "sqlite3" => Ok("sqlite"),
+        other => Err(format!("Jenis database '{other}' tidak dikenal.")),
     }
 }
 
@@ -166,11 +195,29 @@ pub fn get_password(id: &str) -> Result<String, String> {
 /// Simpan profil. Password baru hanya ditulis ke Keychain bila diisi;
 /// jika kosong, password lama di Keychain dipertahankan.
 pub fn save(mut c: ConnConfig) -> Result<ConnConfig, String> {
-    if c.name.trim().is_empty() || c.host.trim().is_empty() || c.user.trim().is_empty() {
-        return Err("Nama, host, dan user wajib diisi.".into());
+    let eng = normalize_engine(&c.engine)?;
+    c.engine = eng.to_string();
+    if eng == "sqlite" {
+        if c.name.trim().is_empty() || c.host.trim().is_empty() {
+            return Err("Nama koneksi dan path file SQLite wajib diisi.".into());
+        }
+        c.host = c.host.trim().to_string();
+        c.port = 0;
+        c.user.clear();
+        c.pass.clear();
+        c.tls = false;
+        c.tls_mode = "off".into();
+        c.tls_ca.clear();
+    } else {
+        if c.name.trim().is_empty() || c.host.trim().is_empty() || c.user.trim().is_empty() {
+            return Err("Nama, host, dan user wajib diisi.".into());
+        }
+        if c.port == 0 {
+            c.port = c.engine_kind().default_port();
+        }
+        validate_tls(&c)?;
+        c.tls = c.tls_effective() != "off";
     }
-    validate_tls(&c)?;
-    c.tls = c.tls_effective() != "off";
     c.env = match c.env.trim() {
         "prod" | "staging" | "dev" => c.env.trim().to_string(),
         _ => String::new(),
@@ -313,6 +360,46 @@ mod tests {
         })
         .unwrap();
         assert_eq!(unknown.env, "");
+        assert_eq!(unknown.engine_kind(), crate::driver::Engine::MariaDb);
+
+        let pg = save(ConnConfig {
+            id: "c_pg_1".into(),
+            name: "PG".into(),
+            engine: "postgresql".into(),
+            host: "127.0.0.1".into(),
+            port: 0,
+            user: "postgres".into(),
+            ..Default::default()
+        })
+        .unwrap();
+        assert_eq!(pg.engine, "postgres");
+        assert_eq!(pg.port, 5432);
+
+        let sq = save(ConnConfig {
+            id: "c_sq_1".into(),
+            name: "Local SQLite".into(),
+            engine: "sqlite3".into(),
+            host: "/tmp/app.sqlite".into(),
+            port: 3306,
+            user: "ignored".into(),
+            tls_mode: "verify".into(),
+            ..Default::default()
+        })
+        .unwrap();
+        assert_eq!(sq.engine, "sqlite");
+        assert_eq!(sq.port, 0);
+        assert_eq!(sq.user, "");
+        assert_eq!(sq.tls_mode, "off");
+
+        let bad = save(ConnConfig {
+            name: "Bad".into(),
+            engine: "oracle".into(),
+            host: "127.0.0.1".into(),
+            user: "sys".into(),
+            ..Default::default()
+        });
+        assert!(bad.is_err());
+
         let _ = fs::remove_file(conn_file());
     }
 }

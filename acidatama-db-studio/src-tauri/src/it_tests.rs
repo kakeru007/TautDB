@@ -1786,9 +1786,10 @@ fn it_server_detail() {
     }
     let _ = setup();
     let d = crate::serverinfo::detail("src").unwrap();
-    eprintln!("SRC: {} {} urgensi {} — {}", d.info.version, d.lifecycle.status, d.lifecycle.urgency, d.lifecycle.headline);
-    assert_eq!(d.lifecycle.series, "10.1");
-    assert_eq!(d.lifecycle.status, "kritis");
+    let dl = d.lifecycle.as_ref().expect("lifecycle src");
+    eprintln!("SRC: {} {} urgensi {} — {}", d.info.version, dl.status, dl.urgency, dl.headline);
+    assert_eq!(dl.series, "10.1");
+    assert_eq!(dl.status, "kritis");
     assert!(d.upgrade_needed);
     assert!(!d.upgrade_steps.is_empty());
     let legacy = d.databases.iter().find(|x| x.name == "legacy").expect("database legacy");
@@ -1801,8 +1802,9 @@ fn it_server_detail() {
     assert!(d.variables.contains_key("innodb_version"));
 
     let t = crate::serverinfo::detail("tgt").unwrap();
-    eprintln!("TGT: {} {} — {}", t.info.version, t.lifecycle.status, t.lifecycle.headline);
-    assert_eq!(t.lifecycle.status, "terbaru");
+    let tl = t.lifecycle.as_ref().expect("lifecycle tgt");
+    eprintln!("TGT: {} {} — {}", t.info.version, tl.status, tl.headline);
+    assert_eq!(tl.status, "terbaru");
     assert!(!t.upgrade_needed);
 }
 
@@ -2054,4 +2056,142 @@ fn it_transfer_left_join_and_view() {
     let rep_view = transfer::execute(&s, "it", &log);
     assert_eq!(rep_view.verdict, "TERVERIFIKASI", "{:#?}", rep_view);
     assert_eq!(rep_view.rows_written, 3);
+}
+
+#[test]
+fn it_mysql8_flow() {
+    let Ok(addr) = std::env::var("ADS_MYSQL") else { return };
+    let (host, port) = addr.split_once(':').expect("ADS_MYSQL harus host:port");
+    let pass = std::env::var("ADS_PW").unwrap_or_else(|_| "testpw".into());
+    let cfg = ConnConfig {
+        id: "mysql8_it".into(),
+        name: "MySQL 8 IT".into(),
+        engine: "mysql".into(),
+        host: host.into(),
+        port: port.parse().unwrap(),
+        user: "root".into(),
+        pass,
+        ..Default::default()
+    };
+    {
+        let mut reg = TEST_CONNS.lock().unwrap();
+        reg.retain(|c| c.id != cfg.id);
+        reg.push(cfg.clone());
+    }
+
+    // 1. Test connection & Server Detail (MySQL 8)
+    let tc = crate::driver::test_connection(&cfg).expect("konek MySQL 8");
+    assert_eq!(tc["info"]["engine"], "mysql");
+    assert_eq!(tc["info"]["is_mariadb"], false);
+    assert_eq!(tc["info"]["major"], 8);
+    assert_eq!(tc["lifecycle"]["vendor"], "MySQL");
+
+    let detail = crate::serverinfo::detail(&cfg.id).expect("server_detail MySQL 8");
+    assert_eq!(detail.info.engine, "mysql");
+
+    // 2. DB Designer: create DB, create table, load, data grid
+    let mut conn = db::connect(&cfg, None).unwrap();
+    conn.query_drop("DROP DATABASE IF EXISTS ads_mysql_it").unwrap();
+    crate::designer::create_database(&cfg.id, "ads_mysql_it", "utf8mb4_unicode_ci").unwrap();
+    let d = crate::designer::TableDesign {
+        name: "produk".into(),
+        original: None,
+        engine: "InnoDB".into(),
+        collation: "utf8mb4_unicode_ci".into(),
+        comment: String::new(),
+        columns: vec![
+            crate::designer::ColumnDef {
+                name: "id".into(),
+                data_type: "BIGINT".into(),
+                unsigned: true,
+                auto_increment: true,
+                ..Default::default()
+            },
+            crate::designer::ColumnDef { name: "nama".into(), data_type: "VARCHAR".into(), length: "100".into(), ..Default::default() },
+            crate::designer::ColumnDef {
+                name: "harga".into(),
+                data_type: "DECIMAL".into(),
+                length: "12,2".into(),
+                default_kind: "value".into(),
+                default_value: "0".into(),
+                ..Default::default()
+            },
+        ],
+        indexes: vec![crate::designer::IndexDef {
+            name: "PRIMARY".into(),
+            original: None,
+            kind: "PRIMARY".into(),
+            columns: vec!["id".into()],
+        }],
+        fks: vec![],
+    };
+    let plan = crate::designer::plan(&cfg.id, "ads_mysql_it", &d).unwrap();
+    crate::designer::apply(&cfg.id, "ads_mysql_it", &d, &plan.statements, plan.needs_confirm).unwrap();
+    let loaded = crate::designer::load(&cfg.id, "ads_mysql_it", "produk").unwrap();
+    assert_eq!(loaded.columns.len(), 3);
+
+    conn.query_drop("INSERT INTO ads_mysql_it.produk (nama, harga) VALUES ('Kopi', 15000.00), ('Teh', 10000.00)").unwrap();
+    let page = crate::designer::table_data_query(&crate::designer::TableDataReq {
+        conn_id: cfg.id.clone(),
+        db_name: "ads_mysql_it".into(),
+        table: "produk".into(),
+        limit: 10,
+        sort_col: "harga".into(),
+        sort_dir: "DESC".into(),
+        ..Default::default()
+    })
+    .unwrap();
+    assert_eq!(page.rows.len(), 2);
+    assert_eq!(page.rows[0][1].as_deref(), Some("Kopi"));
+
+    // 3. Query Editor + Grid Apply
+    let qr = crate::query::run(&crate::query::RunSpec {
+        session: "my8_q".into(),
+        conn_id: cfg.id.clone(),
+        db: "ads_mysql_it".into(),
+        sql: "SELECT id, nama, harga FROM produk ORDER BY id".into(),
+        mode: "read".into(),
+        max_rows: 100,
+        offset: 0,
+        confirmed: false,
+        stop_on_error: None,
+    })
+    .unwrap();
+    assert!(qr.results[0].edit.is_some());
+
+    let ga = crate::grid::apply(&crate::grid::GridSpec {
+        conn_id: cfg.id.clone(),
+        schema: "ads_mysql_it".into(),
+        table: "produk".into(),
+        key: vec!["id".into()],
+        changes: vec![crate::grid::Change {
+            op: "update".into(),
+            key: vec![Some("1".into())],
+            set: vec![("nama".into(), Some("Kopi Tubruk".into()))],
+            orig: vec![("nama".into(), Some("Kopi".into()))],
+        }],
+        confirmed: true,
+    })
+    .unwrap();
+    assert_eq!(ga.applied, 1);
+
+    // 4. Tabular export
+    let csv_p = std::env::temp_dir().join("ads_mysql8_produk.csv");
+    let exp = crate::tabular::export_table(
+        &crate::tabular::ExportTableReq {
+            conn_id: cfg.id.clone(),
+            db_name: "ads_mysql_it".into(),
+            table: "produk".into(),
+            path: csv_p.to_string_lossy().into_owned(),
+            format: "csv".into(),
+            overwrite: true,
+            ..Default::default()
+        },
+        &|_| {},
+    )
+    .unwrap();
+    assert_eq!(exp.rows, 2);
+
+    let _ = std::fs::remove_file(&csv_p);
+    conn.query_drop("DROP DATABASE IF EXISTS ads_mysql_it").unwrap();
 }

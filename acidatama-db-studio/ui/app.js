@@ -251,7 +251,7 @@ async function go(view) {
   if (view === 'monitor') monEnter().catch(fail);
   if (view === 'designer') dsEnter().catch(fail);
   if (view === 'query') qEnter().catch(fail);
-  if (view === 'transfer') trLoadSavedList().catch(fail);
+  if (view === 'transfer') { trSyncSideLabels(); trLoadSavedList().catch(fail); }
   if (view === 'settings') renderSettings().catch(fail);
 }
 
@@ -474,19 +474,76 @@ function renderEnvIndicators() {
   if (typeof diffUpdateEnv === 'function') diffUpdateEnv();
   if (typeof monUpdateEnv === 'function') monUpdateEnv();
 }
-const connLabel = (c) => `${c.name} — ${c.host}:${c.port}`;
+const connEngine = (c) => (c?.engine || 'mariadb').toLowerCase();
+const isMysqlFamily = (c) => ['mariadb', 'mysql'].includes(connEngine(c));
+const ENGINE_LABEL = { mariadb: 'MariaDB', mysql: 'MySQL', postgres: 'PostgreSQL', sqlite: 'SQLite' };
+const engineBadge = (c) => {
+  const e = connEngine(c);
+  return `<span class="badge eng-${esc(e)}">${esc(ENGINE_LABEL[e] || e)}</span>`;
+};
+const connById = (id) => conns.find((x) => x.id === id);
+const qidFor = (n, connId = ds.conn) => {
+  const c = connById(connId);
+  if (c && !isMysqlFamily(c)) return '"' + String(n).replace(/"/g, '""') + '"';
+  return '`' + String(n).replace(/`/g, '``') + '`';
+};
+const connLabel = (c) => connEngine(c) === 'sqlite' ? `${c.name} — SQLite (${c.host})` : `${c.name} — ${c.host}:${c.port}`;
+
+function syncConnEngineUi(resetDefaults = false) {
+  const f = $('conn-form');
+  const eng = f.engine.value || 'mariadb';
+  const isSq = eng === 'sqlite';
+  const isPg = eng === 'postgres';
+  $('conn-host-lbl').textContent = isSq ? 'File SQLite (.db / .sqlite)' : 'Host / IP';
+  f.host.placeholder = isSq ? '/Users/…/database.sqlite' : '192.168.74.48';
+  $('conn-sqlite-browse').hidden = !isSq;
+  $('conn-port-wrap').hidden = isSq;
+  $('conn-auth-row').hidden = isSq;
+  $('conn-db-wrap').hidden = isSq;
+  $('conn-tls-row').hidden = isSq;
+  $('tls-hint').hidden = isSq;
+  f.port.required = !isSq;
+  f.user.required = !isSq;
+  $('conn-db-lbl').innerHTML = isPg
+    ? 'Database <span class="hint">(default: postgres)</span>'
+    : 'Database default <span class="hint">(opsional)</span>';
+  f.default_db.placeholder = isPg ? 'postgres' : 'mis. iac';
+  if (resetDefaults) {
+    if (eng === 'postgres') {
+      if (!f.port.value || f.port.value === '3306') f.port.value = 5432;
+      if (!f.user.value || f.user.value === 'root') f.user.value = 'postgres';
+    } else if (eng === 'mariadb' || eng === 'mysql') {
+      if (!f.port.value || f.port.value === '5432') f.port.value = 3306;
+      if (!f.user.value || f.user.value === 'postgres') f.user.value = 'root';
+    }
+  }
+  if (!isSq) tlsHint();
+}
+
+$('conn-form').engine.addEventListener('change', () => syncConnEngineUi(true));
+$('conn-sqlite-browse').onclick = async () => {
+  const picked = await nativeFileDialog('open', {
+    title: 'Pilih file SQLite',
+    filters: [{ name: 'SQLite Database', extensions: ['db', 'sqlite', 'sqlite3', 'db3'] }],
+  });
+  if (picked) $('conn-form').host.value = picked;
+};
 
 function renderConnList() {
   const list = $('conn-list');
-  list.innerHTML = conns.length ? conns.map((c) => `
+  list.innerHTML = conns.length ? conns.map((c) => {
+    const isSq = connEngine(c) === 'sqlite';
+    const sub = isSq ? c.host : `${c.user}@${c.host}:${c.port}${c.default_db ? ' / ' + c.default_db : ''}`;
+    return `
     <div class="item ${c.id === editingId ? 'active' : ''}" data-id="${esc(c.id)}">
       <span class="dot ${connStatus[c.id] || ''}" title="${connStatus[c.id] === 'ok' ? 'Terhubung' : connStatus[c.id] === 'err' ? 'Gagal' : 'Belum dites'}"></span>
       <div class="grow">
-        <div class="t">${esc(c.name)} ${envBadge(c.env)} ${roleBadge(c.role)} ${tlsBadge(c)}</div>
-        <div class="s">${esc(c.user)}@${esc(c.host)}:${esc(c.port)}${c.default_db ? ' / ' + esc(c.default_db) : ''}</div>
+        <div class="t">${esc(c.name)} ${engineBadge(c)} ${envBadge(c.env)} ${roleBadge(c.role)} ${isSq ? '' : tlsBadge(c)}</div>
+        <div class="s">${esc(sub)}</div>
       </div>
       <button class="btn icon ghost refresh-btn" data-refresh="${esc(c.id)}" title="Segarkan database &amp; tabel koneksi ini dari server (mis. setelah ada tabel baru)" aria-label="Segarkan ${esc(c.name)}">↻</button>
-    </div>`).join('') : '<div class="empty">Belum ada koneksi.<br>Klik <b>+ Koneksi Baru</b>, isi server lama &amp; server baru.</div>';
+    </div>`;
+  }).join('') : '<div class="empty">Belum ada koneksi.<br>Klik <b>+ Koneksi Baru</b>, isi server lama &amp; server baru.</div>';
   $$('.item', list).forEach((el) => el.addEventListener('click', (e) => {
     const r = e.target.closest('[data-refresh]');
     if (r) { e.stopPropagation(); busy(r, () => refreshConn(r.dataset.refresh)); return; }
@@ -504,10 +561,16 @@ function fillConnSelects() {
 
 function formData() {
   const f = $('conn-form');
+  const engine = f.engine.value || 'mariadb';
+  const isSq = engine === 'sqlite';
+  const defPort = engine === 'postgres' ? 5432 : 3306;
   return {
-    id: f.id.value, name: f.name.value.trim(), host: f.host.value.trim(), port: Number(f.port.value) || 3306,
-    user: f.user.value.trim(), pass: f.pass.value, default_db: f.default_db.value.trim(), role: f.role.value,
-    env: f.env.value, tls_mode: f.tls_mode.value, tls_ca: f.tls_ca.value.trim(), tls: f.tls_mode.value !== 'off',
+    id: f.id.value, name: f.name.value.trim(), engine, host: f.host.value.trim(),
+    port: isSq ? 0 : (Number(f.port.value) || defPort),
+    user: isSq ? '' : f.user.value.trim(), pass: isSq ? '' : f.pass.value,
+    default_db: isSq ? '' : f.default_db.value.trim(), role: f.role.value,
+    env: f.env.value, tls_mode: isSq ? 'off' : f.tls_mode.value, tls_ca: isSq ? '' : f.tls_ca.value.trim(),
+    tls: !isSq && f.tls_mode.value !== 'off',
   };
 }
 
@@ -518,13 +581,15 @@ function editConn(id) {
   f.reset();
   f.id.value = c?.id || '';
   if (c) {
-    f.name.value = c.name; f.host.value = c.host; f.port.value = c.port; f.user.value = c.user;
+    f.engine.value = connEngine(c);
+    f.name.value = c.name; f.host.value = c.host; f.port.value = c.port || (f.engine.value === 'postgres' ? 5432 : 3306);
+    f.user.value = c.user || '';
     f.default_db.value = c.default_db || ''; f.role.value = c.role || 'both';
     f.env.value = c.env || '';
     f.tls_mode.value = tlsMode(c); f.tls_ca.value = c.tls_ca || '';
-  } else { f.env.value = ''; f.tls_mode.value = 'off'; }
-  tlsHint();
-  f.pass.placeholder = c ? '(kosong = tidak diubah)' : 'password MariaDB';
+  } else { f.engine.value = 'mariadb'; f.port.value = 3306; f.user.value = 'root'; f.env.value = ''; f.tls_mode.value = 'off'; }
+  syncConnEngineUi(false);
+  f.pass.placeholder = c ? '(kosong = tidak diubah)' : 'password database';
   $('conn-form-title').textContent = c ? `Edit: ${c.name}` : 'Koneksi Baru';
   $('conn-delete').hidden = $('conn-dup').hidden = $('conn-detail-btn').hidden = !c;
   $('conn-test-result').innerHTML = '';
@@ -534,26 +599,252 @@ function editConn(id) {
 }
 
 $('conn-new').onclick = () => editConn(null);
+if ($('conn-provision-btn')) {
+  $('conn-provision-btn').onclick = () => {
+    const cur = formData().engine;
+    openProvisionDialog(cur === 'sqlite' ? 'mariadb' : cur);
+  };
+}
+
+function copyTextWithFeedback(text, btn) {
+  if (!navigator.clipboard) return toast('Clipboard tidak tersedia di lingkungan ini.', 'err');
+  navigator.clipboard.writeText(text).then(() => {
+    if (btn) {
+      const old = btn.textContent;
+      btn.textContent = '✓ Tersalin';
+      setTimeout(() => { btn.textContent = old; }, 1400);
+    }
+    toast('Konfigurasi disalin ke clipboard.', 'ok');
+  }).catch(() => toast('Gagal menyalin ke clipboard.', 'err'));
+}
+
+async function openProvisionDialog(defaultEngine = 'mariadb') {
+  const initEng = ['mariadb', 'mysql', 'postgres'].includes(defaultEngine) ? defaultEngine : 'mariadb';
+  let currentPlan = null;
+  let activeTab = 'compose';
+
+  const body = `
+    <p class="small muted">Buat konfigurasi <b>side-by-side</b> di port terpisah atau jalankan container staging lokal (<span class="mono">127.0.0.1</span>, awalan <span class="mono">ads-lts-</span>) agar server sumber tetap aman dan hanya dibaca.</p>
+    <div id="prov-form-grid" class="form" style="margin-bottom:10px">
+      <div class="row3">
+        <label>Engine Tujuan
+          <select id="prov-engine">
+            <option value="mariadb">MariaDB</option>
+            <option value="mysql">MySQL</option>
+            <option value="postgres">PostgreSQL</option>
+          </select>
+        </label>
+        <label>Versi Target LTS <span class="hint">(kosong = otomatis terbaik)</span>
+          <input id="prov-version" placeholder="Otomatis LTS terbaik" autocomplete="off">
+        </label>
+        <label>Port Host (<span class="mono">127.0.0.1</span>)
+          <input id="prov-port" type="number" min="1024" max="65535" placeholder="Otomatis">
+        </label>
+      </div>
+      <div class="row2">
+        <label>Nama Database Awal
+          <input id="prov-db" value="migrasi_lts" autocomplete="off">
+        </label>
+        <label>Nama Container <span class="hint">(wajib <span class="mono">ads-lts-*</span>)</span>
+          <input id="prov-container" placeholder="Otomatis ads-lts-..." autocomplete="off">
+        </label>
+      </div>
+    </div>
+    <div class="actions tight" style="margin-bottom:10px">
+      <button type="button" class="btn small" id="prov-gen-btn">↻ Muat Ulang Rencana</button>
+      <span id="prov-meta" class="small muted"></span>
+    </div>
+    <div class="seg" id="prov-tabs" style="max-width:460px">
+      <button type="button" class="seg-btn active" data-prov-tab="compose">docker-compose.yml</button>
+      <button type="button" class="seg-btn" data-prov-tab="run">docker run</button>
+      <button type="button" class="seg-btn" data-prov-tab="os">Repo Resmi OS</button>
+    </div>
+    <div id="prov-pane">Memuat rencana…</div>
+    <hr style="border:0;border-top:1px solid var(--line);margin:14px 0">
+    <div>
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:8px">
+        <b>🐳 Staging Docker Lokal</b>
+        <span id="prov-docker-status" class="small muted">Memeriksa Docker…</span>
+      </div>
+      <label class="check" style="margin:6px 0 8px"><input type="checkbox" id="prov-save-conn" checked> Otomatis simpan koneksi baru (Peran: Tujuan · Lingkungan: Staging)</label>
+      <div class="actions tight" style="margin-bottom:10px">
+        <button type="button" class="btn primary small" id="prov-docker-start">▶ Jalankan Container LTS Staging</button>
+        <button type="button" class="btn small ghost" id="prov-docker-refresh">↻ Cek Status Docker</button>
+      </div>
+      <div id="prov-docker-result" class="card inner" hidden style="margin-bottom:10px"></div>
+      <div id="prov-containers" class="small"></div>
+    </div>
+  `;
+
+  await dialog({
+    title: '🚀 Siapkan Server Tujuan LTS (Side-by-Side)',
+    body,
+    yes: 'Tutup',
+    hideNo: true,
+    wide: true,
+    onOpen: () => {
+      $('prov-engine').value = initEng;
+
+      const collectSpec = () => ({
+        engine: $('prov-engine').value,
+        version: $('prov-version').value.trim() || null,
+        port: $('prov-port').value ? Number($('prov-port').value) : null,
+        db_name: $('prov-db').value.trim() || null,
+        container_name: $('prov-container').value.trim() || null,
+      });
+
+      const renderPane = () => {
+        const pane = $('prov-pane');
+        if (!pane || !currentPlan) return;
+        if (activeTab === 'os') {
+          pane.innerHTML = currentPlan.os_guides.map((g, idx) => `
+            <div style="margin-bottom:10px">
+              <div class="small" style="margin-bottom:4px"><b>${esc(g.os)}</b> <span class="muted">· ${esc(g.package_manager)}</span></div>
+              <div class="pre-wrap">
+                <pre class="mono" id="prov-os-pre-${idx}">${esc(g.commands)}</pre>
+                <button type="button" class="btn small copy" data-prov-copy-idx="${idx}">Salin</button>
+              </div>
+            </div>
+          `).join('');
+          pane.querySelectorAll('[data-prov-copy-idx]').forEach((b) => {
+            b.onclick = () => copyTextWithFeedback(currentPlan.os_guides[Number(b.dataset.provCopyIdx)].commands, b);
+          });
+        } else {
+          const code = activeTab === 'run' ? currentPlan.docker_run : currentPlan.compose_yaml;
+          pane.innerHTML = `
+            <div class="pre-wrap">
+              <pre class="mono" id="prov-code">${esc(code)}</pre>
+              <button type="button" class="btn small copy" id="prov-copy-main">Salin</button>
+            </div>
+            <ul class="small muted" style="margin-top:8px">${currentPlan.notes.map((n) => `<li>${esc(n)}</li>`).join('')}</ul>
+          `;
+          $('prov-copy-main').onclick = () => copyTextWithFeedback(code, $('prov-copy-main'));
+        }
+      };
+
+      const refreshPlan = async () => {
+        try {
+          const p = await api('provision_plan', { spec: collectSpec() });
+          currentPlan = p;
+          if (!$('prov-version').value.trim()) $('prov-version').placeholder = `Otomatis: ${p.version}`;
+          if (!$('prov-port').value) $('prov-port').placeholder = String(p.port);
+          if (!$('prov-container').value.trim()) $('prov-container').placeholder = p.container_name;
+          const eolTxt = p.eol ? ` · EOL ${esc(p.eol)}` : '';
+          $('prov-meta').innerHTML = `<span class="badge ok">${esc(p.engine_label)} ${esc(p.version)}</span> Image <span class="mono">${esc(p.image)}</span> · 127.0.0.1:${p.port}${eolTxt}`;
+          renderPane();
+        } catch (err) {
+          $('prov-meta').innerHTML = `<span class="danger-text">${esc(String(err))}</span>`;
+        }
+      };
+
+      const refreshDocker = async () => {
+        const stEl = $('prov-docker-status');
+        const listEl = $('prov-containers');
+        const startBtn = $('prov-docker-start');
+        try {
+          const st = await api('provision_docker_status');
+          if (!st.available) {
+            stEl.innerHTML = `<span class="badge warn">Tidak tersedia</span> <span class="muted">${esc(st.error || '')}</span>`;
+            startBtn.disabled = true;
+            listEl.innerHTML = '';
+            return;
+          }
+          stEl.innerHTML = `<span class="badge ok">Docker v${esc(st.server_version || '?')} aktif</span>`;
+          startBtn.disabled = false;
+          if (!st.containers.length) {
+            listEl.innerHTML = '<span class="muted">Belum ada container staging <span class="mono">ads-lts-*</span> yang berjalan.</span>';
+          } else {
+            listEl.innerHTML = `<div class="table-wrap"><table>
+              <thead><tr><th>Container</th><th>Image</th><th>Status</th><th>Port</th><th></th></tr></thead>
+              <tbody>${st.containers.map((c) => `<tr>
+                <td class="mono">${esc(c.name)}</td>
+                <td class="mono small">${esc(c.image)}</td>
+                <td><span class="badge ${c.running ? 'ok' : 'warn'}">${esc(c.status)}</span></td>
+                <td class="mono small">${esc(c.ports || '-')}</td>
+                <td><button type="button" class="btn small danger ghost" data-prov-stop="${esc(c.name)}">Hentikan &amp; Hapus</button></td>
+              </tr>`).join('')}</tbody>
+            </table></div>`;
+            listEl.querySelectorAll('[data-prov-stop]').forEach((b) => {
+              b.onclick = () => busy(b, async () => {
+                const name = b.dataset.provStop;
+                await api('provision_docker_stop', { containerName: name });
+                toast(`Container ${name} dihentikan dan dihapus.`, 'ok');
+                await refreshDocker();
+              });
+            });
+          }
+        } catch (err) {
+          stEl.innerHTML = `<span class="danger-text">${esc(String(err))}</span>`;
+        }
+      };
+
+      $$('#prov-tabs .seg-btn').forEach((btn) => {
+        btn.onclick = () => {
+          activeTab = btn.dataset.provTab;
+          $$('#prov-tabs .seg-btn').forEach((x) => x.classList.toggle('active', x === btn));
+          renderPane();
+        };
+      });
+
+      $('prov-engine').onchange = () => {
+        $('prov-version').value = '';
+        $('prov-port').value = '';
+        $('prov-container').value = '';
+        refreshPlan();
+      };
+      $('prov-gen-btn').onclick = refreshPlan;
+      $$('#prov-form-grid input').forEach((inp) => {
+        inp.addEventListener('keydown', (e) => {
+          if (e.key === 'Enter') {
+            e.preventDefault();
+            e.stopPropagation();
+            refreshPlan();
+          }
+        }, true);
+      });
+
+      $('prov-docker-refresh').onclick = () => refreshDocker();
+      $('prov-docker-start').onclick = () => busy($('prov-docker-start'), async () => {
+        const spec = { ...collectSpec(), save_connection: $('prov-save-conn').checked };
+        const res = await api('provision_docker_start', { spec });
+        const box = $('prov-docker-result');
+        box.hidden = false;
+        box.innerHTML = `
+          <div style="margin-bottom:6px"><span class="badge ok">SIAP DIPAKAI</span> Container <span class="mono">${esc(res.container_name)}</span> aktif (${esc(res.image)})</div>
+          <div class="small mono">Host: ${esc(res.host)} · Port: ${res.port} · User: ${esc(res.user)} · DB: ${esc(res.db_name)}</div>
+          <div class="small" style="margin-top:4px">Password acak (catat bila perlu): <code class="mono">${esc(res.password)}</code></div>
+          ${res.saved_connection ? `<div class="hint" style="margin-top:4px">✓ Profil koneksi <b>${esc(res.saved_connection.name)}</b> sudah disimpan ke Daftar Koneksi.</div>` : ''}
+        `;
+        toast(`Container ${res.container_name} siap di 127.0.0.1:${res.port}`, 'ok');
+        await refreshDocker();
+        if (res.saved_connection) await loadConns();
+      });
+
+      refreshPlan();
+      refreshDocker();
+    },
+  });
+}
 $('pass-toggle').onclick = () => { const p = $('conn-form').pass; p.type = p.type === 'password' ? 'text' : 'password'; };
 $('conn-dup').onclick = () => {
   const c = conns.find((x) => x.id === editingId);
   editConn(null);
   const f = $('conn-form');
-  Object.entries({ name: c.name + ' (salinan)', host: c.host, port: c.port, user: c.user, default_db: c.default_db || '', role: c.role || 'both', env: c.env || '', tls_mode: tlsMode(c), tls_ca: c.tls_ca || '' }).forEach(([k, v]) => (f[k].value = v));
-  tlsHint();
-  toast('Salinan dibuat. Isi password lalu Simpan.');
+  Object.entries({ engine: connEngine(c), name: c.name + ' (salinan)', host: c.host, port: c.port || 3306, user: c.user || '', default_db: c.default_db || '', role: c.role || 'both', env: c.env || '', tls_mode: tlsMode(c), tls_ca: c.tls_ca || '' }).forEach(([k, v]) => (f[k].value = v));
+  syncConnEngineUi(false);
+  toast(connEngine(c) === 'sqlite' ? 'Salinan dibuat. Klik Simpan.' : 'Salinan dibuat. Isi password lalu Simpan.');
 };
 
 $('conn-form').addEventListener('submit', (e) => {
   e.preventDefault();
   busy(e.submitter, async () => {
     const data = formData();
-    if (!data.id && !data.pass && !(await dialog({ title: 'Simpan tanpa password?', body: '<p>Password kosong. Lanjutkan bila akun ini memang tanpa password.</p>', yes: 'Simpan' }))) return;
+    if (data.engine !== 'sqlite' && !data.id && !data.pass && !(await dialog({ title: 'Simpan tanpa password?', body: '<p>Password kosong. Lanjutkan bila akun ini memang tanpa password.</p>', yes: 'Simpan' }))) return;
     const saved = await api('save_connection', { conn: data });
     editingId = saved.id;
     await loadConns();
     editConn(saved.id);
-    toast('Koneksi tersimpan. Password aman di Keychain.', 'ok');
+    toast(data.engine === 'sqlite' ? 'Koneksi SQLite tersimpan.' : 'Koneksi tersimpan. Password aman di Keychain.', 'ok');
   });
 });
 
@@ -563,19 +854,25 @@ $('conn-test').onclick = (e) => busy(e.currentTarget, async () => {
     const r = await api('test_connection', { conn: data });
     if (data.id) connStatus[data.id] = 'ok';
     const i = r.info;
+    const vendor = ENGINE_LABEL[i.engine] || (i.is_mariadb ? 'MariaDB' : 'MySQL');
+    const isSq = i.engine === 'sqlite';
+    const isPg = i.engine === 'postgres';
+    const nsLabel = isPg ? 'Schema' : 'Database';
     $('conn-test-result').innerHTML = `
       <div class="verdict ok" style="margin-top:14px"><div class="big">✓ Terhubung</div><div class="detail">${esc(i.version)} · ${r.latency_ms} md</div></div>
       ${r.lifecycle ? lifeBanner(r.lifecycle, !!data.id) : ''}
       <div class="stats">
         <div class="stat"><div class="k">Versi</div><div class="v">${i.major}.${i.minor}.${i.patch}</div></div>
-        <div class="stat"><div class="k">Vendor</div><div class="v">${i.is_mariadb ? 'MariaDB' : 'MySQL'}</div></div>
-        <div class="stat"><div class="k">Database</div><div class="v">${r.databases.length}</div></div>
-        <div class="stat"><div class="k">Charset server</div><div class="v small">${esc(i.charset)}</div><div class="small muted">${esc(i.collation)}</div></div>
+        <div class="stat"><div class="k">Engine</div><div class="v">${esc(vendor)}</div></div>
+        <div class="stat"><div class="k">${nsLabel}</div><div class="v">${r.databases.length}</div></div>
+        <div class="stat"><div class="k">Charset</div><div class="v small">${esc(i.charset)}</div><div class="small muted">${esc(i.collation)}</div></div>
       </div>
+      ${isSq ? `<div class="small"><b>File:</b> <span class="mono">${esc(data.host)}</span></div>` : `
       <div class="small"><b>Enkripsi:</b> ${r.tls_version ? `<span class="badge ${r.tls_mode === 'insecure' ? 'warn' : 'ok'}">🔒 ${esc(r.tls_version)}</span> <span class="mono">${esc(r.tls_cipher)}</span>${r.tls_mode === 'insecure' ? ' <span class="danger-text">— sertifikat TIDAK diverifikasi</span>' : ' — sertifikat terverifikasi'}` : '<span class="badge warn">⚠ TIDAK TERENKRIPSI</span>'}</div>
-      <div class="small"><b>Login sebagai:</b> <span class="mono">${esc(i.current_user)}</span></div>
-      <div class="small"><b>sql_mode:</b> <span class="mono">${esc(i.sql_mode || '(kosong — non-strict)')}</span></div>
-      <h3>Hak akses</h3><pre>${esc(r.grants.join('\n'))}</pre>
+      <div class="small"><b>Login sebagai:</b> <span class="mono">${esc(i.current_user)}</span></div>`}
+      ${i.sql_mode ? `<div class="small"><b>sql_mode:</b> <span class="mono">${esc(i.sql_mode)}</span></div>` : (isMysqlFamily({ engine: i.engine }) ? '<div class="small"><b>sql_mode:</b> <span class="mono">(kosong — non-strict)</span></div>' : '')}
+      ${r.pg_databases?.length ? `<div class="small"><b>Database di server:</b> <span class="mono">${esc(r.pg_databases.join(', '))}</span></div>` : ''}
+      ${r.grants?.length ? `<h3>Hak akses</h3><pre>${esc(r.grants.join('\n'))}</pre>` : ''}
       ${data.id ? '' : '<p class="hint" style="margin-top:8px">Koneksi berhasil — jangan lupa klik <b>Simpan</b>.</p>'}`;
   } catch (err) {
     if (data.id) connStatus[data.id] = 'err';
@@ -617,39 +914,50 @@ const uptime = (s) => { const d = Math.floor(s / 86400), h = Math.floor((s % 864
 function renderServerDetail(d, target) {
   const v = d.variables || {};
   const row = (k, val) => `<tr><td class="muted">${esc(k)}</td><td class="mono">${esc(val ?? '-')}</td></tr>`;
+  const eng = d.info?.engine || (d.info?.is_mariadb ? 'mariadb' : 'mysql');
+  const isMysql = eng === 'mariadb' || eng === 'mysql';
+  const isPg = eng === 'postgres';
+  const isSq = eng === 'sqlite';
   target.innerHTML = `
     <div class="card inner">
-      <h2>Detail server</h2>
-      ${lifeBanner(d.lifecycle)}
+      <h2>Detail server ${engineBadge({ engine: eng })}</h2>
+      ${d.lifecycle ? lifeBanner(d.lifecycle) : ''}
       <div class="stats">
         <div class="stat"><div class="k">Versi</div><div class="v">${esc(d.info.major + '.' + d.info.minor + '.' + d.info.patch)}</div><div class="small muted">${esc(d.info.version)}</div></div>
-        <div class="stat"><div class="k">Aktif sejak</div><div class="v small">${uptime(d.uptime_s)}</div><div class="small muted">${fmt(d.threads_connected)} koneksi aktif</div></div>
-        <div class="stat"><div class="k">Database</div><div class="v">${fmt(d.databases.length)}</div></div>
+        ${isSq ? '' : `<div class="stat"><div class="k">Aktif sejak</div><div class="v small">${uptime(d.uptime_s)}</div><div class="small muted">${fmt(d.threads_connected)} koneksi aktif</div></div>`}
+        <div class="stat"><div class="k">${isPg ? 'Schema' : 'Database'}</div><div class="v">${fmt(d.databases.length)}</div></div>
         <div class="stat"><div class="k">Tabel</div><div class="v">${fmt(d.total_tables)}</div></div>
         <div class="stat"><div class="k">Ukuran data</div><div class="v">${bytes(d.total_size)}</div></div>
       </div>
-      <div class="small"><b>Engine:</b> ${d.engines.map(([e, n]) => `<span class="badge ${e === 'InnoDB' ? 'ok' : 'warn'}">${esc(e || '?')} ${fmt(n)}</span>`).join(' ') || '-'}</div>
+      <div class="small"><b>Engine:</b> ${d.engines.map(([e, n]) => `<span class="badge ${['InnoDB', 'PostgreSQL', 'SQLite'].includes(e) ? 'ok' : 'warn'}">${esc(e || '?')} ${fmt(n)}</span>`).join(' ') || '-'}</div>
       <h3>Temuan</h3>
       ${issuesView(d.findings)}
-      <h3>Langkah upgrade (dilakukan mandiri)</h3>
-      <p class="hint">Aplikasi ini tidak mengganti versi server — itu dilakukan admin di mesin server. Aplikasi membantu <b>audit</b>, <b>memindahkan data tanpa rusak</b> ke server versi baru, dan <b>membuktikan hasilnya identik</b>.</p>
-      <ol class="small steps-list">${d.upgrade_steps.map((x) => `<li>${esc(x)}</li>`).join('')}</ol>
-      <div class="actions tight"><button class="btn small" data-view-link="audit">Audit Upgrade →</button><button class="btn small" data-view-link="clone">Clone Database →</button></div>
-      <h3>Database</h3>
+      ${d.upgrade_steps?.length ? `<h3>Langkah upgrade (dilakukan mandiri)</h3>
+      <p class="hint">Aplikasi ini tidak mengganti versi server — itu dilakukan admin di mesin server.${isMysql ? ' Aplikasi membantu <b>audit</b>, <b>memindahkan data tanpa rusak</b> ke server versi baru, dan <b>membuktikan hasilnya identik</b>.' : ''}</p>
+      <ol class="small steps-list">${d.upgrade_steps.map((x) => `<li>${esc(x)}</li>`).join('')}</ol>` : ''}
+      ${!isSq ? `<div class="actions tight" style="margin-top:8px">
+        <button class="btn small primary" type="button" data-provision-engine="${esc(eng)}">🚀 Siapkan Server Tujuan LTS…</button>
+        ${isMysql ? '<button class="btn small" data-view-link="audit">Audit Upgrade →</button><button class="btn small" data-view-link="clone">Clone Database →</button>' : ''}
+      </div>` : ''}
+      <h3>${isPg ? 'Schema' : 'Database'}</h3>
       <div class="table-wrap" style="max-height:320px"><table>
-        <thead><tr><th>Database</th><th>Charset</th><th>Tabel</th><th>Non-InnoDB</th><th>~Baris</th><th>Ukuran</th><th>View</th><th>Routine</th><th>Trigger</th><th>Event</th></tr></thead>
+        <thead><tr><th>${isPg ? 'Schema' : 'Database'}</th><th>Charset</th><th>Tabel</th>${isMysql ? '<th>Non-InnoDB</th>' : ''}<th>~Baris</th><th>Ukuran</th><th>View</th>${isMysql ? '<th>Routine</th><th>Trigger</th><th>Event</th>' : ''}</tr></thead>
         <tbody>${d.databases.map((x) => `<tr>
           <td class="mono">${esc(x.name)}</td><td class="small">${esc(x.charset)}</td><td class="num">${fmt(x.tables)}</td>
-          <td class="num">${x.non_innodb ? `<span class="badge warn">${fmt(x.non_innodb)}</span>` : '0'}</td>
+          ${isMysql ? `<td class="num">${x.non_innodb ? `<span class="badge warn">${fmt(x.non_innodb)}</span>` : '0'}</td>` : ''}
           <td class="num">${fmt(x.rows_estimate)}</td><td class="num">${bytes(x.size_bytes)}</td>
-          <td class="num">${fmt(x.views)}</td><td class="num">${fmt(x.routines)}</td><td class="num">${fmt(x.triggers)}</td><td class="num">${fmt(x.events)}</td></tr>`).join('') || '<tr><td colspan="10" class="muted">Tidak ada database.</td></tr>'}</tbody>
+          <td class="num">${fmt(x.views)}</td>${isMysql ? `<td class="num">${fmt(x.routines)}</td><td class="num">${fmt(x.triggers)}</td><td class="num">${fmt(x.events)}</td>` : ''}</tr>`).join('') || '<tr><td colspan="10" class="muted">Tidak ada database.</td></tr>'}</tbody>
       </table></div>
-      <h3>Variabel server</h3>
+      <h3>${isSq ? 'Pragma & file' : 'Variabel server'}</h3>
       <div class="table-wrap" style="max-height:260px"><table><tbody>
-        ${row('sql_mode', d.info.sql_mode || '(kosong — non-strict)')}${row('charset / collation', d.info.charset + ' / ' + d.info.collation)}
+        ${isMysql ? row('sql_mode', d.info.sql_mode || '(kosong — non-strict)') : ''}
+        ${row('charset / collation', d.info.charset + ' / ' + d.info.collation)}
         ${Object.entries(v).map(([k, val]) => row(k, k.endsWith('_size') || k === 'max_allowed_packet' ? `${val} (${bytes(val)})` : val)).join('')}
       </tbody></table></div>
     </div>`;
+  target.querySelectorAll('[data-provision-engine]').forEach((btn) => {
+    btn.onclick = () => openProvisionDialog(btn.dataset.provisionEngine);
+  });
 }
 
 async function showServerDetail(btn) {
@@ -813,7 +1121,7 @@ async function renderHome() {
     </div>`).join('');
   $('home-conns').innerHTML = conns.length ? `<div class="item-list">${conns.map((c) => `
     <div class="item"><span class="dot ${connStatus[c.id] || ''}"></span>
-      <div class="grow"><div class="t">${esc(c.name)} ${roleBadge(c.role)}</div><div class="s">${esc(c.host)}:${esc(c.port)}</div></div>
+      <div class="grow"><div class="t">${esc(c.name)} ${engineBadge(c)} ${roleBadge(c.role)}</div><div class="s">${connEngine(c) === 'sqlite' ? esc(c.host) : `${esc(c.host)}:${esc(c.port)}`}</div></div>
       <button class="btn small" data-test="${esc(c.id)}">Tes</button></div>`).join('')}</div>`
     : `<div class="empty">Belum ada koneksi. <a data-view-link="conn">Tambah sekarang →</a></div>`;
   $$('[data-test]', $('home-conns')).forEach((b) => b.onclick = (e) => busy(e.currentTarget, async () => {
@@ -1248,8 +1556,17 @@ const TRANSFORMS = [
   ['truncate_len', 'Potong sesuai panjang kolom (LEFT)'],
 ];
 
-$('tr-src').addEventListener('change', safe(async () => { if (tr.loadingSaved) return; await fillDbSelect($('tr-src'), $('tr-src-db')); await trDbChanged('src'); }));
-$('tr-tgt').addEventListener('change', safe(async () => { if (tr.loadingSaved) return; await fillDbSelect($('tr-tgt'), $('tr-tgt-db')); await trDbChanged('tgt'); }));
+function trSyncSideLabels() {
+  for (const side of ['src', 'tgt']) {
+    const lbl = $(`tr-${side}-db-lbl`);
+    if (!lbl) continue;
+    const eng = connEngine(connById($(`tr-${side}`).value));
+    lbl.textContent = eng === 'postgres' ? 'Schema' : 'Database';
+  }
+}
+
+$('tr-src').addEventListener('change', safe(async () => { if (tr.loadingSaved) return; trSyncSideLabels(); await fillDbSelect($('tr-src'), $('tr-src-db')); await trDbChanged('src'); }));
+$('tr-tgt').addEventListener('change', safe(async () => { if (tr.loadingSaved) return; trSyncSideLabels(); await fillDbSelect($('tr-tgt'), $('tr-tgt-db')); await trDbChanged('tgt'); }));
 $('tr-src-db').addEventListener('change', safe(() => { if (!tr.loadingSaved) return trDbChanged('src'); }));
 $('tr-tgt-db').addEventListener('change', safe(() => { if (!tr.loadingSaved) return trDbChanged('tgt'); }));
 $('tr-src-table').addEventListener('change', safe(() => { if (!tr.loadingSaved) return trLoadCols(); }));
@@ -1785,14 +2102,17 @@ function ffBindConflicts(r) {
 }
 
 const isRequired = (t) => !t.nullable && t.default == null && !/auto_increment/i.test(t.extra) && !/GENERATED|VIRTUAL|PERSISTENT|STORED/i.test(t.extra);
-const qIdent = (s) => '`' + String(s ?? '').replace(/`/g, '``') + '`';
+const trSrcMysql = () => isMysqlFamily(connById($('tr-src')?.value));
+const qIdent = (s) => trSrcMysql() ? '`' + String(s ?? '').replace(/`/g, '``') + '`' : '"' + String(s ?? '').replace(/"/g, '""') + '"';
 const sqlCol = (name) => {
   const s = String(name ?? '');
   const dot = s.indexOf('.');
   if (dot > 0) return `${qIdent(s.slice(0, dot))}.${qIdent(s.slice(dot + 1))}`;
-  return tr.joins.some((j) => j.table && j.alias) ? `\`s\`.${qIdent(s)}` : qIdent(s);
+  return tr.joins.some((j) => j.table && j.alias) ? `${qIdent('s')}.${qIdent(s)}` : qIdent(s);
 };
-const sqlLit = (val) => "'" + String(val ?? '').replace(/\\/g, '\\\\').replace(/'/g, "''") + "'";
+const sqlLit = (val) => trSrcMysql()
+  ? "'" + String(val ?? '').replace(/\\/g, '\\\\').replace(/'/g, "''") + "'"
+  : "'" + String(val ?? '').replace(/'/g, "''") + "'";
 
 function exprCell(m, idx) {
   const a = `data-i="${idx}"`;
@@ -2198,6 +2518,7 @@ async function trSelectSide(side, connId, dbName, tableName) {
     ls.set('sel.' + cEl.id, connId);
     syncCombo(cEl);
   }
+  trSyncSideLabels();
   await fillDbSelect(cEl, dEl);
   if (dbName && [...dEl.options].some((o) => o.value === dbName)) {
     dEl.value = dbName;
@@ -2430,9 +2751,14 @@ async function trApplyFix(issue, id) {
       const compose = (fbCol, defVal, cleanEmpty) => {
         const clean = (e) => {
           if (!cleanEmpty) return e;
+          if (trSrcMysql()) {
+            return isDate
+              ? `IF((${e}) IS NULL OR TRIM(CAST((${e}) AS CHAR)) = '' OR CAST((${e}) AS CHAR) LIKE '0000-00-00%', NULL, (${e}))`
+              : `IF((${e}) IS NULL OR TRIM(CAST((${e}) AS CHAR)) = '', NULL, (${e}))`;
+          }
           return isDate
-            ? `IF((${e}) IS NULL OR TRIM(CAST((${e}) AS CHAR)) = '' OR CAST((${e}) AS CHAR) LIKE '0000-00-00%', NULL, (${e}))`
-            : `IF((${e}) IS NULL OR TRIM(CAST((${e}) AS CHAR)) = '', NULL, (${e}))`;
+            ? `CASE WHEN (${e}) IS NULL OR TRIM(CAST((${e}) AS TEXT)) = '' OR CAST((${e}) AS TEXT) LIKE '0000-00-00%' THEN NULL ELSE (${e}) END`
+            : `CASE WHEN (${e}) IS NULL OR TRIM(CAST((${e}) AS TEXT)) = '' THEN NULL ELSE (${e}) END`;
         };
         const parts = m.mode === 'null' ? [] : [clean(curExpr)];
         if (fbCol) parts.push(clean(sqlCol(fbCol)));
@@ -3706,7 +4032,7 @@ const LEN_DEFAULT = { VARCHAR: '255', CHAR: '10', VARBINARY: '255', BINARY: '16'
 const LEN_HINT = { VARCHAR: '255', CHAR: '10', DECIMAL: '12,2', ENUM: "'a','b'", SET: "'a','b'", DATETIME: '0–6', TIMESTAMP: '0–6', TIME: '0–6' };
 
 const newCol = (o = {}) => ({ name: '', original: null, data_type: 'VARCHAR', length: '255', unsigned: false, zerofill: false, nullable: true, default_kind: 'null', default_value: '', auto_increment: false, on_update: '', collation: '', comment: '', generated: '', ...o });
-const isDirty = () => ds.obj ? ds.obj.sql !== ds.obj.base : (!!ds.design && (ds.base === null || JSON.stringify(ds.design) !== ds.base));
+const isDirty = () => ds.obj ? (!ds.obj.ro && ds.obj.sql !== ds.obj.base) : (!!ds.design && (ds.base === null || JSON.stringify(ds.design) !== ds.base));
 
 async function dsConfirmDiscard() {
   if (!isDirty()) return true;
@@ -3741,9 +4067,17 @@ $('ds-refresh-db').onclick = (e) => busy(e.currentTarget, () => refreshConn(ds.c
 
 async function dsConnChanged() {
   ds.conn = $('ds-conn').value;
-  ds.db = ''; ds.table = null; ds.design = null; ds.base = null; ds.refCols = {}; ds.obj = null;
+  ds.db = ''; ds.table = null; ds.design = null; ds.roTable = null; ds.base = null; ds.refCols = {}; ds.obj = null;
   ds.dataSortCol = ''; ds.dataSortDir = ''; ds.dataFilterCol = ''; ds.dataFilterOp = 'contains'; ds.dataFilterVal = '';
   $('ds-tables').innerHTML = ''; $('ds-tables-head').hidden = true;
+  const c = connById(ds.conn);
+  const mysql = !c || isMysqlFamily(c);
+  const eng = connEngine(c);
+  ds.tab = mysql ? 'cols' : 'data';
+  if ($('ds-ns-title')) $('ds-ns-title').textContent = eng === 'postgres' ? 'Schema' : 'Database';
+  $('ds-new-db').hidden = !mysql;
+  $$('#ds-kind [data-kind="FUNCTION"], #ds-kind [data-kind="PROCEDURE"]').forEach((b) => { b.hidden = !mysql; });
+  if (!mysql && (ds.kind === 'FUNCTION' || ds.kind === 'PROCEDURE')) ds.kind = 'TABLE';
   dsDbPane(false);
   dsEmptyEditor();
   renderEnvIndicators();
@@ -3754,17 +4088,20 @@ async function dsConnChanged() {
     ds.metaCache[ds.conn] = ds.meta;
   } catch (e) { $('ds-dbs').innerHTML = `<div class="empty danger-text">${esc(e)}</div>`; throw e; }
   dsRenderDbs();
-  const c = conns.find((x) => x.id === ds.conn);
-  if (c?.default_db && cache.dbs[ds.conn].includes(c.default_db)) dsSelectDb(c.default_db).catch(fail);
+  const dbs = cache.dbs[ds.conn] || [];
+  if (c?.default_db && dbs.includes(c.default_db)) dsSelectDb(c.default_db).catch(fail);
+  else if (eng === 'sqlite' && dbs.length) dsSelectDb(dbs[0]).catch(fail);
+  else if (eng === 'postgres' && dbs.includes('public')) dsSelectDb('public').catch(fail);
 }
 
 function dsRenderDbs() {
   const qv = $('ds-db-filter').value.toLowerCase();
   const dbs = (cache.dbs[ds.conn] || []).filter((d) => !qv || d.toLowerCase().includes(qv));
+  const mysql = isMysqlFamily(connById(ds.conn));
   $('ds-dbs').innerHTML = dbs.length ? dbs.map((d) => `
     <div class="item ${d === ds.db ? 'active' : ''}" data-db="${esc(d)}">
       <span>🗄</span><div class="grow"><div class="t">${esc(d)}</div></div>
-      <button class="btn icon ghost act" data-drop-db="${esc(d)}" title="Hapus database">🗑</button>
+      ${mysql ? `<button class="btn icon ghost act" data-drop-db="${esc(d)}" title="Hapus database">🗑</button>` : ''}
     </div>`).join('') : '<div class="empty">Tidak ada database.</div>';
 }
 $('ds-db-filter').addEventListener('input', dsRenderDbs);
@@ -3803,7 +4140,7 @@ $('ds-dbs').addEventListener('click', (e) => {
 async function dsSelectDb(dbName, force = false) {
   if (dbName !== ds.db && !(await dsConfirmDiscard())) return;
   if (dbName !== ds.db) {
-    ds.design = null; ds.base = null; ds.table = null; ds.obj = null;
+    ds.design = null; ds.roTable = null; ds.base = null; ds.table = null; ds.obj = null;
     ds.dataSortCol = ''; ds.dataSortDir = ''; ds.dataFilterCol = ''; ds.dataFilterOp = 'contains'; ds.dataFilterVal = '';
     dsEmptyEditor();
   }
@@ -3819,6 +4156,8 @@ async function dsSelectDb(dbName, force = false) {
 
 function dsRenderTables() {
   dsKindCounts();
+  const mysql = isMysqlFamily(connById(ds.conn));
+  $('ds-new-table').hidden = !mysql;
   if (ds.kind !== 'TABLE') return dsRenderObjects();
   const qv = $('ds-table-filter').value.toLowerCase();
   const all = (cache.tables[ds.conn + '|' + ds.db] || []).filter((t) => !qv || t.name.toLowerCase().includes(qv));
@@ -3826,7 +4165,7 @@ function dsRenderTables() {
   $('ds-tables').innerHTML = (base.length ? base.map((t) => `
     <div class="item ${t.name === ds.table ? 'active' : ''}" data-table="${esc(t.name)}" title="${esc(t.engine)} · ~${fmt(t.rows_estimate)} baris · ${bytes(t.size_bytes)}">
       <span>▦</span><div class="grow"><div class="t">${esc(t.name)}</div></div><span class="hint">${fmt(t.rows_estimate)}</span>
-    </div>`).join('') : '<div class="empty">Belum ada tabel.<br>Klik <b>+ Tabel</b>.</div>') +
+    </div>`).join('') : `<div class="empty">Belum ada tabel.${mysql ? '<br>Klik <b>+ Tabel</b>.' : ''}</div>`) +
     (views.length ? `<div class="hint pad">${views.length} view — lihat tab <a data-ds-kind="VIEW">View</a>.</div>` : '');
 }
 $('ds-table-filter').addEventListener('input', dsRenderTables);
@@ -3849,11 +4188,29 @@ async function dsShow() {
 
 async function dsOpenTable(name, opts = {}) {
   if (!(await dsShow())) return;
+  const c = connById(ds.conn);
+  if (!isMysqlFamily(c)) {
+    if (name === ds.table && ds.roTable && !ds.obj && !opts.keepFilter) return;
+    if (name !== ds.table && !(await dsConfirmDiscard())) return;
+    $('ds-editor').innerHTML = '<div class="card muted">Memuat struktur tabel…</div>';
+    const cols = await api('list_columns', { connId: ds.conn, dbName: ds.db, table: name });
+    ds.obj = null; ds.design = null; ds.base = null;
+    ds.table = name;
+    ds.roTable = { name, cols };
+    ds.dataOffset = 0;
+    if (!opts.keepFilter) {
+      ds.dataSortCol = ''; ds.dataSortDir = ''; ds.dataFilterCol = ''; ds.dataFilterOp = 'contains'; ds.dataFilterVal = '';
+    }
+    if (!['data', 'cols', 'ddl'].includes(ds.tab)) ds.tab = 'data';
+    dsRenderTables();
+    dsRenderRoTable();
+    return;
+  }
   if (name === ds.table && ds.design && !ds.obj && !opts.keepFilter) return;
   if (name !== ds.table && !(await dsConfirmDiscard())) return;
   $('ds-editor').innerHTML = '<div class="card muted">Memuat struktur tabel…</div>';
   const design = await api('designer_load', { connId: ds.conn, dbName: ds.db, table: name });
-  ds.obj = null;
+  ds.obj = null; ds.roTable = null;
   ds.table = name; ds.design = design; ds.base = JSON.stringify(design); ds.dataOffset = 0;
   if (!opts.keepFilter) {
     ds.dataSortCol = ''; ds.dataSortDir = ''; ds.dataFilterCol = ''; ds.dataFilterOp = 'contains'; ds.dataFilterVal = '';
@@ -3863,10 +4220,59 @@ async function dsOpenTable(name, opts = {}) {
   dsRender();
 }
 
+async function dsRenderRoTable() {
+  const t = ds.roTable;
+  if (!t) return dsEmptyEditor();
+  const c = connById(ds.conn);
+  $('ds-editor').innerHTML = `
+    <div class="card">
+      <div class="ds-toolbar">
+        <b class="mono">${esc(t.name)}</b>
+        ${engineBadge(c)}
+        <span class="badge" title="Edit struktur tabel via DB Designer saat ini khusus MariaDB/MySQL; edit data baris tersedia lewat SQL Query">STRUKTUR HANYA BACA</span>
+        <span class="spacer"></span>
+        <button class="btn ghost" id="ds-query" title="Buka SELECT tabel ini di SQL Query (bisa edit grid langsung)">⌨ Buka di SQL Query</button>
+      </div>
+      <div class="tabs">
+        ${[['data', 'Data'], ['cols', 'Kolom', t.cols.length], ['ddl', 'DDL']]
+          .map(([k, l, n]) => `<button class="tab ${ds.tab === k ? 'active' : ''}" data-tab="${k}">${l}${n != null ? `<span class="cnt">${n}</span>` : ''}</button>`).join('')}
+      </div>
+      <div id="ds-tab"></div>
+    </div>`;
+  $('ds-query').onclick = () => qOpenWith(ds.conn, ds.db, `SELECT *\nFROM ${qidFor(t.name, ds.conn)}\nLIMIT 100;`).catch(fail);
+  $$('.tab', $('ds-editor')).forEach((b) => b.onclick = () => { ds.tab = b.dataset.tab; dsRenderRoTable(); });
+  if (ds.tab === 'cols') {
+    $('ds-tab').innerHTML = `<div class="table-wrap"><table>
+      <thead><tr><th>#</th><th>Kolom</th><th>Tipe</th><th>Null</th><th>Kunci</th><th>Default</th><th>Keterangan</th></tr></thead>
+      <tbody>${t.cols.map((col, idx) => `<tr>
+        <td class="rn">${idx + 1}</td>
+        <td class="mono"><b>${esc(col.name)}</b></td>
+        <td class="mono">${esc(col.col_type)}</td>
+        <td>${col.nullable ? '<span class="muted">YES</span>' : '<span class="badge">NOT NULL</span>'}</td>
+        <td>${col.key === 'PRI' ? '<span class="badge acc">PK</span>' : esc(col.key || '')}</td>
+        <td class="mono">${col.default == null ? '<span class="null">NULL</span>' : esc(col.default)}</td>
+        <td class="small muted">${esc(col.extra || '')}</td>
+      </tr>`).join('')}</tbody>
+    </table></div>`;
+  } else if (ds.tab === 'ddl') {
+    $('ds-tab').innerHTML = '<div class="muted">Memuat…</div>';
+    try {
+      const sql = await api('show_create', { connId: ds.conn, dbName: ds.db, table: t.name });
+      if (ds.tab === 'ddl' && ds.roTable === t) {
+        $('ds-tab').innerHTML = `<div class="pre-wrap"><pre id="ds-ddl">${esc(sql)}</pre><button class="btn small copy" id="ds-copy">Salin</button></div>`;
+        $('ds-copy')?.addEventListener('click', () => copyText($('ds-ddl').textContent, 'SQL disalin.'));
+      }
+    } catch (e) { $('ds-tab').innerHTML = `<div class="callout err">${esc(e)}</div>`; }
+  } else {
+    dataView('ds-tab', t.name, () => ds.roTable === t && ds.tab === 'data', () => dsRenderRoTable());
+  }
+}
+
 function dsEmptyEditor() {
+  const mysql = !ds.conn || isMysqlFamily(connById(ds.conn));
   $('ds-editor').innerHTML = `<div class="card empty-state"><div class="big-ico">▦</div>
-    <h2>${ds.db ? 'Pilih tabel di kiri, atau buat tabel baru' : 'Pilih database di kiri'}</h2>
-    <p class="muted">${ds.db ? 'Klik <b>+ Tabel</b> untuk membuat tabel baru.' : 'Atau klik <b>+ Database</b> untuk membuat database baru.'}</p></div>`;
+    <h2>${ds.db ? (mysql ? 'Pilih tabel di kiri, atau buat tabel baru' : 'Pilih tabel atau view di kiri') : 'Pilih database/schema di kiri'}</h2>
+    <p class="muted">${ds.db ? (mysql ? 'Klik <b>+ Tabel</b> untuk membuat tabel baru.' : 'Klik nama tabel untuk melihat data, kolom, dan DDL.') : (mysql ? 'Atau klik <b>+ Database</b> untuk membuat database baru.' : '')}</p></div>`;
 }
 
 $('ds-new-table').onclick = async () => {
@@ -3963,7 +4369,7 @@ function dsRender() {
   $('ds-save').onclick = () => dsSave();
   if (!isNew) {
     $('ds-drop').onclick = () => dsDropTable().catch(fail);
-    $('ds-query').onclick = () => qOpenWith(ds.conn, ds.db, `SELECT *\nFROM ${qid(d.original)}\nLIMIT 100;`).catch(fail);
+    $('ds-query').onclick = () => qOpenWith(ds.conn, ds.db, `SELECT *\nFROM ${qidFor(d.original, ds.conn)}\nLIMIT 100;`).catch(fail);
   }
   $$('.tab', $('ds-editor')).forEach((b) => b.onclick = () => { if (b.disabled) return; ds.tab = b.dataset.tab; dsRender(); });
   dsDirty();
@@ -4498,7 +4904,7 @@ async function dataView(targetId, table, stillHere, rerender) {
   const expOpts = { sort_col: ds.dataSortCol, sort_dir: ds.dataSortDir, filter_col: ds.dataFilterCol, filter_op: ds.dataFilterOp, filter_val: ds.dataFilterVal };
   $('ds-exp-csv').onclick = () => safe(() => exportTableViaDialog('csv', ds.conn, ds.db, table, expOpts))();
   $('ds-exp-xlsx').onclick = () => safe(() => exportTableViaDialog('xlsx', ds.conn, ds.db, table, expOpts))();
-  $('ds-open-query').onclick = () => qOpenWith(ds.conn, ds.db, `SELECT *\nFROM ${qid(table)}\nLIMIT ${limit} OFFSET ${ds.dataOffset};`).catch(fail);
+  $('ds-open-query').onclick = () => qOpenWith(ds.conn, ds.db, `SELECT *\nFROM ${qidFor(table, ds.conn)}\nLIMIT ${limit} OFFSET ${ds.dataOffset};`).catch(fail);
 }
 
 /* ---------- Simpan ---------- */
@@ -4939,10 +5345,11 @@ function dsRenderObjects() {
   const list = (cache.objs[ds.conn + '|' + ds.db] || []).filter((o) => o.kind === ds.kind && (!qv || o.name.toLowerCase().includes(qv)));
   const icon = { VIEW: '◫', FUNCTION: 'ƒ', PROCEDURE: '⚙' }[ds.kind];
   const cur = ds.obj && ds.obj.kind === ds.kind ? ds.obj.original : null;
+  const mysql = isMysqlFamily(connById(ds.conn));
   $('ds-tables').innerHTML = list.length ? list.map((o) => `
     <div class="item ${o.name === cur ? 'active' : ''}" data-obj="${esc(o.name)}" data-kind="${o.kind}" title="${esc([o.detail, o.definer && 'DEFINER ' + o.definer, o.comment].filter(Boolean).join(' · '))}">
       <span>${icon}</span><div class="grow"><div class="t">${esc(o.name)}</div></div>
-    </div>`).join('') : `<div class="empty">Belum ada ${KIND_LABEL[ds.kind].toLowerCase()}.<br>Klik <b>+ ${KIND_LABEL[ds.kind]}</b>.</div>`;
+    </div>`).join('') : `<div class="empty">Belum ada ${KIND_LABEL[ds.kind].toLowerCase()}.${mysql ? `<br>Klik <b>+ ${KIND_LABEL[ds.kind]}</b>.` : ''}</div>`;
 }
 
 async function dsOpenObject(kind, name) {
@@ -4952,8 +5359,9 @@ async function dsOpenObject(kind, name) {
   $('ds-editor').innerHTML = '<div class="card muted">Memuat definisi…</div>';
   const sql = await api('object_ddl', { connId: ds.conn, dbName: ds.db, kind, name });
   const info = (cache.objs[ds.conn + '|' + ds.db] || []).find((o) => o.kind === kind && o.name === name);
-  ds.design = null; ds.base = null; ds.table = null; ds.dataOffset = 0;
-  ds.obj = { kind, original: name, sql, base: sql, strip: false, info, tab: 'def' };
+  const ro = !isMysqlFamily(connById(ds.conn));
+  ds.design = null; ds.roTable = null; ds.base = null; ds.table = null; ds.dataOffset = 0;
+  ds.obj = { kind, original: name, sql, base: sql, strip: false, info, tab: ro ? 'data' : 'def', ro };
   dsRenderTables();
   dsRenderObj();
 }
@@ -4962,8 +5370,8 @@ async function dsNewObject(kind) {
   if (!(await dsConfirmDiscard())) return;
   const firstTable = (cache.tables[ds.conn + '|' + ds.db] || []).find((t) => t.table_type === 'BASE TABLE')?.name;
   const sql = OBJ_TEMPLATE[kind](firstTable);
-  ds.design = null; ds.base = null; ds.table = null;
-  ds.obj = { kind, original: '', sql, base: null, strip: false, info: null, tab: 'def' };
+  ds.design = null; ds.roTable = null; ds.base = null; ds.table = null;
+  ds.obj = { kind, original: '', sql, base: null, strip: false, info: null, tab: 'def', ro: false };
   dsRenderTables();
   dsRenderObj();
 }
@@ -4971,17 +5379,19 @@ async function dsNewObject(kind) {
 function dsRenderObj() {
   const o = ds.obj, isNew = !o.original;
   const i = o.info;
+  const ro = !!o.ro;
   $('ds-editor').innerHTML = `
     <div class="card">
       <div class="ds-toolbar">
         <span class="badge acc">${KIND_LABEL[o.kind].toUpperCase()}</span>
         <b class="mono">${esc(o.original || 'baru')}</b>
         ${isNew ? '<span class="badge ok">BARU</span>' : ''}
+        ${ro ? '<span class="badge">HANYA BACA</span>' : ''}
         <span class="dirty-dot" id="ds-dirty"></span>
         <span class="spacer"></span>
-        <label class="check small" title="Hapus klausa DEFINER=… sehingga objek dimiliki user koneksi Anda. Centang bila muncul error hak akses (SUPER/SET USER)."><input type="checkbox" id="obj-strip" ${o.strip ? 'checked' : ''}> Hapus DEFINER</label>
-        ${isNew ? '' : '<button class="btn ghost" id="obj-query" title="Buka pemanggilan objek ini di SQL Query">⌨ Query</button><button class="btn danger ghost" id="obj-drop">Hapus</button>'}
-        <button class="btn primary" id="obj-save">${isNew ? 'Buat' : 'Simpan'} <kbd>⌘S</kbd></button>
+        ${ro ? '' : `<label class="check small" title="Hapus klausa DEFINER=… sehingga objek dimiliki user koneksi Anda. Centang bila muncul error hak akses (SUPER/SET USER)."><input type="checkbox" id="obj-strip" ${o.strip ? 'checked' : ''}> Hapus DEFINER</label>`}
+        ${isNew ? '' : `<button class="btn ghost" id="obj-query" title="Buka pemanggilan objek ini di SQL Query">⌨ Query</button>${ro ? '' : '<button class="btn danger ghost" id="obj-drop">Hapus</button>'}`}
+        ${ro ? '' : `<button class="btn primary" id="obj-save">${isNew ? 'Buat' : 'Simpan'} <kbd>⌘S</kbd></button>`}
       </div>
       ${i ? `<div class="obj-meta">${i.detail ? `<span>${esc(i.detail)}</span>` : ''}${i.definer ? `<span>DEFINER ${esc(i.definer)}</span>` : ''}${i.modified ? `<span>Diubah ${esc(i.modified)}</span>` : ''}${i.comment ? `<span>${esc(i.comment)}</span>` : ''}</div>` : ''}
       ${!isNew ? `<div class="tabs"><button class="tab ${o.tab === 'def' ? 'active' : ''}" data-otab="def">Definisi</button>${o.kind === 'VIEW'
@@ -4989,21 +5399,27 @@ function dsRenderObj() {
         : `<button class="tab ${o.tab === 'run' ? 'active' : ''}" data-otab="run" id="obj-tab-run">▶ Jalankan</button>`}</div>` : ''}
       <div id="obj-body"></div>
       <div id="obj-msg"></div>
-      ${o.tab === 'def' ? `<p class="hint" style="margin-top:8px">Tulis definisi lengkap <code>CREATE ${o.kind} …</code> — tanpa DELIMITER. Disimpan dengan <code>CREATE OR REPLACE</code>: bila definisi salah, objek lama tetap utuh.</p>` : ''}
+      ${o.tab === 'def' && !ro ? `<p class="hint" style="margin-top:8px">Tulis definisi lengkap <code>CREATE ${o.kind} …</code> — tanpa DELIMITER. Disimpan dengan <code>CREATE OR REPLACE</code>: bila definisi salah, objek lama tetap utuh.</p>` : ''}
     </div>`;
   $$('[data-otab]', $('ds-editor')).forEach((b) => b.onclick = () => { o.tab = b.dataset.otab; dsRenderObj(); });
-  $('obj-strip').onchange = (e) => { o.strip = e.target.checked; };
-  $('obj-save').onclick = () => dsObjSave();
+  if (!ro) {
+    $('obj-strip').onchange = (e) => { o.strip = e.target.checked; };
+    $('obj-save').onclick = () => dsObjSave();
+  }
   if (!isNew) {
-    $('obj-drop').onclick = () => dsObjDrop().catch(fail);
+    if (!ro) $('obj-drop').onclick = () => dsObjDrop().catch(fail);
     $('obj-query').onclick = () => {
-      const call = { VIEW: `SELECT *\nFROM ${qid(o.original)}\nLIMIT 100;`, FUNCTION: `SELECT ${qid(o.original)}(/* argumen */);`, PROCEDURE: `CALL ${qid(o.original)}(/* argumen */);` }[o.kind];
+      const qn = qidFor(o.original, ds.conn);
+      const call = { VIEW: `SELECT *\nFROM ${qn}\nLIMIT 100;`, FUNCTION: `SELECT ${qn}(/* argumen */);`, PROCEDURE: `CALL ${qn}(/* argumen */);` }[o.kind];
       qOpenWith(ds.conn, ds.db, call).catch(fail);
     };
   }
   if (o.tab === 'data') { dataView('obj-body', o.original, () => ds.obj === o && o.tab === 'data', () => dsRenderObj()); }
   else if (o.tab === 'run') { rtRender(o).catch((e) => { if ($('obj-body')) $('obj-body').innerHTML = `<div class="callout err">${esc(e)}</div>`; }); }
-  else {
+  else if (ro) {
+    $('obj-body').innerHTML = `<div class="pre-wrap"><pre id="obj-ro-ddl">${esc(o.sql)}</pre><button class="btn small copy" id="obj-ro-copy">Salin</button></div>`;
+    $('obj-ro-copy')?.addEventListener('click', () => copyText($('obj-ro-ddl').textContent, 'SQL disalin.'));
+  } else {
     const ed = sqlEditor($('obj-body'), { value: o.sql, height: 420, onChange: (v) => { o.sql = v; dsDirty(); }, onSave: () => dsObjSave(), complete: (cx) => sqlComplete(ds.conn, ds.db, cx) });
     if (isNew) setTimeout(() => ed.focus(), 30);
   }
@@ -5383,7 +5799,9 @@ async function qApplyConn(t) {
   finally { if (current()) { d.disabled = false; syncCombo(d); } }
   if (!current()) return;
   const cc = conns.find((x) => x.id === t.conn);
-  setOptions(d, '<option value="">Pilih database…</option>' + dbs.map((x) => `<option>${esc(x)}</option>`).join(''), t.db || cc?.default_db);
+  const eng = connEngine(cc);
+  const fallbackDb = eng === 'sqlite' ? (dbs[0] || '') : eng === 'postgres' ? (dbs.includes('public') ? 'public' : (dbs[0] || '')) : cc?.default_db;
+  setOptions(d, `<option value="">${eng === 'postgres' ? 'Pilih schema…' : 'Pilih database…'}</option>` + dbs.map((x) => `<option>${esc(x)}</option>`).join(''), t.db || fallbackDb);
   t.db = d.value;
   qRenderTabs();
   qPersist();
@@ -5580,7 +5998,7 @@ function qRenderPanel() {
   if (x.columns.length) {
     if (pageable) bar += `<button class="btn small" id="q-prev" ${off > 0 ? '' : 'disabled'} title="Halaman sebelumnya">‹ Sebelumnya</button><button class="btn small" id="q-next" ${x.truncated ? '' : 'disabled'} title="Halaman berikutnya">Berikutnya ›</button><span class="hint">${fmt(x.rows.length)} baris per halaman (atur lewat "Maks. baris tampil")</span>`;
     if (!e) bar += `<span class="hint" title="${esc(x.edit_reason || '')}">🔒 ${esc((x.edit_reason || 'Hanya baca').replace(/^Hanya baca: /, 'Hanya baca — '))}</span>`;
-    else if (!editing) bar += `<button class="btn small" id="g-edit">✎ Edit data</button><span class="hint">tabel <code>${esc(e.schema)}.${esc(e.table)}</code> · kunci <code>${esc(e.key.join(', '))}</code>${e.engine && e.engine !== 'InnoDB' ? ` · <span class="danger-text">${esc(e.engine)} non-transaksional</span>` : ''}</span>`;
+    else if (!editing) bar += `<button class="btn small" id="g-edit">✎ Edit data</button><span class="hint">tabel <code>${esc(e.schema)}.${esc(e.table)}</code> · kunci <code>${esc(e.key.join(', '))}</code>${e.engine && !['InnoDB', 'PostgreSQL', 'SQLite'].includes(e.engine) ? ` · <span class="danger-text">${esc(e.engine)} non-transaksional</span>` : ''}</span>`;
     else {
       const n = gridRowsChanged();
       bar += `<span class="badge acc">✎ MODE EDIT · ${esc(e.table)}</span>
@@ -5755,7 +6173,7 @@ async function gridSave() {
   if (!changes.length) return toast('Tidak ada perubahan.');
   const spec = { conn_id: t.conn, schema: e.schema, table: e.table, key: e.key, changes, confirmed: false };
   const plan = await api('grid_apply', { spec });
-  const risky = g.del.size > 0 || (e.engine && e.engine !== 'InnoDB');
+  const risky = g.del.size > 0 || (e.engine && !['InnoDB', 'PostgreSQL', 'SQLite'].includes(e.engine));
   const ok = await dialog({
     title: `Simpan ${changes.length} perubahan ke ${e.table}?`,
     wide: true,
@@ -5960,6 +6378,31 @@ const methodText = (st) => st.system === 'touchid' ? '👆 Touch ID tersedia —
   : st.system === 'password' ? '🔑 Touch ID belum diatur di Mac ini — buka kunci memakai password login Mac.'
   : '⚠ Autentikasi sistem tidak tersedia — atur password aplikasi untuk memakai kunci.';
 
+function renderLtsBanner(st) {
+  const srcBadge = st.source === 'bawaan'
+    ? '<span class="badge">Bawaan Offline</span>'
+    : `<span class="badge ok">${esc(st.source)}</span>`;
+  const fetched = st.fetched_at ? ` · Diunduh ${esc(st.fetched_at.slice(0, 19).replace('T', ' '))}` : '';
+  $('set-lts-status').innerHTML = `
+    <div style="margin-bottom:6px">${srcBadge} Data per <b>${esc(st.data_as_of)}</b>${fetched}</div>
+    <div class="muted">Rekomendasi LTS saat ini:
+      <b>MariaDB ${esc(st.recommended_mariadb)}</b>${st.recommended_mariadb_eol ? ` (EOL ${esc(st.recommended_mariadb_eol)})` : ''} ·
+      <b>MySQL ${esc(st.recommended_mysql)}</b>${st.recommended_mysql_eol ? ` (EOL ${esc(st.recommended_mysql_eol)})` : ''} ·
+      <b>PostgreSQL ${esc(st.recommended_postgres)}</b>${st.recommended_postgres_eol ? ` (EOL ${esc(st.recommended_postgres_eol)})` : ''}
+    </div>`;
+  if ($('set-lts-url')) {
+    $('set-lts-url').value = st.source === 'bawaan' ? '' : (st.source_url || '');
+  }
+  if ($('set-lts-reset')) {
+    $('set-lts-reset').disabled = st.source === 'bawaan';
+  }
+}
+
+async function renderLtsSettings() {
+  const st = await api('lifecycle_status');
+  renderLtsBanner(st);
+}
+
 async function renderSettings() {
   lockState = await api('lock_status');
   const st = lockState;
@@ -5971,6 +6414,24 @@ async function renderSettings() {
   $('set-pw-del').hidden = !st.has_password;
   $('lock-now').hidden = !st.enabled;
   $('set-dir').textContent = (await api('reports_dir')).replace(/\/reports$/, '');
+  await renderLtsSettings().catch((e) => {
+    if ($('set-lts-status')) $('set-lts-status').textContent = String(e);
+  });
+}
+if ($('set-lts-refresh')) {
+  $('set-lts-refresh').onclick = () => busy($('set-lts-refresh'), async () => {
+    const url = $('set-lts-url').value.trim() || null;
+    const st = await api('lifecycle_refresh', { url });
+    renderLtsBanner(st);
+    toast(`Katalog versi LTS diperbarui (${st.source}).`, 'ok');
+  });
+}
+if ($('set-lts-reset')) {
+  $('set-lts-reset').onclick = () => busy($('set-lts-reset'), async () => {
+    const st = await api('lifecycle_reset');
+    renderLtsBanner(st);
+    toast('Katalog LTS dikembalikan ke data bawaan aplikasi.', 'ok');
+  });
 }
 $('set-suggest').checked = ls.get('ed.suggest', true) !== false;
 $('set-suggest').addEventListener('change', (e) => { ls.set('ed.suggest', e.target.checked); toast(e.target.checked ? 'Saran otomatis aktif.' : 'Saran otomatis nonaktif — buka manual dengan ⌃Space / ⌥Esc.'); });
@@ -6187,19 +6648,20 @@ $('ds-tables').addEventListener('contextmenu', (e) => {
   if (!it || !ds.conn || !ds.db) return;
   e.preventDefault();
   const t = it.dataset.table;
-  openCtxMenu(e.clientX, e.clientY, `${ds.db}.${t}`, [
+  const mysql = isMysqlFamily(connById(ds.conn));
+  const items = [
     { label: 'Buka Struktur', run: () => { ds.tab = 'cols'; return dsOpenTable(t); } },
     { label: 'Lihat Data', run: () => { ds.tab = 'data'; return dsOpenTable(t); } },
     { label: 'Lihat DDL', run: () => { ds.tab = 'ddl'; return dsOpenTable(t); } },
-    { label: 'Buka di SQL Query (SELECT 100)', run: () => qOpenWith(ds.conn, ds.db, `SELECT * FROM ${qid(t)} LIMIT 100;`) },
+    { label: 'Buka di SQL Query (SELECT 100)', run: () => qOpenWith(ds.conn, ds.db, `SELECT * FROM ${qidFor(t, ds.conn)} LIMIT 100;`) },
     '-',
     { label: 'Jadikan Sumber Transfer Kustom', run: async () => { await go('transfer'); await trSelectSide('src', ds.conn, ds.db, t); await trLoadCols(); } },
     { label: 'Jadikan Tujuan Transfer Kustom', run: async () => { await go('transfer'); await trSelectSide('tgt', ds.conn, ds.db, t); await trLoadCols(); } },
     { label: 'Export CSV / Excel (.xlsx)…', run: () => tabularOpenExport(ds.conn, ds.db, t) },
     { label: 'Salin Nama Tabel', run: () => copyText(t, `Disalin: ${t}`) },
-    '-',
-    { label: 'Hapus Tabel…', danger: true, run: () => dsDropTableNamed(t) },
-  ]);
+    ...(mysql ? ['-', { label: 'Hapus Tabel…', danger: true, run: () => dsDropTableNamed(t) }] : []),
+  ];
+  openCtxMenu(e.clientX, e.clientY, `${ds.db}.${t}`, items);
 });
 
 $('ds-dbs').addEventListener('contextmenu', (e) => {
@@ -6207,17 +6669,20 @@ $('ds-dbs').addEventListener('contextmenu', (e) => {
   if (!it || !ds.conn) return;
   e.preventDefault();
   const db = it.dataset.db;
-  openCtxMenu(e.clientX, e.clientY, db, [
-    { label: 'Buka Database', run: () => dsSelectDb(db) },
+  const mysql = isMysqlFamily(connById(ds.conn));
+  const items = [
+    { label: 'Buka', run: () => dsSelectDb(db) },
     { label: 'Buka di SQL Query', run: async () => { await go('query'); await qSetConnDb(ds.conn, db); } },
-    { label: 'Cari di Database ini…', run: () => findOpenDb(ds.conn, db) },
-    { label: 'Bandingkan Skema…', run: () => diffOpenSrc(ds.conn, db) },
-    { label: 'Monitor Server…', run: () => monOpenConn(ds.conn) },
-    { label: 'Export Database (.sql)…', run: () => dumpOpenDb(ds.conn, db) },
-    { label: 'Salin Nama Database', run: () => copyText(db, `Disalin: ${db}`) },
-    '-',
-    { label: 'Hapus Database…', danger: true, run: () => dsDropDb(db) },
-  ]);
+    ...(mysql ? [
+      { label: 'Cari di Database ini…', run: () => findOpenDb(ds.conn, db) },
+      { label: 'Bandingkan Skema…', run: () => diffOpenSrc(ds.conn, db) },
+      { label: 'Monitor Server…', run: () => monOpenConn(ds.conn) },
+      { label: 'Export Database (.sql)…', run: () => dumpOpenDb(ds.conn, db) },
+    ] : []),
+    { label: 'Salin Nama', run: () => copyText(db, `Disalin: ${db}`) },
+    ...(mysql ? ['-', { label: 'Hapus Database…', danger: true, run: () => dsDropDb(db) }] : []),
+  ];
+  openCtxMenu(e.clientX, e.clientY, db, items);
 });
 
 /* ------------------------------------------------------------- Command Palette (⌘K) */
@@ -6266,13 +6731,14 @@ function cmdkBuildItems(query) {
     }
   }
   for (const c of conns) {
-    const lbl = `${c.name} ${c.host}:${c.port} ${c.default_db || ''}`;
+    const isSq = connEngine(c) === 'sqlite';
+    const lbl = `${c.name} ${ENGINE_LABEL[connEngine(c)] || ''} ${c.host}${isSq ? '' : ':' + c.port} ${c.default_db || ''}`;
     if (!qv || lbl.toLowerCase().includes(qv)) {
       out.push({
         group: 'Koneksi',
         icon: 'ico-conn',
         title: c.name,
-        sub: `${c.user}@${c.host}:${c.port}${c.env ? ' · ' + (ENV_META[c.env]?.label || c.env) : ''}`,
+        sub: `${ENGINE_LABEL[connEngine(c)] || 'MariaDB'} · ${isSq ? c.host : `${c.user}@${c.host}:${c.port}`}${c.env ? ' · ' + (ENV_META[c.env]?.label || c.env) : ''}`,
         kbd: '',
         run: async (shift) => {
           if (shift && $('ds-conn')) {
