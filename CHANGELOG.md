@@ -4,6 +4,8 @@ Semua perubahan penting dicatat di sini. Format mengikuti [Keep a Changelog](htt
 
 ## [Belum dirilis]
 
+## [1.9.0] — 2026-12-01
+
 ### Ditambahkan
 - **Dukungan Multi-Database (MariaDB, MySQL, PostgreSQL, SQLite)**:
   - Profil koneksi kini memiliki pilihan jenis database (`mariadb` default, `mysql`, `postgres`, `sqlite`) dengan abstraksi driver & dialek SQL (`src-tauri/src/driver/`), port default otomatis (`3306`/`5432`), pemilih file lokal `.db`/`.sqlite` (dibuka dengan `SQLITE_OPEN_READ_WRITE` agar typo path tidak membuat file kosong), dukungan TLS untuk PostgreSQL (`native-tls` + CA kustom), dan jadwal siklus hidup EOL resmi PostgreSQL (11–18).
