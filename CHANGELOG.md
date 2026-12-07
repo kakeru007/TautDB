@@ -4,6 +4,23 @@ Semua perubahan penting dicatat di sini. Format mengikuti [Keep a Changelog](htt
 
 ## [Belum dirilis]
 
+## [2.0.0] — 2026-12-07
+
+### Ditambahkan
+- **Rebrand ke TautDB (`dev.tautdb.studio`) & Lisensi Apache-2.0**: pembaruan identitas penuh pada crate Rust, konfigurasi Tauri, UI, dokumentasi GitHub berbahasa Inggris (`README.md`), `LICENSE`, skrip penandatanganan lokal (`scripts/build-signed.sh`), serta workflow rilis GitHub.
+- **Native OpenSSH Tunnel (`src-tauri/src/ssh.rs`)**: terintegrasi ke koneksi MariaDB, MySQL, dan PostgreSQL lengkap dengan pilihan mode autentikasi, validasi anti flag-injection, dan resolusi endpoint otomatis.
+- **SQL Formatter (`⇧⌘F`) & Value/JSON Inspector**: pemformat SQL bawaan (`ui/sql_format.js`) pada editor SQL Query serta laci inspeksi nilai panjang / JSON (`#val-drawer`) pada Data Grid & hasil query.
+- **Antarmuka Dwibahasa `ID | EN` (`ui/i18n.js`, `ui/help_en.js`)**: pengalih bahasa langsung di bilah atas beserta dokumentasi bantuan bahasa Inggris.
+- **Organisasi Koneksi & Keamanan Akses**: grup koneksi, penanda warna dengan pewarisan grup & rel gaya macOS (`.conn-rail`), tag koneksi, mode **Read-Only** yang dijaga di backend, drag-and-drop pointer antar grup, serta dropdown koneksi collapsible di sidebar.
+- **Pintasan Upgrade ke LTS & Modal Progres 2-Bar**: tombol cepat konteks *Upgrade ke LTS* di Detail Server, Provision LTS, Audit Upgrade, dan Clone Database, serta modal progres dengan bilah keseluruhan + per tabel, indikator fase (`1. Analisis → 2. Salin data → 3. Verifikasi`), stopwatch langsung, dan heartbeat server.
+- **Simulasi & Benchmark 6 Arah (`scripts/simulate-6way.sh`, `scripts/benchmark-6way.sh`)**: matriks pengujian & tolok ukur otomatis lintas MariaDB 11 ↔ MySQL 8.4 ↔ PostgreSQL 17, mencapai hingga **116.803 baris/detik** (50.000 baris) dengan transaksi atomik dan verifikasi checksum CRC32 terkanonikalisasi.
+
+### Diubah
+- **Penyelarasan UI & Toolbar**: tinggi seragam `30px` pada kontrol bilah atas (`Cari… ⌘K`, `ID | EN`, pemilih tema) serta bilah aksi checklist dan form grid berlabel `.hint`.
+
+### Diperbaiki
+- **Half-Duplex O(N) Keyset Chunked Streaming & Stabilitas Sesi Panjang (`transfer.rs`, `xtransfer.rs`, `db.rs`, `clone.rs`, `merge.rs`, `provision.rs`)**: membaca sumber secara bertahap dengan keyset cursor dan menguras buffer sumber sebelum menulis ke tujuan (`chunk_size_for_col_kinds` adaptif untuk BLOB/TEXT/JSON/standar, batas batch ≤ 2.000 parameter & ≤ 2 MB) untuk mencegah deadlock/putus koneksi `max_allowed_packet` maupun macet I/O container VM (termasuk Kiri/Docker), disertai TCP keepalive 30 detik, `tune_long_session()`, `ensure_alive()`, dan argumen tuning container staging Docker LTS.
+
 ## [1.9.0] — 2026-12-01
 
 ### Ditambahkan
