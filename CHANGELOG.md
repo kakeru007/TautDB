@@ -13,6 +13,10 @@ Semua perubahan penting dicatat di sini. Format mengikuti [Keep a Changelog](htt
 - **Antarmuka Dwibahasa `ID | EN` (`ui/i18n.js`, `ui/help_en.js`)**: pengalih bahasa langsung di bilah atas beserta dokumentasi bantuan bahasa Inggris.
 - **Organisasi Koneksi & Keamanan Akses**: grup koneksi, penanda warna dengan pewarisan grup & rel gaya macOS (`.conn-rail`), tag koneksi, mode **Read-Only** yang dijaga di backend, drag-and-drop pointer antar grup, serta dropdown koneksi collapsible di sidebar.
 - **Pintasan Upgrade ke LTS & Modal Progres 2-Bar**: tombol cepat konteks *Upgrade ke LTS* di Detail Server, Provision LTS, Audit Upgrade, dan Clone Database, serta modal progres dengan bilah keseluruhan + per tabel, indikator fase (`1. Analisis → 2. Salin data → 3. Verifikasi`), stopwatch langsung, dan heartbeat server.
+- **Provision LTS Multi-Runtime & Mode Penyimpanan Data (`provision.rs`, UI Provision)**:
+  - Filter jenis penyediaan: **Docker** (deteksi otomatis via `PATH`, **Kiri**, OrbStack, Rancher Desktop, dan Docker Desktop), **Podman** (`compose.yml`, `podman run`, serta cek status & jalankan/hentikan container `ads-lts-*`), dan **Native OS** (`apt` / `dnf` / Homebrew tanpa container).
+  - 3 mode penyimpanan data container: **Named Volume** (nama otomatis atau kustom), **Bind Mount (Folder Host / On Mounting)** dengan pemilih folder macOS native (`Pilih Folder…`) + pembuatan folder otomatis (`create_dir_all`), dan **Ephemeral** (sementara tanpa `-v`).
+  - Penyesuaian path data engine (`MariaDB`/`MySQL` `/var/lib/mysql`, `PostgreSQL ≤ 17` `/var/lib/postgresql/data`, `PostgreSQL ≥ 18` `/var/lib/postgresql`), validasi keamanan anti *flag-injection* & *path traversal*, kolom *Mount / Volume* pada daftar container aktif, serta perlindungan agar volume/folder host tidak ikut terhapus saat container dihentikan.
 - **Simulasi & Benchmark 6 Arah (`scripts/simulate-6way.sh`, `scripts/benchmark-6way.sh`)**: matriks pengujian & tolok ukur otomatis lintas MariaDB 11 ↔ MySQL 8.4 ↔ PostgreSQL 17, mencapai hingga **116.803 baris/detik** (50.000 baris) dengan transaksi atomik dan verifikasi checksum CRC32 terkanonikalisasi.
 
 ### Diubah

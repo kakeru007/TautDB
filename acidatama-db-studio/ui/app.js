@@ -1451,11 +1451,21 @@ async function openProvisionDialog(defaultEngine = 'mariadb', opts = {}) {
   const initEng = ['mariadb', 'mysql', 'postgres'].includes(defaultEngine) ? defaultEngine : 'mariadb';
   let currentPlan = null;
   let activeTab = 'compose';
+  let activeRuntime = 'docker';
+  let activeStorage = 'volume';
   let savedConnId = null;
 
   const body = `
     <p class="small muted">${tt('prov.desc', null, 'Buat konfigurasi side-by-side atau jalankan container staging lokal.')}</p>
     <div id="prov-form-grid" class="form" style="margin-bottom:10px">
+      <div style="margin-bottom:8px">
+        <div class="lbl-row" style="margin-bottom:4px;font-size:12px;color:var(--muted)">${esc(tt('prov.runtime', null, 'Jenis Penyediaan'))}</div>
+        <div class="seg" id="prov-runtime-seg" style="max-width:460px;margin-bottom:0">
+          <button type="button" class="seg-btn active" data-prov-rt="docker">🐳 ${esc(tt('prov.rt_docker', null, 'Docker'))}</button>
+          <button type="button" class="seg-btn" data-prov-rt="podman">🦭 ${esc(tt('prov.rt_podman', null, 'Podman'))}</button>
+          <button type="button" class="seg-btn" data-prov-rt="native_os">💻 ${esc(tt('prov.rt_native', null, 'Native OS'))}</button>
+        </div>
+      </div>
       <div class="row3">
         <label><span class="lbl-row">${esc(tt('prov.engine', null, 'Engine Tujuan'))}</span>
           <select id="prov-engine">
@@ -1475,9 +1485,28 @@ async function openProvisionDialog(defaultEngine = 'mariadb', opts = {}) {
         <label><span class="lbl-row">${esc(tt('prov.db', null, 'Nama Database Awal'))}</span>
           <input id="prov-db" value="migrasi_lts" autocomplete="off">
         </label>
-        <label><span class="lbl-row">${esc(tt('prov.container', null, 'Nama Container'))} <span class="hint">${tt('prov.container_hint', null, '(wajib <span class="mono">ads-lts-*</span>)')}</span></span>
+        <label id="prov-container-label"><span class="lbl-row">${esc(tt('prov.container', null, 'Nama Container'))} <span class="hint">${tt('prov.container_hint', null, '(wajib <span class="mono">ads-lts-*</span>)')}</span></span>
           <input id="prov-container" placeholder="${esc(tt('prov.container_ph', null, 'Otomatis ads-lts-...'))}" autocomplete="off">
         </label>
+      </div>
+      <div id="prov-storage-wrap" class="row2">
+        <label><span class="lbl-row">${esc(tt('prov.storage_mode', null, 'Penyimpanan Data'))}</span>
+          <select id="prov-storage-mode">
+            <option value="volume">${esc(tt('prov.st_volume', null, 'Named Volume (Docker/Podman Volume)'))}</option>
+            <option value="bind">${esc(tt('prov.st_bind', null, 'Bind Mount (Folder Host / On Mounting)'))}</option>
+            <option value="ephemeral">${esc(tt('prov.st_ephemeral', null, 'Sementara (Ephemeral / Tanpa Volume)'))}</option>
+          </select>
+        </label>
+        <label id="prov-vol-label"><span class="lbl-row">${esc(tt('prov.volume_name', null, 'Nama Volume'))} <span class="hint">${esc(tt('prov.version_hint', null, '(kosong = otomatis)'))}</span></span>
+          <input id="prov-volume-name" placeholder="${esc(tt('prov.volume_ph', null, 'Otomatis: ads_lts_..._data'))}" autocomplete="off">
+        </label>
+        <label id="prov-bind-label" hidden><span class="lbl-row">${esc(tt('prov.bind_path', null, 'Path Folder Host (Bind Mount)'))}</span>
+          <div class="prov-bind-row">
+            <input id="prov-bind-path" class="mono" placeholder="${esc(tt('prov.bind_ph', null, '/path/ke/folder/data'))}" autocomplete="off">
+            <button type="button" class="btn small ghost" id="prov-bind-browse">${esc(tt('prov.bind_browse', null, 'Pilih Folder…'))}</button>
+          </div>
+        </label>
+        <div id="prov-eph-note" class="hint" hidden style="align-self:center;padding-bottom:6px">${esc(tt('prov.ephemeral_hint', null, 'Data bersifat sementara dan hilang bila container dihapus.'))}</div>
       </div>
     </div>
     <div class="actions tight" style="margin-bottom:10px">
@@ -1491,9 +1520,9 @@ async function openProvisionDialog(defaultEngine = 'mariadb', opts = {}) {
     </div>
     <div id="prov-pane">…</div>
     <hr style="border:0;border-top:1px solid var(--line);margin:14px 0">
-    <div>
+    <div id="prov-container-section">
       <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:8px">
-        <b>${esc(tt('prov.docker_title', null, '🐳 Staging Docker Lokal'))}</b>
+        <b id="prov-rt-title">${esc(tt('prov.docker_title', null, '🐳 Staging Docker Lokal'))}</b>
         <span id="prov-docker-status" class="small muted">${esc(tt('prov.docker_checking', null, 'Memeriksa Docker…'))}</span>
       </div>
       <label class="check" style="margin:6px 0 8px"><input type="checkbox" id="prov-save-conn" checked> ${esc(tt('prov.docker_save', null, 'Otomatis simpan koneksi baru'))}</label>
@@ -1505,6 +1534,7 @@ async function openProvisionDialog(defaultEngine = 'mariadb', opts = {}) {
       <div id="prov-docker-result" class="card inner" hidden style="margin-bottom:10px"></div>
       <div id="prov-containers" class="small"></div>
     </div>
+    <div id="prov-native-note" class="card inner small muted" hidden>${tt('prov.native_note', null, 'Mode <b>Native OS</b> memasang layanan database langsung ke sistem operasi menggunakan panduan di atas (tanpa Docker/Podman). Setelah layanan aktif, tambahkan profil koneksinya lewat halaman <b>Koneksi</b>.')}</div>
     <div class="prov-next-bar">
       <div class="prov-next-meta">
         <span class="muted">${esc(tt('upg.next_step', null, 'Langkah upgrade berikutnya:'))}</span>
@@ -1532,7 +1562,57 @@ async function openProvisionDialog(defaultEngine = 'mariadb', opts = {}) {
         port: $('prov-port').value ? Number($('prov-port').value) : null,
         db_name: $('prov-db').value.trim() || null,
         container_name: $('prov-container').value.trim() || null,
+        runtime: activeRuntime,
+        storage_mode: activeStorage,
+        volume_name: $('prov-volume-name')?.value.trim() || null,
+        bind_path: $('prov-bind-path')?.value.trim() || null,
       });
+
+      const syncStorageUI = () => {
+        activeStorage = $('prov-storage-mode')?.value || 'volume';
+        if ($('prov-vol-label')) $('prov-vol-label').hidden = activeStorage !== 'volume';
+        if ($('prov-bind-label')) $('prov-bind-label').hidden = activeStorage !== 'bind';
+        if ($('prov-eph-note')) $('prov-eph-note').hidden = activeStorage !== 'ephemeral';
+      };
+
+      const syncRuntimeUI = () => {
+        const isCtr = activeRuntime !== 'native_os';
+        if ($('prov-container-label')) $('prov-container-label').hidden = !isCtr;
+        if ($('prov-storage-wrap')) $('prov-storage-wrap').hidden = !isCtr;
+        if ($('prov-container-section')) $('prov-container-section').hidden = !isCtr;
+        if ($('prov-native-note')) $('prov-native-note').hidden = isCtr;
+
+        const tabCompose = document.querySelector('[data-prov-tab="compose"]');
+        const tabRun = document.querySelector('[data-prov-tab="run"]');
+        if (tabCompose) {
+          tabCompose.hidden = !isCtr;
+          tabCompose.textContent = activeRuntime === 'podman' ? 'compose.yml (Podman)' : 'docker-compose.yml';
+        }
+        if (tabRun) {
+          tabRun.hidden = !isCtr;
+          tabRun.textContent = activeRuntime === 'podman' ? 'podman run' : 'docker run';
+        }
+        if (!isCtr) {
+          activeTab = 'os';
+        } else if (activeTab === 'os') {
+          activeTab = 'compose';
+        }
+        $$('#prov-tabs .seg-btn').forEach((x) => x.classList.toggle('active', x.dataset.provTab === activeTab));
+
+        const rtTitle = $('prov-rt-title');
+        const rtRefresh = $('prov-docker-refresh');
+        if (rtTitle) {
+          rtTitle.textContent = activeRuntime === 'podman'
+            ? tt('prov.podman_title', null, '🦭 Staging Podman Lokal')
+            : tt('prov.docker_title', null, '🐳 Staging Docker Lokal');
+        }
+        if (rtRefresh) {
+          rtRefresh.textContent = activeRuntime === 'podman'
+            ? tt('prov.podman_refresh', null, '↻ Cek Status Podman')
+            : tt('prov.docker_refresh', null, '↻ Cek Status Docker');
+        }
+        syncStorageUI();
+      };
 
       const renderPane = () => {
         const pane = $('prov-pane');
@@ -1543,19 +1623,21 @@ async function openProvisionDialog(defaultEngine = 'mariadb', opts = {}) {
               <div class="small" style="margin-bottom:4px"><b>${esc(g.os)}</b> <span class="muted">· ${esc(g.package_manager)}</span></div>
               <div class="pre-wrap">
                 <pre class="mono" id="prov-os-pre-${idx}">${esc(g.commands)}</pre>
-                <button type="button" class="btn small copy" data-prov-copy-idx="${idx}">Salin</button>
+                <button type="button" class="btn small copy" data-prov-copy-idx="${idx}">${esc(tt('common.copy', null, 'Salin'))}</button>
               </div>
             </div>
-          `).join('');
+          `).join('') + (currentPlan.runtime === 'native_os' && currentPlan.notes.length
+            ? `<ul class="small muted" style="margin-top:8px">${currentPlan.notes.map((n) => `<li>${esc(n)}</li>`).join('')}</ul>`
+            : '');
           pane.querySelectorAll('[data-prov-copy-idx]').forEach((b) => {
             b.onclick = () => copyTextWithFeedback(currentPlan.os_guides[Number(b.dataset.provCopyIdx)].commands, b);
           });
         } else {
-          const code = activeTab === 'run' ? currentPlan.docker_run : currentPlan.compose_yaml;
+          const code = activeTab === 'run' ? (currentPlan.run_cmd || currentPlan.docker_run) : currentPlan.compose_yaml;
           pane.innerHTML = `
             <div class="pre-wrap">
               <pre class="mono" id="prov-code">${esc(code)}</pre>
-              <button type="button" class="btn small copy" id="prov-copy-main">Salin</button>
+              <button type="button" class="btn small copy" id="prov-copy-main">${esc(tt('common.copy', null, 'Salin'))}</button>
             </div>
             <ul class="small muted" style="margin-top:8px">${currentPlan.notes.map((n) => `<li>${esc(n)}</li>`).join('')}</ul>
           `;
@@ -1570,8 +1652,19 @@ async function openProvisionDialog(defaultEngine = 'mariadb', opts = {}) {
           if (!$('prov-version').value.trim()) $('prov-version').placeholder = `Otomatis: ${p.version}`;
           if (!$('prov-port').value) $('prov-port').placeholder = String(p.port);
           if (!$('prov-container').value.trim()) $('prov-container').placeholder = p.container_name;
+          if ($('prov-volume-name') && !$('prov-volume-name').value.trim() && p.storage_mode === 'volume' && p.storage_source) {
+            $('prov-volume-name').placeholder = `Otomatis: ${p.storage_source}`;
+          }
+          if ($('prov-bind-path') && !$('prov-bind-path').value.trim() && p.storage_mode === 'bind' && p.storage_source) {
+            $('prov-bind-path').placeholder = p.storage_source;
+          }
           const eolTxt = p.eol ? ` · EOL ${esc(p.eol)}` : '';
-          $('prov-meta').innerHTML = `<span class="badge ok">${esc(p.engine_label)} ${esc(p.version)}</span> Image <span class="mono">${esc(p.image)}</span> · 127.0.0.1:${p.port}${eolTxt}`;
+          const rtBadge = `<span class="badge">${esc(p.runtime_label || 'Docker')}</span>`;
+          const stBadge = p.runtime !== 'native_os'
+            ? ` · <span class="mono">${esc(p.storage_mode === 'bind' ? 'Bind' : p.storage_mode === 'ephemeral' ? 'Ephemeral' : 'Volume')}</span>`
+            : '';
+          const imgTxt = p.runtime === 'native_os' ? '' : ` Image <span class="mono">${esc(p.image)}</span> ·`;
+          $('prov-meta').innerHTML = `<span class="badge ok">${esc(p.engine_label)} ${esc(p.version)}</span> ${rtBadge}${imgTxt} 127.0.0.1:${p.port}${stBadge}${eolTxt}`;
           renderPane();
         } catch (err) {
           $('prov-meta').innerHTML = `<span class="danger-text">${esc(String(err))}</span>`;
@@ -1579,37 +1672,42 @@ async function openProvisionDialog(defaultEngine = 'mariadb', opts = {}) {
       };
 
       const refreshDocker = async () => {
+        if (activeRuntime === 'native_os') return;
         const stEl = $('prov-docker-status');
         const listEl = $('prov-containers');
         const startBtn = $('prov-docker-start');
+        const rtSnap = activeRuntime;
         try {
-          const st = await api('provision_docker_status');
+          const st = await api('provision_docker_status', { runtime: rtSnap });
+          if (rtSnap !== activeRuntime) return;
           if (!st.available) {
-            stEl.innerHTML = `<span class="badge warn">Tidak tersedia</span> <span class="muted">${esc(st.error || '')}</span>`;
+            stEl.innerHTML = `<span class="badge warn">${esc(tt('prov.unavailable', null, 'Tidak tersedia'))}</span> <span class="muted">${esc(st.error || '')}</span>`;
             startBtn.disabled = true;
             listEl.innerHTML = '';
             return;
           }
-          stEl.innerHTML = `<span class="badge ok">Docker v${esc(st.server_version || '?')} aktif</span>`;
+          const rtName = st.runtime_label || (rtSnap === 'podman' ? 'Podman' : 'Docker');
+          stEl.innerHTML = `<span class="badge ok">${esc(rtName)} v${esc(st.server_version || '?')} aktif</span>`;
           startBtn.disabled = false;
           if (!st.containers.length) {
-            listEl.innerHTML = '<span class="muted">Belum ada container staging <span class="mono">ads-lts-*</span> yang berjalan.</span>';
+            listEl.innerHTML = `<span class="muted">${tt('prov.none_running', null, 'Belum ada container staging <span class="mono">ads-lts-*</span> yang berjalan.')}</span>`;
           } else {
             listEl.innerHTML = `<div class="table-wrap"><table>
-              <thead><tr><th>Container</th><th>Image</th><th>Status</th><th>Port</th><th></th></tr></thead>
+              <thead><tr><th>Container</th><th>Image</th><th>Status</th><th>Port</th><th>${esc(tt('prov.mount_col', null, 'Mount / Volume'))}</th><th></th></tr></thead>
               <tbody>${st.containers.map((c) => `<tr>
                 <td class="mono">${esc(c.name)}</td>
                 <td class="mono small">${esc(c.image)}</td>
                 <td><span class="badge ${c.running ? 'ok' : 'warn'}">${esc(c.status)}</span></td>
                 <td class="mono small">${esc(c.ports || '-')}</td>
-                <td><button type="button" class="btn small danger ghost" data-prov-stop="${esc(c.name)}">Hentikan &amp; Hapus</button></td>
+                <td class="mono small">${esc(c.mounts || '-')}</td>
+                <td><button type="button" class="btn small danger ghost" data-prov-stop="${esc(c.name)}">${esc(tt('prov.stop_rm', null, 'Hentikan & Hapus'))}</button></td>
               </tr>`).join('')}</tbody>
             </table></div>`;
             listEl.querySelectorAll('[data-prov-stop]').forEach((b) => {
               b.onclick = () => busy(b, async () => {
                 const name = b.dataset.provStop;
-                await api('provision_docker_stop', { containerName: name });
-                toast(`Container ${name} dihentikan dan dihapus.`, 'ok');
+                await api('provision_docker_stop', { containerName: name, runtime: activeRuntime });
+                toast(tt('prov.stopped_toast', { name }, `Container ${name} dihentikan dan dihapus (volume/folder host tetap aman).`), 'ok');
                 await refreshDocker();
               });
             });
@@ -1618,6 +1716,16 @@ async function openProvisionDialog(defaultEngine = 'mariadb', opts = {}) {
           stEl.innerHTML = `<span class="danger-text">${esc(String(err))}</span>`;
         }
       };
+
+      $$('#prov-runtime-seg .seg-btn').forEach((btn) => {
+        btn.onclick = () => {
+          activeRuntime = btn.dataset.provRt || 'docker';
+          $$('#prov-runtime-seg .seg-btn').forEach((x) => x.classList.toggle('active', x === btn));
+          syncRuntimeUI();
+          refreshPlan();
+          refreshDocker();
+        };
+      });
 
       $$('#prov-tabs .seg-btn').forEach((btn) => {
         btn.onclick = () => {
@@ -1631,7 +1739,25 @@ async function openProvisionDialog(defaultEngine = 'mariadb', opts = {}) {
         $('prov-version').value = '';
         $('prov-port').value = '';
         $('prov-container').value = '';
+        if ($('prov-volume-name')) $('prov-volume-name').value = '';
         refreshPlan();
+      };
+      $('prov-storage-mode').onchange = () => {
+        syncStorageUI();
+        refreshPlan();
+      };
+      $('prov-volume-name')?.addEventListener('change', refreshPlan);
+      $('prov-bind-path')?.addEventListener('change', refreshPlan);
+      $('prov-bind-browse').onclick = async () => {
+        const picked = await nativeFileDialog('open', {
+          title: tt('prov.bind_pick_title', null, 'Pilih Folder Host untuk Bind Mount'),
+          directory: true,
+          multiple: false,
+        });
+        if (picked && $('prov-bind-path')) {
+          $('prov-bind-path').value = picked;
+          refreshPlan();
+        }
       };
       $('prov-gen-btn').onclick = refreshPlan;
       $$('#prov-form-grid input').forEach((inp) => {
@@ -1646,8 +1772,18 @@ async function openProvisionDialog(defaultEngine = 'mariadb', opts = {}) {
 
       $('prov-docker-refresh').onclick = () => refreshDocker();
       $('prov-docker-start').onclick = () => busy($('prov-docker-start'), async () => {
+        if (activeStorage === 'bind' && !$('prov-bind-path').value.trim()) {
+          toast(tt('prov.bind_required', null, 'Pilih atau isi path folder host absolut untuk Bind Mount terlebih dahulu.'), 'err');
+          $('prov-bind-path').focus();
+          return;
+        }
         const live = $('prov-docker-live');
-        if (live) { live.hidden = false; live.textContent = tt('prov.starting', null, 'Menghubungi Docker…'); }
+        if (live) {
+          live.hidden = false;
+          live.textContent = activeRuntime === 'podman'
+            ? tt('prov.starting_podman', null, 'Menghubungi Podman… (pertama kali bisa mengunduh image ±400–600 MB)')
+            : tt('prov.starting', null, 'Menghubungi Docker…');
+        }
         const spec = { ...collectSpec(), save_connection: $('prov-save-conn').checked };
         try {
           const res = await api('provision_docker_start', { spec });
@@ -1656,6 +1792,7 @@ async function openProvisionDialog(defaultEngine = 'mariadb', opts = {}) {
           box.innerHTML = `
             <div style="margin-bottom:6px"><span class="badge ok">READY</span> Container <span class="mono">${esc(res.container_name)}</span> (${esc(res.image)})</div>
             <div class="small mono">Host: ${esc(res.host)} · Port: ${res.port} · User: ${esc(res.user)} · DB: ${esc(res.db_name)}</div>
+            <div class="small muted" style="margin-top:4px">${esc(res.storage_summary || '')}</div>
             <div class="small" style="margin-top:4px">Password: <code class="mono">${esc(res.password)}</code></div>
             ${res.saved_connection ? `<div class="hint" style="margin-top:4px">✓ <b>${esc(res.saved_connection.name)}</b> saved.</div>` : ''}
           `;
@@ -1697,6 +1834,7 @@ async function openProvisionDialog(defaultEngine = 'mariadb', opts = {}) {
         safe(() => openCloneFromUpgrade({ srcConn: opts.srcConn || null, tgtConn: tgt, srcDb: opts.srcDb || null }))();
       };
 
+      syncRuntimeUI();
       refreshPlan();
       refreshDocker();
     },

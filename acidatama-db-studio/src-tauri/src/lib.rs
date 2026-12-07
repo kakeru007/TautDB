@@ -171,9 +171,11 @@ pub fn dispatch(cmd: &str, a: &JsonValue, emit: &dyn Fn(transfer::Progress)) -> 
         "lifecycle_refresh" => ok(lifecycle::refresh(arg::<Option<String>>(a, "url")?.as_deref())),
         "lifecycle_reset" => ok(lifecycle::reset()),
         "provision_plan" => ok(provision::plan(&arg(a, "spec")?)),
-        "provision_docker_status" => ok(Ok(provision::docker_status())),
-        "provision_docker_start" => ok(provision::docker_start(&arg(a, "spec")?, emit)),
-        "provision_docker_stop" => ok(provision::docker_stop(&arg::<String>(a, "containerName")?)),
+        "provision_docker_status" => ok(Ok(provision::runtime_status(arg::<Option<String>>(a, "runtime")?.as_deref()))),
+        "provision_docker_start" => ok(provision::runtime_start(&arg(a, "spec")?, emit)),
+        "provision_docker_stop" => {
+            ok(provision::runtime_stop(&arg::<String>(a, "containerName")?, arg::<Option<String>>(a, "runtime")?.as_deref()))
+        }
         "list_databases" => ok(api::list_databases(&arg::<String>(a, "connId")?)),
         "list_tables" => ok(api::list_tables(&arg::<String>(a, "connId")?, &arg::<String>(a, "dbName")?)),
         "distinct_values" => ok(transfer::distinct_values(

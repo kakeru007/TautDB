@@ -26,7 +26,7 @@ Most lightweight GUIs stop at ad-hoc queries, while bulk migration tools silentl
   - Explicit confirmation gates enforced on the backend for destructive actions (`DROP`, `TRUNCATE`, overwrite, risky SQL imports).
 - **Thoughtful Daily UX**:
   - Navicat-style **Connection Groups**, marker colors, tags, and pointer drag-and-drop.
-  - Side-by-side **LTS Target Provisioner** (Docker container runner + `docker-compose.yml` + `docker run` + OS repo guides) with **1-click upgrade workflow shortcuts** across Provision → Audit → Clone → Schema Diff.
+  - Side-by-side **LTS Target Provisioner** supporting **Docker** (auto-detecting **Kiri**, OrbStack, Rancher Desktop, and Docker Desktop), **Podman**, and **Native OS** (`apt` / `dnf` / Homebrew), with selectable **Named Volume**, **Bind Mount (Host Folder)** via native folder picker, or **Ephemeral** storage — plus **1-click upgrade workflow shortcuts** across Provision → Audit → Clone → Schema Diff.
   - Multi-tab **SQL Editor** with schema autocomplete (`⌃Space`), **SQL Formatter** (`⇧⌘F`), multi-statement & `DELIMITER` support.
   - Inline **Data Grid Editor** with old-value optimistic concurrency checks + **Value / JSON Inspector** drawer.
   - Instant **Bilingual UI (`EN | ID`)** and **2-bar progress overlay** (overall + per-table progress, step pills, live stopwatch, and server heartbeat).
@@ -45,7 +45,7 @@ TautDB supports 4 engines natively and is transparent about which features are c
 | **Multi-Tab SQL Query, Autocomplete & Formatter (`⇧⌘F`)** | ✅ | ✅ | ✅ | ✅ | Safe **Read-Only**, manual **Transaction**, or **Auto-Commit** modes. |
 | **Custom Transfer & Batch Pipelines (6-Way Cross-Engine)** | ✅ | ✅ | ✅ | ✅ | `1:1`, multi-column concat, SQL expressions, `LEFT JOIN`, 1–2 hop **Lookup**, **ValueMap**, **First-Filled**, transforms (`0000-00-00 → NULL`, bool text → `1/0`), `INSERT` / `INSERT IGNORE` / `UPSERT`, canonical CRC32 verification. |
 | **CSV & Excel (`.xlsx`) Export / Import** | ✅ | ✅ | ✅ | ✅ | Column mapping import & streaming export. |
-| **Side-by-Side LTS Target Provisioner** | ✅ | ✅ | ✅ | — | Local Docker staging launcher + Compose/OS guides + EOL/LTS catalog. |
+| **Side-by-Side LTS Target Provisioner** | ✅ | ✅ | ✅ | — | Docker (Kiri/OrbStack/Docker Desktop), Podman & Native OS; Named Volume, Bind Mount & Ephemeral storage + EOL/LTS catalog. |
 | **Upgrade Readiness Audit** | ✅ | ✅ | ❌ | ❌ | Detects MyISAM/Aria, `0000-00-00` dates, missing PKs, reserved words, orphan `DEFINER`s, legacy charsets, and version downgrade checks. |
 | **Full Database Clone (Upgrade) & Multi-DB Merge (Prefix)** | ✅ | ✅ | ❌ | ❌ | `MariaDB ↔ MySQL`: DDL adaptation (`MyISAM → InnoDB`, `AUTO_INCREMENT` key auto-fix for Error `1075`, `utf8mb4`, `ROW_FORMAT=DYNAMIC`), atomic table copy, deferred Foreign Keys, and views/routines/triggers/events (`DISABLED`). |
 | **Schema Diff & Sync, Visual DB Designer, SQL Dump/Import, Global Find, Server Monitor** | ✅ | ✅ | ❌ | ❌ | Tailored for MariaDB/MySQL `information_schema` & `SHOW FULL PROCESSLIST`. |
@@ -150,6 +150,9 @@ docker run -d --name ads_test_src101 -e MYSQL_ROOT_PASSWORD=testpw -p 127.0.0.1:
 docker run -d --name ads_test_tgt114 -e MARIADB_ROOT_PASSWORD=testpw -p 127.0.0.1:3392:3306 mariadb:11.4
 ADS_IT=1 ADS_SRC=127.0.0.1:3391 ADS_TGT=127.0.0.1:3392 ADS_PW=testpw cargo test -- --test-threads=1 --nocapture
 
+# Live container provisioning integration test (Named Volume, Bind Mount, Ephemeral)
+TAUTDB_PROVISION_IT=1 cargo test --offline --lib --locked provision::tests::it_provision_live_storage_modes -- --nocapture
+
 # End-to-end UI tests (Playwright against examples/ui_bridge.rs)
 cd src-tauri && cargo run --example ui_bridge -- 1430 &
 PLAYWRIGHT_CORE=/path/to/node_modules/playwright-core CHROME_PATH=/path/to/chrome node ../tests/ui.test.js
@@ -169,7 +172,7 @@ PLAYWRIGHT_CORE=/path/to/node_modules/playwright-core CHROME_PATH=/path/to/chrom
 - `xtransfer.rs` — 6-way cross-engine streaming (`MariaDB ↔ MySQL ↔ PostgreSQL ↔ SQLite`) & canonical CRC32 checksum engine.
 - `clone.rs` & `merge.rs` — DDL adaptation, MyISAM → InnoDB, `ERROR 1075` auto-increment fix, deferred FK attachment, and prefix-based database consolidation.
 - `audit.rs` & `lifecycle.rs` — Upgrade compatibility scanner & LTS/EOL catalog (`endoflife.date` + offline fallback).
-- `provision.rs` — Side-by-side LTS staging generator (`docker-compose.yml`, `docker run`, OS repos) & local Docker manager.
+- `provision.rs` — Side-by-side LTS staging generator & container manager across Docker (Kiri/OrbStack/Docker Desktop), Podman, and Native OS with Named Volume, Bind Mount, and Ephemeral storage modes.
 - `query.rs`, `grid.rs`, `designer.rs`, `objects.rs`, `objcopy.rs` — SQL editor/execution, safe inline grid edits, visual table designer, views/routines/triggers/events.
 - `diff.rs`, `find.rs`, `monitor.rs`, `dump.rs`, `tabular.rs`, `pipeline.rs`, `serverinfo.rs` — Schema diff/sync, cross-table search, process monitor, `.sql`/`.sql.gz` dump/import, CSV/Excel `.xlsx`, and batch pipelines.
 

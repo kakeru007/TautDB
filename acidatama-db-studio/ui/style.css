@@ -1005,4 +1005,8 @@ body.conn-dragging { cursor: grabbing !important; user-select: none !important; 
   background: var(--bg); border: 1px solid var(--line);
 }
 .prov-next-bar .prov-next-meta { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 12px; }
+.prov-bind-row { display: flex; gap: 6px; align-items: center; }
+.prov-bind-row > input { flex: 1; min-width: 0; }
+.prov-bind-row > .btn { flex: none; }
+
 
