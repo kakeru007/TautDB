@@ -614,12 +614,12 @@ impl EngineConn {
         let ncols = ncols.max(1);
         match self {
             EngineConn::MySql(c) => {
-                let per = desired.clamp(1, 5000).min((60000 / ncols).max(1));
+                let per = desired.clamp(1, 5000).min((2000 / ncols).max(1));
                 let max_packet: u64 = c.query_first("SELECT @@max_allowed_packet").ok().flatten().unwrap_or(4 * 1024 * 1024);
-                let budget = ((max_packet / 2).clamp(64 * 1024, 64 * 1024 * 1024)) as usize;
+                let budget = ((max_packet / 4).clamp(64 * 1024, 2 * 1024 * 1024)) as usize;
                 (per, budget)
             }
-            EngineConn::Pg(_) => (desired.clamp(1, 5000).min((60000 / ncols).max(1)), 16 * 1024 * 1024),
+            EngineConn::Pg(_) => (desired.clamp(1, 5000).min((2000 / ncols).max(1)), 4 * 1024 * 1024),
             EngineConn::Sqlite(_) => (desired.clamp(1, 5000).min((30000 / ncols).max(1)), 16 * 1024 * 1024),
         }
     }
@@ -739,6 +739,106 @@ impl EngineConn {
                 Ok(())
             }
         }
+    }
+
+    /// Half-duplex chunked read khusus MySQL/MariaDB: kuras setiap chunk penuh sebelum memanggil `on_row`
+    /// agar socket baca dan tulis ke server/VM virtual tidak pernah tumpang tindih secara bersamaan.
+    #[allow(clippy::too_many_arguments)]
+    fn stream_select_chunked(
+        &mut self,
+        specs: &[SelectColSpec],
+        from: &str,
+        pk: &[String],
+        has_where: bool,
+        has_joins: bool,
+        limit: Option<u64>,
+        tgt_plans: &[XColPlan],
+        on_row: &mut dyn FnMut(Vec<XVal>) -> Result<(), String>,
+    ) -> Result<(), String> {
+        let c = match self {
+            EngineConn::MySql(c) => c,
+            _ => return self.stream_select(specs, from, limit, on_row),
+        };
+        let chunk_rows_cap: usize = if specs.iter().any(|sp| sp.is_bin) {
+            50
+        } else {
+            transfer::chunk_size_for_col_kinds(tgt_plans.iter().map(|pl| (pl.target.class.as_str(), pl.target.data_type.as_str())))
+        };
+        let proj = specs.iter().map(|s| s.sql_expr.as_str()).collect::<Vec<_>>().join(", ");
+        let use_keyset = pk.len() == 1 && !has_joins && limit.is_none();
+        let fallback_order = if pk.is_empty() {
+            String::new()
+        } else {
+            format!(
+                " ORDER BY {} ASC",
+                pk.iter()
+                    .map(|k| format!("{}.{}", Engine::MySql.quote_ident("s"), Engine::MySql.quote_ident(k)))
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            )
+        };
+        let mut last_pk: Option<MyValue> = None;
+        let mut offset = 0usize;
+        let max_lim = limit.map(|n| n as usize);
+
+        loop {
+            if CANCEL.load(Ordering::SeqCst) {
+                return Err("Dibatalkan oleh pengguna.".into());
+            }
+            let take = match max_lim {
+                Some(m) if offset >= m => break,
+                Some(m) => chunk_rows_cap.min(m - offset),
+                None => chunk_rows_cap,
+            };
+            let mut chunk: Vec<Vec<XVal>> = Vec::with_capacity(take);
+            {
+                let res = if use_keyset {
+                    let pk_col = format!("{}.{}", Engine::MySql.quote_ident("s"), Engine::MySql.quote_ident(&pk[0]));
+                    match &last_pk {
+                        None => c.exec_iter(format!("SELECT {proj}, {pk_col} FROM {from} ORDER BY {pk_col} ASC LIMIT {take}"), ()),
+                        Some(k) => {
+                            let kw = if has_where { "AND" } else { "WHERE" };
+                            c.exec_iter(
+                                format!("SELECT {proj}, {pk_col} FROM {from} {kw} ({pk_col} > ?) ORDER BY {pk_col} ASC LIMIT {take}"),
+                                (k.clone(),),
+                            )
+                        }
+                    }
+                } else {
+                    c.exec_iter(format!("SELECT {proj} FROM {from}{fallback_order} LIMIT {take} OFFSET {offset}"), ())
+                };
+                let res = res.map_err(|e| format!("Gagal membaca sumber: {e}"))?;
+                for row in res {
+                    if CANCEL.load(Ordering::SeqCst) {
+                        return Err("Dibatalkan oleh pengguna.".into());
+                    }
+                    let row = row.map_err(|e| format!("Gagal membaca baris: {e}"))?;
+                    let mut vals = row.unwrap();
+                    if use_keyset {
+                        if let Some(pkv) = vals.pop() {
+                            last_pk = Some(pkv);
+                        }
+                    }
+                    let mut out = Vec::with_capacity(specs.len());
+                    for (i, sp) in specs.iter().enumerate() {
+                        out.push(mysql_to_xval(vals.get(i), sp.is_bin, sp.is_bool));
+                    }
+                    chunk.push(out);
+                }
+            }
+            let fetched = chunk.len();
+            if fetched == 0 {
+                break;
+            }
+            offset += fetched;
+            for out in chunk {
+                on_row(out)?;
+            }
+            if fetched < take {
+                break;
+            }
+        }
+        Ok(())
     }
 
     fn write_batch(
@@ -1131,6 +1231,8 @@ struct XPrepared {
     select_specs: Vec<SelectColSpec>,
     display_select_sql: String,
     from_sql: String,
+    has_where: bool,
+    has_joins: bool,
     plans: Vec<XColPlan>,
     issues: Vec<Issue>,
     src_engine: String,
@@ -1936,6 +2038,7 @@ fn prepare_x(spec: &TransferSpec, src: &mut EngineConn, tgt: &mut EngineConn) ->
     let proj = sreg.specs.iter().map(|s| s.sql_expr.as_str()).collect::<Vec<_>>().join(", ");
     let display_select_sql = format!("SELECT {proj} FROM {from_sql}");
 
+    let has_where = (spec.limit == 0 || has_joins) && !spec.where_clause.trim().is_empty();
     Ok(XPrepared {
         pk,
         pk_idxs,
@@ -1943,6 +2046,8 @@ fn prepare_x(spec: &TransferSpec, src: &mut EngineConn, tgt: &mut EngineConn) ->
         select_specs: sreg.specs,
         display_select_sql,
         from_sql,
+        has_where,
+        has_joins,
         plans,
         issues,
         src_engine: src_eng.label().into(),
@@ -2925,21 +3030,31 @@ pub fn run(
             }
         }
     } else {
-        let sres = src_b.conn.stream_select(&prep.select_specs, &prep.from_sql, None, &mut |raw| {
-            let (vals, skips) = eval_row(&prep, &raw, false, None)?;
-            if !skips.is_empty() {
-                return Ok(());
-            }
-            buffered_bytes += vals.iter().map(value_byte_size).sum::<usize>();
-            buf.push(vals);
-            rep.rows_read += 1;
-            if buf.len() >= per_batch || buffered_bytes >= byte_budget {
-                flush(&mut buf, &mut tgt_b.conn, rep)?;
-                buffered_bytes = 0;
-                emit("transfer", rep.rows_read, kept_rows, format!("{} / {} baris", rep.rows_read, kept_rows));
-            }
-            Ok(())
-        });
+        let lim = (spec.limit > 0).then_some(spec.limit);
+        let sres = src_b.conn.stream_select_chunked(
+            &prep.select_specs,
+            &prep.from_sql,
+            &prep.pk,
+            prep.has_where,
+            prep.has_joins,
+            lim,
+            &prep.plans,
+            &mut |raw| {
+                let (vals, skips) = eval_row(&prep, &raw, false, None)?;
+                if !skips.is_empty() {
+                    return Ok(());
+                }
+                buffered_bytes += vals.iter().map(value_byte_size).sum::<usize>();
+                buf.push(vals);
+                rep.rows_read += 1;
+                if buf.len() >= per_batch || buffered_bytes >= byte_budget {
+                    flush(&mut buf, &mut tgt_b.conn, rep)?;
+                    buffered_bytes = 0;
+                    emit("transfer", rep.rows_read, kept_rows, format!("{} / {} baris", rep.rows_read, kept_rows));
+                }
+                Ok(())
+            },
+        );
         src_b.conn.end_snapshot();
         if let Err(e) = sres {
             stream_err = Some(e);
@@ -3837,5 +3952,591 @@ mod tests {
         let _ = transfer::saved_delete(&m2.id);
         TEST_CONNS.lock().unwrap().retain(|x| !["it_xt_ma", "it_xt_my", "it_xt_pg", "it_xt_sq"].contains(&x.id.as_str()));
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn it_six_way_migration_matrix() {
+        let Ok(pg_hp) = std::env::var("ADS_PG") else { return };
+        let Ok(ma_hp) = std::env::var("ADS_MARIADB") else { return };
+        let Ok(my_hp) = std::env::var("ADS_MYSQL") else { return };
+        let pw = std::env::var("ADS_PW").unwrap_or_else(|_| "testpw".into());
+        let pg_db = std::env::var("ADS_PG_DB").unwrap_or_else(|_| "appdb".into());
+        let split = |s: &str, def_p: u16| -> (String, u16) {
+            match s.split_once(':') {
+                Some((h, p)) => (h.to_string(), p.parse().unwrap_or(def_p)),
+                None => (s.to_string(), def_p),
+            }
+        };
+        let (pgh, pgp) = split(&pg_hp, 5432);
+        let (mah, map) = split(&ma_hp, 3306);
+        let (myh, myp) = split(&my_hp, 3306);
+
+        let ma_cfg = ConnConfig {
+            id: "it_6w_ma".into(),
+            name: "Sim MariaDB 11".into(),
+            engine: "mariadb".into(),
+            host: mah,
+            port: map,
+            user: "root".into(),
+            pass: pw.clone(),
+            tls_mode: "off".into(),
+            ..Default::default()
+        };
+        let my_cfg = ConnConfig {
+            id: "it_6w_my".into(),
+            name: "Sim MySQL 8.4".into(),
+            engine: "mysql".into(),
+            host: myh,
+            port: myp,
+            user: "root".into(),
+            pass: pw.clone(),
+            tls_mode: "off".into(),
+            ..Default::default()
+        };
+        let pg_cfg = ConnConfig {
+            id: "it_6w_pg".into(),
+            name: "Sim PostgreSQL 17".into(),
+            engine: "postgres".into(),
+            host: pgh,
+            port: pgp,
+            user: "postgres".into(),
+            pass: pw,
+            default_db: pg_db,
+            tls_mode: "off".into(),
+            ..Default::default()
+        };
+        {
+            let mut reg = TEST_CONNS.lock().unwrap();
+            reg.retain(|x| !["it_6w_ma", "it_6w_my", "it_6w_pg"].contains(&x.id.as_str()));
+            reg.extend([ma_cfg.clone(), my_cfg.clone(), pg_cfg.clone()]);
+        }
+
+        // Dataset awal di MariaDB 11 (UTF-8 emoji, JSON text, DECIMAL, TINYINT(1), zero-date, LONGBLOB, FK)
+        let mut ma = db::connect(&ma_cfg, None).unwrap();
+        ma.query_drop("SET SESSION sql_mode = ''").unwrap();
+        ma.query_drop("DROP DATABASE IF EXISTS sim_ma").unwrap();
+        ma.query_drop("DROP DATABASE IF EXISTS sim_ma_back").unwrap();
+        ma.query_drop("CREATE DATABASE sim_ma CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci").unwrap();
+        ma.query_drop("USE sim_ma").unwrap();
+        ma.query_drop("CREATE TABLE sim_depts (id INT PRIMARY KEY, code VARCHAR(16) NOT NULL, title VARCHAR(64) NOT NULL) ENGINE=InnoDB")
+            .unwrap();
+        ma.query_drop("INSERT INTO sim_depts VALUES (1, 'ENG', 'Engineering'), (2, 'FIN', 'Finance & Ops')").unwrap();
+        ma.query_drop(
+            "CREATE TABLE sim_items (
+                id INT PRIMARY KEY,
+                dept_id INT NOT NULL,
+                name VARCHAR(80) NOT NULL,
+                meta_json TEXT NULL,
+                amount DECIMAL(12,2) NOT NULL,
+                active TINYINT(1) NOT NULL,
+                joined DATE NULL,
+                created_at DATETIME NOT NULL,
+                payload LONGBLOB NULL,
+                KEY idx_dept (dept_id),
+                CONSTRAINT fk_sim_items_dept FOREIGN KEY (dept_id) REFERENCES sim_depts(id)
+            ) ENGINE=InnoDB",
+        )
+        .unwrap();
+        ma.query_drop(
+            "INSERT INTO sim_items VALUES
+             (1, 1, 'Café ☕ Node-1', '{\"ok\":true,\"tags\":[\"a\",\"b\"]}', 1250.50, 1, '2025-01-10', '2025-01-15 10:20:30', X'CAFEBABE'),
+             (2, 2, 'Row Zero Date & NULL', NULL, 0.00, 0, '0000-00-00', '2025-02-20 08:00:00', NULL)",
+        )
+        .unwrap();
+        ma.query_drop("CREATE DATABASE sim_ma_back CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci").unwrap();
+        ma.query_drop("CREATE TABLE sim_ma_back.sim_from_pg (id INT PRIMARY KEY, dept_id INT NOT NULL, name VARCHAR(80) NOT NULL, meta_json TEXT NULL, amount DECIMAL(12,2) NOT NULL, active TINYINT(1) NOT NULL, joined DATE NULL, created_at DATETIME NOT NULL, payload LONGBLOB NULL)").unwrap();
+        ma.query_drop("CREATE TABLE sim_ma_back.sim_items_tr (id INT PRIMARY KEY, dept_id INT NOT NULL, name VARCHAR(80) NOT NULL, meta_json TEXT NULL, amount DECIMAL(12,2) NOT NULL, active TINYINT(1) NOT NULL, joined DATE NULL, created_at DATETIME NOT NULL, payload LONGBLOB NULL)").unwrap();
+
+        let mut my = db::connect(&my_cfg, None).unwrap();
+        my.query_drop("DROP DATABASE IF EXISTS sim_my").unwrap();
+        my.query_drop("CREATE DATABASE sim_my CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci").unwrap();
+        my.query_drop("CREATE TABLE sim_my.sim_items_tr (id INT PRIMARY KEY, dept_id INT NOT NULL, name VARCHAR(80) NOT NULL, meta_json TEXT NULL, amount DECIMAL(12,2) NOT NULL, active TINYINT(1) NOT NULL, joined DATE NULL, created_at DATETIME NOT NULL, payload LONGBLOB NULL)").unwrap();
+        my.query_drop("CREATE TABLE sim_my.sim_from_pg (id INT PRIMARY KEY, dept_id INT NOT NULL, name VARCHAR(80) NOT NULL, meta_json TEXT NULL, amount DECIMAL(12,2) NOT NULL, active TINYINT(1) NOT NULL, joined DATE NULL, created_at DATETIME NOT NULL, payload LONGBLOB NULL)").unwrap();
+
+        let mut pg = driver::pg::connect(&pg_cfg).unwrap();
+        pg.batch_execute(
+            "DROP TABLE IF EXISTS public.sim_pg_from_ma, public.sim_pg_from_my;
+             CREATE TABLE public.sim_pg_from_ma (id INT PRIMARY KEY, dept_id INT NOT NULL, name VARCHAR(80) NOT NULL, meta_json TEXT NULL, amount NUMERIC(12,2) NOT NULL, active BOOLEAN NOT NULL, joined DATE NULL, created_at TIMESTAMPTZ NOT NULL, payload BYTEA NULL);
+             CREATE TABLE public.sim_pg_from_my (id INT PRIMARY KEY, dept_id INT NOT NULL, name VARCHAR(80) NOT NULL, meta_json TEXT NULL, amount NUMERIC(12,2) NOT NULL, active BOOLEAN NOT NULL, joined DATE NULL, created_at TIMESTAMPTZ NOT NULL, payload BYTEA NULL);",
+        )
+        .unwrap();
+
+        let col_maps = |fix_zero: bool| -> Vec<Mapping> {
+            ["id", "dept_id", "name", "meta_json", "amount", "active", "joined", "created_at", "payload"]
+                .iter()
+                .map(|c| Mapping {
+                    target: (*c).into(),
+                    mode: "column".into(),
+                    sources: vec![(*c).into()],
+                    transforms: if fix_zero && *c == "joined" { vec!["zero_date_null".into()] } else { vec![] },
+                    ..Default::default()
+                })
+                .collect()
+        };
+        let mk_spec = |src_conn: &str,
+                       src_db: &str,
+                       src_table: &str,
+                       tgt_conn: &str,
+                       tgt_db: &str,
+                       tgt_table: &str,
+                       fix_zero: bool|
+         -> TransferSpec {
+            TransferSpec {
+                src_conn: src_conn.into(),
+                src_db: src_db.into(),
+                src_table: src_table.into(),
+                joins: vec![],
+                tgt_conn: tgt_conn.into(),
+                tgt_db: tgt_db.into(),
+                tgt_table: tgt_table.into(),
+                where_clause: String::new(),
+                write_mode: "INSERT".into(),
+                truncate_first: false,
+                confirm_overwrite: false,
+                atomic: true,
+                batch_size: 100,
+                limit: 0,
+                confirm_skip: false,
+                mappings: col_maps(fix_zero),
+            }
+        };
+
+        let mut summary: Vec<(&str, String)> = Vec::new();
+
+        // 1. MariaDB 11 -> PostgreSQL 17 (Transfer + Preflight + UPSERT/INSERT_IGNORE)
+        let s1 = mk_spec(&ma_cfg.id, "sim_ma", "sim_items", &pg_cfg.id, "public", "sim_pg_from_ma", true);
+        let pf1 = transfer::preflight(&s1, true).unwrap();
+        assert!(pf1.can_run, "MA->PG preflight failed: {:?}", pf1.issues);
+        let r1 = transfer::execute(&s1, "transfer", &|_| {});
+        assert_eq!(r1.verdict, "TERVERIFIKASI", "MA->PG failed: {r1:?}");
+        assert_eq!(r1.rows_written, 2);
+        let mut s1_ig = s1.clone();
+        s1_ig.write_mode = "INSERT_IGNORE".into();
+        let r1_ig = transfer::execute(&s1_ig, "transfer", &|_| {});
+        assert_eq!(r1_ig.rows_skipped, 2);
+        let mut s1_up = s1.clone();
+        s1_up.write_mode = "UPSERT".into();
+        let r1_up = transfer::execute(&s1_up, "transfer", &|_| {});
+        assert!(r1_up.error.is_none(), "MA->PG UPSERT failed: {r1_up:?}");
+        summary.push((
+            "1. MariaDB 11 -> PostgreSQL 17 (Transfer + UPSERT/IGNORE)",
+            format!("OK · {} baris · {}", r1.rows_written, r1.verdict),
+        ));
+
+        // 2. PostgreSQL 17 -> MariaDB 11 (Transfer)
+        let s2 = mk_spec(&pg_cfg.id, "public", "sim_pg_from_ma", &ma_cfg.id, "sim_ma_back", "sim_from_pg", false);
+        let pf2 = transfer::preflight(&s2, true).unwrap();
+        assert!(pf2.can_run, "PG->MA preflight failed: {:?}", pf2.issues);
+        let r2 = transfer::execute(&s2, "transfer", &|_| {});
+        assert_eq!(r2.verdict, "TERVERIFIKASI", "PG->MA failed: {r2:?}");
+        assert_eq!(r2.rows_written, 2);
+        summary.push(("2. PostgreSQL 17 -> MariaDB 11 (Transfer)", format!("OK · {} baris · {}", r2.rows_written, r2.verdict)));
+
+        // 3. MariaDB 11 -> MySQL 8.4 (Audit + Clone + Schema Diff + Transfer)
+        let audit_ma_my = crate::audit::run(&ma_cfg.id, &["sim_ma".into()], Some(&my_cfg.id)).unwrap();
+        assert_eq!(audit_ma_my.databases.len(), 1);
+        let clone_ma_my = crate::clone::run(
+            &crate::clone::CloneSpec {
+                src_conn: ma_cfg.id.clone(),
+                src_db: "sim_ma".into(),
+                tgt_conn: my_cfg.id.clone(),
+                tgt_db: "sim_my".into(),
+                tables: vec!["sim_depts".into(), "sim_items".into()],
+                convert_innodb: true,
+                fix_zero_dates: true,
+                row_format_dynamic: true,
+                to_utf8mb4: true,
+                existing: "drop".into(),
+                confirm_drop: true,
+                copy_objects: false,
+            },
+            "clone",
+            &|_| {},
+        );
+        assert!(clone_ma_my.ok, "MA->MY clone failed: {clone_ma_my:?}");
+        assert_eq!(clone_ma_my.foreign_keys.len(), 1);
+        assert_eq!(clone_ma_my.foreign_keys[0].status, "ok");
+        let diff_ma_my = crate::diff::compare(
+            &crate::diff::DiffReq {
+                src_conn: ma_cfg.id.clone(),
+                src_db: "sim_ma".into(),
+                tgt_conn: my_cfg.id.clone(),
+                tgt_db: "sim_my".into(),
+                ignore_collation: true,
+                ignore_engine: true,
+                ..Default::default()
+            },
+            &|_| {},
+        )
+        .unwrap();
+        let s3 = mk_spec(&ma_cfg.id, "sim_ma", "sim_items", &my_cfg.id, "sim_my", "sim_items_tr", true);
+        let r3 = transfer::execute(&s3, "transfer", &|_| {});
+        assert_eq!(r3.verdict, "TERVERIFIKASI", "MA->MY transfer failed: {r3:?}");
+        summary.push((
+            "3. MariaDB 11 -> MySQL 8.4 (Audit + Clone+FK + Diff + Transfer)",
+            format!(
+                "OK · clone={} · fk={} · diff={} · tr={}",
+                clone_ma_my.tables.len(),
+                clone_ma_my.foreign_keys[0].status,
+                diff_ma_my.tables.len(),
+                r3.verdict
+            ),
+        ));
+
+        // 4. MySQL 8.4 -> MariaDB 11 (Clone + Transfer)
+        let clone_my_ma = crate::clone::run(
+            &crate::clone::CloneSpec {
+                src_conn: my_cfg.id.clone(),
+                src_db: "sim_my".into(),
+                tgt_conn: ma_cfg.id.clone(),
+                tgt_db: "sim_ma_back".into(),
+                tables: vec!["sim_depts".into(), "sim_items".into()],
+                convert_innodb: true,
+                fix_zero_dates: true,
+                row_format_dynamic: true,
+                to_utf8mb4: true,
+                existing: "drop".into(),
+                confirm_drop: true,
+                copy_objects: false,
+            },
+            "clone",
+            &|_| {},
+        );
+        assert!(clone_my_ma.ok, "MY->MA clone failed: {clone_my_ma:?}");
+        assert_eq!(clone_my_ma.foreign_keys.len(), 1);
+        assert_eq!(clone_my_ma.foreign_keys[0].status, "ok");
+        let s4 = mk_spec(&my_cfg.id, "sim_my", "sim_items", &ma_cfg.id, "sim_ma_back", "sim_items_tr", false);
+        let r4 = transfer::execute(&s4, "transfer", &|_| {});
+        assert_eq!(r4.verdict, "TERVERIFIKASI", "MY->MA transfer failed: {r4:?}");
+        summary.push((
+            "4. MySQL 8.4 -> MariaDB 11 (Clone+FK + Transfer)",
+            format!("OK · clone={} · fk={} · tr={}", clone_my_ma.tables.len(), clone_my_ma.foreign_keys[0].status, r4.verdict),
+        ));
+
+        // 5. MySQL 8.4 -> PostgreSQL 17 (Transfer)
+        let s5 = mk_spec(&my_cfg.id, "sim_my", "sim_items", &pg_cfg.id, "public", "sim_pg_from_my", false);
+        let pf5 = transfer::preflight(&s5, true).unwrap();
+        assert!(pf5.can_run, "MY->PG preflight failed: {:?}", pf5.issues);
+        let r5 = transfer::execute(&s5, "transfer", &|_| {});
+        assert_eq!(r5.verdict, "TERVERIFIKASI", "MY->PG failed: {r5:?}");
+        assert_eq!(r5.rows_written, 2);
+        summary.push(("5. MySQL 8.4 -> PostgreSQL 17 (Transfer)", format!("OK · {} baris · {}", r5.rows_written, r5.verdict)));
+
+        // 6. PostgreSQL 17 -> MySQL 8.4 (Transfer)
+        let s6 = mk_spec(&pg_cfg.id, "public", "sim_pg_from_my", &my_cfg.id, "sim_my", "sim_from_pg", false);
+        let pf6 = transfer::preflight(&s6, true).unwrap();
+        assert!(pf6.can_run, "PG->MY preflight failed: {:?}", pf6.issues);
+        let r6 = transfer::execute(&s6, "transfer", &|_| {});
+        assert_eq!(r6.verdict, "TERVERIFIKASI", "PG->MY failed: {r6:?}");
+        assert_eq!(r6.rows_written, 2);
+        summary.push(("6. PostgreSQL 17 -> MySQL 8.4 (Transfer)", format!("OK · {} baris · {}", r6.rows_written, r6.verdict)));
+
+        println!("\n=== SIMULASI MIGRASI 6 ARAH (MariaDB 11 <-> PostgreSQL 17 <-> MySQL 8.4) ===");
+        for (dir, status) in &summary {
+            println!("  {dir}: {status}");
+        }
+
+        // Bersihkan objek uji
+        let _ = ma.query_drop("SET SESSION foreign_key_checks = 0");
+        let _ = ma.query_drop("DROP DATABASE IF EXISTS sim_ma");
+        let _ = ma.query_drop("DROP DATABASE IF EXISTS sim_ma_back");
+        let _ = my.query_drop("SET SESSION foreign_key_checks = 0");
+        let _ = my.query_drop("DROP DATABASE IF EXISTS sim_my");
+        let _ = pg.batch_execute("DROP TABLE IF EXISTS public.sim_pg_from_ma, public.sim_pg_from_my;");
+        TEST_CONNS.lock().unwrap().retain(|x| !["it_6w_ma", "it_6w_my", "it_6w_pg"].contains(&x.id.as_str()));
+    }
+
+    #[test]
+    fn it_benchmark_6way_matrix() {
+        use std::time::Instant;
+        if std::env::var("ADS_BENCH").ok().as_deref() != Some("1") {
+            return;
+        }
+        let Ok(pg_hp) = std::env::var("ADS_PG") else { return };
+        let Ok(ma_hp) = std::env::var("ADS_MARIADB") else { return };
+        let Ok(my_hp) = std::env::var("ADS_MYSQL") else { return };
+        let pw = std::env::var("ADS_PW").unwrap_or_else(|_| "testpw".into());
+        let pg_db = std::env::var("ADS_PG_DB").unwrap_or_else(|_| "appdb".into());
+        let rows: u64 = std::env::var("ADS_BENCH_ROWS").ok().and_then(|s| s.parse().ok()).unwrap_or(10_000).clamp(100, 100_000);
+        let bench_batch: usize = std::env::var("ADS_BENCH_BATCH").ok().and_then(|s| s.parse().ok()).unwrap_or(500).clamp(1, 5000);
+        let skip_clone = std::env::var("ADS_BENCH_SKIP_CLONE").ok().as_deref() == Some("1");
+        let split = |s: &str, def_p: u16| -> (String, u16) {
+            match s.split_once(':') {
+                Some((h, p)) => (h.to_string(), p.parse().unwrap_or(def_p)),
+                None => (s.to_string(), def_p),
+            }
+        };
+        let (pgh, pgp) = split(&pg_hp, 5432);
+        let (mah, map) = split(&ma_hp, 3306);
+        let (myh, myp) = split(&my_hp, 3306);
+
+        let ma_cfg = ConnConfig {
+            id: "it_bm_ma".into(),
+            name: "Bench MariaDB".into(),
+            engine: "mariadb".into(),
+            host: mah,
+            port: map,
+            user: "root".into(),
+            pass: pw.clone(),
+            tls_mode: "off".into(),
+            ..Default::default()
+        };
+        let my_cfg = ConnConfig {
+            id: "it_bm_my".into(),
+            name: "Bench MySQL".into(),
+            engine: "mysql".into(),
+            host: myh,
+            port: myp,
+            user: "root".into(),
+            pass: pw.clone(),
+            tls_mode: "off".into(),
+            ..Default::default()
+        };
+        let pg_cfg = ConnConfig {
+            id: "it_bm_pg".into(),
+            name: "Bench PostgreSQL".into(),
+            engine: "postgres".into(),
+            host: pgh,
+            port: pgp,
+            user: "postgres".into(),
+            pass: pw,
+            default_db: pg_db,
+            tls_mode: "off".into(),
+            ..Default::default()
+        };
+        {
+            let mut reg = TEST_CONNS.lock().unwrap();
+            reg.retain(|x| !["it_bm_ma", "it_bm_my", "it_bm_pg"].contains(&x.id.as_str()));
+            reg.extend([ma_cfg.clone(), my_cfg.clone(), pg_cfg.clone()]);
+        }
+
+        let ma_info = driver::server_info(&ma_cfg).unwrap();
+        let my_info = driver::server_info(&my_cfg).unwrap();
+        let pg_info = driver::server_info(&pg_cfg).unwrap();
+
+        let ddl_mysql_tbl = "(
+            id INT PRIMARY KEY,
+            customer_code VARCHAR(24) NOT NULL,
+            customer_name VARCHAR(80) NOT NULL,
+            amount DECIMAL(12,2) NOT NULL,
+            is_paid TINYINT(1) NOT NULL,
+            order_date DATE NOT NULL,
+            created_at DATETIME NOT NULL,
+            payload TEXT NOT NULL
+        ) ENGINE=InnoDB CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci";
+
+        let mut ma = db::connect(&ma_cfg, None).unwrap();
+        ma.query_drop("DROP DATABASE IF EXISTS bench_ma").unwrap();
+        ma.query_drop("DROP DATABASE IF EXISTS bench_ma_clone").unwrap();
+        ma.query_drop("DROP DATABASE IF EXISTS bench_ma_back").unwrap();
+        ma.query_drop("CREATE DATABASE bench_ma CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci").unwrap();
+        ma.query_drop(format!("CREATE TABLE bench_ma.bench_orders {ddl_mysql_tbl}")).unwrap();
+        ma.exec_drop(
+            "INSERT INTO bench_ma.bench_orders (id, customer_code, customer_name, amount, is_paid, order_date, created_at, payload)
+             SELECT
+               n,
+               CONCAT('CUST-', LPAD(n, 6, '0')),
+               CONCAT('Pelanggan Café ☕ #', n),
+               ROUND((n % 10000) + ((n % 100) / 100.0), 2),
+               n % 2,
+               DATE_ADD('2024-01-01', INTERVAL (n % 365) DAY),
+               DATE_ADD('2025-01-01 08:00:00', INTERVAL n SECOND),
+               CONCAT('{\"order\":', n, ',\"tier\":\"', IF(n % 3 = 0, 'gold', 'std'), '\",\"note\":\"benchmark payload row ', n, ' with utf8\"}')
+             FROM (
+               SELECT (a.d + b.d*10 + c.d*100 + d.d*1000 + e.d*10000) + 1 AS n
+               FROM (SELECT 0 d UNION ALL SELECT 1 UNION ALL SELECT 2 UNION ALL SELECT 3 UNION ALL SELECT 4 UNION ALL SELECT 5 UNION ALL SELECT 6 UNION ALL SELECT 7 UNION ALL SELECT 8 UNION ALL SELECT 9) a
+               CROSS JOIN (SELECT 0 d UNION ALL SELECT 1 UNION ALL SELECT 2 UNION ALL SELECT 3 UNION ALL SELECT 4 UNION ALL SELECT 5 UNION ALL SELECT 6 UNION ALL SELECT 7 UNION ALL SELECT 8 UNION ALL SELECT 9) b
+               CROSS JOIN (SELECT 0 d UNION ALL SELECT 1 UNION ALL SELECT 2 UNION ALL SELECT 3 UNION ALL SELECT 4 UNION ALL SELECT 5 UNION ALL SELECT 6 UNION ALL SELECT 7 UNION ALL SELECT 8 UNION ALL SELECT 9) c
+               CROSS JOIN (SELECT 0 d UNION ALL SELECT 1 UNION ALL SELECT 2 UNION ALL SELECT 3 UNION ALL SELECT 4 UNION ALL SELECT 5 UNION ALL SELECT 6 UNION ALL SELECT 7 UNION ALL SELECT 8 UNION ALL SELECT 9) d
+               CROSS JOIN (SELECT 0 d UNION ALL SELECT 1 UNION ALL SELECT 2 UNION ALL SELECT 3 UNION ALL SELECT 4 UNION ALL SELECT 5 UNION ALL SELECT 6 UNION ALL SELECT 7 UNION ALL SELECT 8 UNION ALL SELECT 9) e
+             ) seq
+             WHERE n <= ?",
+            (rows,),
+        )
+        .unwrap();
+
+        ma.query_drop("CREATE DATABASE bench_ma_clone CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci").unwrap();
+        ma.query_drop("CREATE DATABASE bench_ma_back CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci").unwrap();
+        ma.query_drop(format!("CREATE TABLE bench_ma_back.bench_orders_tr {ddl_mysql_tbl}")).unwrap();
+        ma.query_drop(format!("CREATE TABLE bench_ma_back.bench_from_pg {ddl_mysql_tbl}")).unwrap();
+
+        let mut my = db::connect(&my_cfg, None).unwrap();
+        my.query_drop("DROP DATABASE IF EXISTS bench_my").unwrap();
+        my.query_drop("CREATE DATABASE bench_my CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci").unwrap();
+        my.query_drop(format!("CREATE TABLE bench_my.bench_orders_tr {ddl_mysql_tbl}")).unwrap();
+        my.query_drop(format!("CREATE TABLE bench_my.bench_from_pg {ddl_mysql_tbl}")).unwrap();
+
+        let mut pg = driver::pg::connect(&pg_cfg).unwrap();
+        let ddl_pg_cols = "(
+            id INT PRIMARY KEY,
+            customer_code VARCHAR(24) NOT NULL,
+            customer_name VARCHAR(80) NOT NULL,
+            amount NUMERIC(12,2) NOT NULL,
+            is_paid BOOLEAN NOT NULL,
+            order_date DATE NOT NULL,
+            created_at TIMESTAMPTZ NOT NULL,
+            payload TEXT NOT NULL
+        )";
+        pg.batch_execute(&format!(
+            "DROP TABLE IF EXISTS public.bench_pg_from_ma, public.bench_pg_from_my;
+             CREATE TABLE public.bench_pg_from_ma {ddl_pg_cols};
+             CREATE TABLE public.bench_pg_from_my {ddl_pg_cols};"
+        ))
+        .unwrap();
+
+        let maps: Vec<Mapping> = ["id", "customer_code", "customer_name", "amount", "is_paid", "order_date", "created_at", "payload"]
+            .iter()
+            .map(|c| Mapping { target: (*c).into(), mode: "column".into(), sources: vec![(*c).into()], ..Default::default() })
+            .collect();
+        let mk_spec = |src_conn: &str, src_db: &str, src_table: &str, tgt_conn: &str, tgt_db: &str, tgt_table: &str| TransferSpec {
+            src_conn: src_conn.into(),
+            src_db: src_db.into(),
+            src_table: src_table.into(),
+            joins: vec![],
+            tgt_conn: tgt_conn.into(),
+            tgt_db: tgt_db.into(),
+            tgt_table: tgt_table.into(),
+            where_clause: String::new(),
+            write_mode: "INSERT".into(),
+            truncate_first: false,
+            confirm_overwrite: false,
+            atomic: true,
+            batch_size: bench_batch,
+            limit: 0,
+            confirm_skip: false,
+            mappings: maps.clone(),
+        };
+
+        struct BenchRow {
+            scenario: &'static str,
+            mode: &'static str,
+            rows: u64,
+            secs: f64,
+            verdict: String,
+        }
+        let mut results: Vec<BenchRow> = Vec::new();
+
+        // 1 & 2. Clone DDL + Data (bisa dilewati saat diagnosa ukuran batch dengan ADS_BENCH_SKIP_CLONE=1)
+        if skip_clone {
+            my.query_drop(format!("CREATE TABLE bench_my.bench_orders {ddl_mysql_tbl}")).unwrap();
+            let seed_my = mk_spec(&ma_cfg.id, "bench_ma", "bench_orders", &my_cfg.id, "bench_my", "bench_orders");
+            let r_seed = transfer::execute(&seed_my, "bench_seed_my", &|_| {});
+            assert_eq!(r_seed.verdict, "TERVERIFIKASI", "seed bench_my failed: {r_seed:?}");
+        } else {
+            let t0 = Instant::now();
+            let c1 = crate::clone::run(
+                &crate::clone::CloneSpec {
+                    src_conn: ma_cfg.id.clone(),
+                    src_db: "bench_ma".into(),
+                    tgt_conn: my_cfg.id.clone(),
+                    tgt_db: "bench_my".into(),
+                    tables: vec!["bench_orders".into()],
+                    convert_innodb: true,
+                    fix_zero_dates: true,
+                    row_format_dynamic: true,
+                    to_utf8mb4: true,
+                    existing: "drop".into(),
+                    confirm_drop: true,
+                    copy_objects: false,
+                },
+                "bench_clone",
+                &|_| {},
+            );
+            let d1 = t0.elapsed().as_secs_f64();
+            assert!(c1.ok && c1.tables.len() == 1 && c1.tables[0].rows == rows && c1.tables[0].verdict == "TERVERIFIKASI", "{c1:?}");
+            results.push(BenchRow {
+                scenario: "MariaDB 11 -> MySQL 8.4",
+                mode: "Clone DDL + Data",
+                rows,
+                secs: d1,
+                verdict: c1.tables[0].verdict.clone(),
+            });
+
+            let t0 = Instant::now();
+            let c2 = crate::clone::run(
+                &crate::clone::CloneSpec {
+                    src_conn: my_cfg.id.clone(),
+                    src_db: "bench_my".into(),
+                    tgt_conn: ma_cfg.id.clone(),
+                    tgt_db: "bench_ma_clone".into(),
+                    tables: vec!["bench_orders".into()],
+                    convert_innodb: true,
+                    fix_zero_dates: true,
+                    row_format_dynamic: true,
+                    to_utf8mb4: true,
+                    existing: "drop".into(),
+                    confirm_drop: true,
+                    copy_objects: false,
+                },
+                "bench_clone",
+                &|_| {},
+            );
+            let d2 = t0.elapsed().as_secs_f64();
+            assert!(c2.ok && c2.tables.len() == 1 && c2.tables[0].rows == rows && c2.tables[0].verdict == "TERVERIFIKASI", "{c2:?}");
+            results.push(BenchRow {
+                scenario: "MySQL 8.4 -> MariaDB 11",
+                mode: "Clone DDL + Data",
+                rows,
+                secs: d2,
+                verdict: c2.tables[0].verdict.clone(),
+            });
+        }
+
+        let xfers = [
+            (
+                "MariaDB 11 -> MySQL 8.4",
+                "Direct Transfer",
+                mk_spec(&ma_cfg.id, "bench_ma", "bench_orders", &my_cfg.id, "bench_my", "bench_orders_tr"),
+            ),
+            (
+                "MySQL 8.4 -> MariaDB 11",
+                "Direct Transfer",
+                mk_spec(&my_cfg.id, "bench_my", "bench_orders", &ma_cfg.id, "bench_ma_back", "bench_orders_tr"),
+            ),
+            (
+                "MariaDB 11 -> PostgreSQL 17",
+                "Cross-Engine",
+                mk_spec(&ma_cfg.id, "bench_ma", "bench_orders", &pg_cfg.id, "public", "bench_pg_from_ma"),
+            ),
+            (
+                "PostgreSQL 17 -> MariaDB 11",
+                "Cross-Engine",
+                mk_spec(&pg_cfg.id, "public", "bench_pg_from_ma", &ma_cfg.id, "bench_ma_back", "bench_from_pg"),
+            ),
+            (
+                "MySQL 8.4 -> PostgreSQL 17",
+                "Cross-Engine",
+                mk_spec(&my_cfg.id, "bench_my", "bench_orders", &pg_cfg.id, "public", "bench_pg_from_my"),
+            ),
+            (
+                "PostgreSQL 17 -> MySQL 8.4",
+                "Cross-Engine",
+                mk_spec(&pg_cfg.id, "public", "bench_pg_from_my", &my_cfg.id, "bench_my", "bench_from_pg"),
+            ),
+        ];
+        for (scenario, mode, spec) in xfers {
+            let t0 = Instant::now();
+            let rep = transfer::execute(&spec, "bench_transfer", &|_| {});
+            let secs = t0.elapsed().as_secs_f64();
+            assert_eq!(rep.verdict, "TERVERIFIKASI", "{scenario} ({mode}) failed: {rep:?}");
+            assert_eq!(rep.rows_written, rows, "{scenario} row mismatch");
+            results.push(BenchRow { scenario, mode, rows, secs, verdict: rep.verdict });
+        }
+
+        println!("\n### TautDB Benchmark ({rows} rows · atomic tx + full CRC32 checksum verification)");
+        println!("- MariaDB: `{}` | MySQL: `{}` | PostgreSQL: `{}`", ma_info.version, my_info.version, pg_info.version);
+        println!("| Direction | Mode | Rows | Duration | Throughput | Verdict |");
+        println!("| :--- | :--- | ---: | ---: | ---: | :--- |");
+        for r in &results {
+            let rps = (r.rows as f64 / r.secs.max(0.001)).round() as u64;
+            println!("| {} | {} | {} | {:.2} s | {} rows/s | {} |", r.scenario, r.mode, r.rows, r.secs, rps, r.verdict);
+        }
+
+        let _ = ma.query_drop("DROP DATABASE IF EXISTS bench_ma");
+        let _ = ma.query_drop("DROP DATABASE IF EXISTS bench_ma_clone");
+        let _ = ma.query_drop("DROP DATABASE IF EXISTS bench_ma_back");
+        let _ = my.query_drop("DROP DATABASE IF EXISTS bench_my");
+        let _ = pg.batch_execute("DROP TABLE IF EXISTS public.bench_pg_from_ma, public.bench_pg_from_my;");
+        TEST_CONNS.lock().unwrap().retain(|x| !["it_bm_ma", "it_bm_my", "it_bm_pg"].contains(&x.id.as_str()));
     }
 }

@@ -1,4 +1,4 @@
-//! Acidatama DB Studio — backend.
+//! TautDB — backend.
 //! `run()` menjalankan aplikasi Tauri. `dispatch()` mengekspos command yang sama untuk
 //! bridge pengujian UI (examples/ui_bridge.rs) sehingga UI bisa diuji end-to-end terhadap backend asli.
 
@@ -23,6 +23,7 @@ pub mod pipeline;
 pub mod provision;
 pub mod query;
 pub mod serverinfo;
+pub mod ssh;
 pub mod store;
 pub mod tabular;
 pub mod transfer;
@@ -64,10 +65,20 @@ pub mod api {
         if c.pass.is_empty() && !c.id.is_empty() && c.engine != "sqlite" {
             c.pass = store::get_password(&c.id)?;
         }
+        if c.ssh_enabled && c.ssh_pass.is_empty() && !c.id.is_empty() && c.engine != "sqlite" {
+            c.ssh_pass = store::secret_get(&store::ssh_secret_key(&c.id))?;
+        }
         if c.engine != "sqlite" {
             store::validate_tls(&c)?;
+            if c.ssh_enabled {
+                ssh::validate_ssh(&c)?;
+            }
         }
-        driver::test_connection(&c)
+        let res = driver::test_connection(&c);
+        if c.id.is_empty() && c.ssh_enabled {
+            ssh::close_tunnel("__test__");
+        }
+        res
     }
 
     pub fn server_info(conn_id: &str) -> Result<db::ServerInfo, String> {
@@ -161,7 +172,7 @@ pub fn dispatch(cmd: &str, a: &JsonValue, emit: &dyn Fn(transfer::Progress)) -> 
         "lifecycle_reset" => ok(lifecycle::reset()),
         "provision_plan" => ok(provision::plan(&arg(a, "spec")?)),
         "provision_docker_status" => ok(Ok(provision::docker_status())),
-        "provision_docker_start" => ok(provision::docker_start(&arg(a, "spec")?)),
+        "provision_docker_start" => ok(provision::docker_start(&arg(a, "spec")?, emit)),
         "provision_docker_stop" => ok(provision::docker_stop(&arg::<String>(a, "containerName")?)),
         "list_databases" => ok(api::list_databases(&arg::<String>(a, "connId")?)),
         "list_tables" => ok(api::list_tables(&arg::<String>(a, "connId")?, &arg::<String>(a, "dbName")?)),
@@ -182,7 +193,11 @@ pub fn dispatch(cmd: &str, a: &JsonValue, emit: &dyn Fn(transfer::Progress)) -> 
             &arg::<String>(a, "path")?,
             arg::<Option<bool>>(a, "overwrite")?.unwrap_or(false),
         )),
-        "run_transfer" => ok(api::run_transfer(arg(a, "spec")?, emit)),
+        "run_transfer" => {
+            let spec: transfer::TransferSpec = arg(a, "spec")?;
+            store::require_writable(&spec.tgt_conn, "transfer data")?;
+            ok(api::run_transfer(spec, emit))
+        }
         "transfer_saved_list" => ok(Ok(transfer::saved_list())),
         "transfer_saved_save" => ok(transfer::saved_save(arg(a, "mapping")?)),
         "transfer_saved_delete" => ok(transfer::saved_delete(&arg::<String>(a, "id")?)),
@@ -194,12 +209,24 @@ pub fn dispatch(cmd: &str, a: &JsonValue, emit: &dyn Fn(transfer::Progress)) -> 
         "pipeline_delete" => ok(pipeline::delete(&arg::<String>(a, "id")?)),
         "preflight_pipeline" => ok(pipeline::preflight(&arg(a, "req")?, emit)),
         "run_pipeline" => ok(api::run_pipeline(arg(a, "spec")?, emit)),
-        "run_clone" => ok(api::run_clone(arg(a, "spec")?, emit)),
+        "run_clone" => {
+            let spec: clone::CloneSpec = arg(a, "spec")?;
+            store::require_writable(&spec.tgt_conn, "clone database")?;
+            ok(api::run_clone(spec, emit))
+        }
         "preflight_merge" => ok(merge::preflight(&arg(a, "spec")?)),
-        "run_merge" => ok(api::run_merge(arg(a, "spec")?, emit)),
+        "run_merge" => {
+            let spec: merge::MergeSpec = arg(a, "spec")?;
+            store::require_writable(&spec.tgt_conn, "gabung database")?;
+            ok(api::run_merge(spec, emit))
+        }
         "export_db" => ok(api::run_export(arg(a, "spec")?, emit)),
         "import_preview" => ok(dump::import_preview(&arg(a, "spec")?)),
-        "import_db" => ok(api::run_import(arg(a, "spec")?, emit)),
+        "import_db" => {
+            let spec: dump::ImportSpec = arg(a, "spec")?;
+            store::require_writable(&spec.conn, "import SQL")?;
+            ok(api::run_import(spec, emit))
+        }
         "default_export_dir" => {
             ok(Ok(dirs::download_dir().or_else(dirs::home_dir).map(|d| d.to_string_lossy().into_owned()).unwrap_or_default()))
         }
@@ -213,25 +240,32 @@ pub fn dispatch(cmd: &str, a: &JsonValue, emit: &dyn Fn(transfer::Progress)) -> 
         "designer_meta" => ok(designer::meta(&arg::<String>(a, "connId")?)),
         "designer_load" => ok(designer::load(&arg::<String>(a, "connId")?, &arg::<String>(a, "dbName")?, &arg::<String>(a, "table")?)),
         "designer_plan" => ok(designer::plan(&arg::<String>(a, "connId")?, &arg::<String>(a, "dbName")?, &arg(a, "design")?)),
-        "designer_apply" => ok(designer::apply(
-            &arg::<String>(a, "connId")?,
-            &arg::<String>(a, "dbName")?,
-            &arg(a, "design")?,
-            &arg::<Vec<String>>(a, "expected")?,
-            arg(a, "confirm")?,
-        )),
+        "designer_apply" => {
+            let conn_id: String = arg(a, "connId")?;
+            store::require_writable(&conn_id, "ubah struktur tabel")?;
+            ok(designer::apply(
+                &conn_id,
+                &arg::<String>(a, "dbName")?,
+                &arg(a, "design")?,
+                &arg::<Vec<String>>(a, "expected")?,
+                arg(a, "confirm")?,
+            ))
+        }
         "create_database" => {
-            ok(designer::create_database(&arg::<String>(a, "connId")?, &arg::<String>(a, "name")?, &arg::<String>(a, "collation")?))
+            let conn_id: String = arg(a, "connId")?;
+            store::require_writable(&conn_id, "buat database")?;
+            ok(designer::create_database(&conn_id, &arg::<String>(a, "name")?, &arg::<String>(a, "collation")?))
         }
         "drop_database" => {
-            ok(designer::drop_database(&arg::<String>(a, "connId")?, &arg::<String>(a, "name")?, &arg::<String>(a, "confirm")?))
+            let conn_id: String = arg(a, "connId")?;
+            store::require_writable(&conn_id, "hapus database")?;
+            ok(designer::drop_database(&conn_id, &arg::<String>(a, "name")?, &arg::<String>(a, "confirm")?))
         }
-        "drop_table" => ok(designer::drop_table(
-            &arg::<String>(a, "connId")?,
-            &arg::<String>(a, "dbName")?,
-            &arg::<String>(a, "table")?,
-            &arg::<String>(a, "confirm")?,
-        )),
+        "drop_table" => {
+            let conn_id: String = arg(a, "connId")?;
+            store::require_writable(&conn_id, "hapus tabel")?;
+            ok(designer::drop_table(&conn_id, &arg::<String>(a, "dbName")?, &arg::<String>(a, "table")?, &arg::<String>(a, "confirm")?))
+        }
         "show_create" => ok(designer::show_create(&arg::<String>(a, "connId")?, &arg::<String>(a, "dbName")?, &arg::<String>(a, "table")?)),
         "table_data" => ok(designer::table_data_query(&designer::TableDataReq {
             conn_id: arg(a, "connId")?,
@@ -249,12 +283,28 @@ pub fn dispatch(cmd: &str, a: &JsonValue, emit: &dyn Fn(transfer::Progress)) -> 
         "export_table_tabular" => ok(api::export_table_tabular(arg(a, "spec")?, emit)),
         "export_rows_tabular" => ok(tabular::export_rows(&arg(a, "spec")?)),
         "import_tabular_preview" => ok(tabular::import_preview(&arg(a, "req")?)),
-        "import_tabular_run" => ok(api::import_tabular(arg(a, "spec")?, emit)),
+        "import_tabular_run" => {
+            let spec: tabular::ImportRunReq = arg(a, "spec")?;
+            store::require_writable(&spec.conn_id, "import CSV/Excel")?;
+            ok(api::import_tabular(spec, emit))
+        }
         "schema_diff" => ok(diff::compare(&arg(a, "req")?, emit)),
-        "schema_sync_apply" => ok(api::apply_schema_sync(arg(a, "spec")?)),
+        "schema_sync_apply" => {
+            let spec: diff::SyncReq = arg(a, "spec")?;
+            store::require_writable(&spec.tgt_conn, "sinkronisasi skema")?;
+            ok(api::apply_schema_sync(spec))
+        }
         "monitor_snapshot" => ok(monitor::snapshot(&arg::<String>(a, "connId")?)),
-        "monitor_kill" => ok(monitor::kill(&arg(a, "req")?)),
-        "grid_apply" => ok(grid::apply(&arg(a, "spec")?)),
+        "monitor_kill" => {
+            let req: monitor::KillReq = arg(a, "req")?;
+            store::require_writable(&req.conn_id, "hentikan proses server")?;
+            ok(monitor::kill(&req))
+        }
+        "grid_apply" => {
+            let spec: grid::GridSpec = arg(a, "spec")?;
+            store::require_writable(&spec.conn_id, "ubah data grid")?;
+            ok(grid::apply(&spec))
+        }
         "query_run" => ok(query::run_logged(&arg(a, "spec")?)),
         "query_finish" => ok(query::finish(&arg::<String>(a, "session")?, arg(a, "commit")?)),
         "query_cancel" => {
@@ -278,21 +328,35 @@ pub fn dispatch(cmd: &str, a: &JsonValue, emit: &dyn Fn(transfer::Progress)) -> 
             &arg::<String>(a, "kind")?,
             &arg::<String>(a, "name")?,
         )),
-        "object_save" => ok(objects::save(&arg(a, "spec")?)),
+        "object_save" => {
+            let spec: objects::SaveSpec = arg(a, "spec")?;
+            store::require_writable(&spec.conn_id, "simpan objek")?;
+            ok(objects::save(&spec))
+        }
         "routine_params" => ok(objects::params(
             &arg::<String>(a, "connId")?,
             &arg::<String>(a, "dbName")?,
             &arg::<String>(a, "kind")?,
             &arg::<String>(a, "name")?,
         )),
-        "routine_run" => ok(objects::run(&arg(a, "spec")?)),
-        "object_drop" => ok(objects::drop(
-            &arg::<String>(a, "connId")?,
-            &arg::<String>(a, "dbName")?,
-            &arg::<String>(a, "kind")?,
-            &arg::<String>(a, "name")?,
-            &arg::<String>(a, "confirm")?,
-        )),
+        "routine_run" => {
+            let spec: objects::RoutineRunSpec = arg(a, "spec")?;
+            if spec.mode != "read" {
+                store::require_writable(&spec.conn_id, "jalankan routine")?;
+            }
+            ok(objects::run(&spec))
+        }
+        "object_drop" => {
+            let conn_id: String = arg(a, "connId")?;
+            store::require_writable(&conn_id, "hapus objek")?;
+            ok(objects::drop(
+                &conn_id,
+                &arg::<String>(a, "dbName")?,
+                &arg::<String>(a, "kind")?,
+                &arg::<String>(a, "name")?,
+                &arg::<String>(a, "confirm")?,
+            ))
+        }
         other => Err(format!("Command tidak dikenal: {other}")),
     }
 }
@@ -330,6 +394,11 @@ pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .invoke_handler(tauri::generate_handler![call, cancel_job, query_cancel])
-        .run(tauri::generate_context!())
-        .expect("gagal menjalankan Acidatama DB Studio");
+        .build(tauri::generate_context!())
+        .expect("gagal membangun TautDB")
+        .run(|_, event| {
+            if let tauri::RunEvent::Exit = event {
+                ssh::close_all();
+            }
+        });
 }

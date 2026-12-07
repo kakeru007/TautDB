@@ -1,5 +1,5 @@
 //! Gabung beberapa database menjadi satu database, nama objek diberi prefix per database sumber
-//! (mis. `iac_hrd`.`peg` → `iac`.`hrd_peg`).
+//! (mis. `app_hr`.`employees` → `app`.`hr_employees`).
 //!
 //! Alurnya sama dengan Clone (DDL disesuaikan → CREATE → transfer identitas terverifikasi checksum,
 //! FK dipasang ulang setelah SEMUA data dari semua sumber masuk), ditambah:
@@ -530,6 +530,8 @@ pub fn preflight(spec: &MergeSpec) -> Result<MergePlan, String> {
     crate::driver::require_mysql_family(&tc, "Gabung Database")?;
     let mut src = db::connect(&sc, None)?;
     let mut tgt = db::connect(&tc, None)?;
+    db::tune_long_session(&mut src);
+    db::tune_long_session(&mut tgt);
     Ok(plan_with(&mut src, &mut tgt, spec)?.0)
 }
 
@@ -552,6 +554,8 @@ fn run_inner(spec: &MergeSpec, job: &str, progress: &dyn Fn(Progress), rep: &mut
     crate::driver::require_mysql_family(&tc, "Gabung Database")?;
     let mut src = db::connect(&sc, None)?;
     let mut tgt = db::connect(&tc, None)?;
+    db::tune_long_session(&mut src);
+    db::tune_long_session(&mut tgt);
 
     // Rencana dihitung ulang dari keadaan server saat ini — bukan dari pratinjau di UI.
     let (plan, srcs) = plan_with(&mut src, &mut tgt, spec)?;
@@ -589,6 +593,9 @@ fn run_inner(spec: &MergeSpec, job: &str, progress: &dyn Fn(Progress), rep: &mut
         if transfer::CANCEL.load(Ordering::SeqCst) {
             return Err("Dibatalkan oleh pengguna.".into());
         }
+        db::ensure_alive(&mut src, &sc, None)?;
+        db::ensure_alive(&mut tgt, &tc, Some(&spec.tgt_db))?;
+        let t0 = Instant::now();
         let label = format!("[{}/{}] {}.{} → {}", i + 1, total, it.src_db, it.name, it.tgt_name);
         progress(Progress { job: job.into(), stage: "tabel".into(), done: i as u64, total, message: label.clone() });
         let mut res = TableResult {
@@ -601,6 +608,7 @@ fn run_inner(spec: &MergeSpec, job: &str, progress: &dyn Fn(Progress), rep: &mut
             "lewati" => {
                 res.status = "dilewati".into();
                 res.message = "Tabel sudah ada di tujuan.".into();
+                clone::emit_table_done(progress, job, (i + 1) as u64, total, &label, &res, t0.elapsed().as_millis());
                 rep.tables.push(res);
                 continue;
             }
@@ -608,6 +616,7 @@ fn run_inner(spec: &MergeSpec, job: &str, progress: &dyn Fn(Progress), rep: &mut
                 if let Err(e) = clone::drop_target_table(&mut tgt, &spec.tgt_db, &it.tgt_name) {
                     res.status = "gagal".into();
                     res.message = e;
+                    clone::emit_table_done(progress, job, (i + 1) as u64, total, &label, &res, t0.elapsed().as_millis());
                     rep.tables.push(res);
                     continue;
                 }
@@ -634,8 +643,12 @@ fn run_inner(spec: &MergeSpec, job: &str, progress: &dyn Fn(Progress), rep: &mut
                 pending_fks.push((it.tgt_name.clone(), fk, note));
             }
         }
+        clone::emit_table_done(progress, job, (i + 1) as u64, total, &label, &res, t0.elapsed().as_millis());
         rep.tables.push(res);
     }
+
+    db::ensure_alive(&mut src, &sc, None)?;
+    db::ensure_alive(&mut tgt, &tc, Some(&spec.tgt_db))?;
 
     // FK setelah data dari SEMUA sumber masuk: rujukan antar-database yang digabung juga tervalidasi.
     let n = pending_fks.len() as u64;
@@ -687,7 +700,7 @@ mod tests {
             src_conn: "s".into(),
             sources: sources.iter().map(|(d, p)| MergeSource { db: d.to_string(), prefix: p.to_string(), tables: vec![] }).collect(),
             tgt_conn: "t".into(),
-            tgt_db: "iac".into(),
+            tgt_db: "app".into(),
             convert_innodb: true,
             fix_zero_dates: true,
             row_format_dynamic: true,
@@ -700,11 +713,11 @@ mod tests {
 
     #[test]
     fn validate_spec() {
-        assert!(validate(&spec(&[("iac_hrd", "hrd_"), ("iac_acc", "acc_")])).is_ok());
+        assert!(validate(&spec(&[("app_hr", "hr_"), ("app_sales", "sales_")])).is_ok());
         assert!(validate(&spec(&[])).is_err());
         assert!(validate(&spec(&[("a", "x-"), ("b", "")])).unwrap_err().contains("Prefix"));
         assert!(validate(&spec(&[("a", "x_"), ("a", "y_")])).unwrap_err().contains("lebih dari sekali"));
-        let mut s = spec(&[("iac", ""), ("iac_hrd", "hrd_")]);
+        let mut s = spec(&[("app", ""), ("app_hr", "hr_")]);
         assert!(validate(&s).is_ok(), "server berbeda boleh");
         s.tgt_conn = "s".into();
         assert!(validate(&s).unwrap_err().contains("salah satu database sumber"));
@@ -718,30 +731,30 @@ mod tests {
     #[test]
     fn plan_detects_collisions_and_existing() {
         let a = SourceObjects {
-            db: "iac".into(),
+            db: "app".into(),
             prefix: "".into(),
-            tables: vec!["hrd_peg".into(), "kota".into(), "v_x".into()],
+            tables: vec!["hr_emp".into(), "city".into(), "v_x".into()],
             ..Default::default()
         };
         let b = SourceObjects {
-            db: "iac_hrd".into(),
-            prefix: "hrd_".into(),
-            tables: vec!["peg".into(), "cuti".into()],
-            views: vec!["kota".into()],
-            triggers: vec!["peg".into()],
+            db: "app_hr".into(),
+            prefix: "hr_".into(),
+            tables: vec!["emp".into(), "leave".into()],
+            views: vec!["city".into()],
+            triggers: vec!["emp".into()],
             ..Default::default()
         };
         let mut t = TargetState::default();
-        t.tables.insert("hrd_cuti".into(), "BASE TABLE".into());
+        t.tables.insert("hr_leave".into(), "BASE TABLE".into());
         t.tables.insert("v_x".into(), "VIEW".into());
         let p = build_plan(&[a, b], &t, "skip");
         assert!(!p.ok);
         let errs: Vec<&str> = p.issues.iter().filter(|i| i.level == "error").map(|i| i.object.as_str()).collect();
-        assert_eq!(errs.iter().filter(|o| **o == "iac_hrd.peg").count(), 1, "iac.hrd_peg vs iac_hrd.peg; trigger beda namespace: {errs:?}");
-        assert!(errs.contains(&"iac.v_x"), "tabel vs view yang sudah ada: {errs:?}");
-        assert!(!errs.contains(&"iac_hrd.kota"), "view hrd_kota ≠ tabel kota");
-        let cuti = p.items.iter().find(|i| i.name == "cuti").unwrap();
-        assert_eq!((cuti.tgt_name.as_str(), cuti.action.as_str()), ("hrd_cuti", "lewati"));
+        assert_eq!(errs.iter().filter(|o| **o == "app_hr.emp").count(), 1, "app.hr_emp vs app_hr.emp; trigger beda namespace: {errs:?}");
+        assert!(errs.contains(&"app.v_x"), "tabel vs view yang sudah ada: {errs:?}");
+        assert!(!errs.contains(&"app_hr.city"), "view hr_city ≠ tabel city");
+        let leave = p.items.iter().find(|i| i.name == "leave").unwrap();
+        assert_eq!((leave.tgt_name.as_str(), leave.action.as_str()), ("hr_leave", "lewati"));
         assert!(p.issues.iter().any(|i| i.level == "warn" && i.message.contains("1 tabel sudah ada")));
 
         let long = SourceObjects { db: "x".into(), prefix: "p".repeat(60), tables: vec!["tabel".into()], ..Default::default() };

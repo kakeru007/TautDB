@@ -1,95 +1,180 @@
-# ACIDATAMA DB STUDIO
+# TautDB
 
-Aplikasi desktop macOS (Rust + Tauri 2) untuk **manajemen multi-database** (**MariaDB**, **MySQL**, **PostgreSQL**, dan **SQLite**), **upgrade versi MariaDB**, dan **transfer data tanpa rusak**, dengan pemetaan kolom kustom (termasuk multi-kolom) dan verifikasi checksum setelah transfer.
+![License: Apache-2.0](https://img.shields.io/badge/License-Apache--2.0-2E9E48.svg)
+![Built with: Rust & Tauri 2](https://img.shields.io/badge/Built%20with-Rust%20%26%20Tauri%202-EE7D1F.svg)
+![Platform: macOS](https://img.shields.io/badge/Platform-macOS-111111.svg)
+![Engines: MariaDB | MySQL | PostgreSQL | SQLite](https://img.shields.io/badge/Engines-MariaDB%20%C2%B7%20MySQL%20%C2%B7%20PostgreSQL%20%C2%B7%20SQLite-0a66d8.svg)
 
-## Menu
+**TautDB** is an open-source macOS desktop database studio and **lossless migration toolkit** built with **Rust + Tauri 2** for **MariaDB**, **MySQL**, **PostgreSQL**, and **SQLite**.
 
-Audit Upgrade, Clone Database, Gabung Database, Transfer Kustom, Export / Import, dan Laporan dikelompokkan di submenu **Migrasi** pada bar menu atas.
+It combines everyday GUI administration (multi-tab SQL editor, autocomplete, SQL formatter, inline grid editing, JSON/Value Inspector, SSH tunnel, Keychain + Touch ID lock) with a strict, transaction-safe migration engine that verifies every transferred column and row using **CRC32 checksums**.
 
-| Menu | Fungsi |
-| :--- | :--- |
-| **Beranda** | Langkah kerja, status koneksi, laporan terakhir. |
-| **Koneksi** | Simpan profil server sumber/tujuan. Password disimpan di **macOS Keychain**, bukan di file. Enkripsi TLS: **verifikasi penuh** (CA + nama host, CA internal PEM/DER opsional), **verifikasi CA saja**, tanpa verifikasi (ditandai tidak aman), atau mati. Tes koneksi menampilkan versi, `sql_mode`, charset, dan hak akses (`SHOW GRANTS`). Tersedia dialog **🚀 Siapkan Server Tujuan LTS…** untuk membuat konfigurasi *side-by-side* (`docker-compose.yml`, `docker run`, repo resmi OS) dan menjalankan container staging Docker lokal (`ads-lts-*` di `127.0.0.1`). |
-| **Explorer database** | Sidebar kiri di semua halaman: pilih koneksi → database → tabel/view/fungsi/prosedur. Setelah database dipilih, daftar database diciutkan jadi satu baris pemilih (klik atau ⌘⇧D untuk ganti, Esc menutup) agar daftar tabel mendapat ruang penuh; ⌘B menyembunyikan/menampilkan sidebar. Tombol **↻** menyegarkan daftar database & tabel dari server (tabel baru dari luar aplikasi langsung terlihat, tanpa menutup aplikasi); tombol yang sama ada di tiap baris halaman Koneksi. |
-| **DB Designer** | Seperti Navicat: buat/hapus database; buat/ubah/hapus tabel, kolom (tipe, panjang, unsigned, null, default, AI, PK, komentar, urutan), index, foreign key, engine/collation. Pratinjau SQL sebelum dijalankan; perubahan berisiko butuh konfirmasi; tab DDL & Data. Tab **View / Fungsi / Prosedur**: lihat, edit, buat, hapus — disimpan dengan `CREATE OR REPLACE` sehingga definisi yang salah ditolak dan objek lama tetap utuh. Tab **▶ Jalankan** untuk fungsi/prosedur: form parameter (IN/OUT/INOUT), pratinjau semua result set dan nilai OUT; mode **Baca saja** (sesi READ ONLY + ROLLBACK) atau **Auto-commit** dengan konfirmasi. |
-| **SQL Query** | Editor SQL berwarna; **banyak tab query** (⌘T; klik dua kali tab untuk ganti nama, penomoran memakai nomor kosong terkecil; tiap tab punya koneksi, mode, sesi server, dan hasil sendiri), **saran otomatis** saat mengetik (tabel, kolom, alias, kata kunci); jalankan pilihan/semua (⌘↵ / ⇧⌘↵), banyak statement & `DELIMITER`. Mode **Baca saja** (default, READ ONLY), **Transaksi** (Commit/Rollback manual), **Auto-commit**. Statement berisiko (UPDATE/DELETE tanpa WHERE, DROP, TRUNCATE, tabel MyISAM non-transaksional) wajib dikonfirmasi. Query tersimpan & 200 riwayat terakhir disimpan lokal (`queries.json`, `history.json`). **Edit data langsung di grid** (ubah sel, tambah/hapus baris) untuk hasil SELECT satu tabel ber-PRIMARY KEY: satu transaksi, WHERE kunci + nilai lama (deteksi diubah orang lain), strict mode. |
-| **Pengaturan** | **Kunci aplikasi**: Touch ID (atau password login Mac bila Touch ID belum diatur) lewat LocalAuthentication, password aplikasi opsional (PBKDF2 di Keychain, jeda bertingkat bila salah), kunci otomatis saat tidak aktif, ⌃⌘L. Saat terkunci backend menolak semua perintah. Tersedia pula kartu **Jadwal Versi LTS & EOL** untuk memperbarui jadwal rilis LTS dari `endoflife.date` atau URL katalog JSON kustom (atau mengembalikan ke tabel bawaan offline). |
-| **Audit Upgrade** | Hanya membaca. Memeriksa engine non-InnoDB, tanggal `0000-00-00`, tabel tanpa PK, reserved word versi baru, DEFINER yatim, charset lama, versi tujuan < sumber, dan jumlah view/routine/trigger/event. |
-| **Clone Database** | Menyalin struktur & data semua tabel ke server versi baru. Opsional: MyISAM→InnoDB, tanggal 0000→NULL, `ROW_FORMAT=DYNAMIC`, utf8mb4, serta salin view/routine/trigger/event (setelah data; event dibuat DISABLE). Tiap tabel ditransfer dalam 1 transaksi lalu diverifikasi. Foreign key dipasang **setelah** semua data masuk sehingga server ikut memvalidasi integritas referensial. |
-| **Gabung Database** | Menyatukan beberapa database menjadi satu database dengan **prefix per database sumber** (mis. `iac_hrd.peg` → `iac.hrd_peg`). Prefix disarankan otomatis (database induk tanpa prefix, `iac_hrd` → `hrd_`) dan bisa diubah. **Pratinjau pemetaan** memblokir eksekusi bila ada bentrok nama, nama > 64 karakter, atau tabrakan tabel/view di tujuan. Tabel diproses seperti Clone (1 transaksi + verifikasi checksum); nama constraint & tabel rujukan FK ikut diberi prefix, termasuk FK antar-database yang digabung. View & trigger diberi prefix dan rujukan `` `db`.`objek` `` ditulis ulang; badan routine/trigger/event yang menyebut tabel tanpa nama database ditandai PERINGATAN. |
-| **Pemetaan Tersimpan** | Halaman untuk mengelola pemetaan kolom Transfer Kustom yang disimpan di Mac ini (`mappings.json`): cari, lihat rincian per kolom tujuan (sumber, Lookup, Ganti nilai, Kolom terisi pertama, opsi), **ganti nama**, **hapus** setelah konfirmasi, ekspor/impor `.json`, dan **Buka di Transfer Kustom**. |
-| **Transfer Kustom** | Tabel asal → tabel tujuan (**lintas server & lintas jenis database**: MariaDB, MySQL, PostgreSQL, SQLite). Per kolom tujuan bisa diisi dari 1 kolom, **gabungan beberapa kolom** (`CONCAT_WS` dengan pemisah), nilai tetap, NULL, atau **Ekspresi SQL** kustom (mendukung referensi kolom sumber lain seperti `COALESCE(NULLIF(tg2, '0000-00-00'), tgl)` dan `CASE WHEN ...`), ditambah transformasi (TRIM, kosong→NULL, tanggal 0000→NULL, hapus HTML, upper/lower, hapus selain angka, periode MMYYYY↔YYYYMM, **boolean teks Y/N, Ya/Tidak, true/false → 1/0**, potong sesuai panjang kolom) dan opsi **> N karakter → NULL** atau **> N karakter → potong (N)**. Ada filter WHERE, limit, dan mode INSERT / INSERT IGNORE / UPSERT. **Pemetaan tersimpan** (`mappings.json`, ⌘S / ⇧⌘S) menyimpan seluruh pemetaan kolom & opsi transfer agar bisa dimuat ulang kapan saja atau diterapkan ke pasangan tabel lain tanpa mengatur ulang kolom satu per satu. Pemetaan bisa di-**ekspor/impor** sebagai file `.json` untuk cadangan atau dipakai di Mac lain. **Lookup** mengisi kolom dari tabel lain di DB asal atau tujuan (1–2 langkah, bisa dirantai, kunci gabungan), mis. kunci teks atau id lama → `id` baru tabel Laravel. Pencocokan longgar (spasi & huruf diabaikan) atau persis; nilai tak ketemu/ambigu memblokir transfer atau diisi NULL; hasilnya diverifikasi balik per baris. **Ganti nilai** mengganti kode lama dengan nilai baru lewat daftar yang diisi sendiri (mis. kode agama → `islam` untuk enum di kode aplikasi): daftar nilai diambil dari data sumber beserta jumlah barisnya, pencocokan longgar/persis, dan nilai tak terdaftar memblokir, diisi NULL, atau dibiarkan. **Pilih kolom terisi pertama** menyatukan beberapa kolom lama jadi satu (mis. `tgk`/`tgp`/`tph` → `exit_date` berisi tanggal kolom yang terisi dan `exit_type` berisi label kolom itu): urutan = prioritas, NULL/kosong/`0000-00-00` dianggap kosong, baris dengan lebih dari satu kolom terisi memblokir, memakai yang pertama, atau mengikuti **kolom yang Anda akui** per kombinasi (mis. `tgk + tgp` → `tgp`) dari tabel bentrok di Validasi Penuh. **Bantuan perbaikan error (`Perbaiki ▾`) & lewati baris bermasalah**: tiap temuan di Validasi Penuh menjelaskan artinya dan menyediakan aksi 1 klik sesuai jenis masalah (mis. *Isi nilai pengganti (default)…*, *Ambil dari kolom sumber lain (fallback)…*, *Konversi boolean teks (Y/N, Ya/Tidak, true/false → 1/0)*, *Tulis ekspresi SQL kustom…*, *Lewati baris yang bermasalah*, *Hapus selain angka*, *Isi NULL bila terlalu panjang*, *Potong sesuai panjang kolom*, *Tanggal 0000-00-00 → NULL*, *Tambahkan nilai-nilai ini ke daftar*, *Pakai pencocokan persis*) serta tombol **Ke kolom ini**. Baris yang dilewati tidak dimigrasikan (database asal tidak berubah), sisa baris tetap diverifikasi checksum, eksekusi wajib konfirmasi jumlah baris yang dilewati, dan daftarnya bisa disimpan ke CSV (**Simpan daftar (CSV)…**, izin 0600). Lookup punya opsi **Nilai kosong → NULL** agar teks kosong tidak dianggap "tidak ketemu". Pilihan nama kolom dan tabel di editor pemetaan (kolom asal, gabungan, Lookup, Ganti nilai, Kolom terisi) bisa dicari dengan mengetik, begitu juga **+ kolom** dan tabel referensi di DB Designer. |
-| **Export / Import** | **Export** database ke file `.sql` atau `.sql.gz` (pilih tabel; struktur, data, view/routine/trigger/event, opsional `DROP TABLE IF EXISTS`). Data dibaca dalam snapshot `READ ONLY`; FK ditulis sebagai `ALTER TABLE … ADD` setelah semua data; objek program paling akhir (DEFINER dilepas, event DISABLE). Tiap tabel diberi catatan `-- ADS-VERIFY` berisi jumlah baris + checksum per kolom & per baris. File ditulis ke `.part` (izin 0600) lalu di-rename; file lama hanya ditimpa setelah konfirmasi. **Import** file `.sql`/`.sql.gz` (export aplikasi ini, mysqldump, dll.) ke database pilihan secara streaming: **Pratinjau** menampilkan statement berisiko, tabel bentrok, dan statement yang dilewati (`USE`, `CREATE/DROP/ALTER DATABASE`); sesi strict + `foreign_key_checks=1` (strict dipasang lagi bila file mengubah `sql_mode`); statement berisiko butuh konfirmasi yang dicek backend; hasil diverifikasi terhadap checksum di file. Import tidak atomik — gunakan database kosong. |
-| **Panduan** | Panduan lengkap di dalam aplikasi (tombol ? di setiap halaman). |
-| **Laporan** | Setiap audit/clone/gabung/transfer/export/import (termasuk yang gagal) tersimpan sebagai JSON di `~/Library/Application Support/AcidatamaDBStudio/reports/`. |
+---
 
-## Jaminan keamanan data
+## Why TautDB?
 
-1. **Validasi struktur** — kolom tujuan wajib (NOT NULL tanpa default) harus terpetakan; kolom yang dirujuk harus ada; kompatibilitas tipe diperiksa.
-2. **Analisis isi data** dalam snapshot konsisten `READ ONLY` di sumber: NULL ke kolom NOT NULL, data lebih panjang dari kapasitas kolom tujuan, tanggal `0000-00-00`, teks non-angka ke kolom angka. Bila ada **error**, transfer tidak dijalankan.
-3. **Penulisan aman** — sesi tujuan dipaksa `STRICT_ALL_TABLES` dan `foreign_key_checks=1`, sehingga server menolak (bukan memotong diam-diam) data yang tidak valid. Mode atomik (default) = 1 transaksi; error di baris mana pun berarti **ROLLBACK** total. Kedua sesi memakai `time_zone='+00:00'` agar nilai TIMESTAMP tidak bergeser.
-4. **Verifikasi** — jumlah baris, checksum CRC32 per kolom, dan checksum per baris (semua kolom) dihitung di sumber (pada snapshot yang sama) dan di tujuan, lalu dibandingkan. Hasilnya `TERVERIFIKASI`, `TERVERIFIKASI_KONVERSI` (beda hanya pada kolom yang dikonversi tipe), `JUMLAH_SAJA` (tujuan tidak kosong / UPSERT), atau `TIDAK_COCOK`.
-5. Operasi destruktif (kosongkan tabel tujuan, DROP tabel saat clone, statement berisiko di file import, menimpa file export) butuh centang konfirmasi eksplisit, dan backend menolaknya tanpa flag konfirmasi.
+Most lightweight GUIs stop at ad-hoc queries, while bulk migration tools silently truncate strings, shift `TIMESTAMP` timezones, or leave partial rows behind on error. TautDB is built around **strict verification + zero silent data loss**:
 
-Batasan: user & hak akses (GRANT) tidak ikut disalin — buat ulang di server baru. Aplikasi tidak mengganti versi server itu sendiri (butuh akses ke mesin server); upgrade dilakukan side-by-side ke server versi baru. Untuk tabel sumber MyISAM tidak ada snapshot konsisten, jadi hentikan penulisan ke tabel asal selama transfer (aplikasi menampilkan peringatan ini).
+- **Lossless Migration Engine**: Reads sources inside a consistent `READ ONLY` snapshot, runs full preflight content validation (`NULL` into `NOT NULL`, length overflow, invalid `0000-00-00` dates, non-numeric text into numeric columns), writes with `STRICT_ALL_TABLES` + `time_zone='+00:00'` inside an atomic transaction (automatic `ROLLBACK` on any failure), and verifies every column and row via canonical **CRC32 checksums** (`TERVERIFIKASI`).
+- **Fast & Resilient Half-Duplex Streaming**: Uses O(N) keyset chunked reads (`chunk_size_for_col_kinds`) and capped batch packets (`≤ 2,000` parameters / `≤ 2 MB`) with `TCP keepalive` and automatic session reconnection — avoiding virtual-socket/VM backpressure stalls (verified on Kiri `v0.3.0`) while reaching up to **116,803 rows/s** *with full atomic transactions and CRC32 checksum verification enabled*.
+- **Native macOS Studio Footprint**: Pure Rust backend + zero-bundler HTML/CSS/JS frontend (`Tauri 2`), no Electron runtime overhead.
+- **Security First**:
+  - Database passwords & SSH passphrases stored in **macOS Keychain** (never plaintext JSON).
+  - App lock via **macOS Touch ID / LocalAuthentication** (plus optional PBKDF2 fallback password with tiered lockout).
+  - Built-in **OpenSSH Tunnel** (`Private Key`, `Password via SSH_ASKPASS`, or `ssh-agent` / `~/.ssh/config`).
+  - **Backend-enforced Read-Only mode** (`store::require_writable`) on production/replica profiles.
+  - Explicit confirmation gates enforced on the backend for destructive actions (`DROP`, `TRUNCATE`, overwrite, risky SQL imports).
+- **Thoughtful Daily UX**:
+  - Navicat-style **Connection Groups**, marker colors, tags, and pointer drag-and-drop.
+  - Side-by-side **LTS Target Provisioner** (Docker container runner + `docker-compose.yml` + `docker run` + OS repo guides) with **1-click upgrade workflow shortcuts** across Provision → Audit → Clone → Schema Diff.
+  - Multi-tab **SQL Editor** with schema autocomplete (`⌃Space`), **SQL Formatter** (`⇧⌘F`), multi-statement & `DELIMITER` support.
+  - Inline **Data Grid Editor** with old-value optimistic concurrency checks + **Value / JSON Inspector** drawer.
+  - Instant **Bilingual UI (`EN | ID`)** and **2-bar progress overlay** (overall + per-table progress, step pills, live stopwatch, and server heartbeat).
 
-## Build & jalankan
+---
 
-Butuh Rust (`rustup`) dan Tauri CLI (`cargo install tauri-cli --version "^2" --locked`).
+## Engine Feature Matrix
+
+TautDB supports 4 engines natively and is transparent about which features are cross-engine vs. MariaDB/MySQL-specific (`Engine::capabilities()`):
+
+| Feature | MariaDB | MySQL | PostgreSQL | SQLite | Notes |
+| :--- | :---: | :---: | :---: | :---: | :--- |
+| **Connections, Groups, Colors, Tags & Read-Only Lock** | ✅ | ✅ | ✅ | ✅ (local) | Keychain secret storage & backend write guardrails. |
+| **TLS Modes & Native OpenSSH Tunnel** | ✅ | ✅ | ✅ | — | Full verify (`CA + host`), CA-only, insecure warning, or off. |
+| **Explorer, Table Data Browser & Inline Grid Edit** | ✅ | ✅ | ✅ | ✅ | Includes PK-checked updates, `+ Row`, `Delete`, and **Value/JSON Inspector**. |
+| **Multi-Tab SQL Query, Autocomplete & Formatter (`⇧⌘F`)** | ✅ | ✅ | ✅ | ✅ | Safe **Read-Only**, manual **Transaction**, or **Auto-Commit** modes. |
+| **Custom Transfer & Batch Pipelines (6-Way Cross-Engine)** | ✅ | ✅ | ✅ | ✅ | `1:1`, multi-column concat, SQL expressions, `LEFT JOIN`, 1–2 hop **Lookup**, **ValueMap**, **First-Filled**, transforms (`0000-00-00 → NULL`, bool text → `1/0`), `INSERT` / `INSERT IGNORE` / `UPSERT`, canonical CRC32 verification. |
+| **CSV & Excel (`.xlsx`) Export / Import** | ✅ | ✅ | ✅ | ✅ | Column mapping import & streaming export. |
+| **Side-by-Side LTS Target Provisioner** | ✅ | ✅ | ✅ | — | Local Docker staging launcher + Compose/OS guides + EOL/LTS catalog. |
+| **Upgrade Readiness Audit** | ✅ | ✅ | ❌ | ❌ | Detects MyISAM/Aria, `0000-00-00` dates, missing PKs, reserved words, orphan `DEFINER`s, legacy charsets, and version downgrade checks. |
+| **Full Database Clone (Upgrade) & Multi-DB Merge (Prefix)** | ✅ | ✅ | ❌ | ❌ | `MariaDB ↔ MySQL`: DDL adaptation (`MyISAM → InnoDB`, `AUTO_INCREMENT` key auto-fix for Error `1075`, `utf8mb4`, `ROW_FORMAT=DYNAMIC`), atomic table copy, deferred Foreign Keys, and views/routines/triggers/events (`DISABLED`). |
+| **Schema Diff & Sync, Visual DB Designer, SQL Dump/Import, Global Find, Server Monitor** | ✅ | ✅ | ❌ | ❌ | Tailored for MariaDB/MySQL `information_schema` & `SHOW FULL PROCESSLIST`. |
+
+> **Cross-Engine Note (`MariaDB / MySQL ↔ PostgreSQL ↔ SQLite`)**: Cross-engine migration uses **Custom Transfer** and **Batch Pipelines** into existing target tables (with preflight validation and canonical CRC32 checksum verification), while automated DDL creation (`Clone Database` / `Merge Databases`) targets `MariaDB ↔ MySQL` upgrades.
+
+---
+
+## Reproducible 6-Way Live Benchmarks
+
+All benchmarks below were executed with `--release` (`cargo test --release`) against live Docker containers (**MariaDB 11.8.9**, **MySQL 8.4.13**, and **PostgreSQL 17.12**).
+
+Every reported timing is **end-to-end wall-clock time** and includes:
+- Read-only snapshot / source read with half-duplex keyset chunking
+- Batched atomic writes (`START TRANSACTION` / `BEGIN` … `COMMIT`)
+- Full canonical **CRC32 column & row checksum verification** (`TERVERIFIKASI`)
+
+**Test Machine & Environment:**
+- **Hardware**: Apple M4 (10 Cores) · 16 GB RAM
+- **OS**: macOS 27.2.1 (`arm64`)
+- **Toolchain**: `rustc 1.99.1 (58cf8f9c3 2026-10-13)`
+- **Container Runtime**: Kiri `v0.3.0` (`mariadb:11`, `mysql:8.4`, `postgres:17-alpine`)
+- **Dataset**: 8-column `bench_orders` table (`INT PK`, `VARCHAR(24)`, UTF-8 + emoji `VARCHAR(80)`, `DECIMAL(12,2)`, `TINYINT(1)`/`BOOLEAN`, `DATE`, `DATETIME`/`TIMESTAMPTZ`, `TEXT` JSON payload, ~230 bytes/row)
+
+### 10,000 Rows (All 8 Scenarios Completed in `1.36 s` Total)
+
+| Direction | Mode | Rows | Duration | Throughput | Verdict |
+| :--- | :--- | ---: | ---: | ---: | :--- |
+| MariaDB 11 → MySQL 8.4 | Clone DDL + Data | 10,000 | 0.15 s | 65,633 rows/s | `TERVERIFIKASI` |
+| MySQL 8.4 → MariaDB 11 | Clone DDL + Data | 10,000 | 0.13 s | 79,940 rows/s | `TERVERIFIKASI` |
+| MariaDB 11 → MySQL 8.4 | Direct Transfer | 10,000 | 0.12 s | 80,309 rows/s | `TERVERIFIKASI` |
+| MySQL 8.4 → MariaDB 11 | Direct Transfer | 10,000 | 0.10 s | **103,757 rows/s** | `TERVERIFIKASI` |
+| MariaDB 11 → PostgreSQL 17 | Cross-Engine | 10,000 | 0.26 s | 39,052 rows/s | `TERVERIFIKASI` |
+| PostgreSQL 17 → MariaDB 11 | Cross-Engine | 10,000 | 0.10 s | 97,291 rows/s | `TERVERIFIKASI` |
+| MySQL 8.4 → PostgreSQL 17 | Cross-Engine | 10,000 | 0.24 s | 41,960 rows/s | `TERVERIFIKASI` |
+| PostgreSQL 17 → MySQL 8.4 | Cross-Engine | 10,000 | 0.12 s | 81,768 rows/s | `TERVERIFIKASI` |
+
+### 50,000 Rows (400,000 Rows Total Across 8 Scenarios in `5.61 s`)
+
+| Direction | Mode | Rows | Duration | Throughput | Verdict |
+| :--- | :--- | ---: | ---: | ---: | :--- |
+| MariaDB 11 → MySQL 8.4 | Clone DDL + Data | 50,000 | 0.60 s | 83,023 rows/s | `TERVERIFIKASI` |
+| MySQL 8.4 → MariaDB 11 | Clone DDL + Data | 50,000 | 0.47 s | 106,758 rows/s | `TERVERIFIKASI` |
+| MariaDB 11 → MySQL 8.4 | Direct Transfer | 50,000 | 0.51 s | 98,638 rows/s | `TERVERIFIKASI` |
+| MySQL 8.4 → MariaDB 11 | Direct Transfer | 50,000 | 0.44 s | 114,839 rows/s | `TERVERIFIKASI` |
+| MariaDB 11 → PostgreSQL 17 | Cross-Engine | 50,000 | 1.26 s | 39,829 rows/s | `TERVERIFIKASI` |
+| PostgreSQL 17 → MariaDB 11 | Cross-Engine | 50,000 | 0.43 s | **116,803 rows/s** | `TERVERIFIKASI` |
+| MySQL 8.4 → PostgreSQL 17 | Cross-Engine | 50,000 | 1.18 s | 42,285 rows/s | `TERVERIFIKASI` |
+| PostgreSQL 17 → MySQL 8.4 | Cross-Engine | 50,000 | 0.55 s | 91,618 rows/s | `TERVERIFIKASI` |
+
+### Reproduce Benchmarks & 6-Way Simulation Locally
 
 ```bash
-cd acidatama-db-studio/src-tauri
-cargo tauri dev        # jalankan dalam mode pengembangan
-cargo tauri build      # hasil: target/release/bundle/macos/*.app dan bundle/dmg/*.dmg
-../scripts/build-signed.sh   # build rilis bertanda tangan sertifikat lokal (lihat CONTRIBUTING.md → Rilis)
+# 6-way edge-case simulation (UTF-8 emoji, JSON, zero-date -> NULL, BLOB/BYTEA, FK, UPSERT, SQLite, Pipeline)
+./scripts/simulate-6way.sh
+
+# Full 10k & 50k --release benchmark across MariaDB 11, MySQL 8.4, and PostgreSQL 17
+./scripts/benchmark-6way.sh
+
+# Custom row counts (up to 100,000 rows per direction)
+BENCH_SIZES="10000 50000 100000" ./scripts/benchmark-6way.sh
 ```
 
-**Dialog izin Keychain:** build biasa memakai tanda tangan ad-hoc yang berubah setiap build, sehingga macOS menanyakan izin Keychain lagi setiap versi baru. DMG rilis ditandatangani sertifikat tetap: pilih **Always Allow** sekali, dan versi berikutnya tidak ditanya lagi.
+---
 
-**Izin Local Network (macOS 15+):** saat pertama kali konek ke server LAN (mis. `192.168.1.10`), macOS menampilkan dialog izin. Pilih *Allow*. Bila ditolak, koneksi gagal dengan `No route to host (os error 65)` walaupun server bisa di-ping dari Terminal. Aktifkan ulang di *System Settings → Privacy & Security → Local Network*. `Info.plist` berisi `NSLocalNetworkUsageDescription`, dan `bundle.macOS.signingIdentity = "-"` membuat identifier tanda tangan tetap `id.acidatama.dbstudio`, sehingga izin tidak hilang setiap kali build ulang.
+## Data Safety Guarantees
 
-Frontend berupa HTML/CSS/JS biasa di `ui/` (tanpa build step, memakai `window.__TAURI__`).
+1. **Structural Preflight**: Ensures non-nullable target columns without defaults are mapped and types are compatible before touching data.
+2. **Content Analysis (`READ ONLY` Snapshot)**: Scans for `NULL` → `NOT NULL` violations, string truncation overflows, `0000-00-00` dates, and non-numeric strings into numeric targets. Any `error`-level finding blocks execution with 1-click fixes (`Perbaiki ▾`).
+3. **Strict Transactional Writes**: Forces strict SQL mode, `foreign_key_checks=1`, and UTC (`+00:00`) session timezone; any batch error triggers a full `ROLLBACK`.
+4. **Canonical Checksum Verification**: Compares row counts and per-column / per-row CRC32 checksums across identical snapshots (`TERVERIFIKASI`, `TERVERIFIKASI_KONVERSI`, `JUMLAH_SAJA`, or `TIDAK_COCOK`).
+5. **Audit Reports**: Every audit, clone, merge, transfer, export, and import saves a structured JSON report under `~/Library/Application Support/TautDB/reports/`.
 
-## Test
+*(Note: Server users and `GRANT` privileges are intentionally not copied during upgrade cloning; MyISAM source tables do not support MVCC snapshots and warn users to pause writes during transfer.)*
 
-Test UI end-to-end (Playwright) menjalankan backend asli lewat bridge HTTP khusus test (`examples/ui_bridge.rs`, tidak ikut ter-bundle; password hanya di memori):
+---
+
+## Build & Run
+
+Requires **Rust** (`rustup`) and **Tauri CLI v2** (`cargo install tauri-cli --version "^2" --locked`). The frontend in `ui/` uses plain HTML/CSS/JS with no build step.
 
 ```bash
-cd src-tauri && cargo run --example ui_bridge -- 1430 &        # lalu, dengan container test di atas berjalan:
-PLAYWRIGHT_CORE=/path/ke/node_modules/playwright-core CHROME_PATH=/path/ke/chrome node ../tests/ui.test.js
+cd src-tauri
+cargo tauri dev              # Run in development mode
+cargo tauri build            # Build .app and .dmg in target/release/bundle/macos/
+../scripts/build-signed.sh   # Signed macOS release build (keeps Keychain & Local Network identity)
 ```
 
+---
+
+## Testing
 
 ```bash
-cd acidatama-db-studio/src-tauri
-cargo test                         # unit test
+# Offline unit tests & strict lints
+cd src-tauri
+cargo fmt --check
+cargo clippy --offline --all-targets --locked -- -D warnings
+cargo test --offline --all-targets --locked -- --test-threads=1
 
-# Integration test terhadap MariaDB sungguhan (10.1.38 -> 11.4):
+# MariaDB 10.1 -> 11.4 integration suite (src/it_tests.rs)
 docker run -d --name ads_test_src101 -e MYSQL_ROOT_PASSWORD=testpw -p 127.0.0.1:3391:3306 mariadb:10.1.38
 docker run -d --name ads_test_tgt114 -e MARIADB_ROOT_PASSWORD=testpw -p 127.0.0.1:3392:3306 mariadb:11.4
 ADS_IT=1 ADS_SRC=127.0.0.1:3391 ADS_TGT=127.0.0.1:3392 ADS_PW=testpw cargo test -- --test-threads=1 --nocapture
+
+# End-to-end UI tests (Playwright against examples/ui_bridge.rs)
+cd src-tauri && cargo run --example ui_bridge -- 1430 &
+PLAYWRIGHT_CORE=/path/to/node_modules/playwright-core CHROME_PATH=/path/to/chrome node ../tests/ui.test.js
 ```
 
-Test TLS (`it_tls_modes`) butuh `ADS_TLS_DIR` berisi `ca.pem`/`other-ca.pem` dan dua server MariaDB ber-TLS di port 3393 (sertifikat untuk 127.0.0.1) & 3394 (sertifikat untuk nama host lain).
+---
 
-Integration test (`src/it_tests.rs`) mencakup audit, clone MyISAM/latin1 dengan zero date + BLOB + FK, transfer multi-kolom, pemblokiran data yang akan terpotong atau NULL, ROLLBACK atomik saat duplikat di tengah transfer, deteksi perubahan data oleh trigger di tujuan, INSERT IGNORE, salin view/routine/trigger/event (dependensi, DEFINER yatim, event DISABLE), gabung dua database dengan prefix (bentrok nama memblokir, FK lintas database, view/trigger berprefix), lookup Transfer Kustom (teks/id lama → id baru, rantai asal→tujuan, kunci gabungan, nilai tak ketemu/ambigu memblokir, mode NULL), ganti nilai (kode → enum kode aplikasi, nilai tak terdaftar, daftar nilai per byte), pilih kolom terisi pertama (3 kolom tanggal → jenis + tanggal, tanggal nol dianggap kosong, baris bentrok), BLOB ±40 MB melewati `max_allowed_packet`, dan detail server/siklus hidup versi. Test ini memakai registry koneksi di memori dan folder temp, jadi tidak menyentuh Keychain.
+## Project Structure (`src-tauri/src/`)
 
-## Struktur kode (`src-tauri/src/`)
+- `lib.rs` — Unified Tauri + test-bridge command `dispatch()`, progress event bus, and exclusive write-job guard.
+- `driver/` — Engine dialect & capability abstraction (`mod.rs`), PostgreSQL driver (`pg.rs`), SQLite driver (`sqlite.rs`).
+- `db.rs` — MariaDB/MySQL connection pooling, session keepalive/timeouts, metadata inspection, and strict mode.
+- `ssh.rs` — Native OpenSSH tunnel manager (`LocalForward`, `SSH_ASKPASS`, key/agent auth, cleanup on exit).
+- `store.rs` — Connection profiles (groups, marker colors, tags, `read_only`), macOS Keychain storage, and JSON reports.
+- `lock.rs` — macOS Touch ID (`LocalAuthentication`), PBKDF2 app password, idle auto-lock.
+- `transfer.rs` — MySQL/MariaDB fast path with O(N) half-duplex keyset chunking, preflight analysis, `Prepared` SQL expressions, and CRC32 verification.
+- `xtransfer.rs` — 6-way cross-engine streaming (`MariaDB ↔ MySQL ↔ PostgreSQL ↔ SQLite`) & canonical CRC32 checksum engine.
+- `clone.rs` & `merge.rs` — DDL adaptation, MyISAM → InnoDB, `ERROR 1075` auto-increment fix, deferred FK attachment, and prefix-based database consolidation.
+- `audit.rs` & `lifecycle.rs` — Upgrade compatibility scanner & LTS/EOL catalog (`endoflife.date` + offline fallback).
+- `provision.rs` — Side-by-side LTS staging generator (`docker-compose.yml`, `docker run`, OS repos) & local Docker manager.
+- `query.rs`, `grid.rs`, `designer.rs`, `objects.rs`, `objcopy.rs` — SQL editor/execution, safe inline grid edits, visual table designer, views/routines/triggers/events.
+- `diff.rs`, `find.rs`, `monitor.rs`, `dump.rs`, `tabular.rs`, `pipeline.rs`, `serverinfo.rs` — Schema diff/sync, cross-table search, process monitor, `.sql`/`.sql.gz` dump/import, CSV/Excel `.xlsx`, and batch pipelines.
 
-- `lib.rs` — `dispatch()` semua command (dipakai Tauri `call` & bridge test), event `progress`, pembatas 1 job tulis.
-- `query.rs` — pemecah statement (DELIMITER), klasifikasi risiko, sesi per editor (read/tx/auto), cek engine non-transaksional, query tersimpan & riwayat.
-- `objects.rs` — View/Function/Procedure: daftar, SHOW CREATE, simpan via CREATE OR REPLACE, rename, drop; jalankan routine (parameter, result set, OUT) dengan mode baca saja/auto-commit.
-- `grid.rs` — syarat bisa-edit dari metadata kolom (satu tabel, kunci, bukan JOIN/VIEW/agregat), penerapan perubahan bertransaksi.
-- `lock.rs` — kunci aplikasi (LocalAuthentication, password PBKDF2, rate limit), pengaturan `settings.json`.
-- `designer.rs` — muat struktur, diff → CREATE/ALTER, validasi input, eksekusi strict.
-- `store.rs` — profil koneksi (`engine`, JSON) + Keychain, penyimpanan laporan.
-- `driver/` — abstraksi engine & dialek SQL (`mod.rs`), driver PostgreSQL (`pg.rs`), dan driver SQLite (`sqlite.rs`).
-- `db.rs` — koneksi MariaDB/MySQL, quoting, metadata `information_schema`, strict mode.
-- `audit.rs` — audit kompatibilitas upgrade.
-- `transfer.rs` — pemetaan → SQL, preflight/analisis, eksekusi batch, verifikasi checksum.
-- `clone.rs` — penyesuaian DDL (FK dilepas lalu dipasang ulang) dan clone per tabel.
-- `dump.rs` — export ke file `.sql`/`.sql.gz` (snapshot, FK terakhir, catatan checksum) dan import streaming (pembaca statement DELIMITER-aware, strict, konfirmasi statement berisiko, verifikasi).
-- `objcopy.rs` — salin view/routine/trigger/event setelah data (opsional dengan prefix nama).
-- `merge.rs` — gabung beberapa database ke satu database: pemetaan prefix, deteksi bentrok, penulisan ulang nama di DDL/FK/view/trigger.
-- `lifecycle.rs` — tabel EOL/LTS MariaDB & MySQL dan penilaian urgensi upgrade.
-- `serverinfo.rs` — detail server untuk panel Koneksi.
+---
+
+## License
+
+Licensed under the **Apache License, Version 2.0** — see [LICENSE](./LICENSE).

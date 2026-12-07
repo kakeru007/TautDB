@@ -423,9 +423,18 @@ pub fn plan(req: &ProvisionReq) -> Result<ProvisionPlan, String> {
     })
 }
 
+fn docker_bin() -> &'static str {
+    for p in ["/usr/local/bin/docker", "/opt/homebrew/bin/docker", "/Applications/Docker.app/Contents/Resources/bin/docker"] {
+        if std::path::Path::new(p).is_file() {
+            return p;
+        }
+    }
+    "docker"
+}
+
 /// Periksa ketersediaan Docker CLI/daemon lokal beserta container berawalan `ads-lts-`.
 pub fn docker_status() -> DockerStatus {
-    let ver = Command::new("docker").args(["version", "--format", "{{.Server.Version}}"]).output();
+    let ver = Command::new(docker_bin()).args(["version", "--format", "{{.Server.Version}}"]).output();
     let out = match ver {
         Ok(o) => o,
         Err(e) => {
@@ -451,7 +460,7 @@ pub fn docker_status() -> DockerStatus {
         };
     }
     let server_version = String::from_utf8_lossy(&out.stdout).trim().to_string();
-    let ps = Command::new("docker")
+    let ps = Command::new(docker_bin())
         .args(["ps", "-a", "--filter", "name=^/ads-lts-", "--format", "{{.Names}}\t{{.Image}}\t{{.Status}}\t{{.Ports}}"])
         .output();
     let mut containers = Vec::new();
@@ -487,7 +496,7 @@ fn generate_password() -> String {
 }
 
 fn docker_cleanup_with_logs(container_name: &str) -> String {
-    let logs = Command::new("docker")
+    let logs = Command::new(docker_bin())
         .args(["logs", "--tail", "30", container_name])
         .output()
         .ok()
@@ -497,12 +506,12 @@ fn docker_cleanup_with_logs(container_name: &str) -> String {
             format!("{stdout}{stderr}").trim().to_string()
         })
         .unwrap_or_default();
-    let _ = Command::new("docker").args(["rm", "-f", container_name]).output();
+    let _ = Command::new(docker_bin()).args(["rm", "-f", container_name]).output();
     logs
 }
 
 fn container_is_running(container_name: &str) -> bool {
-    Command::new("docker")
+    Command::new(docker_bin())
         .args(["inspect", "-f", "{{.State.Running}}", container_name])
         .output()
         .ok()
@@ -511,9 +520,21 @@ fn container_is_running(container_name: &str) -> bool {
         .unwrap_or(false)
 }
 
+fn staging_engine_args(eng: Engine) -> &'static [&'static str] {
+    match eng {
+        Engine::MariaDb | Engine::MySql => {
+            &["--max-allowed-packet=134217728", "--performance-schema=OFF", "--skip-log-bin", "--innodb-flush-log-at-trx-commit=2"]
+        }
+        Engine::Postgres | Engine::Sqlite => &[],
+    }
+}
+
 /// Jalankan container staging LTS lokal via Docker Desktop, tunggu hingga siap dikoneksi,
 /// dan opsional simpan profil koneksinya (peran `target`, lingkungan `staging`).
-pub fn docker_start(req: &DockerStartReq) -> Result<DockerStartResult, String> {
+pub fn docker_start(req: &DockerStartReq, emit: &dyn Fn(crate::transfer::Progress)) -> Result<DockerStartResult, String> {
+    let report = |done: u64, total: u64, msg: String| {
+        emit(crate::transfer::Progress { job: String::new(), stage: "provision".into(), done, total, message: msg });
+    };
     let s = resolve_spec(&req.engine, req.version.as_deref(), req.port, req.container_name.as_deref(), req.db_name.as_deref())?;
     let st = docker_status();
     if !st.available {
@@ -524,6 +545,18 @@ pub fn docker_start(req: &DockerStartReq) -> Result<DockerStartResult, String> {
     }
     ensure_port_free(s.port)?;
 
+    let has_img = Command::new(docker_bin()).args(["image", "inspect", &s.image]).output().map(|o| o.status.success()).unwrap_or(false);
+    if !has_img {
+        report(0, 0, format!("Mengunduh image Docker {} (pertama kali ±400–600 MB, mohon tunggu)…", s.image));
+        let pull =
+            Command::new(docker_bin()).args(["pull", &s.image]).output().map_err(|e| format!("Gagal mengunduh image {}: {e}", s.image))?;
+        if !pull.status.success() {
+            let stderr = String::from_utf8_lossy(&pull.stderr).trim().to_string();
+            return Err(format!("Gagal mengunduh image `{}`: {stderr}", s.image));
+        }
+    }
+
+    report(0, 90, format!("Menjalankan container `{}` di 127.0.0.1:{}…", s.container_name, s.port));
     let password = generate_password();
     let port_map = format!("127.0.0.1:{}:{}", s.port, s.container_port);
     let mut args = vec!["run".to_string(), "-d".to_string(), "--name".to_string(), s.container_name.clone(), "-p".to_string(), port_map];
@@ -540,8 +573,9 @@ pub fn docker_start(req: &DockerStartReq) -> Result<DockerStartResult, String> {
         Engine::Sqlite => unreachable!(),
     }
     args.push(s.image.clone());
+    args.extend(staging_engine_args(s.eng).iter().map(|flag| (*flag).to_string()));
 
-    let run = Command::new("docker").args(&args).output().map_err(|e| format!("Gagal menjalankan docker run: {e}"))?;
+    let run = Command::new(docker_bin()).args(&args).output().map_err(|e| format!("Gagal menjalankan docker run: {e}"))?;
     if !run.status.success() {
         let stderr = String::from_utf8_lossy(&run.stderr).trim().to_string();
         return Err(format!("Gagal memulai container `{}`: {stderr}", s.container_name));
@@ -567,9 +601,11 @@ pub fn docker_start(req: &DockerStartReq) -> Result<DockerStartResult, String> {
         tls_ca: String::new(),
         role: "target".into(),
         env: "staging".into(),
+        ..Default::default()
     };
 
-    let deadline = Instant::now() + Duration::from_secs(60);
+    let started = Instant::now();
+    let deadline = started + Duration::from_secs(90);
     let mut last_err;
     let server_info = loop {
         match driver::test_connection(&conn) {
@@ -584,17 +620,20 @@ pub fn docker_start(req: &DockerStartReq) -> Result<DockerStartResult, String> {
                 if logs.is_empty() { String::new() } else { format!("\nLog terakhir:\n{logs}") }
             ));
         }
+        let elapsed = started.elapsed().as_secs().min(90);
         if Instant::now() >= deadline {
             let logs = docker_cleanup_with_logs(&s.container_name);
             return Err(format!(
-                "Batas waktu 60 detik menunggu container `{}` siap ({last_err}).{}",
+                "Batas waktu 90 detik menunggu container `{}` siap ({last_err}).{}",
                 s.container_name,
                 if logs.is_empty() { String::new() } else { format!("\nLog terakhir:\n{logs}") }
             ));
         }
+        report(elapsed, 90, format!("Menunggu {} {} siap menerima koneksi ({elapsed}/90 dtk)…", s.label, s.version));
         std::thread::sleep(Duration::from_millis(1500));
     };
 
+    report(90, 90, "Container siap & menyimpan profil koneksi…".into());
     let save_conn = req.save_connection.unwrap_or(true);
     let saved_connection = if save_conn { Some(store::save(conn)?) } else { None };
 
@@ -614,7 +653,7 @@ pub fn docker_start(req: &DockerStartReq) -> Result<DockerStartResult, String> {
 /// Hentikan dan hapus container staging LTS milik aplikasi (`ads-lts-*`).
 pub fn docker_stop(container_name: &str) -> Result<String, String> {
     let clean = validate_container_name(container_name)?;
-    let out = Command::new("docker").args(["rm", "-f", &clean]).output().map_err(|e| format!("Gagal menjalankan docker rm: {e}"))?;
+    let out = Command::new(docker_bin()).args(["rm", "-f", &clean]).output().map_err(|e| format!("Gagal menjalankan docker rm: {e}"))?;
     if !out.status.success() {
         let stderr = String::from_utf8_lossy(&out.stderr).trim().to_string();
         return Err(format!("Gagal menghentikan container `{clean}`: {stderr}"));
@@ -667,5 +706,13 @@ mod tests {
         assert!(validate_db_name("123bad").is_err());
         assert!(validate_db_name("db;drop").is_err());
         assert!(validate_db_name("migrasi_lts").is_ok());
+
+        let mysql_flags = staging_engine_args(Engine::MySql);
+        assert!(mysql_flags.contains(&"--max-allowed-packet=134217728"));
+        assert!(mysql_flags.contains(&"--performance-schema=OFF"));
+        assert!(mysql_flags.contains(&"--skip-log-bin"));
+        assert!(mysql_flags.contains(&"--innodb-flush-log-at-trx-commit=2"));
+        assert_eq!(staging_engine_args(Engine::MariaDb), mysql_flags);
+        assert!(staging_engine_args(Engine::Postgres).is_empty());
     }
 }

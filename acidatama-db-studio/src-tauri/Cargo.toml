@@ -1,12 +1,13 @@
 [package]
-name = "acidatama-db-studio"
+name = "tautdb"
 version = "1.9.0"
-description = "ACIDATAMA DB STUDIO — MariaDB designer, SQL query, version upgrade & lossless data transfer (macOS, Rust + Tauri)"
-authors = ["Acidatama Engineering"]
+description = "TautDB — Fast desktop SQL studio & lossless database migration toolkit (MariaDB, MySQL, PostgreSQL, SQLite)"
+license = "Apache-2.0"
+authors = ["TautDB Contributors"]
 edition = "2021"
 
 [lib]
-name = "acidatama_db_studio_lib"
+name = "tautdb_lib"
 path = "src/lib.rs"
 
 [build-dependencies]

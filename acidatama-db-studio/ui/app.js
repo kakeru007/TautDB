@@ -1,7 +1,7 @@
 'use strict';
 
 /* =====================================================================
-   Acidatama DB Studio — frontend
+   TautDB — frontend
    Semua perintah ke backend lewat api(cmd, args) → command Tauri "call".
    ===================================================================== */
 
@@ -129,23 +129,108 @@ function enhanceCombo(sel, opts = {}) {
   function stopTracking() { window.removeEventListener('scroll', place, true); window.removeEventListener('resize', place); }
   if (opts.fixed) list.classList.add('fixed');
 
-  const placeholder = () => [...sel.options].find((o) => o.value === '')?.text || 'Pilih…';
+  const tStr = (k, vars, fb) => (typeof window.t === 'function' ? window.t(k, vars) : fb);
+  const isConn = sel.classList.contains('conn-select');
+  const colorClasses = ['c-red', 'c-orange', 'c-amber', 'c-green', 'c-blue', 'c-purple', 'c-slate'];
+  const activeDot = isConn ? document.createElement('span') : null;
+  if (activeDot) {
+    activeDot.className = 'combo-active-dot';
+    activeDot.hidden = true;
+    wrap.insertBefore(activeDot, input);
+  }
+  const expandedGroups = new Set();
+  let visibleItems = [];
+  const placeholder = () => [...sel.options].find((o) => o.value === '')?.text || tStr('common.choose', null, 'Pilih…');
   const sync = () => {
     const o = sel.selectedOptions[0];
     input.value = o && o.value !== '' ? o.text : '';
     input.placeholder = placeholder();
     input.disabled = sel.disabled || sel.options.length === 0 || (sel.options.length === 1 && sel.options[0].value === '');
+    if (isConn && activeDot) {
+      activeDot.classList.remove(...colorClasses);
+      const col = o && o.value !== '' ? (o.dataset.color || '') : '';
+      if (col) {
+        activeDot.classList.add('c-' + col);
+        activeDot.hidden = false;
+        input.classList.add('has-conn-dot');
+      } else {
+        activeDot.hidden = true;
+        input.classList.remove('has-conn-dot');
+      }
+    }
   };
   const render = (all) => {
     const qv = all ? '' : input.value.toLowerCase().trim();
-    items = [...sel.options].filter((o) => o.value !== '' && (!qv || o.text.toLowerCase().includes(qv)));
+    items = [...sel.options].filter((o) => {
+      if (o.value === '') return false;
+      if (!qv) return true;
+      const grp = o.parentElement?.tagName === 'OPTGROUP' ? (o.parentElement.label || '') : '';
+      return o.text.toLowerCase().includes(qv) || grp.toLowerCase().includes(qv);
+    });
     const shown = items.slice(0, 400);
-    list.innerHTML = shown.length
-      ? shown.map((o, i) => `<div class="combo-item ${o.value === sel.value ? 'sel' : ''} ${i === hl ? 'hl' : ''}" data-i="${i}" title="${esc(o.text)}">${esc(o.text)}</div>`).join('') +
-        (items.length > 400 ? `<div class="combo-empty">…${fmt(items.length - 400)} lagi — ketik untuk mempersempit</div>` : '')
-      : '<div class="combo-empty">Tidak ada yang cocok</div>';
+    if (!shown.length) {
+      visibleItems = [];
+      list.innerHTML = `<div class="combo-empty">${esc(tStr('common.no_match', null, 'Tidak ada yang cocok'))}</div>`;
+      return;
+    }
+
+    if (isConn && shown.some((o) => o.parentElement?.tagName === 'OPTGROUP')) {
+      const grpMap = new Map();
+      for (const o of shown) {
+        const pg = o.parentElement?.tagName === 'OPTGROUP' ? o.parentElement : null;
+        const gLabel = pg ? (pg.label || '') : '';
+        const gColor = pg?.dataset?.color || '';
+        if (!grpMap.has(gLabel)) grpMap.set(gLabel, { color: gColor, opts: [] });
+        grpMap.get(gLabel).opts.push(o);
+      }
+      visibleItems = [];
+      const rows = [];
+      for (const [gLabel, gData] of grpMap.entries()) {
+        const isOpen = qv !== '' || expandedGroups.has(gLabel);
+        if (gLabel) {
+          const gCls = gData.color ? 'c-' + gData.color : '';
+          rows.push(`<div class="combo-grp combo-grp-toggle ${gCls}" data-cgrp="${esc(gLabel)}">
+            <span class="grp-title">${isOpen ? '▾' : '▸'}${gData.color ? '<span class="grp-color-dot"></span>' : ''}${esc(gLabel)}</span>
+            <span class="cnt">${gData.opts.length}</span>
+          </div>`);
+        }
+        if (isOpen || !gLabel) {
+          for (const o of gData.opts) {
+            const idx = visibleItems.length;
+            visibleItems.push(o);
+            const colCls = o.dataset.color ? 'c-' + o.dataset.color : '';
+            rows.push(`<div class="combo-item conn-opt ${colCls} ${o.value === sel.value ? 'sel' : ''} ${idx === hl ? 'hl' : ''}" data-i="${idx}" title="${esc(o.text)}"><span class="combo-dot"></span><span style="overflow:hidden;text-overflow:ellipsis">${esc(o.text)}</span></div>`);
+          }
+        }
+      }
+      list.innerHTML = rows.join('');
+      return;
+    }
+
+    visibleItems = shown;
+    let lastGrp = null;
+    const rows = [];
+    shown.forEach((o, i) => {
+      const grp = o.parentElement?.tagName === 'OPTGROUP' ? (o.parentElement.label || '') : '';
+      if (grp && grp !== lastGrp) {
+        lastGrp = grp;
+        rows.push(`<div class="combo-grp">${esc(grp)}</div>`);
+      } else if (!grp && lastGrp !== null) {
+        lastGrp = '';
+      }
+      if (isConn) {
+        const colCls = o.dataset.color ? 'c-' + o.dataset.color : '';
+        rows.push(`<div class="combo-item conn-opt ${colCls} ${o.value === sel.value ? 'sel' : ''} ${i === hl ? 'hl' : ''}" data-i="${i}" title="${esc(o.text)}"><span class="combo-dot"></span><span style="overflow:hidden;text-overflow:ellipsis">${esc(o.text)}</span></div>`);
+      } else {
+        rows.push(`<div class="combo-item ${o.value === sel.value ? 'sel' : ''} ${i === hl ? 'hl' : ''}" data-i="${i}" title="${esc(o.text)}">${esc(o.text)}</div>`);
+      }
+    });
+    if (items.length > 400) {
+      rows.push(`<div class="combo-empty">${esc(tStr('common.more_narrow', { n: fmt(items.length - 400) }, `…${fmt(items.length - 400)} lagi — ketik untuk mempersempit`))}</div>`);
+    }
+    list.innerHTML = rows.join('');
   };
-  const open = (all) => { hl = -1; render(all); list.hidden = false; if (opts.fixed) { place(); startTracking(); } };
+  const open = (all) => { hl = -1; if (all) expandedGroups.clear(); render(all); list.hidden = false; if (opts.fixed) { place(); startTracking(); } };
   const close = () => { list.hidden = true; stopTracking(); sync(); };
   const pick = (o) => {
     if (!o) return;
@@ -158,14 +243,31 @@ function enhanceCombo(sel, opts = {}) {
   input.addEventListener('input', () => { hl = 0; render(false); list.hidden = false; place(); });
   input.addEventListener('blur', () => setTimeout(close, 150));
   input.addEventListener('keydown', (e) => {
-    if (e.key === 'ArrowDown') { hl = Math.min(hl + 1, Math.min(items.length, 400) - 1); render(false); list.children[hl]?.scrollIntoView({ block: 'nearest' }); e.preventDefault(); }
-    else if (e.key === 'ArrowUp') { hl = Math.max(hl - 1, 0); render(false); list.children[hl]?.scrollIntoView({ block: 'nearest' }); e.preventDefault(); }
-    else if (e.key === 'Enter') { pick(items[Math.max(hl, 0)]); input.blur(); e.preventDefault(); }
+    if (e.key === 'ArrowDown') {
+      hl = Math.min(hl + 1, Math.max(0, visibleItems.length - 1));
+      render(input.value === '');
+      list.querySelectorAll('.combo-item')[hl]?.scrollIntoView({ block: 'nearest' });
+      e.preventDefault();
+    } else if (e.key === 'ArrowUp') {
+      hl = Math.max(hl - 1, 0);
+      render(input.value === '');
+      list.querySelectorAll('.combo-item')[hl]?.scrollIntoView({ block: 'nearest' });
+      e.preventDefault();
+    } else if (e.key === 'Enter') { pick(visibleItems[Math.max(hl, 0)]); input.blur(); e.preventDefault(); }
     else if (e.key === 'Escape') { close(); input.blur(); e.stopPropagation(); }
   });
   list.addEventListener('mousedown', (e) => {
+    const gt = e.target.closest('.combo-grp-toggle');
+    if (gt) {
+      e.preventDefault();
+      const g = gt.dataset.cgrp;
+      if (expandedGroups.has(g)) expandedGroups.delete(g); else expandedGroups.add(g);
+      hl = -1;
+      render(true);
+      return;
+    }
     const it = e.target.closest('.combo-item');
-    if (it) { e.preventDefault(); pick(items[Number(it.dataset.i)]); input.blur(); }
+    if (it) { e.preventDefault(); pick(visibleItems[Number(it.dataset.i)]); input.blur(); }
   });
   new MutationObserver(sync).observe(sel, { childList: true, attributes: true });
   sel.addEventListener('change', sync);
@@ -338,6 +440,7 @@ document.addEventListener('keydown', (e) => {
     if ($('cmdk') && !$('cmdk').hidden) { cmdkClose(); return; }
     if ($('ctx-menu') && !$('ctx-menu').hidden) { closeCtxMenu(); return; }
     if (dialogResolve) { dialogResolve(false); return; }
+    if ($('val-drawer') && !$('val-drawer').hidden) { closeValueInspector(); return; }
   }
   if ((e.metaKey || e.ctrlKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'k') {
     if (!$('lock').hidden) return;
@@ -359,43 +462,168 @@ document.addEventListener('keydown', (e) => {
   else if (e.key.toLowerCase() === 's' && currentView === 'pipeline') { e.preventDefault(); plSave().catch(fail); }
   else if (e.key === 'Enter' && currentView === 'query') { e.preventDefault(); qRun(e.shiftKey); }
   else if (e.key.toLowerCase() === 't' && !e.shiftKey && currentView === 'query') { e.preventDefault(); qNewTab(); }
+  else if (e.key.toLowerCase() === 'f' && e.shiftKey && !e.altKey && currentView === 'query') { e.preventDefault(); qFormatActive(); }
   else if (e.shiftKey && (e.code === 'BracketLeft' || e.code === 'BracketRight') && currentView === 'query') { e.preventDefault(); qCycle(e.code === 'BracketRight' ? 1 : -1); }
   else if (e.key === 'Enter' && currentView === 'transfer' && !$('tr-options-card').hidden) { e.preventDefault(); $('tr-preview').click(); }
 });
 
 /* ------------------------------------------------------------- Progress */
-let progressLog = [], progressStart = 0;
+let progressLog = [], progressStart = 0, progressTimer = null, progressLastEventAt = 0;
+let progressMultiTable = false, progressSubStart = 0, progressSubStage = '';
+
+function fmtElapsed(ms) {
+  const s = Math.max(0, Math.floor(ms / 1000));
+  const m = Math.floor(s / 60), rem = s % 60;
+  return `${String(m).padStart(2, '0')}:${String(rem).padStart(2, '0')}`;
+}
+
+function appendProgressLog(msg) {
+  progressLog.push(`${new Date().toLocaleTimeString('id-ID')}  ${msg}`);
+  $('progress-log').textContent = progressLog.slice(-300).join('\n');
+  $('progress-log').scrollTop = 1e9;
+}
+
+function setProgressSteps(stageKey) {
+  const order = ['analisis', 'transfer', 'verifikasi'];
+  const idx = stageKey === 'selesai' ? 3 : order.indexOf(stageKey);
+  $$('#progress-sub-steps .pstep').forEach((el, i) => {
+    el.classList.toggle('done', idx > i);
+    el.classList.toggle('active', idx === i);
+  });
+}
+
+function setBar(el, done, total, forceIndeterminate = false) {
+  const ind = forceIndeterminate || !total;
+  el.parentElement.classList.toggle('indeterminate', ind);
+  el.style.width = ind ? '' : Math.min(100, (done / total) * 100).toFixed(1) + '%';
+}
+
 T.event.listen('progress', (ev) => {
   const p = ev.payload;
-  const bar = $('progress-bar');
-  bar.parentElement.classList.toggle('indeterminate', !p.total);
-  bar.style.width = p.total ? Math.min(100, (p.done / p.total) * 100).toFixed(1) + '%' : '';
-  $('progress-msg').textContent = p.message;
-  const live = p.stage === 'transfer' || p.stage === 'data' || p.stage === 'bytes';   // pembaruan cepat: tidak dicatat di log
-  if (p.total && p.done > 0 && live) {
-    const el = Date.now() - progressStart, rate = p.done / el;
-    const speed = p.stage === 'bytes' ? `${bytes(Math.round(rate * 1000))}/dtk` : `${fmt(Math.round(rate * 1000))} baris/dtk`;
-    $('progress-eta').textContent = `${speed} · sisa ±${dur(Math.round((p.total - p.done) / rate))}`;
-  } else $('progress-eta').textContent = '';
-  if (!live) {
-    progressLog.push(`${new Date().toLocaleTimeString('id-ID')}  ${p.message}`);
-    $('progress-log').textContent = progressLog.slice(-300).join('\n');
-    $('progress-log').scrollTop = 1e9;
+  if (p.stage === 'provision') {
+    const el = $('prov-docker-live');
+    if (el) {
+      el.hidden = false;
+      el.textContent = p.message;
+    }
+    return;
   }
+  progressLastEventAt = Date.now();
+  const hb = $('progress-heartbeat');
+  if (hb) hb.hidden = true;
+
+  const bar = $('progress-bar');
+  const subWrap = $('progress-sub');
+  const subBar = $('progress-sub-bar');
+
+  if (p.stage === 'tabel' || p.stage === 'tabel_done') {
+    progressMultiTable = true;
+    const pct = p.total ? `${p.done} / ${p.total} (${Math.min(100, (p.done / p.total) * 100).toFixed(0)}%)` : '';
+    $('progress-pct').textContent = pct;
+    setBar(bar, p.done, p.total, false);
+    if (p.stage === 'tabel') {
+      progressSubStart = Date.now();
+      progressSubStage = 'analisis';
+      $('progress-msg').textContent = p.message;
+      $('progress-eta').textContent = '';
+      subWrap.hidden = false;
+      $('progress-sub-title').textContent = p.message;
+      $('progress-sub-msg').textContent = tt('prog.step_analyze', null, '1. Analisis');
+      $('progress-sub-eta').textContent = '';
+      setProgressSteps('analisis');
+      setBar(subBar, 0, 0, true);
+    } else {
+      appendProgressLog(p.message);
+    }
+    return;
+  }
+
+  if (p.stage === 'data' || p.stage.startsWith('data:')) {
+    const subStage = p.stage.startsWith('data:') ? p.stage.slice(5) : 'transfer';
+    const sep = p.message.indexOf(' — ');
+    const tblTitle = sep > 0 ? p.message.slice(0, sep) : ($('progress-sub-title').textContent || '');
+    const subMsg = sep > 0 ? p.message.slice(sep + 3) : p.message;
+    subWrap.hidden = false;
+    if (tblTitle) $('progress-sub-title').textContent = tblTitle;
+    $('progress-sub-msg').textContent = subMsg;
+
+    const stepKey = (subStage === 'validasi' || subStage === 'analisis') ? 'analisis'
+      : (subStage === 'transfer' || subStage === 'kosongkan') ? 'transfer'
+        : (subStage === 'verifikasi' || subStage === 'selesai') ? subStage : 'transfer';
+    if (subStage !== progressSubStage) {
+      progressSubStage = subStage;
+      if (subStage === 'transfer') progressSubStart = Date.now();
+    }
+    setProgressSteps(stepKey);
+
+    if (subStage === 'transfer' && p.total > 0 && p.done > 0) {
+      setBar(subBar, p.done, p.total, false);
+      const el = Math.max(1, Date.now() - progressSubStart);
+      const rate = p.done / el;
+      const pct = Math.min(100, (p.done / p.total) * 100).toFixed(0);
+      const rateLbl = `${fmt(Math.round(rate * 1000))} ${tt('prog.rows_sec', null, 'baris/dtk')}`;
+      const etaTxt = tt('prog.eta_rem', { dur: dur(Math.round((p.total - p.done) / rate)) }, `sisa ±${dur(Math.round((p.total - p.done) / rate))}`);
+      $('progress-sub-eta').textContent = `${pct}% · ${rateLbl} · ${etaTxt}`;
+    } else {
+      setBar(subBar, 0, 0, true);
+      $('progress-sub-eta').textContent = '';
+    }
+    return;
+  }
+
+  if (progressMultiTable && (p.stage === 'fk' || p.stage === 'objek' || p.stage === 'selesai')) {
+    subWrap.hidden = true;
+  }
+  const live = p.stage === 'transfer' || p.stage === 'bytes';
+  setBar(bar, p.done, p.total, live && p.done === 0);
+  $('progress-pct').textContent = p.total && !live ? `${p.done} / ${p.total}` : (p.total && p.done > 0 ? `${Math.min(100, (p.done / p.total) * 100).toFixed(0)}%` : '');
+  $('progress-msg').textContent = p.message;
+  if (p.total && p.done > 0 && live) {
+    const el = Math.max(1, Date.now() - progressStart), rate = p.done / el;
+    const speed = p.stage === 'bytes' ? `${bytes(Math.round(rate * 1000))}/dtk` : `${fmt(Math.round(rate * 1000))} ${tt('prog.rows_sec', null, 'baris/dtk')}`;
+    const etaTxt = tt('prog.eta_rem', { dur: dur(Math.round((p.total - p.done) / rate)) }, `sisa ±${dur(Math.round((p.total - p.done) / rate))}`);
+    $('progress-eta').textContent = `${speed} · ${etaTxt}`;
+  } else $('progress-eta').textContent = '';
+  if (!live) appendProgressLog(p.message);
 });
+
 function showProgress(title, msg = 'Menyiapkan…') {
   progressLog = [];
   progressStart = Date.now();
+  progressLastEventAt = progressStart;
+  progressMultiTable = false;
+  progressSubStart = progressStart;
+  progressSubStage = '';
+  if (progressTimer) clearInterval(progressTimer);
   $('progress-title').textContent = title;
+  $('progress-elapsed').textContent = '00:00';
+  $('progress-pct').textContent = '';
   $('progress-msg').textContent = msg;
   $('progress-eta').textContent = '';
+  $('progress-sub').hidden = true;
+  $('progress-heartbeat').hidden = true;
   $('progress-log').textContent = '';
-  $('progress-bar').style.width = '0';
-  $('progress-bar').parentElement.classList.add('indeterminate');
+  setBar($('progress-bar'), 0, 0, true);
+  setBar($('progress-sub-bar'), 0, 0, true);
   $('progress-cancel').disabled = false;
   $('progress').hidden = false;
+  progressTimer = setInterval(() => {
+    const now = Date.now();
+    $('progress-elapsed').textContent = fmtElapsed(now - progressStart);
+    const silentSec = Math.floor((now - progressLastEventAt) / 1000);
+    const hb = $('progress-heartbeat');
+    if (silentSec >= 4) {
+      hb.hidden = false;
+      hb.textContent = tt('prog.waiting_server', { sec: silentSec }, `⏳ Menunggu respons server… (${silentSec} dtk)`);
+    } else {
+      hb.hidden = true;
+    }
+  }, 1000);
 }
-const hideProgress = () => { $('progress').hidden = true; };
+const hideProgress = () => {
+  if (progressTimer) { clearInterval(progressTimer); progressTimer = null; }
+  $('progress').hidden = true;
+};
 $('progress-cancel').onclick = () => {
   cancelJob();
   $('progress-cancel').disabled = true;
@@ -431,46 +659,147 @@ const TLS_HINT = {
 function tlsHint() {
   const f = $('conn-form'), m = f.tls_mode.value;
   $('tls-ca-wrap').hidden = m === 'off' || m === 'insecure';
-  $('tls-hint').textContent = TLS_HINT[m] || '';
+  $('tls-hint').textContent = tt('tls.' + m, null, TLS_HINT[m] || '');
   $('tls-hint').className = 'hint ' + (m === 'off' || m === 'insecure' ? 'danger-text' : '');
 }
 $('conn-form').tls_mode.addEventListener('change', tlsHint);
 
+const tt = (k, vars, fb) => (typeof window.t === 'function' ? window.t(k, vars) : fb);
+
 function roleBadge(r) {
-  if (r === 'source') return '<span class="badge warn">SUMBER</span>';
-  if (r === 'target') return '<span class="badge ok">TUJUAN</span>';
-  return '<span class="badge">SUMBER/TUJUAN</span>';
+  if (r === 'source') return `<span class="badge warn">${esc(tt('conn.role.source', null, 'SUMBER'))}</span>`;
+  if (r === 'target') return `<span class="badge ok">${esc(tt('conn.role.target', null, 'TUJUAN'))}</span>`;
+  return `<span class="badge">${esc(tt('conn.role.both', null, 'SUMBER/TUJUAN'))}</span>`;
 }
 const ENV_META = {
-  prod: { label: 'PRODUKSI', cls: 'err' },
-  staging: { label: 'STAGING', cls: 'warn' },
-  dev: { label: 'LOKAL/DEV', cls: 'ok' },
+  prod: { labelKey: 'conn.env.prod', label: 'PRODUKSI', cls: 'err' },
+  staging: { labelKey: 'conn.env.staging', label: 'STAGING', cls: 'warn' },
+  dev: { labelKey: 'conn.env.dev', label: 'LOKAL/DEV', cls: 'ok' },
 };
+function envLabel(env) {
+  const m = ENV_META[env];
+  return m ? tt(m.labelKey, null, m.label) : '';
+}
 function envBadge(env) {
   const m = ENV_META[env];
-  return m ? `<span class="env-pill ${m.cls}"><i></i>${m.label}</span>` : '';
+  return m ? `<span class="env-pill ${m.cls}"><i></i>${esc(envLabel(env))}</span>` : '';
 }
+
+const CONN_COLORS = new Set(['red', 'orange', 'amber', 'green', 'blue', 'purple', 'slate']);
+let connGroups = ls.get('conn_groups', {});
+if (!connGroups || typeof connGroups !== 'object') connGroups = {};
+const saveConnGroups = () => ls.set('conn_groups', connGroups);
+function groupColor(name) {
+  const g = (name || '').trim();
+  const col = g ? (connGroups[g]?.color || '') : '';
+  return CONN_COLORS.has(col) ? col : '';
+}
+function connColor(c) {
+  if (!c) return '';
+  const gc = groupColor(c.group);
+  if (gc) return gc;
+  if (c.color && CONN_COLORS.has(c.color)) return c.color;
+  if (c.env === 'prod') return 'red';
+  if (c.env === 'staging') return 'orange';
+  if (c.env === 'dev') return 'green';
+  return '';
+}
+const connColorClass = (c) => { const col = connColor(c); return col ? 'c-' + col : ''; };
+const isDangerConn = (c) => Boolean(c && (c.env === 'prod' || connColor(c) === 'red'));
+function connTagBadge(c) {
+  if (!c?.tag) return '';
+  const cc = connColorClass(c);
+  return `<span class="badge conn-tag ${cc}">${esc(c.tag)}</span>`;
+}
+function roBadge(c) {
+  if (!c?.read_only) return '';
+  return `<span class="badge ro-badge">🔒 ${esc(tt('conn.ro_badge', null, 'HANYA BACA'))}</span>`;
+}
+
+function renderTgtWarn(elId, connId) {
+  const el = $(elId);
+  if (!el) return;
+  const c = conns.find((x) => x.id === connId);
+  if (!c) { el.hidden = true; el.innerHTML = ''; return; }
+  if (c.read_only) {
+    el.className = 'tgt-warn-bar is-ro';
+    el.textContent = tt('conn.warn_ro', { name: c.name }, `🔒 Koneksi "${c.name}" Read-Only.`);
+    el.hidden = false;
+  } else if (isDangerConn(c)) {
+    const reasons = [];
+    if (c.env === 'prod') reasons.push(envLabel('prod'));
+    if (c.color === 'red' && c.env !== 'prod') reasons.push('RED');
+    if (c.tag) reasons.push(c.tag);
+    el.className = 'tgt-warn-bar is-danger';
+    el.textContent = tt('conn.warn_danger', { name: c.name, reason: reasons.join(' · ') }, `⚠ Koneksi "${c.name}" kritis.`);
+    el.hidden = false;
+  } else {
+    el.hidden = true;
+    el.innerHTML = '';
+  }
+}
+
+function updateAllTgtWarns() {
+  renderTgtWarn('tr-tgt-warn', $('tr-tgt')?.value);
+  renderTgtWarn('clone-tgt-warn', $('clone-tgt')?.value);
+  renderTgtWarn('merge-tgt-warn', $('merge-tgt')?.value);
+  renderTgtWarn('dump-im-warn', $('dump-im-conn')?.value);
+  renderTgtWarn('tab-im-warn', $('tab-im-conn')?.value);
+}
+
+function syncQueryReadOnlyUi(c) {
+  const qm = $('q-mode'), warn = $('q-ro-warn');
+  if (!qm) return;
+  const isRo = Boolean(c?.read_only);
+  const optTx = qm.querySelector('option[value="tx"]');
+  const optAuto = qm.querySelector('option[value="auto"]');
+  if (optTx) optTx.disabled = isRo;
+  if (optAuto) optAuto.disabled = isRo;
+  if (isRo && qm.value !== 'read') {
+    qm.value = 'read';
+    if (typeof qs === 'object' && qs) qs.mode = 'read';
+    if (typeof qModeClass === 'function') qModeClass();
+  }
+  if (warn) {
+    warn.hidden = !isRo;
+    warn.textContent = isRo ? tt('conn.query_ro_note', null, '🔒 Koneksi Read-Only: hanya query baca diizinkan.') : '';
+  }
+}
+
 function renderEnvIndicators() {
   const dsBar = $('ds-env-bar');
   if (dsBar) {
     const dc = conns.find((x) => x.id === ds.conn);
     const dm = ENV_META[dc?.env];
-    if (dm) {
-      dsBar.className = 'env-bar ' + dm.cls;
-      dsBar.innerHTML = `<i></i><span>${dm.label} — ${esc(dc.name)}</span>`;
+    const cc = connColorClass(dc);
+    if (dc && (dm || dc.read_only || cc || dc.tag)) {
+      const cls = dm ? dm.cls : dc.read_only ? 'ro' : 'custom';
+      const parts = [];
+      if (dm) parts.push(envLabel(dc.env));
+      if (dc.tag) parts.push(dc.tag);
+      if (dc.read_only) parts.push('🔒 ' + tt('conn.ro_badge', null, 'HANYA BACA'));
+      parts.push(dc.name);
+      dsBar.className = `env-bar ${cls} ${cc}`;
+      dsBar.innerHTML = `<i></i><span>${esc(parts.join(' · '))}</span>`;
       dsBar.hidden = false;
     } else dsBar.hidden = true;
   }
   const qp = $('q-env-pill');
+  const qc = conns.find((x) => x.id === ($('q-conn')?.value || qs?.conn));
   if (qp) {
-    const qc = conns.find((x) => x.id === ($('q-conn')?.value || qs?.conn));
     const qm = ENV_META[qc?.env];
     if (qm) {
       qp.className = 'env-pill ' + qm.cls;
-      qp.innerHTML = `<i></i>${qm.label}`;
+      qp.innerHTML = `<i></i>${esc(envLabel(qc.env))}${qc.read_only ? ' · 🔒 RO' : ''}`;
+      qp.hidden = false;
+    } else if (qc?.read_only) {
+      qp.className = 'env-pill';
+      qp.innerHTML = `🔒 ${esc(tt('conn.ro_badge', null, 'HANYA BACA'))}`;
       qp.hidden = false;
     } else qp.hidden = true;
   }
+  syncQueryReadOnlyUi(qc);
+  updateAllTgtWarns();
   if (typeof diffUpdateEnv === 'function') diffUpdateEnv();
   if (typeof monUpdateEnv === 'function') monUpdateEnv();
 }
@@ -487,27 +816,31 @@ const qidFor = (n, connId = ds.conn) => {
   if (c && !isMysqlFamily(c)) return '"' + String(n).replace(/"/g, '""') + '"';
   return '`' + String(n).replace(/`/g, '``') + '`';
 };
-const connLabel = (c) => connEngine(c) === 'sqlite' ? `${c.name} — SQLite (${c.host})` : `${c.name} — ${c.host}:${c.port}`;
+const connLabel = (c) => {
+  const prefix = `${c.read_only ? '🔒 ' : ''}${c.tag ? `[${c.tag}] ` : ''}`;
+  return connEngine(c) === 'sqlite' ? `${prefix}${c.name} — SQLite (${c.host})` : `${prefix}${c.name} — ${c.host}:${c.port}`;
+};
 
 function syncConnEngineUi(resetDefaults = false) {
   const f = $('conn-form');
   const eng = f.engine.value || 'mariadb';
   const isSq = eng === 'sqlite';
   const isPg = eng === 'postgres';
-  $('conn-host-lbl').textContent = isSq ? 'File SQLite (.db / .sqlite)' : 'Host / IP';
-  f.host.placeholder = isSq ? '/Users/…/database.sqlite' : '192.168.74.48';
+  $('conn-host-lbl').textContent = isSq ? tt('conn.sqlite_file', null, 'File SQLite (.db / .sqlite)') : tt('conn.host', null, 'Host / IP');
+  f.host.placeholder = isSq ? '/Users/…/database.sqlite' : '127.0.0.1';
   $('conn-sqlite-browse').hidden = !isSq;
   $('conn-port-wrap').hidden = isSq;
   $('conn-auth-row').hidden = isSq;
   $('conn-db-wrap').hidden = isSq;
   $('conn-tls-row').hidden = isSq;
   $('tls-hint').hidden = isSq;
+  if ($('conn-ssh-section')) $('conn-ssh-section').hidden = isSq;
   f.port.required = !isSq;
   f.user.required = !isSq;
   $('conn-db-lbl').innerHTML = isPg
-    ? 'Database <span class="hint">(default: postgres)</span>'
-    : 'Database default <span class="hint">(opsional)</span>';
-  f.default_db.placeholder = isPg ? 'postgres' : 'mis. iac';
+    ? `Database <span class="hint">${esc(tt('conn.db_schema_hint', null, '(default: postgres)'))}</span>`
+    : `${esc(tt('conn.default_db', null, 'Database default'))} <span class="hint">${esc(tt('common.optional', null, '(opsional)'))}</span>`;
+  f.default_db.placeholder = isPg ? 'postgres' : 'mis. my_database';
   if (resetDefaults) {
     if (eng === 'postgres') {
       if (!f.port.value || f.port.value === '3306') f.port.value = 5432;
@@ -518,7 +851,51 @@ function syncConnEngineUi(resetDefaults = false) {
     }
   }
   if (!isSq) tlsHint();
+  syncSshUi();
 }
+
+function syncSshUi() {
+  const f = $('conn-form');
+  if (!f?.ssh_enabled) return;
+  const isSq = (f.engine.value || 'mariadb') === 'sqlite';
+  const on = !isSq && Boolean(f.ssh_enabled.checked);
+  if ($('conn-ssh-fields')) $('conn-ssh-fields').hidden = !on;
+  const auth = f.ssh_auth?.value || 'key';
+  if ($('ssh-key-wrap')) $('ssh-key-wrap').hidden = auth !== 'key';
+  if ($('ssh-pass-wrap')) $('ssh-pass-wrap').hidden = auth === 'agent';
+  if ($('ssh-pass-lbl')) {
+    $('ssh-pass-lbl').textContent = auth === 'password'
+      ? tt('conn.ssh_password', null, 'Password SSH')
+      : tt('conn.ssh_passphrase', null, 'Passphrase key');
+  }
+  if (f.ssh_pass) f.ssh_pass.placeholder = tt('conn.ssh_pass_keep', null, '(kosong = tidak diubah / tanpa passphrase)');
+  if (f.ssh_host) f.ssh_host.required = on;
+  if (f.ssh_user) f.ssh_user.required = on;
+  if (f.ssh_key_path) f.ssh_key_path.required = on && auth === 'key';
+  if ($('ssh-hint')) {
+    const key = auth === 'password' ? 'conn.ssh_hint_password' : auth === 'agent' ? 'conn.ssh_hint_agent' : 'conn.ssh_hint_key';
+    $('ssh-hint').textContent = tt(key, null, '');
+  }
+}
+
+$('conn-form').ssh_enabled?.addEventListener('change', syncSshUi);
+$('conn-form').ssh_auth?.addEventListener('change', syncSshUi);
+if ($('conn-ssh-key-browse')) {
+  $('conn-ssh-key-browse').onclick = async () => {
+    const picked = await nativeFileDialog('open', { title: tt('conn.ssh_key_path', null, 'Pilih Private Key SSH') });
+    if (picked && $('conn-form').ssh_key_path) $('conn-form').ssh_key_path.value = picked;
+  };
+}
+if ($('ssh-pass-toggle')) {
+  $('ssh-pass-toggle').onclick = () => {
+    const p = $('conn-form').ssh_pass;
+    if (p) p.type = p.type === 'password' ? 'text' : 'password';
+  };
+}
+
+const sshBadge = (c) => (c?.ssh_enabled && c.ssh_host
+  ? `<span class="badge ssh-badge" title="SSH Tunnel: ${esc(c.ssh_user || '')}@${esc(c.ssh_host)}:${esc(c.ssh_port || 22)}">🔐 SSH</span>`
+  : '');
 
 $('conn-form').engine.addEventListener('change', () => syncConnEngineUi(true));
 $('conn-sqlite-browse').onclick = async () => {
@@ -529,33 +906,430 @@ $('conn-sqlite-browse').onclick = async () => {
   if (picked) $('conn-form').host.value = picked;
 };
 
+let connFilterMode = 'all';
+const collapsedConnGroups = new Set();
+
+function syncColorSwatches(val) {
+  const box = $('conn-color-swatches');
+  if (!box) return;
+  box.querySelectorAll('.swatch').forEach((b) => b.classList.toggle('active', b.dataset.color === (val || '')));
+}
+
+function groupConns(arr, { includeEmpty = false } = {}) {
+  const knownEmpty = includeEmpty ? Object.keys(connGroups).map((k) => k.trim()).filter(Boolean) : [];
+  const hasAnyGroup = arr.some((c) => (c.group || '').trim() !== '') || knownEmpty.length > 0;
+  if (!hasAnyGroup) return [{ group: '', items: arr }];
+  const map = new Map();
+  for (const g of knownEmpty) {
+    if (!map.has(g)) map.set(g, []);
+  }
+  for (const c of arr) {
+    const g = (c.group || '').trim();
+    if (!map.has(g)) map.set(g, []);
+    map.get(g).push(c);
+  }
+  const named = [...map.keys()].filter(Boolean).sort((a, b) => a.localeCompare(b));
+  const out = named.map((g) => ({ group: g, items: map.get(g) }));
+  if (map.has('') || (includeEmpty && named.length > 0)) {
+    out.push({ group: '', items: map.get('') || [] });
+  }
+  return out;
+}
+
 function renderConnList() {
   const list = $('conn-list');
-  list.innerHTML = conns.length ? conns.map((c) => {
+  const dl = $('conn-group-list');
+  if (dl) {
+    const uniqGroups = [...new Set([
+      ...conns.map((c) => (c.group || '').trim()).filter(Boolean),
+      ...Object.keys(connGroups).map((g) => g.trim()).filter(Boolean),
+    ])].sort((a, b) => a.localeCompare(b));
+    dl.innerHTML = uniqGroups.map((g) => `<option value="${esc(g)}"></option>`).join('');
+  }
+  const qv = ($('conn-filter')?.value || '').toLowerCase().trim();
+  const filtered = conns.filter((c) => {
+    if (connFilterMode === 'danger' && !isDangerConn(c)) return false;
+    if (connFilterMode === 'ro' && !c.read_only) return false;
+    if (!qv) return true;
+    const hay = `${c.name} ${c.group || ''} ${c.tag || ''} ${c.host} ${c.default_db || ''} ${connEngine(c)}`.toLowerCase();
+    return hay.includes(qv);
+  });
+
+  const renderItem = (c) => {
     const isSq = connEngine(c) === 'sqlite';
     const sub = isSq ? c.host : `${c.user}@${c.host}:${c.port}${c.default_db ? ' / ' + c.default_db : ''}`;
+    const cc = connColorClass(c);
+    const badges = [engineBadge(c), envBadge(c.env), connTagBadge(c), roBadge(c), roleBadge(c.role), isSq ? '' : sshBadge(c), isSq ? '' : tlsBadge(c)].filter(Boolean).join('');
     return `
-    <div class="item ${c.id === editingId ? 'active' : ''}" data-id="${esc(c.id)}">
-      <span class="dot ${connStatus[c.id] || ''}" title="${connStatus[c.id] === 'ok' ? 'Terhubung' : connStatus[c.id] === 'err' ? 'Gagal' : 'Belum dites'}"></span>
+    <div class="item conn-item ${cc} ${cc ? 'has-color' : ''} ${c.id === editingId ? 'active' : ''}" data-id="${esc(c.id)}">
+      ${cc ? '<span class="conn-rail" aria-hidden="true"></span>' : ''}
+      <span class="dot ${connStatus[c.id] || ''}" title="${connStatus[c.id] === 'ok' ? 'Connected' : connStatus[c.id] === 'err' ? 'Error' : 'Untested'}"></span>
       <div class="grow">
-        <div class="t">${esc(c.name)} ${engineBadge(c)} ${envBadge(c.env)} ${roleBadge(c.role)} ${isSq ? '' : tlsBadge(c)}</div>
-        <div class="s">${esc(sub)}</div>
+        <div class="conn-name" title="${esc(c.name)}">${esc(c.name)}</div>
+        <div class="conn-badges">${badges}</div>
+        <div class="s" title="${esc(sub)}">${esc(sub)}</div>
       </div>
-      <button class="btn icon ghost refresh-btn" data-refresh="${esc(c.id)}" title="Segarkan database &amp; tabel koneksi ini dari server (mis. setelah ada tabel baru)" aria-label="Segarkan ${esc(c.name)}">↻</button>
+      <div class="conn-acts">
+        <button class="btn icon ghost refresh-btn" data-refresh="${esc(c.id)}" title="${esc(tt('exp.refresh_conn', null, 'Segarkan koneksi ini'))}" aria-label="${esc(c.name)}">↻</button>
+        <button class="btn icon ghost" data-cmenu="${esc(c.id)}" title="${esc(tt('conn.move_group', null, 'Grup / Warna / Tag'))}" aria-label="${esc(c.name)} menu">⋯</button>
+      </div>
     </div>`;
-  }).join('') : '<div class="empty">Belum ada koneksi.<br>Klik <b>+ Koneksi Baru</b>, isi server lama &amp; server baru.</div>';
-  $$('.item', list).forEach((el) => el.addEventListener('click', (e) => {
-    const r = e.target.closest('[data-refresh]');
-    if (r) { e.stopPropagation(); busy(r, () => refreshConn(r.dataset.refresh)); return; }
-    editConn(el.dataset.id);
-  }));
+  };
+
+  const hasEmptyGroups = !qv && connFilterMode === 'all' && Object.keys(connGroups).length > 0;
+  if (!conns.length && !hasEmptyGroups) {
+    list.innerHTML = `<div class="empty">${tt('conn.empty', null, 'Belum ada koneksi.')}</div>`;
+    return;
+  }
+  if (!filtered.length && !hasEmptyGroups) {
+    list.innerHTML = `<div class="empty">${esc(tt('conn.empty_filter', null, 'Tidak ada koneksi yang cocok.'))}</div>`;
+    return;
+  }
+
+  const sections = groupConns(filtered, { includeEmpty: !qv && connFilterMode === 'all' });
+  if (sections.length === 1 && !sections[0].group) {
+    list.innerHTML = sections[0].items.map(renderItem).join('');
+  } else {
+    list.innerHTML = sections.map((sec) => {
+      const gKey = sec.group || '__ungrouped__';
+      const label = sec.group || tt('conn.ungrouped', null, 'Tanpa Grup');
+      const gCol = groupColor(sec.group);
+      const gCls = gCol ? 'c-' + gCol : '';
+      const collapsed = !qv && collapsedConnGroups.has(gKey);
+      const body = collapsed
+        ? ''
+        : sec.items.length
+          ? sec.items.map(renderItem).join('')
+          : `<div class="conn-empty-drop">${esc(tt('conn.group_empty_drop', null, 'Kosong — seret koneksi ke sini'))}</div>`;
+      return `<div class="conn-group-box" data-grp-drop="${esc(sec.group)}">
+        <div class="conn-group-hdr ${gCls}" data-conn-grp="${esc(gKey)}" data-grp-name="${esc(sec.group)}" title="${sec.group ? esc(tt('conn.group_menu_tip', null, 'Klik kanan: warna / ubah nama / hapus')) : ''}">
+          <span class="grp-title">${collapsed ? '▸' : '▾'}${gCol ? '<span class="grp-color-dot"></span>' : ''}${esc(label)}</span>
+          <span class="grp-acts">
+            ${sec.group ? `<button type="button" class="grp-btn" data-grp-menu="${esc(sec.group)}" title="${esc(tt('conn.group_menu_tip', null, 'Warna / Ganti nama / Hapus'))}">⋯</button>` : ''}
+            <span class="cnt">${sec.items.length}</span>
+          </span>
+        </div>
+        ${body}
+      </div>`;
+    }).join('');
+  }
+
+  $$('.conn-group-hdr', list).forEach((hdr) => {
+    hdr.addEventListener('click', (e) => {
+      const gm = e.target.closest('[data-grp-menu]');
+      if (gm) {
+        e.stopPropagation();
+        const rect = gm.getBoundingClientRect();
+        openGroupContextMenu(rect.right - 160, rect.bottom + 4, gm.dataset.grpMenu);
+        return;
+      }
+      const k = hdr.dataset.connGrp;
+      if (collapsedConnGroups.has(k)) collapsedConnGroups.delete(k); else collapsedConnGroups.add(k);
+      renderConnList();
+    });
+    hdr.addEventListener('contextmenu', (e) => {
+      const g = hdr.dataset.grpName;
+      if (!g) return;
+      e.preventDefault();
+      e.stopPropagation();
+      openGroupContextMenu(e.clientX, e.clientY, g);
+    });
+  });
+
+  $$('.item', list).forEach((el) => {
+    el.addEventListener('contextmenu', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      openConnContextMenu(e.clientX, e.clientY, el.dataset.id);
+    });
+    el.addEventListener('click', (e) => {
+      if (justDraggedConn) return;
+      const r = e.target.closest('[data-refresh]');
+      if (r) { e.stopPropagation(); busy(r, () => refreshConn(r.dataset.refresh)); return; }
+      const cm = e.target.closest('[data-cmenu]');
+      if (cm) {
+        e.stopPropagation();
+        const rect = cm.getBoundingClientRect();
+        openConnContextMenu(rect.right - 160, rect.bottom + 4, cm.dataset.cmenu);
+        return;
+      }
+      editConn(el.dataset.id);
+    });
+  });
+}
+
+let justDraggedConn = false;
+(function initConnPointerDrag() {
+  const list = $('conn-list');
+  if (!list) return;
+  let drag = null;
+  const setOverBox = (box) => {
+    if (drag?.overBox && drag.overBox !== box) drag.overBox.classList.remove('drag-over');
+    if (drag) drag.overBox = box || null;
+    if (box) box.classList.add('drag-over');
+  };
+  const cleanup = () => {
+    if (!drag) return;
+    drag.el?.classList.remove('dragging');
+    drag.ghost?.remove();
+    setOverBox(null);
+    document.body.classList.remove('conn-dragging');
+    drag = null;
+  };
+  list.addEventListener('pointerdown', (e) => {
+    if (e.button !== 0 || e.target.closest('button, .conn-acts')) return;
+    const el = e.target.closest('.item.conn-item[data-id]');
+    if (!el || !list.querySelector('.conn-group-box')) return;
+    const c = conns.find((x) => x.id === el.dataset.id);
+    if (!c) return;
+    drag = {
+      id: c.id,
+      name: c.name,
+      origGroup: (c.group || '').trim(),
+      el,
+      startX: e.clientX,
+      startY: e.clientY,
+      active: false,
+      ghost: null,
+      overBox: null,
+    };
+  });
+  window.addEventListener('pointermove', (e) => {
+    if (!drag) return;
+    if (!drag.active) {
+      if (Math.hypot(e.clientX - drag.startX, e.clientY - drag.startY) < 6) return;
+      drag.active = true;
+      drag.el.classList.add('dragging');
+      document.body.classList.add('conn-dragging');
+      const g = document.createElement('div');
+      g.className = 'conn-drag-ghost';
+      g.textContent = drag.name;
+      document.body.appendChild(g);
+      drag.ghost = g;
+    }
+    if (drag.ghost) {
+      drag.ghost.style.left = `${Math.min(window.innerWidth - 180, e.clientX + 12)}px`;
+      drag.ghost.style.top = `${Math.min(window.innerHeight - 40, e.clientY + 10)}px`;
+    }
+    const under = document.elementsFromPoint(e.clientX, e.clientY);
+    const box = under.find((n) => n.classList?.contains('conn-group-box'));
+    setOverBox(box || null);
+  });
+  const finishDrag = () => {
+    if (!drag) return;
+    const { active, id, origGroup, overBox } = drag;
+    cleanup();
+    if (!active) return;
+    justDraggedConn = true;
+    setTimeout(() => { justDraggedConn = false; }, 50);
+    if (overBox) {
+      const targetGroup = (overBox.dataset.grpDrop ?? '').trim();
+      if (targetGroup !== origGroup) {
+        const msg = targetGroup
+          ? tt('conn.group_moved', { group: targetGroup }, `Dipindah ke "${targetGroup}".`)
+          : tt('conn.group_cleared', null, 'Dikeluarkan dari grup.');
+        quickUpdateConn(id, { group: targetGroup }, msg).catch(fail);
+      }
+    }
+  };
+  window.addEventListener('pointerup', finishDrag);
+  window.addEventListener('pointercancel', cleanup);
+})();
+
+async function createConnGroupDialog() {
+  const colors = ['', 'red', 'orange', 'amber', 'green', 'blue', 'purple', 'slate'];
+  let pickedColor = '';
+  const ok = await dialog({
+    title: tt('conn.create_group_title', null, 'Buat Grup Koneksi Baru'),
+    body: `
+      <label>${esc(tt('conn.create_group_name', null, 'Nama grup / folder'))}
+        <input id="ncg-name" placeholder="mis. Produksi, Client A, Staging" maxlength="48" autocomplete="off">
+      </label>
+      <div style="margin-top:10px">
+        <span class="lbl-inline">${esc(tt('conn.create_group_color', null, 'Warna grup'))}</span>
+        <div class="color-swatches" id="ncg-swatches">
+          ${colors.map((col) => `<button type="button" class="swatch ${col ? 'c-' + col : 'swatch-none'} ${col === '' ? 'active' : ''}" data-ncg-color="${col}" title="${col || 'Auto'}"></button>`).join('')}
+        </div>
+      </div>`,
+    yes: tt('common.save', null, 'Simpan'),
+    onOpen: () => {
+      $$('[data-ncg-color]').forEach((b) => {
+        b.onclick = () => {
+          pickedColor = b.dataset.ncgColor || '';
+          $$('[data-ncg-color]').forEach((x) => x.classList.toggle('active', x === b));
+        };
+      });
+      $('ncg-name')?.focus();
+    },
+  });
+  if (!ok) return;
+  const name = $('ncg-name').value.trim();
+  if (!name) return;
+  connGroups[name] = { color: pickedColor };
+  saveConnGroups();
+  renderConnList();
+  fillConnSelects();
+  renderEnvIndicators();
+  toast(tt('conn.group_created', { group: name }, `Grup "${name}" dibuat.`), 'ok');
+}
+
+function setGroupColor(groupName, color) {
+  const g = (groupName || '').trim();
+  if (!g) return;
+  connGroups[g] = { ...(connGroups[g] || {}), color: color || '' };
+  saveConnGroups();
+  renderConnList();
+  fillConnSelects();
+  renderEnvIndicators();
+  if (currentView === 'home') renderHome().catch(() => {});
+  toast(tt('conn.group_color_updated', null, 'Warna grup diperbarui.'), 'ok');
+}
+
+async function deleteConnGroup(groupName) {
+  const g = (groupName || '').trim();
+  if (!g) return;
+  const targets = conns.filter((c) => (c.group || '').trim() === g);
+  if (targets.length) {
+    const ok = await dialog({
+      title: tt('conn.group_delete_btn', null, 'Hapus grup'),
+      body: `<p>${esc(tt('conn.group_delete_confirm', { group: g }, `Hapus grup "${g}"?`))}</p>`,
+      yes: tt('common.delete', null, 'Hapus'),
+      danger: true,
+    });
+    if (!ok) return;
+    for (const c of targets) {
+      await api('save_connection', { conn: { ...c, pass: '', ssh_pass: '', group: '' } });
+    }
+  }
+  delete connGroups[g];
+  saveConnGroups();
+  await loadConns();
+  if (editingId) editConn(editingId);
+  toast(tt('conn.group_deleted', { group: g }, `Grup "${g}" dihapus.`), 'ok');
+}
+
+function openGroupContextMenu(x, y, groupName) {
+  const curCol = groupColor(groupName);
+  const colors = ['', 'red', 'orange', 'amber', 'green', 'blue', 'purple', 'slate'];
+  const swatchHtml = `<div class="ctx-swatches" title="${esc(tt('conn.create_group_color', null, 'Warna grup'))}">
+    ${colors.map((col) => `<button type="button" class="swatch ${col ? 'c-' + col : 'swatch-none'} ${curCol === col ? 'active' : ''}" data-ctx-grp-color="${col}" data-ctx-grp-name="${esc(groupName)}" title="${col || 'Auto'}"></button>`).join('')}
+  </div>`;
+  openCtxMenu(x, y, groupName, [
+    { html: swatchHtml },
+    '-',
+    { label: tt('conn.rename_group', null, 'Ganti nama grup'), run: () => renameConnGroup(groupName) },
+    { label: tt('conn.group_delete_btn', null, 'Hapus grup'), danger: true, run: () => deleteConnGroup(groupName) },
+  ]);
+}
+
+async function quickUpdateConn(connId, patch, okToast = '') {
+  const c = conns.find((x) => x.id === connId);
+  if (!c) return;
+  const payload = { ...c, pass: '', ssh_pass: '', ...patch };
+  const saved = await api('save_connection', { conn: payload });
+  await loadConns();
+  if (editingId === connId) editConn(saved.id);
+  if (okToast) toast(okToast, 'ok');
+}
+
+async function promptConnGroup(connId, initialGroup) {
+  const uniqGroups = [...new Set(conns.map((x) => (x.group || '').trim()).filter(Boolean))].sort((a, b) => a.localeCompare(b));
+  const ok = await dialog({
+    title: tt('conn.move_group', null, 'Pindah ke Grup'),
+    body: `<label>${esc(tt('conn.group_prompt', null, 'Nama grup / folder:'))}
+      <input id="cg-input" list="conn-group-list" value="${esc(initialGroup || '')}" placeholder="mis. Produksi" autocomplete="off">
+    </label>
+    ${uniqGroups.length ? `<div class="actions tight" style="margin-top:8px">${uniqGroups.map((g) => `<button type="button" class="btn small ghost" data-cg-pick="${esc(g)}">${esc(g)}</button>`).join('')}</div>` : ''}`,
+    yes: tt('common.save', null, 'Simpan'),
+    onOpen: () => {
+      $$('[data-cg-pick]').forEach((b) => { b.onclick = () => { $('cg-input').value = b.dataset.cgPick; $('cg-input').focus(); }; });
+      $('cg-input')?.focus();
+      $('cg-input')?.select();
+    },
+  });
+  if (!ok) return;
+  const g = $('cg-input').value.trim();
+  if (connId) {
+    await quickUpdateConn(connId, { group: g }, g ? tt('conn.group_moved', { group: g }) : tt('conn.group_cleared'));
+  } else {
+    editConn(null);
+    if ($('conn-form').group) $('conn-form').group.value = g;
+    $('conn-form').name?.focus();
+  }
+}
+
+async function promptConnTag(connId) {
+  const c = conns.find((x) => x.id === connId);
+  if (!c) return;
+  const ok = await dialog({
+    title: tt('conn.set_tag', null, 'Ubah Label / Tag'),
+    body: `<label>${esc(tt('conn.tag_prompt', null, 'Label singkat:'))}<input id="ct-input" maxlength="24" value="${esc(c.tag || '')}" placeholder="KRITIS / PRIMARY / REPORTING" autocomplete="off"></label>`,
+    yes: tt('common.save', null, 'Simpan'),
+    onOpen: () => { $('ct-input')?.focus(); $('ct-input')?.select(); },
+  });
+  if (!ok) return;
+  await quickUpdateConn(connId, { tag: $('ct-input').value.trim() }, tt('conn.tag_updated'));
+}
+
+async function renameConnGroup(oldName) {
+  const ok = await dialog({
+    title: tt('conn.rename_group', null, 'Ganti nama grup'),
+    body: `<label>${esc(tt('conn.rename_group_prompt', { old: oldName }, `Nama baru untuk "${oldName}":`))}
+      <input id="cgr-input" value="${esc(oldName)}" maxlength="60" autocomplete="off"></label>`,
+    yes: tt('common.save', null, 'Simpan'),
+    onOpen: () => { $('cgr-input')?.focus(); $('cgr-input')?.select(); },
+  });
+  if (!ok) return;
+  const nextName = $('cgr-input').value.trim();
+  if (nextName === oldName) return;
+  if (oldName && Object.prototype.hasOwnProperty.call(connGroups, oldName)) {
+    const meta = connGroups[oldName];
+    delete connGroups[oldName];
+    if (nextName) connGroups[nextName] = meta;
+    saveConnGroups();
+  }
+  const targets = conns.filter((c) => (c.group || '').trim() === oldName);
+  for (const c of targets) {
+    await api('save_connection', { conn: { ...c, pass: '', ssh_pass: '', group: nextName } });
+  }
+  await loadConns();
+  if (editingId) editConn(editingId);
+  toast(tt('conn.group_renamed', { n: targets.length, group: nextName || tt('conn.ungrouped') }), 'ok');
+}
+
+function openConnContextMenu(x, y, connId) {
+  const c = conns.find((item) => item.id === connId);
+  if (!c) return;
+  const colors = ['', 'red', 'orange', 'amber', 'green', 'blue', 'purple', 'slate'];
+  const swatchHtml = `<div class="ctx-swatches" title="${esc(tt('conn.color', null, 'Warna penanda'))}">
+    ${colors.map((col) => `<button type="button" class="swatch ${col ? 'c-' + col : 'swatch-none'} ${(c.color || '') === col ? 'active' : ''}" data-ctx-color="${col}" data-ctx-conn="${esc(c.id)}" title="${col || 'Auto'}"></button>`).join('')}
+  </div>`;
+  openCtxMenu(x, y, c.name, [
+    { html: swatchHtml },
+    '-',
+    { label: tt('conn.move_group', null, 'Pindah ke Grup…'), run: () => promptConnGroup(c.id, c.group || '') },
+    { label: tt('conn.set_tag', null, 'Ubah Label / Tag…'), run: () => promptConnTag(c.id) },
+    { label: tt(c.read_only ? 'conn.ro_disable' : 'conn.ro_enable', null, 'Toggle Read-Only'), run: () => quickUpdateConn(c.id, { read_only: !c.read_only }, tt('conn.ro_toggled', { state: !c.read_only ? 'ON' : 'OFF' })) },
+    '-',
+    { label: tt('conn.test_btn', null, '⚡ Tes Koneksi'), run: () => { editConn(c.id); $('conn-test')?.click(); } },
+    { label: tt('common.duplicate', null, 'Duplikat'), run: () => { editConn(c.id); $('conn-dup')?.click(); } },
+    { label: tt('common.delete', null, 'Hapus'), danger: true, run: () => { editConn(c.id); $('conn-delete')?.click(); } },
+  ]);
 }
 
 function fillConnSelects() {
+  const sections = groupConns(conns);
+  const useGroups = sections.some((s) => s.group !== '');
+  const optHtml = (c) => `<option value="${esc(c.id)}" data-color="${esc(connColor(c))}" data-danger="${isDangerConn(c) ? '1' : ''}" data-ro="${c.read_only ? '1' : ''}">${esc(connLabel(c))}</option>`;
+  const optionsHtml = useGroups
+    ? sections.map((s) => `<optgroup label="${esc(s.group || tt('conn.ungrouped', null, 'Tanpa Grup'))}" data-color="${esc(groupColor(s.group))}">${s.items.map(optHtml).join('')}</optgroup>`).join('')
+    : conns.map(optHtml).join('');
   $$('.conn-select').forEach((sel) => {
-    const first = sel.dataset.optional ? '<option value="">— tidak ada —</option>' : '<option value="">Pilih koneksi…</option>';
+    const first = sel.dataset.optional
+      ? `<option value="">${esc(tt('common.none', null, '— tidak ada —'))}</option>`
+      : `<option value="">${esc(tt('common.choose_conn', null, 'Pilih koneksi…'))}</option>`;
     const prev = sel.value;
-    setOptions(sel, first + conns.map((c) => `<option value="${esc(c.id)}">${esc(connLabel(c))}</option>`).join(''), prev);
+    setOptions(sel, first + optionsHtml, prev);
   });
 }
 
@@ -571,6 +1345,18 @@ function formData() {
     default_db: isSq ? '' : f.default_db.value.trim(), role: f.role.value,
     env: f.env.value, tls_mode: isSq ? 'off' : f.tls_mode.value, tls_ca: isSq ? '' : f.tls_ca.value.trim(),
     tls: !isSq && f.tls_mode.value !== 'off',
+    group: f.group ? f.group.value.trim() : '',
+    tag: f.tag ? f.tag.value.trim() : '',
+    color: f.color ? (f.color.value || '') : '',
+    read_only: Boolean(f.read_only?.checked),
+    ssh_enabled: !isSq && Boolean(f.ssh_enabled?.checked),
+    ssh_host: isSq ? '' : (f.ssh_host?.value.trim() || ''),
+    ssh_port: isSq ? 0 : (Number(f.ssh_port?.value) || 22),
+    ssh_user: isSq ? '' : (f.ssh_user?.value.trim() || ''),
+    ssh_auth: isSq ? 'key' : (f.ssh_auth?.value || 'key'),
+    ssh_key_path: isSq ? '' : (f.ssh_key_path?.value.trim() || ''),
+    ssh_strict_host: isSq ? 'accept-new' : (f.ssh_strict_host?.value || 'accept-new'),
+    ssh_pass: isSq ? '' : (f.ssh_pass?.value || ''),
   };
 }
 
@@ -587,16 +1373,59 @@ function editConn(id) {
     f.default_db.value = c.default_db || ''; f.role.value = c.role || 'both';
     f.env.value = c.env || '';
     f.tls_mode.value = tlsMode(c); f.tls_ca.value = c.tls_ca || '';
-  } else { f.engine.value = 'mariadb'; f.port.value = 3306; f.user.value = 'root'; f.env.value = ''; f.tls_mode.value = 'off'; }
+    if (f.group) f.group.value = c.group || '';
+    if (f.tag) f.tag.value = c.tag || '';
+    if (f.color) f.color.value = c.color || '';
+    if (f.read_only) f.read_only.checked = Boolean(c.read_only);
+    if (f.ssh_enabled) f.ssh_enabled.checked = Boolean(c.ssh_enabled);
+    if (f.ssh_host) f.ssh_host.value = c.ssh_host || '';
+    if (f.ssh_port) f.ssh_port.value = c.ssh_port || 22;
+    if (f.ssh_user) f.ssh_user.value = c.ssh_user || '';
+    if (f.ssh_auth) f.ssh_auth.value = c.ssh_auth || 'key';
+    if (f.ssh_key_path) f.ssh_key_path.value = c.ssh_key_path || '';
+    if (f.ssh_strict_host) f.ssh_strict_host.value = c.ssh_strict_host || 'accept-new';
+    if (f.ssh_pass) f.ssh_pass.value = '';
+  } else {
+    f.engine.value = 'mariadb'; f.port.value = 3306; f.user.value = 'root'; f.env.value = ''; f.tls_mode.value = 'off';
+    if (f.group) f.group.value = '';
+    if (f.tag) f.tag.value = '';
+    if (f.color) f.color.value = '';
+    if (f.read_only) f.read_only.checked = false;
+    if (f.ssh_enabled) f.ssh_enabled.checked = false;
+    if (f.ssh_host) f.ssh_host.value = '';
+    if (f.ssh_port) f.ssh_port.value = 22;
+    if (f.ssh_user) f.ssh_user.value = '';
+    if (f.ssh_auth) f.ssh_auth.value = 'key';
+    if (f.ssh_key_path) f.ssh_key_path.value = '';
+    if (f.ssh_strict_host) f.ssh_strict_host.value = 'accept-new';
+    if (f.ssh_pass) f.ssh_pass.value = '';
+  }
+  syncColorSwatches(f.color?.value || '');
   syncConnEngineUi(false);
-  f.pass.placeholder = c ? '(kosong = tidak diubah)' : 'password database';
-  $('conn-form-title').textContent = c ? `Edit: ${c.name}` : 'Koneksi Baru';
+  f.pass.placeholder = c ? tt('conn.pass_keep', null, '(kosong = tidak diubah)') : tt('conn.pass_new', null, 'password database');
+  $('conn-form-title').textContent = c ? tt('conn.form_edit', { name: c.name }, `Edit: ${c.name}`) : tt('conn.form_new', null, 'Koneksi Baru');
   $('conn-delete').hidden = $('conn-dup').hidden = $('conn-detail-btn').hidden = !c;
   $('conn-test-result').innerHTML = '';
   $('conn-detail').innerHTML = '';
   renderConnList();
   f.name.focus();
 }
+
+$('conn-filter')?.addEventListener('input', renderConnList);
+$$('.conn-fpill').forEach((btn) => btn.addEventListener('click', () => {
+  connFilterMode = btn.dataset.connFlt || 'all';
+  $$('.conn-fpill').forEach((b) => b.classList.toggle('active', b === btn));
+  renderConnList();
+}));
+$('conn-color-swatches')?.addEventListener('click', (e) => {
+  const b = e.target.closest('.swatch');
+  if (!b) return;
+  const val = b.dataset.color || '';
+  if ($('conn-form').color) $('conn-form').color.value = val;
+  syncColorSwatches(val);
+});
+
+$('conn-new-group')?.addEventListener('click', () => createConnGroupDialog().catch(fail));
 
 $('conn-new').onclick = () => editConn(null);
 if ($('conn-provision-btn')) {
@@ -618,68 +1447,80 @@ function copyTextWithFeedback(text, btn) {
   }).catch(() => toast('Gagal menyalin ke clipboard.', 'err'));
 }
 
-async function openProvisionDialog(defaultEngine = 'mariadb') {
+async function openProvisionDialog(defaultEngine = 'mariadb', opts = {}) {
   const initEng = ['mariadb', 'mysql', 'postgres'].includes(defaultEngine) ? defaultEngine : 'mariadb';
   let currentPlan = null;
   let activeTab = 'compose';
+  let savedConnId = null;
 
   const body = `
-    <p class="small muted">Buat konfigurasi <b>side-by-side</b> di port terpisah atau jalankan container staging lokal (<span class="mono">127.0.0.1</span>, awalan <span class="mono">ads-lts-</span>) agar server sumber tetap aman dan hanya dibaca.</p>
+    <p class="small muted">${tt('prov.desc', null, 'Buat konfigurasi side-by-side atau jalankan container staging lokal.')}</p>
     <div id="prov-form-grid" class="form" style="margin-bottom:10px">
       <div class="row3">
-        <label>Engine Tujuan
+        <label><span class="lbl-row">${esc(tt('prov.engine', null, 'Engine Tujuan'))}</span>
           <select id="prov-engine">
             <option value="mariadb">MariaDB</option>
             <option value="mysql">MySQL</option>
             <option value="postgres">PostgreSQL</option>
           </select>
         </label>
-        <label>Versi Target LTS <span class="hint">(kosong = otomatis terbaik)</span>
-          <input id="prov-version" placeholder="Otomatis LTS terbaik" autocomplete="off">
+        <label><span class="lbl-row">${esc(tt('prov.version', null, 'Versi Target LTS'))} <span class="hint">${esc(tt('prov.version_hint', null, '(kosong = otomatis)'))}</span></span>
+          <input id="prov-version" placeholder="${esc(tt('prov.version_ph', null, 'Otomatis LTS terbaik'))}" autocomplete="off">
         </label>
-        <label>Port Host (<span class="mono">127.0.0.1</span>)
-          <input id="prov-port" type="number" min="1024" max="65535" placeholder="Otomatis">
+        <label><span class="lbl-row">${esc(tt('prov.port', null, 'Port Host'))} <span class="hint mono">(127.0.0.1)</span></span>
+          <input id="prov-port" type="number" min="1024" max="65535" placeholder="${esc(tt('prov.port_ph', null, 'Otomatis'))}">
         </label>
       </div>
       <div class="row2">
-        <label>Nama Database Awal
+        <label><span class="lbl-row">${esc(tt('prov.db', null, 'Nama Database Awal'))}</span>
           <input id="prov-db" value="migrasi_lts" autocomplete="off">
         </label>
-        <label>Nama Container <span class="hint">(wajib <span class="mono">ads-lts-*</span>)</span>
-          <input id="prov-container" placeholder="Otomatis ads-lts-..." autocomplete="off">
+        <label><span class="lbl-row">${esc(tt('prov.container', null, 'Nama Container'))} <span class="hint">${tt('prov.container_hint', null, '(wajib <span class="mono">ads-lts-*</span>)')}</span></span>
+          <input id="prov-container" placeholder="${esc(tt('prov.container_ph', null, 'Otomatis ads-lts-...'))}" autocomplete="off">
         </label>
       </div>
     </div>
     <div class="actions tight" style="margin-bottom:10px">
-      <button type="button" class="btn small" id="prov-gen-btn">↻ Muat Ulang Rencana</button>
+      <button type="button" class="btn small" id="prov-gen-btn">${esc(tt('prov.refresh_plan', null, '↻ Muat Ulang Rencana'))}</button>
       <span id="prov-meta" class="small muted"></span>
     </div>
     <div class="seg" id="prov-tabs" style="max-width:460px">
       <button type="button" class="seg-btn active" data-prov-tab="compose">docker-compose.yml</button>
       <button type="button" class="seg-btn" data-prov-tab="run">docker run</button>
-      <button type="button" class="seg-btn" data-prov-tab="os">Repo Resmi OS</button>
+      <button type="button" class="seg-btn" data-prov-tab="os">${esc(tt('prov.tab_os', null, 'Repo Resmi OS'))}</button>
     </div>
-    <div id="prov-pane">Memuat rencana…</div>
+    <div id="prov-pane">…</div>
     <hr style="border:0;border-top:1px solid var(--line);margin:14px 0">
     <div>
       <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:8px">
-        <b>🐳 Staging Docker Lokal</b>
-        <span id="prov-docker-status" class="small muted">Memeriksa Docker…</span>
+        <b>${esc(tt('prov.docker_title', null, '🐳 Staging Docker Lokal'))}</b>
+        <span id="prov-docker-status" class="small muted">${esc(tt('prov.docker_checking', null, 'Memeriksa Docker…'))}</span>
       </div>
-      <label class="check" style="margin:6px 0 8px"><input type="checkbox" id="prov-save-conn" checked> Otomatis simpan koneksi baru (Peran: Tujuan · Lingkungan: Staging)</label>
-      <div class="actions tight" style="margin-bottom:10px">
-        <button type="button" class="btn primary small" id="prov-docker-start">▶ Jalankan Container LTS Staging</button>
-        <button type="button" class="btn small ghost" id="prov-docker-refresh">↻ Cek Status Docker</button>
+      <label class="check" style="margin:6px 0 8px"><input type="checkbox" id="prov-save-conn" checked> ${esc(tt('prov.docker_save', null, 'Otomatis simpan koneksi baru'))}</label>
+      <div class="actions tight" style="margin-bottom:8px">
+        <button type="button" class="btn primary small" id="prov-docker-start">${esc(tt('prov.docker_start', null, '▶ Jalankan Container LTS Staging'))}</button>
+        <button type="button" class="btn small ghost" id="prov-docker-refresh">${esc(tt('prov.docker_refresh', null, '↻ Cek Status Docker'))}</button>
       </div>
+      <div id="prov-docker-live" class="hint" hidden style="margin:4px 0 8px"></div>
       <div id="prov-docker-result" class="card inner" hidden style="margin-bottom:10px"></div>
       <div id="prov-containers" class="small"></div>
+    </div>
+    <div class="prov-next-bar">
+      <div class="prov-next-meta">
+        <span class="muted">${esc(tt('upg.next_step', null, 'Langkah upgrade berikutnya:'))}</span>
+        <span id="prov-next-target" class="badge ok" hidden></span>
+      </div>
+      <div class="actions tight">
+        <button type="button" class="btn small" id="prov-to-audit">${esc(tt('upg.to_audit_next', null, 'Audit Upgrade Versi →'))}</button>
+        <button type="button" class="btn small" id="prov-to-clone">${esc(tt('upg.to_clone_next', null, 'Lanjut ke Clone Database →'))}</button>
+      </div>
     </div>
   `;
 
   await dialog({
-    title: '🚀 Siapkan Server Tujuan LTS (Side-by-Side)',
+    title: tt('prov.title', null, '🚀 Siapkan Server Tujuan LTS (Side-by-Side)'),
     body,
-    yes: 'Tutup',
+    yes: tt('common.close', null, 'Tutup'),
     hideNo: true,
     wide: true,
     onOpen: () => {
@@ -805,20 +1646,56 @@ async function openProvisionDialog(defaultEngine = 'mariadb') {
 
       $('prov-docker-refresh').onclick = () => refreshDocker();
       $('prov-docker-start').onclick = () => busy($('prov-docker-start'), async () => {
+        const live = $('prov-docker-live');
+        if (live) { live.hidden = false; live.textContent = tt('prov.starting', null, 'Menghubungi Docker…'); }
         const spec = { ...collectSpec(), save_connection: $('prov-save-conn').checked };
-        const res = await api('provision_docker_start', { spec });
-        const box = $('prov-docker-result');
-        box.hidden = false;
-        box.innerHTML = `
-          <div style="margin-bottom:6px"><span class="badge ok">SIAP DIPAKAI</span> Container <span class="mono">${esc(res.container_name)}</span> aktif (${esc(res.image)})</div>
-          <div class="small mono">Host: ${esc(res.host)} · Port: ${res.port} · User: ${esc(res.user)} · DB: ${esc(res.db_name)}</div>
-          <div class="small" style="margin-top:4px">Password acak (catat bila perlu): <code class="mono">${esc(res.password)}</code></div>
-          ${res.saved_connection ? `<div class="hint" style="margin-top:4px">✓ Profil koneksi <b>${esc(res.saved_connection.name)}</b> sudah disimpan ke Daftar Koneksi.</div>` : ''}
-        `;
-        toast(`Container ${res.container_name} siap di 127.0.0.1:${res.port}`, 'ok');
-        await refreshDocker();
-        if (res.saved_connection) await loadConns();
+        try {
+          const res = await api('provision_docker_start', { spec });
+          const box = $('prov-docker-result');
+          box.hidden = false;
+          box.innerHTML = `
+            <div style="margin-bottom:6px"><span class="badge ok">READY</span> Container <span class="mono">${esc(res.container_name)}</span> (${esc(res.image)})</div>
+            <div class="small mono">Host: ${esc(res.host)} · Port: ${res.port} · User: ${esc(res.user)} · DB: ${esc(res.db_name)}</div>
+            <div class="small" style="margin-top:4px">Password: <code class="mono">${esc(res.password)}</code></div>
+            ${res.saved_connection ? `<div class="hint" style="margin-top:4px">✓ <b>${esc(res.saved_connection.name)}</b> saved.</div>` : ''}
+          `;
+          toast(`${res.container_name} ready @ 127.0.0.1:${res.port}`, 'ok');
+          await refreshDocker();
+          if (res.saved_connection) {
+            await loadConns();
+            savedConnId = res.saved_connection.id;
+            const nt = $('prov-next-target');
+            if (nt) {
+              nt.hidden = false;
+              nt.textContent = tt('upg.auto_target', { name: res.saved_connection.name }, `Target otomatis: ${res.saved_connection.name}`);
+            }
+            const focusBtn = opts.from === 'audit' ? $('prov-to-audit') : $('prov-to-clone');
+            if (focusBtn) focusBtn.classList.add('primary');
+            if (opts.from === 'audit' && $('audit-tgt') && [...$('audit-tgt').options].some((o) => o.value === savedConnId)) {
+              $('audit-tgt').value = savedConnId;
+              syncCombo($('audit-tgt'));
+            }
+            if (opts.from === 'clone' && $('clone-tgt') && [...$('clone-tgt').options].some((o) => o.value === savedConnId)) {
+              $('clone-tgt').value = savedConnId;
+              syncCombo($('clone-tgt'));
+              renderTgtWarn('clone-tgt-warn', savedConnId);
+            }
+          }
+        } finally {
+          if (live) live.hidden = true;
+        }
       });
+
+      $('prov-to-audit').onclick = () => {
+        const tgt = savedConnId || opts.tgtConn || null;
+        if (dialogResolve) dialogResolve(true);
+        safe(() => openAuditFromUpgrade({ srcConn: opts.srcConn || null, tgtConn: tgt, db: opts.srcDb || null }))();
+      };
+      $('prov-to-clone').onclick = () => {
+        const tgt = savedConnId || opts.tgtConn || null;
+        if (dialogResolve) dialogResolve(true);
+        safe(() => openCloneFromUpgrade({ srcConn: opts.srcConn || null, tgtConn: tgt, srcDb: opts.srcDb || null }))();
+      };
 
       refreshPlan();
       refreshDocker();
@@ -830,7 +1707,17 @@ $('conn-dup').onclick = () => {
   const c = conns.find((x) => x.id === editingId);
   editConn(null);
   const f = $('conn-form');
-  Object.entries({ engine: connEngine(c), name: c.name + ' (salinan)', host: c.host, port: c.port || 3306, user: c.user || '', default_db: c.default_db || '', role: c.role || 'both', env: c.env || '', tls_mode: tlsMode(c), tls_ca: c.tls_ca || '' }).forEach(([k, v]) => (f[k].value = v));
+  Object.entries({
+    engine: connEngine(c), name: c.name + ' (salinan)', host: c.host, port: c.port || 3306,
+    user: c.user || '', default_db: c.default_db || '', role: c.role || 'both', env: c.env || '',
+    tls_mode: tlsMode(c), tls_ca: c.tls_ca || '',
+    group: c.group || '', tag: c.tag || '', color: c.color || '',
+    ssh_host: c.ssh_host || '', ssh_port: c.ssh_port || 22, ssh_user: c.ssh_user || '',
+    ssh_auth: c.ssh_auth || 'key', ssh_key_path: c.ssh_key_path || '', ssh_strict_host: c.ssh_strict_host || 'accept-new',
+  }).forEach(([k, v]) => { if (f[k]) f[k].value = v; });
+  if (f.read_only) f.read_only.checked = Boolean(c.read_only);
+  if (f.ssh_enabled) f.ssh_enabled.checked = Boolean(c.ssh_enabled);
+  syncColorSwatches(c.color || '');
   syncConnEngineUi(false);
   toast(connEngine(c) === 'sqlite' ? 'Salinan dibuat. Klik Simpan.' : 'Salinan dibuat. Isi password lalu Simpan.');
 };
@@ -1108,31 +1995,35 @@ async function renderHome() {
   try { reports = await api('list_reports'); } catch { /* abaikan */ }
   const has = (k) => reports.some((r) => r.file.startsWith(k + '_'));
   const steps = [
-    ['conn', 'Koneksi', `${conns.length} koneksi tersimpan`, conns.length >= 2, 'Tambahkan server lama & server baru.'],
-    ['audit', 'Audit Upgrade', 'Cek kesiapan server lama', has('audit'), ''],
-    ['clone', 'Clone / Designer', 'Pindahkan tabel atau rancang struktur baru', has('clone'), ''],
-    ['transfer', 'Transfer Kustom', 'Petakan kolom lama → baru', has('transfer'), ''],
-    ['reports', 'Laporan', `${reports.length} laporan tersimpan`, reports.length > 0, ''],
+    ['conn', tt('home.step_conn_t', null, 'Koneksi'), tt('home.step_conn_d', { n: conns.length }, `${conns.length} koneksi tersimpan`), conns.length >= 2],
+    ['audit', tt('home.step_audit_t', null, 'Audit Upgrade'), tt('home.step_audit_d', null, 'Cek kesiapan server lama'), has('audit')],
+    ['clone', tt('home.step_clone_t', null, 'Clone / Designer'), tt('home.step_clone_d', null, 'Pindahkan tabel atau rancang struktur baru'), has('clone')],
+    ['transfer', tt('home.step_transfer_t', null, 'Transfer Kustom'), tt('home.step_transfer_d', null, 'Petakan kolom lama → baru'), has('transfer')],
+    ['reports', tt('home.step_reports_t', null, 'Laporan'), tt('home.step_reports_d', { n: reports.length }, `${reports.length} laporan tersimpan`), reports.length > 0],
   ];
   $('home-steps').innerHTML = steps.map(([v, t, d, done], i) => `
     <div class="step ${done ? 'done' : ''}" data-view-link="${v}" tabindex="0">
-      <div class="n">${done ? '✓' : i + 1}</div><div class="t">${t}</div><div class="d">${esc(d)}</div>
-      <a class="small">Buka →</a>
+      <div class="n">${done ? '✓' : i + 1}</div><div class="t">${esc(t)}</div><div class="d">${esc(d)}</div>
+      <a class="small">${esc(tt('common.open', null, 'Buka →'))}</a>
     </div>`).join('');
-  $('home-conns').innerHTML = conns.length ? `<div class="item-list">${conns.map((c) => `
-    <div class="item"><span class="dot ${connStatus[c.id] || ''}"></span>
-      <div class="grow"><div class="t">${esc(c.name)} ${engineBadge(c)} ${roleBadge(c.role)}</div><div class="s">${connEngine(c) === 'sqlite' ? esc(c.host) : `${esc(c.host)}:${esc(c.port)}`}</div></div>
-      <button class="btn small" data-test="${esc(c.id)}">Tes</button></div>`).join('')}</div>`
-    : `<div class="empty">Belum ada koneksi. <a data-view-link="conn">Tambah sekarang →</a></div>`;
+  $('home-conns').innerHTML = conns.length ? `<div class="item-list">${conns.map((c) => {
+    const cc = connColorClass(c);
+    const badges = [engineBadge(c), envBadge(c.env), connTagBadge(c), roBadge(c), sshBadge(c), roleBadge(c.role)].filter(Boolean).join('');
+    const sub = `${c.group ? `[${c.group}] · ` : ''}${connEngine(c) === 'sqlite' ? c.host : `${c.host}:${c.port}`}`;
+    return `<div class="item conn-item ${cc} ${cc ? 'has-color' : ''}">${cc ? '<span class="conn-rail" aria-hidden="true"></span>' : ''}<span class="dot ${connStatus[c.id] || ''}"></span>
+      <div class="grow"><div class="conn-name">${esc(c.name)}</div><div class="conn-badges">${badges}</div><div class="s">${esc(sub)}</div></div>
+      <button class="btn small" data-test="${esc(c.id)}">${esc(tt('common.test', null, 'Tes'))}</button></div>`;
+  }).join('')}</div>`
+    : `<div class="empty">${esc(tt('home.no_conn', null, 'Belum ada koneksi.'))} <a data-view-link="conn">${esc(tt('home.add_now', null, 'Tambah sekarang →'))}</a></div>`;
   $$('[data-test]', $('home-conns')).forEach((b) => b.onclick = (e) => busy(e.currentTarget, async () => {
     const c = conns.find((x) => x.id === b.dataset.test);
-    try { const r = await api('test_connection', { conn: c }); connStatus[c.id] = 'ok'; toast(`${c.name}: terhubung (${r.info.version}, ${r.latency_ms} md)`, 'ok'); }
+    try { const r = await api('test_connection', { conn: c }); connStatus[c.id] = 'ok'; toast(`${c.name}: OK (${r.info.version}, ${r.latency_ms} ms)`, 'ok'); }
     catch (err) { connStatus[c.id] = 'err'; fail(`${c.name}: ${err}`); }
     renderHome();
   }));
   $('home-reports').innerHTML = reports.length ? `<div class="item-list">${reports.slice(0, 6).map((r) => `
     <div class="item" data-open-report="${esc(r.file)}"><div class="grow"><div class="t">${reportKind(r.file)} ${esc(reportName(r.file))}</div><div class="s">${esc(r.modified)}</div></div></div>`).join('')}</div>`
-    : '<div class="empty">Belum ada laporan.</div>';
+    : `<div class="empty">${esc(tt('home.no_reports', null, 'Belum ada laporan.'))}</div>`;
   $$('[data-open-report]', $('home-reports')).forEach((el) => el.onclick = () => { go('reports').then(() => openReport(el.dataset.openReport)); });
 }
 
@@ -1204,6 +2095,86 @@ function issuesView(issues, { onFix = null, onGoto = null } = {}) {
     }).join('')}</div>`;
 }
 
+/* ------------------------------------------------------------- Upgrade workflow shortcuts */
+function upgradeEngineForConn(connId) {
+  const c = conns.find((x) => x.id === connId);
+  const eng = connEngine(c);
+  return ['mariadb', 'mysql', 'postgres'].includes(eng) ? eng : 'mariadb';
+}
+
+async function openAuditFromUpgrade({ srcConn, tgtConn, db } = {}) {
+  await go('audit');
+  const hasOpt = (sel, val) => !!val && [...sel.options].some((o) => o.value === val);
+  const srcEl = $('audit-src');
+  const tgtEl = $('audit-tgt');
+  if (hasOpt(srcEl, srcConn)) {
+    const changed = srcEl.value !== srcConn || !$('audit-dbs')._cl;
+    srcEl.value = srcConn;
+    syncCombo(srcEl);
+    if (changed || db) {
+      const el = $('audit-dbs');
+      el.innerHTML = '<div class="muted small pad">Memuat database…</div>';
+      const dbs = await getDbs(srcConn);
+      const selected = db ? (dbs.includes(db) ? [db] : []) : (el._cl?.values() || []);
+      checklist(el, dbs.map((d) => ({ value: d, label: d })), { placeholder: 'Cari database…', selected });
+    }
+  }
+  if (hasOpt(tgtEl, tgtConn)) {
+    tgtEl.value = tgtConn;
+    syncCombo(tgtEl);
+  }
+}
+
+async function openCloneFromUpgrade({ srcConn, tgtConn, srcDb } = {}) {
+  await go('clone');
+  const hasOpt = (sel, val) => !!val && [...sel.options].some((o) => o.value === val);
+  const srcEl = $('clone-src');
+  const dbEl = $('clone-src-db');
+  const tgtEl = $('clone-tgt');
+  if (hasOpt(srcEl, srcConn)) {
+    const srcChanged = srcEl.value !== srcConn || !dbEl.options.length;
+    if (srcChanged) {
+      srcEl.value = srcConn;
+      syncCombo(srcEl);
+      await fillDbSelect(srcEl, dbEl);
+    }
+    const dbChanged = !!srcDb && hasOpt(dbEl, srcDb) && dbEl.value !== srcDb;
+    if (dbChanged) {
+      dbEl.value = srcDb;
+      syncCombo(dbEl);
+      $('clone-tgt-db').value = srcDb;
+    }
+    if (srcChanged || dbChanged || !$('clone-tables')._cl) {
+      await cloneDbChanged();
+    }
+  }
+  if (hasOpt(tgtEl, tgtConn)) {
+    tgtEl.value = tgtConn;
+    syncCombo(tgtEl);
+    renderTgtWarn('clone-tgt-warn', tgtConn);
+  }
+}
+
+async function openDiffFromUpgrade({ srcConn, srcDb, tgtConn, tgtDb } = {}) {
+  await go('diff');
+  const hasOpt = (sel, val) => !!val && [...sel.options].some((o) => o.value === val);
+  const srcEl = $('diff-src-conn'), srcDbEl = $('diff-src-db');
+  const tgtEl = $('diff-tgt-conn'), tgtDbEl = $('diff-tgt-db');
+  if (hasOpt(srcEl, srcConn)) {
+    srcEl.value = srcConn;
+    syncCombo(srcEl);
+    await fillDbSelect(srcEl, srcDbEl);
+    if (hasOpt(srcDbEl, srcDb)) { srcDbEl.value = srcDb; syncCombo(srcDbEl); }
+  }
+  if (hasOpt(tgtEl, tgtConn)) {
+    tgtEl.value = tgtConn;
+    syncCombo(tgtEl);
+    await fillDbSelect(tgtEl, tgtDbEl);
+    if (hasOpt(tgtDbEl, tgtDb)) { tgtDbEl.value = tgtDb; syncCombo(tgtDbEl); }
+  }
+  diffUpdateEnv();
+}
+
 /* ------------------------------------------------------------- Audit */
 $('audit-src').addEventListener('change', safe(async () => {
   const el = $('audit-dbs');
@@ -1247,8 +2218,39 @@ function renderAudit(r, target) {
       <h3>Temuan <a class="small" data-goto-help="audit">apa artinya?</a></h3>
       ${issuesView(r.issues)}
       <p class="hint" style="margin-top:10px">Laporan: <span class="mono">${esc(r.report_path || '-')}</span></p>
+      ${target === $('audit-result') ? `<div class="actions">
+        ${!r.target ? `<button type="button" class="btn" id="audit-res-prov">${esc(tt('upg.to_prov', null, '🚀 Siapkan Server LTS…'))}</button>` : ''}
+        <button type="button" class="btn ${ne === 0 ? 'primary' : ''}" id="audit-res-clone">${esc(tt('upg.to_clone_next', null, 'Lanjut ke Clone Database →'))}</button>
+      </div>` : ''}
     </div>`;
+  if (target === $('audit-result')) {
+    const provBtn = target.querySelector('#audit-res-prov');
+    if (provBtn) provBtn.onclick = () => $('audit-to-prov')?.click();
+    const cloneBtn = target.querySelector('#audit-res-clone');
+    if (cloneBtn) {
+      cloneBtn.onclick = safe(() => openCloneFromUpgrade({
+        srcConn: $('audit-src').value || null,
+        tgtConn: $('audit-tgt').value || null,
+        srcDb: ($('audit-dbs')._cl?.values() || [])[0] || (r.databases.length === 1 ? r.databases[0].name : null),
+      }));
+    }
+  }
 }
+
+$('audit-to-prov').onclick = () => {
+  const srcConn = $('audit-src').value || null;
+  openProvisionDialog(upgradeEngineForConn(srcConn), {
+    from: 'audit',
+    srcConn,
+    tgtConn: $('audit-tgt').value || null,
+    srcDb: ($('audit-dbs')._cl?.values() || [])[0] || null,
+  });
+};
+$('audit-to-clone').onclick = safe(() => openCloneFromUpgrade({
+  srcConn: $('audit-src').value || null,
+  tgtConn: $('audit-tgt').value || null,
+  srcDb: ($('audit-dbs')._cl?.values() || [])[0] || null,
+}));
 
 $('audit-run').onclick = (e) => busy(e.currentTarget, async () => {
   if (!$('audit-src').value) throw 'Pilih server sumber dulu.';
@@ -1279,6 +2281,21 @@ onConnRefresh(async (connId) => {
   keepSelected($('clone-src-db'), db);
   await cloneDbChanged({ selected: keep });
 });
+
+$('clone-to-prov').onclick = () => {
+  const srcConn = $('clone-src').value || null;
+  openProvisionDialog(upgradeEngineForConn(srcConn), {
+    from: 'clone',
+    srcConn,
+    tgtConn: $('clone-tgt').value || null,
+    srcDb: $('clone-src-db').value || null,
+  });
+};
+$('clone-to-audit').onclick = safe(() => openAuditFromUpgrade({
+  srcConn: $('clone-src').value || null,
+  tgtConn: $('clone-tgt').value || null,
+  db: $('clone-src-db').value || null,
+}));
 
 $('clone-run').onclick = async () => {
   const spec = {
@@ -1368,7 +2385,30 @@ function renderClone(r, target) {
           <td class="small" style="white-space:pre-wrap" title="${esc(t.ddl)}">${esc(t.message)}</td></tr>`).join('')}</tbody>
       </table></div>` : ''}
       <p class="hint" style="margin-top:10px">Laporan: <span class="mono">${esc(r.report_path || '-')}</span></p>
+      ${target === $('clone-result') ? `<div class="actions">
+        <button type="button" class="btn" id="clone-res-audit">${esc(tt('upg.reaudit', null, '← Audit Ulang'))}</button>
+        <button type="button" class="btn ${r.ok ? 'primary' : ''}" id="clone-res-diff">${esc(tt('upg.to_diff', null, 'Bandingkan Skema →'))}</button>
+      </div>` : ''}
     </div>`;
+  if (target === $('clone-result')) {
+    const auditBtn = target.querySelector('#clone-res-audit');
+    if (auditBtn) {
+      auditBtn.onclick = safe(() => openAuditFromUpgrade({
+        srcConn: $('clone-src').value || null,
+        tgtConn: $('clone-tgt').value || null,
+        db: $('clone-src-db').value || null,
+      }));
+    }
+    const diffBtn = target.querySelector('#clone-res-diff');
+    if (diffBtn) {
+      diffBtn.onclick = safe(() => openDiffFromUpgrade({
+        srcConn: $('clone-src').value || null,
+        srcDb: $('clone-src-db').value || null,
+        tgtConn: $('clone-tgt').value || null,
+        tgtDb: $('clone-tgt-db').value.trim() || null,
+      }));
+    }
+  }
 }
 
 /* ------------------------------------------------------------- Gabung database */
@@ -1376,7 +2416,7 @@ function renderClone(r, target) {
 const mg = { dbs: [], rows: {} };
 const SYSTEM_DBS = ['information_schema', 'performance_schema', 'mysql', 'sys'];
 
-/** Saran prefix seperti skrip CLI: database "induk" (mis. `iac`) tanpa prefix, `iac_hrd` → `hrd_`, lainnya `nama_`. */
+/** Saran prefix: database "induk" (mis. `app`) tanpa prefix, `app_hr` → `hr_`, lainnya `nama_`. */
 function mergeDefaultPrefix(db, selected) {
   const clean = (s) => s.replace(/[^A-Za-z0-9_$]/g, '_');
   const base = selected.filter((b) => b !== db && db.startsWith(b + '_')).sort((x, y) => y.length - x.length)[0];
@@ -1566,7 +2606,7 @@ function trSyncSideLabels() {
 }
 
 $('tr-src').addEventListener('change', safe(async () => { if (tr.loadingSaved) return; trSyncSideLabels(); await fillDbSelect($('tr-src'), $('tr-src-db')); await trDbChanged('src'); }));
-$('tr-tgt').addEventListener('change', safe(async () => { if (tr.loadingSaved) return; trSyncSideLabels(); await fillDbSelect($('tr-tgt'), $('tr-tgt-db')); await trDbChanged('tgt'); }));
+$('tr-tgt').addEventListener('change', safe(async () => { renderTgtWarn('tr-tgt-warn', $('tr-tgt').value); if (tr.loadingSaved) return; trSyncSideLabels(); await fillDbSelect($('tr-tgt'), $('tr-tgt-db')); await trDbChanged('tgt'); }));
 $('tr-src-db').addEventListener('change', safe(() => { if (!tr.loadingSaved) return trDbChanged('src'); }));
 $('tr-tgt-db').addEventListener('change', safe(() => { if (!tr.loadingSaved) return trDbChanged('tgt'); }));
 $('tr-src-table').addEventListener('change', safe(() => { if (!tr.loadingSaved) return trLoadCols(); }));
@@ -3837,7 +4877,11 @@ $('dump-ex-run').onclick = safe(async () => {
 });
 
 /* Import */
+$('clone-tgt')?.addEventListener('change', () => renderTgtWarn('clone-tgt-warn', $('clone-tgt').value));
+$('merge-tgt')?.addEventListener('change', () => renderTgtWarn('merge-tgt-warn', $('merge-tgt').value));
+
 $('dump-im-conn').addEventListener('change', safe(async () => {
+  renderTgtWarn('dump-im-warn', $('dump-im-conn').value);
   const dbs = await getDbs($('dump-im-conn').value);
   $('dump-im-dbs').innerHTML = dbs.map((d) => `<option value="${esc(d)}">`).join('');
 }));
@@ -3888,7 +4932,7 @@ function renderImportPlan(p, spec) {
         <div class="stat"><div class="k">Statement data</div><div class="v">${fmt(p.inserts)}</div></div>
         <div class="stat"><div class="k">Verifikasi</div><div class="v">${p.verify_tables ? fmt(p.verify_tables) + ' tabel' : '—'}</div><div class="small muted">${p.verify_tables ? 'checksum tersedia' : 'tidak ada checksum'}</div></div>
       </div>
-      ${h ? `<p class="small">Export ACIDATAMA DB STUDIO dari database <span class="mono">${esc(h.db)}</span> · server ${esc(h.server)} · ${esc(h.created)}</p>`
+      ${h ? `<p class="small">Export TautDB dari database <span class="mono">${esc(h.db)}</span> · server ${esc(h.server)} · ${esc(h.created)}</p>`
     : '<p class="small muted">File dari alat lain: data tetap dimuat dengan strict mode, tetapi tidak bisa diverifikasi checksum.</p>'}
       <ul class="small">
         <li>Tujuan <span class="mono">${esc(spec.db)}</span>: ${p.target_exists ? (p.target_tables ? `<b class="danger-text">sudah ada, berisi ${fmt(p.target_tables)} tabel</b>` : 'sudah ada, kosong') : spec.create_db ? 'belum ada — akan dibuat' : '<b class="danger-text">belum ada</b> (centang "buat database")'}</li>
@@ -4300,7 +5344,7 @@ $('ds-new-db').onclick = async () => {
   const pref = ['utf8mb4_unicode_ci', 'utf8mb4_general_ci'].find((c) => colls.some(([n]) => n === c)) || '';
   const ok = await dialog({
     title: 'Database baru',
-    body: `<label>Nama database<input id="nd-name" placeholder="mis. iac" autocomplete="off"></label>
+    body: `<label>Nama database<input id="nd-name" placeholder="mis. my_database" autocomplete="off"></label>
       <label>Collation <span class="hint">(utf8mb4_unicode_ci disarankan untuk Laravel)</span>
         <select id="nd-coll" class="combo"><option value="">(default server)</option>${colls.map(([n, cs]) => `<option value="${esc(n)}" ${n === pref ? 'selected' : ''}>${esc(n)} — ${esc(cs)}</option>`).join('')}</select></label>`,
     yes: 'Buat Database',
@@ -4796,6 +5840,154 @@ async function exportTableViaDialog(fileFmt, connId, dbName, table, opts = {}) {
   toast(`${fmt(r.rows)} baris (${fmt(r.columns)} kolom) diekspor ke ${r.path} (${bytes(r.bytes)}).`, 'ok');
 }
 
+/* ------------------------------------------------------------- Value Viewer / JSON Inspector */
+const valState = { mode: 'text', isNull: false, editable: false, nullable: false, onApply: null, activeTd: null };
+
+function closeValueInspector() {
+  const dr = $('val-drawer');
+  if (dr) dr.hidden = true;
+  if (valState.activeTd) {
+    valState.activeTd.classList.remove('cell-inspected');
+    valState.activeTd = null;
+  }
+  valState.onApply = null;
+}
+
+function valTryParseJson(raw) {
+  const s = String(raw ?? '').trim();
+  if (!s || (s[0] !== '{' && s[0] !== '[')) return { ok: false };
+  try {
+    return { ok: true, parsed: JSON.parse(s) };
+  } catch (e) {
+    return { ok: false, err: e.message };
+  }
+}
+
+function valSyncUi() {
+  const ta = $('val-ta'), errEl = $('val-json-err');
+  if (!ta) return;
+  $$('#val-mode-seg [data-vmode]').forEach((b) => b.classList.toggle('active', b.dataset.vmode === valState.mode));
+  const isJson = valState.mode === 'json';
+  $('val-pretty').hidden = !isJson;
+  $('val-minify').hidden = !isJson;
+  ta.disabled = valState.editable && valState.isNull;
+  if (valState.editable && valState.isNull) {
+    ta.value = '';
+    ta.placeholder = 'NULL';
+    if (errEl) errEl.hidden = true;
+  } else {
+    ta.placeholder = '';
+    if (isJson && ta.value.trim()) {
+      const check = valTryParseJson(ta.value);
+      if (!check.ok && check.err && errEl) {
+        errEl.textContent = tt('val.invalid_json', { err: check.err }, `JSON tidak valid: ${check.err}`);
+        errEl.hidden = false;
+      } else if (errEl) {
+        errEl.hidden = true;
+      }
+    } else if (errEl) {
+      errEl.hidden = true;
+    }
+  }
+}
+
+function openValueInspector({ col, rowNum, value, editable = false, nullable = false, onApply = null, td = null }) {
+  const dr = $('val-drawer'), ta = $('val-ta');
+  if (!dr || !ta) return;
+  if (valState.activeTd && valState.activeTd !== td) valState.activeTd.classList.remove('cell-inspected');
+  valState.activeTd = td || null;
+  if (td) td.classList.add('cell-inspected');
+
+  valState.editable = Boolean(editable);
+  valState.nullable = Boolean(nullable);
+  valState.onApply = onApply;
+  valState.isNull = value == null;
+
+  $('val-col').textContent = `${col || 'Value'}${rowNum != null ? ` · #${fmt(rowNum)}` : ''}`;
+  const jsonCheck = value != null ? valTryParseJson(value) : { ok: false };
+  valState.mode = jsonCheck.ok ? 'json' : 'text';
+  ta.readOnly = !valState.editable;
+  ta.value = value == null ? '' : (jsonCheck.ok ? JSON.stringify(jsonCheck.parsed, null, 2) : String(value));
+
+  const metaParts = [];
+  if (value == null) metaParts.push('NULL');
+  else {
+    const rawStr = String(value);
+    metaParts.push(`${fmt(rawStr.length)} chars`);
+    if (jsonCheck.ok) {
+      const cnt = Array.isArray(jsonCheck.parsed) ? `${fmt(jsonCheck.parsed.length)} items` : `${fmt(Object.keys(jsonCheck.parsed).length)} keys`;
+      metaParts.push(`JSON (${cnt})`);
+    } else {
+      const lines = rawStr.split('\n').length;
+      if (lines > 1) metaParts.push(`${fmt(lines)} lines`);
+    }
+  }
+  if (!valState.editable) metaParts.push(tt('val.readonly', null, '🔒 Hanya baca'));
+  $('val-meta').textContent = metaParts.join(' · ');
+
+  $('val-foot').hidden = !valState.editable;
+  if ($('val-null')) {
+    $('val-null').checked = valState.isNull;
+    $('val-null').disabled = !valState.nullable;
+  }
+  valSyncUi();
+  dr.hidden = false;
+}
+
+$('val-close')?.addEventListener('click', closeValueInspector);
+$('val-cancel')?.addEventListener('click', closeValueInspector);
+$('val-wrap')?.addEventListener('change', (e) => { $('val-ta')?.classList.toggle('nowrap', !e.target.checked); });
+$('val-mode-seg')?.addEventListener('click', (e) => {
+  const b = e.target.closest('[data-vmode]');
+  if (!b) return;
+  valState.mode = b.dataset.vmode;
+  if (valState.mode === 'json' && !valState.isNull) {
+    const res = valTryParseJson($('val-ta').value);
+    if (res.ok) $('val-ta').value = JSON.stringify(res.parsed, null, 2);
+  }
+  valSyncUi();
+});
+$('val-pretty')?.addEventListener('click', () => {
+  const ta = $('val-ta');
+  const res = valTryParseJson(ta.value);
+  if (!res.ok) {
+    try { JSON.parse(ta.value); } catch (e) { fail(tt('val.invalid_json', { err: e.message }, e.message)); }
+    return;
+  }
+  ta.value = JSON.stringify(res.parsed, null, 2);
+  valSyncUi();
+});
+$('val-minify')?.addEventListener('click', () => {
+  const ta = $('val-ta');
+  const res = valTryParseJson(ta.value);
+  if (!res.ok) {
+    try { JSON.parse(ta.value); } catch (e) { fail(tt('val.invalid_json', { err: e.message }, e.message)); }
+    return;
+  }
+  ta.value = JSON.stringify(res.parsed);
+  valSyncUi();
+});
+$('val-copy')?.addEventListener('click', () => {
+  const txt = valState.editable && valState.isNull ? 'NULL' : ($('val-ta')?.value ?? '');
+  copyText(txt, tt('common.copied', null, '✓ Tersalin'));
+});
+$('val-null')?.addEventListener('change', (e) => {
+  valState.isNull = e.target.checked;
+  valSyncUi();
+});
+$('val-ta')?.addEventListener('input', () => {
+  if (valState.mode === 'json') valSyncUi();
+});
+$('val-apply')?.addEventListener('click', () => {
+  if (!valState.editable || typeof valState.onApply !== 'function') return;
+  const out = valState.isNull ? null : $('val-ta').value;
+  const ok = valState.onApply(out);
+  if (ok !== false) {
+    closeValueInspector();
+    toast(tt('val.applied', null, 'Nilai diterapkan ke sel.'), 'ok');
+  }
+});
+
 async function dataView(targetId, table, stillHere, rerender) {
   const limit = ls.get('data.limit', 100);
   $(targetId).innerHTML = '<div class="muted">Memuat data…</div>';
@@ -4857,11 +6049,25 @@ async function dataView(targetId, table, stillHere, rerender) {
         const ind = page.sort_col === c ? `<span class="sort-ind">${page.sort_dir === 'DESC' ? '▼' : '▲'}</span>` : '';
         return `<th class="sortable ${num[i] ? 'num' : ''}" data-sort="${esc(c)}" title="${esc((types[c] ? types[c] + ' · ' : '') + 'Klik untuk urutkan')}">${esc(c)}${ind}${types[c] ? `<span class="ty">${esc(types[c].toLowerCase())}</span>` : ''}</th>`;
       }).join('')}</tr></thead>
-      <tbody>${page.rows.map((r, i) => `<tr><td class="rn">${fmt(page.offset + i + 1)}</td>${r.map((v, c) => dataCell(v, num[c])).join('')}</tr>`).join('') || `<tr><td colspan="${page.columns.length + 1}" class="muted">Tidak ada data.</td></tr>`}</tbody>
-    </table></div>`;
+      <tbody>${page.rows.map((r, i) => `<tr><td class="rn">${fmt(page.offset + i + 1)}</td>${r.map((v, c) => dataCell(v, num[c], '', `data-dr="${i}" data-dc="${c}"`)).join('')}</tr>`).join('') || `<tr><td colspan="${page.columns.length + 1}" class="muted">Tidak ada data.</td></tr>`}</tbody>
+    </table></div>
+    <div class="hint small" style="margin-top:6px" data-i18n="val.inspect_hint">${esc(tt('val.inspect_hint', null, 'Klik sel untuk inspeksi JSON/teks lengkap'))}</div>`;
 
   const dt = $(targetId).querySelector('table.data-table');
   attachColResize(dt);
+  dt.querySelector('tbody')?.addEventListener('click', (e) => {
+    if (window.getSelection()?.toString()) return;
+    const td = e.target.closest('td[data-dr]');
+    if (!td) return;
+    const r = Number(td.dataset.dr), c = Number(td.dataset.dc);
+    openValueInspector({
+      col: page.columns[c],
+      rowNum: page.offset + r + 1,
+      value: page.rows[r]?.[c] ?? null,
+      editable: false,
+      td,
+    });
+  });
   $$('th[data-sort]', dt).forEach((th) => th.addEventListener('click', (e) => {
     if (e.target.closest('.col-resizer') || dt._wasResizing?.()) return;
     const col = th.dataset.sort;
@@ -5116,12 +6322,34 @@ function sqlEditor(host, { value = '', onChange = () => {}, onRun = null, onRunA
     insert(out);
     ta.setSelectionRange(a, a + out.length);
   };
+  const formatSqlInEditor = () => {
+    if (typeof window.formatSql !== 'function') return false;
+    const hasSel = ta.selectionStart !== ta.selectionEnd;
+    const a = hasSel ? ta.selectionStart : 0;
+    const b = hasSel ? ta.selectionEnd : ta.value.length;
+    const src = ta.value.slice(a, b);
+    if (!src.trim()) return false;
+    const formatted = window.formatSql(src);
+    if (formatted === src) return false;
+    ta.focus();
+    ta.setSelectionRange(a, b);
+    insert(formatted);
+    ta.setSelectionRange(a, a + formatted.length);
+    return true;
+  };
   ta.addEventListener('input', (e) => { changed(); acOnInput(e); });
   ta.addEventListener('scroll', sync);
   ta.addEventListener('keydown', (e) => {
     if (acKey(e)) return;
     if (e.metaKey && e.key === 'Enter') { e.preventDefault(); e.stopPropagation(); (e.shiftKey ? onRunAll : onRun)?.(); return; }
     if (e.metaKey && e.key.toLowerCase() === 's' && onSave) { e.preventDefault(); e.stopPropagation(); onSave(); return; }
+    if (e.metaKey && e.shiftKey && !e.altKey && e.key.toLowerCase() === 'f') {
+      e.preventDefault();
+      e.stopPropagation();
+      const did = formatSqlInEditor();
+      toast(tt(did ? 'q.formatted' : 'q.format_noop', null, did ? 'SQL dirapikan.' : 'SQL sudah rapi.'), did ? 'ok' : '');
+      return;
+    }
     if (e.metaKey && e.key === '/') {
       e.preventDefault();
       mapLines((ls) => { const all = ls.filter((l) => l.trim()).every((l) => /^\s*-- ?/.test(l)); return ls.map((l) => (all ? l.replace(/^(\s*)-- ?/, '$1') : l.trim() ? '-- ' + l : l)); });
@@ -5146,6 +6374,7 @@ function sqlEditor(host, { value = '', onChange = () => {}, onRun = null, onRunA
     get value() { return ta.value; },
     set value(v) { ta.value = v; paint(); },
     selection: () => ta.value.slice(ta.selectionStart, ta.selectionEnd),
+    format: formatSqlInEditor,
     focus: () => ta.focus(),
     closeSuggest: acClose,
     textarea: ta,
@@ -5324,13 +6553,18 @@ function dsKindCounts() {
   const objs = cache.objs[ds.conn + '|' + ds.db] || [];
   const n = { TABLE: tables, VIEW: 0, FUNCTION: 0, PROCEDURE: 0 };
   objs.forEach((o) => n[o.kind]++);
+  const labelFor = (k) => tt({
+    TABLE: 'exp.tab_table', VIEW: 'exp.tab_view', FUNCTION: 'exp.tab_func', PROCEDURE: 'exp.tab_proc',
+  }[k], null, KIND_SHORT[k]);
   $$('#ds-kind .seg-btn').forEach((b) => {
+    const lbl = labelFor(b.dataset.kind);
     b.classList.toggle('active', b.dataset.kind === ds.kind);
-    b.innerHTML = `${KIND_SHORT[b.dataset.kind]}<span class="cnt">${n[b.dataset.kind]}</span>`;
+    b.innerHTML = `${esc(lbl)}<span class="cnt">${n[b.dataset.kind]}</span>`;
   });
-  $('ds-new-table').textContent = '+ ' + KIND_SHORT[ds.kind];
-  $('ds-new-table').title = `Buat ${KIND_LABEL[ds.kind].toLowerCase()} baru`;
-  $('ds-table-filter').placeholder = `Cari ${KIND_LABEL[ds.kind].toLowerCase()}…`;
+  const activeLbl = labelFor(ds.kind);
+  $('ds-new-table').textContent = tt('exp.new_kind', { kind: activeLbl }, '+ ' + activeLbl);
+  $('ds-new-table').title = activeLbl;
+  $('ds-table-filter').placeholder = tt('exp.search_kind', { kind: activeLbl.toLowerCase() }, `Cari ${activeLbl.toLowerCase()}…`);
 }
 
 function dsSetKind(kind) {
@@ -6023,7 +7257,7 @@ function qRenderPanel() {
       const ed = g.edits[r] && Object.prototype.hasOwnProperty.call(g.edits[r], c);
       const val = ed ? g.edits[r][c] : v;
       const can = colEditable(c) && !locked.has(r + ':' + c) && !del;
-      return cellHtml(val, `${can ? 'ce' : editing ? 'lk' : ''} ${ed ? 'chg' : ''}`, can ? `tabindex="0" data-r="${r}" data-c="${c}"` : '', c);
+      return cellHtml(val, `${can ? 'ce' : editing ? 'lk' : ''} ${ed ? 'chg' : ''}`, `data-qr="${r}" data-qc="${c}"${can ? ` tabindex="0" data-r="${r}" data-c="${c}"` : ''}`, c);
     }).join('');
     const act = editing ? `<td class="act"><button class="btn icon ghost" data-gdel="${r}" title="${del ? 'Batal hapus' : 'Tandai hapus'}">${del ? '↺' : '🗑'}</button></td>` : '';
     return `<tr class="${del ? 'rdel' : ''}">${act}<td class="rn">${off + r + 1}</td>${tds}</tr>`;
@@ -6031,13 +7265,13 @@ function qRenderPanel() {
   const added = editing ? g.added.map((nr, i) => `<tr class="radd"><td class="act"><button class="btn icon ghost" data-gaddrm="${i}" title="Hapus baris baru">✕</button></td><td class="rn">+</td>${x.columns.map((_, c) => {
     const can = e.columns[c]?.editable;
     const has = Object.prototype.hasOwnProperty.call(nr, c);
-    if (!can) return `<td class="lk muted small">${e.columns[c]?.auto_increment ? 'otomatis' : '—'}</td>`;
-    return has ? cellHtml(nr[c], 'ce chg', `tabindex="0" data-n="${i}" data-c="${c}"`, c) : `<td class="ce muted small" tabindex="0" data-n="${i}" data-c="${c}">${e.columns[c].auto_increment ? 'otomatis' : e.columns[c].has_default ? 'DEFAULT' : '⚠ wajib'}</td>`;
+    if (!can) return `<td class="lk muted small" data-qn="${i}" data-qc="${c}">${e.columns[c]?.auto_increment ? 'otomatis' : '—'}</td>`;
+    return has ? cellHtml(nr[c], 'ce chg', `tabindex="0" data-qn="${i}" data-qc="${c}" data-n="${i}" data-c="${c}"`, c) : `<td class="ce muted small" tabindex="0" data-qn="${i}" data-qc="${c}" data-n="${i}" data-c="${c}">${e.columns[c].auto_increment ? 'otomatis' : e.columns[c].has_default ? 'DEFAULT' : '⚠ wajib'}</td>`;
   }).join('')}</tr>`).join('') : '';
 
   $('q-res-panel').innerHTML = `
     <div class="res-sql" title="${esc(x.sql)}">${esc(x.sql)}</div>
-    <div class="res-meta">${meta.join(' · ')}${x.columns.length ? '<span class="spacer"></span><button class="btn small" id="q-copy">Salin hasil</button><button class="btn small" id="q-exp-csv">CSV</button><button class="btn small" id="q-exp-xlsx">Excel</button>' : ''}</div>
+    <div class="res-meta">${meta.join(' · ')}${x.columns.length ? `<span class="spacer"></span><span class="hint small">${esc(tt(editing ? 'val.inspect_edit_hint' : 'val.inspect_hint', null, ''))}</span><button class="btn small" id="q-copy">Salin hasil</button><button class="btn small" id="q-exp-csv">CSV</button><button class="btn small" id="q-exp-xlsx">Excel</button>` : ''}</div>
     ${x.error ? `<div class="callout err" style="white-space:pre-wrap">${esc(x.error)}</div>` : ''}
     ${bar ? `<div class="grid-bar">${bar}</div>` : ''}
     ${x.columns.length ? `<div class="table-wrap data"><table class="datagrid data-table ${editing ? 'editing-grid' : ''}">
@@ -6065,14 +7299,51 @@ function qRenderPanel() {
   $('g-add')?.addEventListener('click', () => { g.added.push({}); qRenderPanel(); const last = $$('#g-body tr.radd td.ce'); last[0]?.focus(); });
   $('g-save')?.addEventListener('click', () => gridSave().catch(fail));
   const tb = $('g-body');
-  if (!tb || !editing) return;
+  if (!tb) return;
+  const openResInspector = (td) => {
+    if (td.querySelector('.cell-ed')) return;
+    const c = Number(td.dataset.qc);
+    const colName = x.columns[c];
+    let val = null, rowNum = null;
+    if (td.dataset.qn != null) {
+      const n = Number(td.dataset.qn);
+      const nr = g.added[n];
+      val = nr && Object.prototype.hasOwnProperty.call(nr, c) ? nr[c] : null;
+    } else if (td.dataset.qr != null) {
+      const r = Number(td.dataset.qr);
+      rowNum = off + r + 1;
+      const ed = editing && g.edits[r] && Object.prototype.hasOwnProperty.call(g.edits[r], c);
+      val = ed ? g.edits[r][c] : x.rows[r]?.[c] ?? null;
+    }
+    const canEdit = editing && td.classList.contains('ce');
+    const nullable = Boolean(e?.columns?.[c]?.nullable);
+    openValueInspector({
+      col: colName,
+      rowNum,
+      value: val,
+      editable: canEdit,
+      nullable,
+      td,
+      onApply: canEdit ? (nextVal) => gridSet(td, nextVal) : null,
+    });
+  };
   tb.addEventListener('click', (ev) => {
+    if (window.getSelection()?.toString()) return;
+    const td = ev.target.closest('td[data-qr], td[data-qn]');
+    if (td && (!editing || ev.altKey)) { openResInspector(td); return; }
+    if (!editing) return;
     const d = ev.target.closest('[data-gdel]');
     if (d) { const r = Number(d.dataset.gdel); g.del.has(r) ? g.del.delete(r) : g.del.add(r); qRenderPanel(); return; }
     const rm = ev.target.closest('[data-gaddrm]');
     if (rm) { g.added.splice(Number(rm.dataset.gaddrm), 1); qRenderPanel(); }
   });
-  tb.addEventListener('dblclick', (ev) => { const td = ev.target.closest('td.ce'); if (td) openCellEditor(td); });
+  if (!editing) return;
+  tb.addEventListener('dblclick', (ev) => {
+    const ce = ev.target.closest('td.ce');
+    if (ce) { openCellEditor(ce); return; }
+    const lk = ev.target.closest('td.lk');
+    if (lk) openResInspector(lk);
+  });
   tb.addEventListener('keydown', (ev) => {
     const td = ev.target.closest('td.ce');
     if (!td || ev.target !== td) return;
@@ -6302,6 +7573,13 @@ async function qSave(asNew) {
   toast(`Query "${saved.name}" tersimpan.`, 'ok');
   if (qg.side === 'saved') await qLoadSide();
 }
+function qFormatActive() {
+  const ed = qs?.editor;
+  if (!ed?.format) return;
+  const did = ed.format();
+  toast(tt(did ? 'q.formatted' : 'q.format_noop', null, did ? 'SQL dirapikan.' : 'SQL sudah rapi.'), did ? 'ok' : '');
+}
+$('q-format')?.addEventListener('click', qFormatActive);
 $('q-save').onclick = () => qSave(false).catch(fail);
 $('q-save-as').onclick = () => qSave(true).catch(fail);
 $('q-new').onclick = () => qNewTab();
@@ -6490,7 +7768,7 @@ $('set-pw-del').onclick = async () => {
    Tema: terang / gelap / ikuti sistem
    ===================================================================== */
 const THEMES = ['light', 'dark', 'system'];
-const THEME_LABEL = { light: 'Terang', dark: 'Gelap', system: 'Ikuti sistem' };
+const THEME_LABEL_KEYS = { light: 'theme.light', dark: 'theme.dark', system: 'theme.system' };
 const darkQuery = window.matchMedia('(prefers-color-scheme: dark)');
 
 function applyTheme(t, { save = true } = {}) {
@@ -6499,41 +7777,81 @@ function applyTheme(t, { save = true } = {}) {
   if (t === 'system') root.removeAttribute('data-theme'); else root.setAttribute('data-theme', t);
   if (save) ls.set('theme', t);
   $$('[data-theme-set]').forEach((b) => b.classList.toggle('active', b.dataset.themeSet === t));
-  const now = t === 'system' ? (darkQuery.matches ? 'gelap' : 'terang') : THEME_LABEL[t].toLowerCase();
+  const now = t === 'system'
+    ? tt(darkQuery.matches ? 'theme.dark' : 'theme.light', null, darkQuery.matches ? 'gelap' : 'terang').toLowerCase()
+    : tt(THEME_LABEL_KEYS[t], null, t).toLowerCase();
   if ($('theme-hint')) $('theme-hint').textContent = t === 'system'
-    ? `Mengikuti pengaturan macOS (System Settings → Appearance) — saat ini ${now}. Berubah otomatis bila macOS berganti mode.`
-    : `Selalu ${now}, apa pun pengaturan macOS.`;
+    ? tt('theme.hint_sys', { now }, `Mengikuti pengaturan macOS — saat ini ${now}.`)
+    : tt('theme.hint_fixed', { now }, `Selalu ${now}.`);
   // Samakan title bar jendela macOS (null = ikuti sistem).
   try { T.window?.getCurrentWindow?.().setTheme(t === 'system' ? null : t); } catch { /* abaikan */ }
 }
 const currentTheme = () => ls.get('theme', 'system');
 document.addEventListener('click', (e) => {
   const b = e.target.closest('[data-theme-set]');
-  if (b) { applyTheme(b.dataset.themeSet); toast(`Tema: ${THEME_LABEL[b.dataset.themeSet]}.`); }
+  if (b) {
+    applyTheme(b.dataset.themeSet);
+    const lbl = tt(THEME_LABEL_KEYS[b.dataset.themeSet], null, b.dataset.themeSet);
+    toast(tt('theme.toast', { label: lbl }, `Tema: ${lbl}.`));
+    return;
+  }
+  const lb = e.target.closest('[data-lang-set]');
+  if (lb && typeof window.applyLang === 'function') {
+    window.applyLang(lb.dataset.langSet, true);
+    toast(tt('lang.switched', null, 'Language updated.'));
+  }
 });
 document.addEventListener('keydown', (e) => {
   if (e.metaKey && e.shiftKey && e.key.toLowerCase() === 't' && $('lock').hidden) {
     e.preventDefault();
     const next = THEMES[(THEMES.indexOf(currentTheme()) + 1) % THEMES.length];
     applyTheme(next);
-    toast(`Tema: ${THEME_LABEL[next]}.`);
+    const lbl = tt(THEME_LABEL_KEYS[next], null, next);
+    toast(tt('theme.toast', { label: lbl }, `Tema: ${lbl}.`));
   }
 });
 darkQuery.addEventListener('change', () => { if (currentTheme() === 'system') applyTheme('system', { save: false }); });
 applyTheme(currentTheme(), { save: false });
 
+window.onLangChange = (lang) => {
+  applyTheme(currentTheme(), { save: false });
+  syncSshUi();
+  tlsHint();
+  renderConnList();
+  fillConnSelects();
+  renderEnvIndicators();
+  if (ds.db) dsKindCounts();
+  if (typeof renderHelpLang === 'function') renderHelpLang(lang);
+  if (!$('conn-form')?.id?.value && $('conn-form-title')) $('conn-form-title').textContent = tt('conn.form_new', null, 'Koneksi Baru');
+  if (currentView === 'home') renderHome().catch(() => {});
+};
+
 /* ------------------------------------------------------------- Panduan */
+let renderHelpLang = null;
 (function initHelp() {
-  const sections = $$('#help-body section');
-  $('help-toc').innerHTML = sections.map((s) => `<a data-sec="${s.dataset.help}">${esc(s.querySelector('h2').textContent)}</a>`).join('');
-  $$('#help-toc a').forEach((a) => a.onclick = () => gotoHelp(a.dataset.sec));
-  $('help-search').addEventListener('input', () => {
+  const HELP_ID_HTML = $('help-body').innerHTML;
+  const filterHelp = () => {
     const qv = $('help-search').value.toLowerCase().trim();
-    sections.forEach((s) => (s.hidden = qv && !s.textContent.toLowerCase().includes(qv)));
-    $$('#help-toc a').forEach((a) => (a.hidden = document.querySelector(`#help-body section[data-help="${a.dataset.sec}"]`).hidden));
-  });
+    $$('#help-body section').forEach((s) => (s.hidden = qv && !s.textContent.toLowerCase().includes(qv)));
+    $$('#help-toc a').forEach((a) => {
+      const sec = document.querySelector(`#help-body section[data-help="${a.dataset.sec}"]`);
+      if (sec) a.hidden = sec.hidden;
+    });
+  };
+  renderHelpLang = (lang) => {
+    const body = $('help-body');
+    if (!body) return;
+    body.innerHTML = lang === 'en' && window.HELP_EN_HTML ? window.HELP_EN_HTML : HELP_ID_HTML;
+    const sections = $$('#help-body section');
+    $('help-toc').innerHTML = sections.map((s) => `<a data-sec="${s.dataset.help}">${esc(s.querySelector('h2').textContent)}</a>`).join('');
+    $$('#help-toc a').forEach((a) => (a.onclick = () => gotoHelp(a.dataset.sec)));
+    filterHelp();
+  };
+  renderHelpLang(typeof window.currentLang === 'function' ? window.currentLang() : 'id');
+  $('help-search').addEventListener('input', filterHelp);
   $('main').addEventListener('scroll', () => {
     if (currentView !== 'help') return;
+    const sections = $$('#help-body section');
     let cur = sections[0]?.dataset.help;
     for (const s of sections) if (!s.hidden && s.getBoundingClientRect().top < 140) cur = s.dataset.help;
     $$('#help-toc a').forEach((a) => a.classList.toggle('active', a.dataset.sec === cur));
@@ -6591,6 +7909,7 @@ function openCtxMenu(x, y, header, items) {
   const html = [header ? `<div class="ctx-head">${esc(header)}</div>` : ''];
   for (const it of items) {
     if (it === '-') { html.push('<div class="ctx-sep" role="separator"></div>'); continue; }
+    if (it.html) { html.push(it.html); continue; }
     const idx = ctxActions.length;
     ctxActions.push(it.run);
     html.push(`<button class="ctx-item ${it.danger ? 'danger' : ''}" type="button" role="menuitem" data-ctx-i="${idx}">${esc(it.label)}</button>`);
@@ -6604,6 +7923,20 @@ function openCtxMenu(x, y, header, items) {
   m.style.top = `${Math.max(6, Math.min(y, window.innerHeight - r.height - 8))}px`;
 }
 $('ctx-menu').addEventListener('click', (e) => {
+  const gsw = e.target.closest('[data-ctx-grp-color]');
+  if (gsw) {
+    const gName = gsw.dataset.ctxGrpName, color = gsw.dataset.ctxGrpColor || '';
+    closeCtxMenu();
+    setGroupColor(gName, color);
+    return;
+  }
+  const sw = e.target.closest('[data-ctx-color]');
+  if (sw) {
+    const connId = sw.dataset.ctxConn, color = sw.dataset.ctxColor || '';
+    closeCtxMenu();
+    quickUpdateConn(connId, { color }, tt('conn.color_updated')).catch(fail);
+    return;
+  }
   const b = e.target.closest('[data-ctx-i]');
   if (!b) return;
   const fn = ctxActions[Number(b.dataset.ctxI)];
@@ -6732,13 +8065,19 @@ function cmdkBuildItems(query) {
   }
   for (const c of conns) {
     const isSq = connEngine(c) === 'sqlite';
-    const lbl = `${c.name} ${ENGINE_LABEL[connEngine(c)] || ''} ${c.host}${isSq ? '' : ':' + c.port} ${c.default_db || ''}`;
+    const lbl = `${c.name} ${c.group || ''} ${c.tag || ''} ${ENGINE_LABEL[connEngine(c)] || ''} ${c.host}${isSq ? '' : ':' + c.port} ${c.default_db || ''}`;
     if (!qv || lbl.toLowerCase().includes(qv)) {
+      const meta = [ENGINE_LABEL[connEngine(c)] || 'MariaDB', isSq ? c.host : `${c.user}@${c.host}:${c.port}`];
+      if (c.group) meta.push(c.group);
+      if (c.tag) meta.push(c.tag);
+      if (c.env) meta.push(envLabel(c.env));
+      if (c.read_only) meta.push('🔒 RO');
+      if (c.ssh_enabled && c.ssh_host) meta.push(`🔐 SSH ${c.ssh_host}`);
       out.push({
-        group: 'Koneksi',
+        group: tt('nav.conn', null, 'Koneksi'),
         icon: 'ico-conn',
         title: c.name,
-        sub: `${ENGINE_LABEL[connEngine(c)] || 'MariaDB'} · ${isSq ? c.host : `${c.user}@${c.host}:${c.port}`}${c.env ? ' · ' + (ENV_META[c.env]?.label || c.env) : ''}`,
+        sub: meta.join(' · '),
         kbd: '',
         run: async (shift) => {
           if (shift && $('ds-conn')) {
@@ -7091,7 +8430,7 @@ $('tab-ex-run').onclick = () => busy($('tab-ex-run'), async () => {
   toast(`${fmt(r.rows)} baris diekspor.`, 'ok');
 });
 
-$('tab-im-conn').addEventListener('change', safe(async () => { await fillDbSelect($('tab-im-conn'), $('tab-im-db')); await fillTableSelect($('tab-im-conn'), $('tab-im-db'), $('tab-im-table')); }));
+$('tab-im-conn').addEventListener('change', safe(async () => { renderTgtWarn('tab-im-warn', $('tab-im-conn').value); await fillDbSelect($('tab-im-conn'), $('tab-im-db')); await fillTableSelect($('tab-im-conn'), $('tab-im-db'), $('tab-im-table')); }));
 $('tab-im-db').addEventListener('change', safe(async () => { await fillTableSelect($('tab-im-conn'), $('tab-im-db'), $('tab-im-table')); }));
 $('tab-im-browse').onclick = safe(async () => {
   const p = await nativeFileDialog('open', {
@@ -7221,8 +8560,8 @@ const diffState = { report: null, req: null, selected: new Set(), filter: 'actio
 function diffUpdateEnv() {
   const s = conns.find((x) => x.id === $('diff-src-conn')?.value);
   const t = conns.find((x) => x.id === $('diff-tgt-conn')?.value);
-  if ($('diff-src-env')) $('diff-src-env').innerHTML = envBadge(s?.env);
-  if ($('diff-tgt-env')) $('diff-tgt-env').innerHTML = envBadge(t?.env);
+  if ($('diff-src-env')) $('diff-src-env').innerHTML = `${envBadge(s?.env)} ${connTagBadge(s)} ${roBadge(s)}`;
+  if ($('diff-tgt-env')) $('diff-tgt-env').innerHTML = `${envBadge(t?.env)} ${connTagBadge(t)} ${roBadge(t)}`;
 }
 
 async function diffEnter() {
@@ -7466,7 +8805,7 @@ function monStartTimer() {
 
 function monUpdateEnv() {
   const c = conns.find((x) => x.id === $('mon-conn')?.value);
-  if ($('mon-env')) $('mon-env').innerHTML = envBadge(c?.env);
+  if ($('mon-env')) $('mon-env').innerHTML = `${envBadge(c?.env)} ${connTagBadge(c)} ${roBadge(c)}`;
 }
 
 function monRender() {
@@ -7618,6 +8957,7 @@ window.addEventListener('unhandledrejection', (e) => fail(e.reason));
 window.addEventListener('beforeunload', (e) => { if (isDirty() || qg.tabs.some((t) => t.inTx)) { e.preventDefault(); e.returnValue = ''; } });
 
 (async function init() {
+  if (typeof window.applyLang === 'function') window.applyLang(window.currentLang(), false);
   $$('select.combo').forEach(enhanceCombo);
   try {
     lockState = await T.core.invoke('call', { cmd: 'lock_status', args: {} });

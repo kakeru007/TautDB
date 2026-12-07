@@ -408,6 +408,11 @@ pub fn run(spec: &PipelineRunSpec, job: &str, progress: &dyn Fn(transfer::Progre
     if has_truncate && !spec.confirm_overwrite {
         return Err("Pipeline memuat langkah yang mengosongkan tabel tujuan — butuh konfirmasi eksplisit.".into());
     }
+    for s in spec.steps.iter().filter(|s| s.enabled) {
+        if let Some(m) = saved_map.get(&s.mapping_id) {
+            store::require_writable(&m.tgt_conn, &format!("menjalankan langkah pipeline '{}'", m.name))?;
+        }
+    }
 
     let now = chrono::Local::now();
     let slug: String = spec.name.chars().filter(|c| c.is_ascii_alphanumeric() || *c == '_' || *c == '-').take(32).collect();

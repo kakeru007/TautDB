@@ -653,7 +653,14 @@ pub fn run(spec: &RunSpec) -> Result<RunResult, String> {
     let plan: Vec<(String, Classified)> = stmts.iter().map(|s| (preview(s), classify(s))).collect();
     let mut out = RunResult { plan: plan.clone(), ..Default::default() };
 
-    // ---- Aturan per mode (sebelum menyentuh server)
+    // ---- Aturan per mode & koneksi Read-Only (sebelum menyentuh server)
+    if let Ok(cfg) = store::get(&spec.conn_id) {
+        if cfg.read_only {
+            if let Some((s, c)) = plan.iter().find(|(_, c)| !matches!(c.kind.as_str(), "read" | "use")) {
+                return Err(format!("Koneksi '{}' dalam mode Hanya-Baca (Read-Only): perintah {} diblokir.\n{s}", cfg.name, c.kind));
+            }
+        }
+    }
     if mode == "read" {
         if let Some((s, c)) = plan.iter().find(|(_, c)| !matches!(c.kind.as_str(), "read" | "use")) {
             out.blocked = Some(format!(
@@ -1092,5 +1099,45 @@ mod tests {
         assert!(s[0].contains("RETURN 1; END;"));
         assert_eq!(s[1], "SELECT $tag$a;b$tag$");
         assert_eq!(s[2], "SELECT 3");
+    }
+
+    #[test]
+    fn read_only_conn_blocks_writes_and_allows_select() {
+        let db_path = std::env::temp_dir().join("tautdb_ro_query_test.sqlite");
+        let _ = std::fs::remove_file(&db_path);
+        rusqlite::Connection::open(&db_path).unwrap();
+        let conn_id = "test_ro_sqlite_q";
+        {
+            let mut list = store::TEST_CONNS.lock().unwrap();
+            list.retain(|c| c.id != conn_id);
+            list.push(store::ConnConfig {
+                id: conn_id.into(),
+                name: "Prod RO".into(),
+                engine: "sqlite".into(),
+                host: db_path.to_string_lossy().into_owned(),
+                read_only: true,
+                ..Default::default()
+            });
+        }
+        let mk = |sql: &str, mode: &str| RunSpec {
+            session: "ro_s".into(),
+            conn_id: conn_id.into(),
+            db: "".into(),
+            sql: sql.into(),
+            mode: mode.into(),
+            confirmed: true,
+            stop_on_error: Some(true),
+            max_rows: 100,
+            offset: 0,
+        };
+        let err = run(&mk("CREATE TABLE x (id INT)", "auto")).unwrap_err();
+        assert!(err.contains("Hanya-Baca") && err.contains("Prod RO"), "{err}");
+        let err_w = run(&mk("INSERT INTO x VALUES (1)", "tx")).unwrap_err();
+        assert!(err_w.contains("Hanya-Baca"), "{err_w}");
+        let ok_r = run(&mk("SELECT 42 AS n", "read")).unwrap();
+        assert!(ok_r.blocked.is_none());
+        assert_eq!(ok_r.results[0].rows[0][0].as_deref(), Some("42"));
+        store::TEST_CONNS.lock().unwrap().retain(|c| c.id != conn_id);
+        let _ = std::fs::remove_file(&db_path);
     }
 }

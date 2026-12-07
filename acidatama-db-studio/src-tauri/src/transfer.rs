@@ -2322,12 +2322,30 @@ fn check_join_fanout(src: &mut Conn, spec: &TransferSpec, joined_total: u64, iss
 pub fn preflight(spec: &TransferSpec, deep: bool) -> Result<Preflight, String> {
     let sc = store::get(&spec.src_conn)?;
     let tc = store::get(&spec.tgt_conn)?;
-    if !sc.is_mysql_family() || !tc.is_mysql_family() {
-        return crate::xtransfer::preflight(spec, &sc, &tc, deep);
+    let mut pf = if !sc.is_mysql_family() || !tc.is_mysql_family() {
+        crate::xtransfer::preflight(spec, &sc, &tc, deep)?
+    } else {
+        preflight_mysql(spec, &sc, &tc, deep)?
+    };
+    if tc.read_only {
+        pf.issues.insert(
+            0,
+            Issue::new(
+                "error",
+                "readonly",
+                &spec.tgt_table,
+                format!("Koneksi tujuan '{}' dalam mode Hanya-Baca (Read-Only) — tidak boleh ditulis.", tc.name),
+            ),
+        );
+        pf.can_run = false;
     }
-    let mut src = db::connect(&sc, Some(&spec.src_db))?;
-    let mut tgt = db::connect(&tc, Some(&spec.tgt_db))?;
-    let _running = Running::new(&[(&sc, src.connection_id()), (&tc, tgt.connection_id())]);
+    Ok(pf)
+}
+
+fn preflight_mysql(spec: &TransferSpec, sc: &store::ConnConfig, tc: &store::ConnConfig, deep: bool) -> Result<Preflight, String> {
+    let mut src = db::connect(sc, Some(&spec.src_db))?;
+    let mut tgt = db::connect(tc, Some(&spec.tgt_db))?;
+    let _running = Running::new(&[(sc, src.connection_id()), (tc, tgt.connection_id())]);
     let mut p = prepare(spec, &mut src, &mut tgt)?;
     let mut issues = p.issues.clone();
     let has_lookup = p.plans.iter().any(|pl| pl.tgt_lookup.is_some() || !pl.src_steps.is_empty() || pl.vmap.is_some() || pl.ff.is_some());
@@ -2478,6 +2496,13 @@ fn insert_sql(spec: &TransferSpec, cols: &[String], n: usize) -> String {
     sql
 }
 
+const MAX_PARAMS_PER_BATCH: usize = 2_000;
+
+/// Jumlah baris efektif per batch: dibatasi agar placeholder `?` di COM_STMT_PREPARE tidak membengkak.
+fn effective_batch_rows(requested: usize, col_count: usize) -> usize {
+    requested.clamp(1, 5000).min((MAX_PARAMS_PER_BATCH / col_count.max(1)).max(1))
+}
+
 /// Perkiraan ukuran nilai di paket protokol (biner + overhead kecil).
 fn value_size(v: &Value) -> usize {
     match v {
@@ -2486,9 +2511,52 @@ fn value_size(v: &Value) -> usize {
     }
 }
 
-/// Anggaran byte per batch: separuh max_allowed_packet (sisa untuk overhead), maks 64 MB.
+/// Anggaran byte per batch: seperempat max_allowed_packet, maks 2 MB agar paket aman & progres halus.
 fn batch_byte_budget(max_packet: u64) -> usize {
-    ((max_packet / 2).clamp(64 * 1024, 64 * 1024 * 1024)) as usize
+    ((max_packet / 4).clamp(64 * 1024, 2 * 1024 * 1024)) as usize
+}
+
+/// Ukuran chunk baca half-duplex (dikuras penuh dari sumber sebelum menulis batch ke tujuan)
+/// agar tidak ada trafik baca+tulis simultan pada proxy/socket virtual seperti Kiri VM.
+pub(crate) fn chunk_size_for_col_kinds<'a>(cols: impl IntoIterator<Item = (&'a str, &'a str)>) -> usize {
+    let mut has_text = false;
+    for (cls, dt) in cols {
+        let dt_low = dt.to_ascii_lowercase();
+        if cls == "bin" || dt_low.contains("blob") {
+            return 50;
+        }
+        if dt_low.contains("text") || dt_low.contains("json") {
+            has_text = true;
+        }
+    }
+    if has_text {
+        500
+    } else {
+        2_000
+    }
+}
+
+fn read_chunk_rows(plans: &[ColPlan]) -> usize {
+    chunk_size_for_col_kinds(plans.iter().map(|pl| (pl.target.class.as_str(), pl.target.data_type.as_str())))
+}
+
+/// Putuskan flush sebelum menampung baris berikutnya bila batas baris atau anggaran byte akan terlampaui.
+fn should_flush_before(buffered: usize, per_batch: usize, buffered_bytes: usize, next_row_bytes: usize, byte_budget: usize) -> bool {
+    buffered > 0 && (buffered >= per_batch || buffered_bytes.saturating_add(next_row_bytes) > byte_budget)
+}
+
+fn batch_error_message(from_row: u64, to_row: u64, e: &mysql::Error) -> String {
+    let raw = e.to_string();
+    let extra = if raw.contains("server disconnected")
+        || raw.contains("Broken pipe")
+        || raw.contains("Connection reset")
+        || raw.contains("IoError")
+    {
+        " (Koneksi ke server tujuan terputus — biasanya karena paket melebihi max_allowed_packet, timeout sesi, atau container Docker kehabisan memori/restart.)"
+    } else {
+        ""
+    };
+    format!("Gagal menulis batch (baris {from_row}–{to_row}): {raw}{extra}")
 }
 
 fn run(spec: &TransferSpec, job: &str, progress: &dyn Fn(Progress), rep: &mut Report) -> Result<(), String> {
@@ -2502,8 +2570,10 @@ fn run(spec: &TransferSpec, job: &str, progress: &dyn Fn(Progress), rep: &mut Re
     }
     let mut src = db::connect(&sc, Some(&spec.src_db))?;
     let mut tgt = db::connect(&tc, Some(&spec.tgt_db))?;
-    let tgt_conn_id = tgt.connection_id();
-    let _running = Running::new(&[(&sc, src.connection_id()), (&tc, tgt_conn_id)]);
+    db::tune_long_session(&mut src);
+    db::tune_long_session(&mut tgt);
+    let mut tgt_conn_id = tgt.connection_id();
+    let mut _running = Running::new(&[(&sc, src.connection_id()), (&tc, tgt_conn_id)]);
 
     emit("validasi", 0, 0, "Validasi struktur & pemetaan kolom...".into());
     let mut p = prepare(spec, &mut src, &mut tgt)?;
@@ -2539,6 +2609,19 @@ fn run(spec: &TransferSpec, job: &str, progress: &dyn Fn(Progress), rep: &mut Re
         return Err("Validasi data menemukan error — transfer tidak dijalankan, tidak ada data yang diubah.".into());
     }
 
+    if let Err(e) = db::ensure_alive(&mut tgt, &tc, Some(&spec.tgt_db)) {
+        let _ = src.query_drop("ROLLBACK");
+        return Err(e);
+    }
+    if tgt.connection_id() != tgt_conn_id {
+        db::unregister_running(tgt_conn_id);
+        tgt_conn_id = tgt.connection_id();
+        db::register_running(&tc, tgt_conn_id);
+        if let Some(slot) = _running.0.get_mut(1) {
+            *slot = tgt_conn_id;
+        }
+    }
+
     db::enforce_strict(&mut tgt)?;
     rep.target_before = db::count_rows(&mut tgt, &spec.tgt_db, &spec.tgt_table)?;
     let target_table = fq(&spec.tgt_db, &spec.tgt_table);
@@ -2565,28 +2648,48 @@ fn run(spec: &TransferSpec, job: &str, progress: &dyn Fn(Progress), rep: &mut Re
     }
 
     let cols: Vec<String> = p.plans.iter().map(|x| x.target.name.clone()).collect();
-    let per_batch = spec.batch_size.clamp(1, 5000).min((60000 / cols.len()).max(1));
-    // Batas ukuran per batch: satu INSERT tidak boleh melebihi max_allowed_packet server tujuan
-    // (tabel ber-BLOB/TEXT besar akan gagal "packet too large" bila hanya dibatasi jumlah baris).
+    let per_batch = effective_batch_rows(spec.batch_size, cols.len());
+    // Batas ukuran per batch: dibatasi agar placeholder `?` dan paket tetap aman terhadap max_allowed_packet.
     let max_packet: u64 = tgt.query_first("SELECT @@max_allowed_packet").ok().flatten().unwrap_or(4 * 1024 * 1024);
     let byte_budget = batch_byte_budget(max_packet);
     let full_sql = insert_sql(spec, &cols, per_batch);
+    let full_stmt = match tgt.prep(&full_sql) {
+        Ok(s) => s,
+        Err(e) => {
+            let _ = src.query_drop("ROLLBACK");
+            return fail(&mut tgt, rep, format!("Gagal menyiapkan batch INSERT: {e}"));
+        }
+    };
     let mut buf: Vec<Value> = Vec::with_capacity(per_batch * cols.len());
     let mut buffered = 0usize;
     let mut buffered_bytes = 0usize;
     let mut stream_err: Option<String> = None;
 
+    let read_chunk = read_chunk_rows(&p.plans);
+    let use_keyset = p.pk.len() == 1 && !p.has_joins && spec.limit == 0;
+    let proj = p.plans.iter().map(|pl| format!("{} AS {}", pl.expr, q(&pl.target.name))).collect::<Vec<_>>().join(", ");
+    let fallback_order = if p.pk.is_empty() {
+        String::new()
+    } else {
+        format!(" ORDER BY {} ASC", p.pk.iter().map(|k| format!("{}.{}", q("s"), q(k))).collect::<Vec<_>>().join(", "))
+    };
+    let mut last_pk: Option<Value> = None;
+    let mut offset = 0usize;
+
     emit("transfer", 0, an.total, "Menulis data...".into());
     {
-        let result = src.exec_iter(p.select_sql.as_str(), ());
-        let mut result = match result {
-            Ok(r) => r,
-            Err(e) => return fail(&mut tgt, rep, format!("Gagal membaca sumber: {e}")),
-        };
         let flush = |buf: &mut Vec<Value>, n: usize, rep: &mut Report, tgt: &mut Conn| -> Result<(), String> {
-            let sql = if n == per_batch { full_sql.clone() } else { insert_sql(spec, &cols, n) };
-            tgt.exec_drop(sql, Params::Positional(std::mem::take(buf)))
-                .map_err(|e| format!("Gagal menulis batch (baris {}–{}): {e}", rep.rows_read - n as u64 + 1, rep.rows_read))?;
+            let from_row = rep.rows_read - n as u64 + 1;
+            let to_row = rep.rows_read;
+            if n == per_batch {
+                tgt.exec_drop(&full_stmt, Params::Positional(std::mem::take(buf)))
+                    .map_err(|e| batch_error_message(from_row, to_row, &e))?;
+            } else {
+                let stmt = tgt.prep(insert_sql(spec, &cols, n)).map_err(|e| batch_error_message(from_row, to_row, &e))?;
+                let exec_res = tgt.exec_drop(&stmt, Params::Positional(std::mem::take(buf)));
+                let _ = tgt.close(stmt);
+                exec_res.map_err(|e| batch_error_message(from_row, to_row, &e))?;
+            }
             let affected = tgt.affected_rows();
             rep.rows_written += if spec.write_mode == "UPSERT" { n as u64 } else { affected };
             if spec.write_mode == "INSERT_IGNORE" {
@@ -2594,37 +2697,116 @@ fn run(spec: &TransferSpec, job: &str, progress: &dyn Fn(Progress), rep: &mut Re
             }
             Ok(())
         };
-        for row in result.by_ref() {
+
+        loop {
             if CANCEL.load(Ordering::SeqCst) {
                 stream_err = Some("Dibatalkan oleh pengguna.".into());
                 break;
             }
-            let row = match row {
-                Ok(r) => r,
-                Err(e) => {
-                    stream_err = Some(format!("Gagal membaca baris sumber: {e}"));
+            // Fase 1: baca dan kuras 1 chunk penuh dari `src` sebelum menulis apa pun ke `tgt` (half-duplex).
+            let mut chunk_rows: Vec<Vec<Value>> = Vec::with_capacity(read_chunk);
+            let fetched: usize;
+            {
+                let res = if use_keyset {
+                    let pk_col = format!("{}.{}", q("s"), q(&p.pk[0]));
+                    match &last_pk {
+                        None => {
+                            src.exec_iter(format!("SELECT {proj}, {pk_col} FROM {} ORDER BY {pk_col} ASC LIMIT {read_chunk}", p.from), ())
+                        }
+                        Some(k) => src.exec_iter(
+                            format!(
+                                "SELECT {proj}, {pk_col} FROM {} ORDER BY {pk_col} ASC LIMIT {read_chunk}",
+                                where_and(&p, &format!("{pk_col} > ?"))
+                            ),
+                            (k.clone(),),
+                        ),
+                    }
+                } else {
+                    src.exec_iter(format!("{}{fallback_order} LIMIT {read_chunk} OFFSET {offset}", p.select_sql), ())
+                };
+                let mut res = match res {
+                    Ok(r) => r,
+                    Err(e) => {
+                        stream_err = Some(format!("Gagal membaca sumber: {e}"));
+                        break;
+                    }
+                };
+                for row in res.by_ref() {
+                    if CANCEL.load(Ordering::SeqCst) {
+                        stream_err = Some("Dibatalkan oleh pengguna.".into());
+                        break;
+                    }
+                    let row = match row {
+                        Ok(r) => r,
+                        Err(e) => {
+                            stream_err = Some(format!("Gagal membaca baris sumber: {e}"));
+                            break;
+                        }
+                    };
+                    let mut raw = row.unwrap();
+                    if use_keyset {
+                        if let Some(pkv) = raw.pop() {
+                            last_pk = Some(pkv);
+                        }
+                    }
+                    match translate(&p.plans, raw, false) {
+                        Ok(v) => chunk_rows.push(v),
+                        Err(e) => {
+                            stream_err = Some(e);
+                            break;
+                        }
+                    }
+                }
+                fetched = chunk_rows.len();
+                // Pastikan sisa hasil query sumber terkuras bila keluar lebih awal karena error/cancel.
+                drop(res);
+            }
+            if stream_err.is_some() || fetched == 0 {
+                break;
+            }
+            offset += fetched;
+
+            // Fase 2: tulis chunk ke `tgt` saat socket `src` idle.
+            for vals in chunk_rows {
+                if CANCEL.load(Ordering::SeqCst) {
+                    stream_err = Some("Dibatalkan oleh pengguna.".into());
                     break;
                 }
-            };
-            let vals = match translate(&p.plans, row.unwrap(), false) {
-                Ok(v) => v,
-                Err(e) => {
-                    stream_err = Some(e);
+                let row_bytes: usize = vals.iter().map(value_size).sum();
+                if row_bytes as u64 >= max_packet {
+                    stream_err = Some(format!(
+                        "Baris ke-{} berukuran {:.2} MB melebihi batas max_allowed_packet server tujuan ({:.2} MB). Naikkan max_allowed_packet di server tujuan lalu ulangi.",
+                        rep.rows_read + 1,
+                        row_bytes as f64 / 1_048_576.0,
+                        max_packet as f64 / 1_048_576.0
+                    ));
                     break;
                 }
-            };
-            buffered_bytes += vals.iter().map(value_size).sum::<usize>();
-            buf.extend(vals);
-            buffered += 1;
-            rep.rows_read += 1;
-            if buffered == per_batch || buffered_bytes >= byte_budget {
-                if let Err(e) = flush(&mut buf, buffered, rep, &mut tgt) {
-                    stream_err = Some(e);
-                    break;
+                if should_flush_before(buffered, per_batch, buffered_bytes, row_bytes, byte_budget) {
+                    if let Err(e) = flush(&mut buf, buffered, rep, &mut tgt) {
+                        stream_err = Some(e);
+                        break;
+                    }
+                    buffered = 0;
+                    buffered_bytes = 0;
+                    emit("transfer", rep.rows_read, an.total, format!("{} / {} baris", rep.rows_read, an.total));
                 }
-                buffered = 0;
-                buffered_bytes = 0;
-                emit("transfer", rep.rows_read, an.total, format!("{} / {} baris", rep.rows_read, an.total));
+                buffered_bytes += row_bytes;
+                buf.extend(vals);
+                buffered += 1;
+                rep.rows_read += 1;
+                if buffered == per_batch || buffered_bytes >= byte_budget {
+                    if let Err(e) = flush(&mut buf, buffered, rep, &mut tgt) {
+                        stream_err = Some(e);
+                        break;
+                    }
+                    buffered = 0;
+                    buffered_bytes = 0;
+                    emit("transfer", rep.rows_read, an.total, format!("{} / {} baris", rep.rows_read, an.total));
+                }
+            }
+            if stream_err.is_some() || fetched < read_chunk {
+                break;
             }
         }
         if stream_err.is_none() && buffered > 0 {
@@ -2633,6 +2815,7 @@ fn run(spec: &TransferSpec, job: &str, progress: &dyn Fn(Progress), rep: &mut Re
             }
         }
     }
+    let _ = tgt.close(full_stmt);
     if let Some(e) = stream_err {
         let _ = src.query_drop("ROLLBACK");
         if CANCEL.load(Ordering::SeqCst) {
@@ -2856,7 +3039,8 @@ pub fn saved_delete(id: &str) -> Result<(), String> {
 }
 
 /// Penanda format file ekspor pemetaan.
-const MAPPING_FILE_FORMAT: &str = "acidatama-db-studio/mappings";
+const MAPPING_FILE_FORMAT: &str = "tautdb/mappings";
+const LEGACY_MAPPING_FILE_FORMAT: &str = "acidatama-db-studio/mappings";
 
 #[derive(Debug, Serialize, Deserialize)]
 struct MappingFile {
@@ -2906,8 +3090,8 @@ pub fn saved_import(path: &str) -> Result<serde_json::Value, String> {
     let v: serde_json::Value = serde_json::from_str(&text).map_err(|e| format!("File bukan JSON yang valid: {e}"))?;
     let items: Vec<SavedMapping> = if v.get("format").is_some() {
         let f: MappingFile = serde_json::from_value(v).map_err(|e| format!("Format file pemetaan tidak dikenali: {e}"))?;
-        if f.format != MAPPING_FILE_FORMAT {
-            return Err(format!("Format file '{}' bukan file pemetaan ACIDATAMA DB STUDIO.", f.format));
+        if f.format != MAPPING_FILE_FORMAT && f.format != LEGACY_MAPPING_FILE_FORMAT {
+            return Err(format!("Format file '{}' bukan file pemetaan TautDB.", f.format));
         }
         f.mappings
     } else if v.is_array() {
@@ -2988,10 +3172,23 @@ mod tests {
 
     #[test]
     fn batch_budget_respects_packet() {
-        assert_eq!(batch_byte_budget(16 * 1024 * 1024), 8 * 1024 * 1024);
+        assert_eq!(batch_byte_budget(16 * 1024 * 1024), 2 * 1024 * 1024);
+        assert_eq!(batch_byte_budget(4 * 1024 * 1024), 1024 * 1024);
         assert_eq!(batch_byte_budget(1024), 64 * 1024);
-        assert_eq!(batch_byte_budget(1 << 30), 64 * 1024 * 1024);
+        assert_eq!(batch_byte_budget(1 << 30), 2 * 1024 * 1024);
         assert_eq!(value_size(&Value::Bytes(vec![0; 100])), 109);
+        assert_eq!(effective_batch_rows(1000, 10), 200);
+        assert_eq!(effective_batch_rows(500, 15), 133);
+        assert_eq!(effective_batch_rows(500, 2500), 1);
+        assert!(!should_flush_before(0, 100, 0, 3_000_000, 2_000_000));
+        assert!(should_flush_before(5, 100, 1_500_000, 600_000, 2_000_000));
+        assert!(should_flush_before(100, 100, 500_000, 100, 2_000_000));
+        assert!(!should_flush_before(5, 100, 1_000_000, 500_000, 2_000_000));
+        assert_eq!(chunk_size_for_col_kinds([("bin", "longblob")]), 50);
+        assert_eq!(chunk_size_for_col_kinds([("str", "text")]), 500);
+        assert_eq!(chunk_size_for_col_kinds([("str", "json")]), 500);
+        assert_eq!(chunk_size_for_col_kinds([("int", "int"), ("str", "varchar")]), 2_000);
+        assert_eq!(read_chunk_rows(&[]), 2_000);
     }
 
     #[test]

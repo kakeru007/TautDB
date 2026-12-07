@@ -67,7 +67,7 @@ pub fn build_tls(c: &ConnConfig) -> Result<Option<MakeTlsConnector>, String> {
 pub fn pg_error(c: &ConnConfig, msg: String) -> String {
     let hint = if msg.contains("os error 65") || msg.contains("No route to host") {
         "\n\nKemungkinan besar diblokir izin macOS \"Local Network\". Buka System Settings → Privacy & Security → \
-         Local Network, aktifkan \"ACIDATAMA DB STUDIO\", lalu tutup & buka ulang aplikasi."
+         Local Network, aktifkan \"TautDB\", lalu tutup & buka ulang aplikasi."
     } else if msg.contains("os error 61") || msg.contains("Connection refused") {
         "\n\nServer terjangkau tetapi port ditolak: pastikan PostgreSQL berjalan di port tersebut dan `listen_addresses` tidak hanya localhost."
     } else if msg.contains("password authentication failed") || msg.contains("authentication failed") {
@@ -81,12 +81,18 @@ pub fn pg_error(c: &ConnConfig, msg: String) -> String {
     } else {
         ""
     };
-    format!("Gagal konek ke PostgreSQL {}:{} — {msg}{hint}", c.host, c.effective_port())
+    let ssh_note = if c.ssh_enabled {
+        format!(" (via SSH {}@{}:{})", c.ssh_user.trim(), c.ssh_host.trim(), c.ssh_effective_port())
+    } else {
+        String::new()
+    };
+    format!("Gagal konek ke PostgreSQL {}:{}{ssh_note} — {msg}{hint}", c.host, c.effective_port())
 }
 
 pub fn connect(c: &ConnConfig) -> Result<Client, String> {
-    let cfg = build_pg_config(c);
-    let mut client = match build_tls(c)? {
+    let eff = crate::ssh::resolve_endpoint(c)?;
+    let cfg = build_pg_config(&eff);
+    let mut client = match build_tls(&eff)? {
         Some(tls) => cfg.connect(tls),
         None => cfg.connect(NoTls),
     }

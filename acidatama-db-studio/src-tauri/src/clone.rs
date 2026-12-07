@@ -316,14 +316,14 @@ pub(crate) fn create_and_copy(
         confirm_overwrite: false,
         confirm_skip: false,
         atomic: true,
-        batch_size: 1000,
+        batch_size: 500,
         limit: 0,
         mappings,
     };
     let sub = |p: Progress| {
         progress(Progress {
             job: job.into(),
-            stage: "data".into(),
+            stage: format!("data:{}", p.stage),
             done: p.done,
             total: p.total,
             message: format!("{label} — {}", p.message),
@@ -346,6 +346,32 @@ pub(crate) fn create_and_copy(
     Ok(true)
 }
 
+pub(crate) fn emit_table_done(
+    progress: &dyn Fn(Progress),
+    job: &str,
+    done: u64,
+    total: u64,
+    label: &str,
+    res: &TableResult,
+    elapsed_ms: u128,
+) {
+    let icon = match res.status.as_str() {
+        "ok" => "✓",
+        "dilewati" => "↷",
+        _ => "✗",
+    };
+    let secs = format!("{:.1} dtk", elapsed_ms as f64 / 1000.0);
+    let msg = match res.status.as_str() {
+        "ok" => {
+            let v = if res.verdict.is_empty() { "OK" } else { res.verdict.as_str() };
+            format!("{icon} {label} — {} baris · {v} ({secs})", res.rows)
+        }
+        "dilewati" => format!("{icon} {label} — dilewati ({secs})"),
+        _ => format!("{icon} {label} — GAGAL ({secs})"),
+    };
+    progress(Progress { job: job.into(), stage: "tabel_done".into(), done, total, message: msg });
+}
+
 fn run_inner(spec: &CloneSpec, job: &str, progress: &dyn Fn(Progress), rep: &mut CloneReport) -> Result<(), String> {
     if spec.existing == "drop" && !spec.confirm_drop {
         return Err("Opsi DROP tabel yang sudah ada butuh konfirmasi eksplisit.".into());
@@ -356,6 +382,8 @@ fn run_inner(spec: &CloneSpec, job: &str, progress: &dyn Fn(Progress), rep: &mut
     crate::driver::require_mysql_family(&tc, "Clone Database")?;
     let mut src = db::connect(&sc, Some(&spec.src_db))?;
     let mut tgt = db::connect(&tc, None)?;
+    db::tune_long_session(&mut src);
+    db::tune_long_session(&mut tgt);
 
     tgt.query_drop(format!("CREATE DATABASE IF NOT EXISTS {} CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci", q(&spec.tgt_db)))
         .map_err(db::err)?;
@@ -376,13 +404,11 @@ fn run_inner(spec: &CloneSpec, job: &str, progress: &dyn Fn(Progress), rep: &mut
         if transfer::CANCEL.load(Ordering::SeqCst) {
             return Err("Dibatalkan oleh pengguna.".into());
         }
-        progress(Progress {
-            job: job.into(),
-            stage: "tabel".into(),
-            done: i as u64,
-            total,
-            message: format!("[{}/{}] {}", i + 1, total, table),
-        });
+        db::ensure_alive(&mut src, &sc, Some(&spec.src_db))?;
+        db::ensure_alive(&mut tgt, &tc, Some(&spec.tgt_db))?;
+        let t0 = Instant::now();
+        let label = format!("[{}/{}] {}", i + 1, total, table);
+        progress(Progress { job: job.into(), stage: "tabel".into(), done: i as u64, total, message: label.clone() });
         let mut res = TableResult { table: table.clone(), status: "ok".into(), ..Default::default() };
 
         if existing.contains(table) {
@@ -390,12 +416,14 @@ fn run_inner(spec: &CloneSpec, job: &str, progress: &dyn Fn(Progress), rep: &mut
                 if let Err(e) = drop_target_table(&mut tgt, &spec.tgt_db, table) {
                     res.status = "gagal".into();
                     res.message = e;
+                    emit_table_done(progress, job, (i + 1) as u64, total, &label, &res, t0.elapsed().as_millis());
                     rep.tables.push(res);
                     continue;
                 }
             } else {
                 res.status = "dilewati".into();
                 res.message = "Tabel sudah ada di tujuan.".into();
+                emit_table_done(progress, job, (i + 1) as u64, total, &label, &res, t0.elapsed().as_millis());
                 rep.tables.push(res);
                 continue;
             }
@@ -413,14 +441,17 @@ fn run_inner(spec: &CloneSpec, job: &str, progress: &dyn Fn(Progress), rep: &mut
             tgt_table: table,
             fix_zero_dates: spec.fix_zero_dates,
         };
-        let label = format!("[{}/{}] {}", i + 1, total, table);
         if create_and_copy(&mut tgt, &c, new_ddl, &mut res, job, &label, progress)? {
             for fk in fks {
                 pending_fks.push((table.clone(), fk));
             }
         }
+        emit_table_done(progress, job, (i + 1) as u64, total, &label, &res, t0.elapsed().as_millis());
         rep.tables.push(res);
     }
+
+    db::ensure_alive(&mut src, &sc, Some(&spec.src_db))?;
+    db::ensure_alive(&mut tgt, &tc, Some(&spec.tgt_db))?;
 
     // Pasang foreign key setelah semua data masuk: server memvalidasi semua baris.
     let n = pending_fks.len() as u64;

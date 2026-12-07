@@ -5,6 +5,6 @@
   <!-- Wajib agar macOS menampilkan dialog izin "Local Network". Tanpa ini koneksi ke
        server di LAN (192.168.x.x) ditolak sistem dengan "No route to host (os error 65)". -->
   <key>NSLocalNetworkUsageDescription</key>
-  <string>ACIDATAMA DB STUDIO perlu mengakses server MariaDB di jaringan lokal untuk audit, clone, dan transfer data.</string>
+  <string>TautDB membutuhkan akses jaringan lokal untuk terhubung ke server database di LAN (TautDB needs local network access to connect to database servers on your LAN).</string>
 </dict>
 </plist>

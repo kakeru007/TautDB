@@ -42,17 +42,17 @@ jobs:
         with:
           projectPath: acidatama-db-studio
           tagName: ${{ github.ref_name }}
-          releaseName: "ACIDATAMA DB STUDIO ${{ github.ref_name }}"
+          releaseName: "TautDB ${{ github.ref_name }}"
           releaseBody: |
             ## Instalasi
-            1. Unduh file `.dmg` di bawah, buka, lalu seret **ACIDATAMA DB STUDIO** ke folder **Applications**.
+            1. Unduh file `.dmg` di bawah, buka, lalu seret **TautDB** ke folder **Applications**.
             2. Buka aplikasinya. Karena belum ditandatangani Apple Developer ID, macOS akan memblokir dengan pesan *"Apple could not verify…"* — klik **Done**.
             3. Buka **System Settings → Privacy & Security**, gulir ke bawah, klik **Open Anyway**, lalu masukkan password Mac. Langkah ini hanya sekali.
             4. Saat pertama terhubung ke server di jaringan lokal, pilih **Allow** pada dialog izin *Local Network*.
-            5. Bila macOS meminta izin Keychain (*"…wants to use your confidential information stored in id.acidatama.dbstudio"*), isi password login Mac lalu pilih **Always Allow**. Versi berikutnya yang ditandatangani sertifikat yang sama tidak menanyakan ini lagi.
+            5. Bila macOS meminta izin Keychain (*"…wants to use your confidential information stored in dev.tautdb.studio"*), isi password login Mac lalu pilih **Always Allow**. Versi berikutnya yang ditandatangani sertifikat yang sama tidak menanyakan ini lagi.
 
             **Kebutuhan:** Mac Apple Silicon (M1 atau lebih baru), macOS 11+.
 
-            Daftar perubahan lengkap ada di [CHANGELOG.md](https://github.com/adhisuranto/acidatama-db-studio/blob/main/CHANGELOG.md).
+            Daftar perubahan lengkap ada di CHANGELOG.md.
           releaseDraft: true
           prerelease: false

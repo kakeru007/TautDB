@@ -52,10 +52,10 @@ fn main() {
                 let _ = req.as_reader().read_to_string(&mut body);
                 let args: serde_json::Value = serde_json::from_str(&body).unwrap_or(serde_json::Value::Null);
                 let ev = events.clone();
-                let emit = move |p: acidatama_db_studio_lib::transfer::Progress| {
+                let emit = move |p: tautdb_lib::transfer::Progress| {
                     ev.lock().unwrap().push(serde_json::to_value(p).unwrap());
                 };
-                let out = match acidatama_db_studio_lib::dispatch(cmd, &args, &emit) {
+                let out = match tautdb_lib::dispatch(cmd, &args, &emit) {
                     Ok(v) => serde_json::json!({ "ok": true, "value": v }),
                     Err(e) => serde_json::json!({ "ok": false, "error": e }),
                 };

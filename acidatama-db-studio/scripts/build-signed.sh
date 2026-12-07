@@ -14,7 +14,7 @@
 # Nama sertifikat bisa diganti: ADS_SIGN_IDENTITY="Nama Lain" scripts/build-signed.sh
 set -euo pipefail
 
-IDENTITY="${ADS_SIGN_IDENTITY:-ACIDATAMA DB Studio}"
+IDENTITY="${TAUTDB_SIGN_IDENTITY:-${ADS_SIGN_IDENTITY:-TautDB}}"
 UPLOAD_TAG=""
 case "${1:-}" in
   "") ;;
@@ -53,7 +53,7 @@ fi
 echo "→ Build v${VER}, ditandatangani \"$IDENTITY\"…"
 (cd "$TAURI" && APPLE_SIGNING_IDENTITY="$IDENTITY" cargo tauri build)
 
-APP="$TAURI/target/release/bundle/macos/ACIDATAMA DB STUDIO.app"
+APP="$TAURI/target/release/bundle/macos/TautDB.app"
 DMG=$(find "$TAURI/target/release/bundle/dmg" -maxdepth 1 -name "*_${VER}_*.dmg" 2>/dev/null | head -1)
 [ -d "$APP" ] || die "Bundle .app tidak ditemukan: $APP"
 [ -n "$DMG" ] || die "File .dmg versi $VER tidak ditemukan."
@@ -61,7 +61,7 @@ DMG=$(find "$TAURI/target/release/bundle/dmg" -maxdepth 1 -name "*_${VER}_*.dmg"
 # 4. Verifikasi: tanda tangan valid & requirement berbasis sertifikat (bukan cdhash ad-hoc).
 codesign --verify --strict --deep "$APP" || die "Verifikasi codesign gagal."
 REQ=$(codesign -d -r- "$APP" 2>&1)
-echo "$REQ" | grep -q 'identifier "id.acidatama.dbstudio"' || die "Identifier tanda tangan bukan id.acidatama.dbstudio:
+echo "$REQ" | grep -q 'identifier "dev.tautdb.studio"' || die "Identifier tanda tangan bukan dev.tautdb.studio:
 $REQ"
 echo "$REQ" | grep -q 'certificate' || die "Tanda tangan masih ad-hoc (requirement tanpa sertifikat):
 $REQ"

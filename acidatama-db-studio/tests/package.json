@@ -1,7 +1,7 @@
 {
-  "name": "acidatama-db-studio-e2e",
+  "name": "tautdb-e2e",
   "private": true,
-  "description": "Test UI end-to-end ACIDATAMA DB STUDIO (Playwright) terhadap backend asli lewat examples/ui_bridge.rs",
+  "description": "End-to-end UI tests for TautDB (Playwright) against the Rust backend via examples/ui_bridge.rs",
   "scripts": {
     "test": "node ui.test.js"
   },

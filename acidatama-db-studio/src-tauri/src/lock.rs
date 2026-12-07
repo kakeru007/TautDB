@@ -230,7 +230,7 @@ pub fn unlock(password: Option<String>) -> Result<(), String> {
     if !is_locked() {
         return Ok(());
     }
-    verify_any(password.as_deref(), "membuka ACIDATAMA DB STUDIO")?;
+    verify_any(password.as_deref(), "membuka TautDB")?;
     LOCKED.store(false, Ordering::SeqCst);
     Ok(())
 }

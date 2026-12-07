@@ -467,7 +467,7 @@ fn export_inner(
         "structure": spec.structure, "data": spec.data, "objects": spec.objects, "tables": list.len(),
     });
     out.w(&format!(
-        "-- ACIDATAMA DB STUDIO — export database `{}`\n-- Server : {} ({})\n-- Waktu  : {now}\n-- Isi    : {}\n\
+        "-- TautDB — export database `{}`\n-- Server : {} ({})\n-- Waktu  : {now}\n-- Isi    : {}\n\
          -- Import : pilih database tujuan; foreign key dipasang setelah semua data, objek program paling akhir.\n{TAG_DUMP}{header}\n\n",
         spec.db,
         c.name,

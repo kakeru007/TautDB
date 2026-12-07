@@ -38,6 +38,7 @@ fn builder(c: &ConnConfig, db: Option<&str>) -> OptsBuilder {
         .user(Some(c.user.clone()))
         .pass(Some(c.pass.clone()))
         .tcp_connect_timeout(Some(Duration::from_secs(8)))
+        .tcp_keepalive_time_ms(Some(30_000u32))
         .prefer_socket(false)
         .init(INIT.to_vec());
     if let Some(d) = db.filter(|d| !d.is_empty()) {
@@ -65,7 +66,7 @@ pub fn tls_status(conn: &mut impl Queryable) -> (String, String) {
 pub fn conn_error(c: &ConnConfig, msg: String) -> String {
     let hint = if msg.contains("os error 65") || msg.contains("No route to host") {
         "\n\nKemungkinan besar diblokir izin macOS \"Local Network\". Buka System Settings → Privacy & Security → \
-         Local Network, aktifkan \"ACIDATAMA DB STUDIO\", lalu tutup & buka ulang aplikasi."
+         Local Network, aktifkan \"TautDB\", lalu tutup & buka ulang aplikasi."
     } else if msg.contains("os error 61") || msg.contains("Connection refused") {
         "\n\nServer terjangkau tetapi port ditolak: pastikan MariaDB berjalan di port tersebut dan bind-address tidak hanya 127.0.0.1."
     } else if msg.contains("Access denied") {
@@ -84,19 +85,43 @@ pub fn conn_error(c: &ConnConfig, msg: String) -> String {
     } else {
         ""
     };
-    format!("Gagal konek ke {}:{} — {msg}{hint}", c.host, c.port)
+    let ssh_note = if c.ssh_enabled {
+        format!(" (via SSH {}@{}:{})", c.ssh_user.trim(), c.ssh_host.trim(), c.ssh_effective_port())
+    } else {
+        String::new()
+    };
+    format!("Gagal konek ke {}:{}{ssh_note} — {msg}{hint}", c.host, c.effective_port())
 }
 
 /// Koneksi dengan CLIENT_FOUND_ROWS: affected_rows = baris yang COCOK (bukan hanya yang berubah),
 /// sehingga UPDATE dengan nilai sama tetap terhitung 1 — dipakai edit grid untuk memastikan baris ditemukan.
 pub fn connect_found_rows(c: &ConnConfig) -> Result<Conn, String> {
-    Conn::new(builder(c, None).additional_capabilities(mysql::consts::CapabilityFlags::CLIENT_FOUND_ROWS))
+    let eff = crate::ssh::resolve_endpoint(c)?;
+    Conn::new(builder(&eff, None).additional_capabilities(mysql::consts::CapabilityFlags::CLIENT_FOUND_ROWS))
         .map_err(|e| conn_error(c, e.to_string()))
 }
 
 /// Koneksi khusus (dipakai transfer/clone yang butuh sesi & transaksi sendiri).
 pub fn connect(c: &ConnConfig, db: Option<&str>) -> Result<Conn, String> {
-    Conn::new(builder(c, db)).map_err(|e| conn_error(c, e.to_string()))
+    let eff = crate::ssh::resolve_endpoint(c)?;
+    Conn::new(builder(&eff, db)).map_err(|e| conn_error(c, e.to_string()))
+}
+
+/// Naikkan timeout sesi panjang (best-effort; diabaikan bila server atau hak akses tidak mengizinkan).
+pub fn tune_long_session(conn: &mut Conn) {
+    for sql in ["SET SESSION wait_timeout = 1800", "SET SESSION net_read_timeout = 600", "SET SESSION net_write_timeout = 600"] {
+        let _ = conn.query_drop(sql);
+    }
+}
+
+/// Pastikan koneksi masih hidup; sambungkan ulang otomatis bila sempat terputus saat tabel besar diproses.
+pub fn ensure_alive(conn: &mut Conn, c: &ConnConfig, db: Option<&str>) -> Result<(), String> {
+    if conn.ping().is_ok() {
+        return Ok(());
+    }
+    *conn = connect(c, db)?;
+    tune_long_session(conn);
+    Ok(())
 }
 
 // --------------------------------------------------------------------------
@@ -111,17 +136,19 @@ fn pools() -> &'static Mutex<HashMap<String, (String, Pool)>> {
 
 pub fn invalidate_pool(id: &str) {
     pools().lock().unwrap().remove(id);
+    crate::ssh::close_tunnel(id);
 }
 
 pub fn pooled(c: &ConnConfig) -> Result<PooledConn, String> {
-    let fp = format!("{}|{}|{}|{}|{}|{}", c.host, c.port, c.user, c.pass, c.tls_effective(), c.tls_ca);
+    let eff = crate::ssh::resolve_endpoint(c)?;
+    let fp = format!("{}|{}|{}|{}|{}|{}|{}", eff.host, eff.port, c.user, c.pass, c.tls_effective(), c.tls_ca, c.ssh_enabled);
     let key = if c.id.is_empty() { fp.clone() } else { c.id.clone() };
     let pool = {
         let mut map = pools().lock().unwrap();
         match map.get(&key) {
             Some((f, p)) if *f == fp => p.clone(),
             _ => {
-                let opts = builder(c, None)
+                let opts = builder(&eff, None)
                     .pool_opts(PoolOpts::default().with_constraints(PoolConstraints::new(0, 4).unwrap()).with_reset_connection(false));
                 let p = Pool::new(opts).map_err(|e| conn_error(c, e.to_string()))?;
                 map.insert(key, (fp, p.clone()));
