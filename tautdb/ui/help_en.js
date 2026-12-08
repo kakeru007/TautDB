@@ -1,0 +1,179 @@
+'use strict';
+
+/* =====================================================================
+   TautDB — English User Guide HTML (#help-body)
+   Mirrors all 16 help sections in index.html for instant ID/EN switching.
+   ===================================================================== */
+window.HELP_EN_HTML = `
+<section data-help="mulai">
+<h2>1. Quick Start</h2>
+<p><b>Layout.</b> The top bar holds Home, Connections, Designer, SQL Query, <b>Migration ▾</b>, <b>Tools ▾</b>, Settings, and Guide. The <b>Migration</b> menu groups upgrade and transfer workflows: Upgrade Audit, Clone Database, Merge Databases, Custom Transfer, Saved Mappings, Batch Pipeline, Export / Import, and Reports. On narrower screens, topbar items collapse to icons (hover to preview tooltips).</p>
+<p>The left sidebar is the live <b>Database Explorer</b> (available across views). Use <b>↻</b> next to the connection dropdown to refresh databases &amp; tables from the server (e.g. after running migrations), or toggle the panel with <kbd>⌘B</kbd>.</p>
+<ol class="steps-list">
+  <li><b>Add connections</b> in <a data-view-link="conn">Connections</a>: organize servers into groups, set environment indicators, marker colors, custom tags, optional <b>Read-Only mode</b>, or <b>SSH Tunnel</b>. Click <b>Test Connection</b>, then <b>Save</b>.</li>
+  <li><b>Audit</b> legacy servers in <b>Migration</b> → <a data-view-link="audit">Upgrade Audit</a> to spot compatibility issues before migrating.</li>
+  <li><b>Clone or Merge</b> databases safely via <a data-view-link="clone">Clone Database</a> or <a data-view-link="merge">Merge Databases</a>, or inspect/modify schemas in <a data-view-link="designer">DB Designer</a>.</li>
+  <li><b>Custom Transfer</b> (<a data-view-link="transfer">Custom Transfer</a>) lets you remap columns, join lookup tables, apply expressions &amp; transforms, and validate every row in strict mode.</li>
+  <li><b>Run SQL</b> in <a data-view-link="query">SQL Query</a> — safely defaulting to <b>Read-only</b> mode, with <kbd>⇧⌘F</kbd> formatting and inline grid editing.</li>
+  <li><b>Review Reports</b> in <b>Migration</b> → <a data-view-link="reports">Reports</a>. Every migration, audit, clone, merge, and dump is logged with CRC32 checksums.</li>
+</ol>
+<div class="callout">💡 Core principle: <b>no data is changed without your preview and explicit confirmation</b>. Strict mode and transactional rollbacks guard every write step.</div>
+<h3>Side-by-Side LTS Upgrade Workflow</h3>
+<p>TautDB never overwrites a live production engine in place. Instead, provision a modern LTS target alongside your legacy server, verify every table checksum, test your application, and switch over cleanly.</p>
+<ol class="steps-list">
+  <li><b>Inspect lifecycle status</b> via <a data-view-link="conn">Connections</a> → Test Connection / ℹ Server Details. <span class="badge err">CRITICAL</span> means EOL with no security updates.</li>
+  <li><b>Take a full backup</b> of your legacy server before touching anything.</li>
+  <li><b>Provision an LTS target</b> (e.g. MariaDB 11.4, MySQL 8.4, PostgreSQL 17) — use <b>🚀 Provision LTS Target…</b> to generate Compose/CLI snippets or spin up a local Docker staging container.</li>
+  <li><b>Run Audit &amp; Clone</b> (enable MyISAM → InnoDB, Zero Dates → NULL, copy views/routines/triggers/events), verify every table shows <span class="badge ok">Verified identical</span>.</li>
+  <li><b>Recreate users &amp; GRANTs</b> manually, test your application, perform a final cutover sync, and keep the legacy server untouched as your instant rollback path.</li>
+</ol>
+</section>
+
+<section data-help="koneksi">
+<h2>2. Connections, Groups, Read-Only &amp; SSH Tunnel</h2>
+<p>TautDB supports <b>MariaDB</b>, <b>MySQL</b>, <b>PostgreSQL</b>, and <b>SQLite</b> (local files). Explorer, Data Preview, <b>SQL Query</b> (with inline grid edit &amp; Value/JSON Inspector), <b>CSV/Excel Export &amp; Import</b>, and cross-engine <b>Custom Transfer</b> work across all four engines. Schema Sync, Audit, Clone, Merge, SQL Dump, Server Monitor, and Visual Designer DDL currently target <b>MariaDB / MySQL</b>.</p>
+<table class="doc">
+<tr><th>Field</th><th>Details</th></tr>
+<tr><td>Group / Folder</td><td>Organize connections into collapsible folders (e.g. Production, Client A, Local). You can also drag connections onto group headers or right-click / click <code>⋯</code> in the list.</td></tr>
+<tr><td>Label / Tag &amp; Marker Color</td><td>Assign custom tags (<code>CRITICAL</code>, <code>PRIMARY</code>, <code>REPORTING</code>) and color strips. Connections marked Production or Red show clear danger highlights and target warnings.</td></tr>
+<tr><td>Read-Only Mode</td><td>Enforced in the Rust backend: blocks all <code>INSERT</code>, <code>UPDATE</code>, <code>DELETE</code>, DDL, imports, schema syncs, transfers, and <code>KILL</code> commands targeting that connection.</td></tr>
+<tr><td>SSH Tunnel (Bastion)</td><td>Uses macOS OpenSSH (<code>/usr/bin/ssh</code>) for transparent local port forwarding with Private Key, SSH Password (stored safely in macOS Keychain via <code>SSH_ASKPASS</code>), or SSH Agent / <code>~/.ssh/config</code>.</td></tr>
+<tr><td>Encryption (TLS/SSL)</td><td><b>Full verify</b> verifies certificate chain + hostname; <b>Verify CA</b> checks private/self-signed CA without hostname check; <b>Off</b> leaves traffic unencrypted.</td></tr>
+</table>
+<div class="callout warn">⚠ <b>macOS "Local Network" Permission</b>. If connecting to a LAN server fails with <code>No route to host (os error 65)</code>, open <i>System Settings → Privacy &amp; Security → Local Network</i>, enable <b>TautDB</b>, and restart the app.</div>
+</section>
+
+<section data-help="designer">
+<h2>3. DB Designer</h2>
+<p>Browse databases/schemas, tables, views, functions, and procedures in the left Explorer sidebar (<kbd>⌘B</kbd> to toggle, <kbd>⌘⇧D</kbd> to switch database). Clicking any table opens Columns, Indexes, Foreign Keys, Options, DDL, and the live Data browser.</p>
+<ul>
+  <li><b>Columns &amp; Keys</b>: edit names, types, lengths, Unsigned, Nullable, Defaults, Auto-Increment, Primary Keys, Indexes (<code>PRIMARY</code>, <code>UNIQUE</code>, <code>INDEX</code>, <code>FULLTEXT</code>, <code>SPATIAL</code>), and Foreign Keys with searchable dropdowns.</li>
+  <li><b>Laravel helpers</b>: quick buttons <b>+ timestamps</b> and <b>+ soft delete</b> add standard columns in one click.</li>
+  <li><b>SQL Preview (<kbd>⌘S</kbd>)</b>: every schema edit previews exact <code>ALTER</code>/<code>CREATE</code> statements before applying in strict mode, rejecting stale schemas if modified concurrently.</li>
+  <li><b>Data tab</b>: sort, filter across columns, copy/export CSV &amp; Excel, or click any cell to open the <b>Value / JSON Inspector</b> drawer.</li>
+</ul>
+</section>
+
+<section data-help="query">
+<h2>4. SQL Query &amp; Grid Editing</h2>
+<ol>
+  <li>Select a connection and database, write SQL, and press <kbd>⌘↵</kbd> (runs selection or statement at cursor; <kbd>⇧⌘↵</kbd> runs all). Multi-statement scripts and <code>DELIMITER</code> blocks are supported.</li>
+  <li>Press <b>✨ Format (<kbd>⇧⌘F</kbd>)</b> to format selected SQL or the full tab (supports <kbd>⌘Z</kbd> Undo and preserves strings, comments, and PostgreSQL <code>$$</code> dollar-quotes).</li>
+  <li>Press <kbd>⌃Space</kbd> or <kbd>⌥Esc</kbd> for schema-aware autocomplete (tables, columns via alias, keywords, functions).</li>
+</ol>
+<table class="doc">
+<tr><th>Execution Mode</th><th>Behavior</th></tr>
+<tr><td>🔒 Read-only (default)</td><td>Only read queries (<code>SELECT</code>, <code>SHOW</code>, <code>DESCRIBE</code>, <code>EXPLAIN</code>, <code>WITH</code>, <code>USE</code>), executed inside a <code>READ ONLY</code> snapshot and rolled back.</td></tr>
+<tr><td>↩ Transaction</td><td>Holds writes uncommitted until you click <b>Commit</b> or <b>Rollback</b>. Each tab keeps its own independent session.</td></tr>
+<tr><td>⚡ Auto-commit</td><td>Commits each statement immediately; destructive commands prompt for confirmation.</td></tr>
+</table>
+<h3>Inline Grid Editing &amp; Value/JSON Inspector</h3>
+<ul>
+  <li>Single-table queries with a <code>PRIMARY KEY</code> / <code>UNIQUE NOT NULL</code> show <b>✎ Edit data</b>. Double-click cells (or press <kbd>Enter</kbd>) to edit, add rows with <b>+ Row</b>, or mark rows for deletion. Changes apply inside one atomic transaction with optimistic concurrency checks.</li>
+  <li>Click any cell in read-only results (or <code>Alt+Click</code> / double-click locked cells in edit mode) to open the <b>Value / JSON Inspector</b> side drawer with automatic JSON pretty-print, validation, Minify, Wrap toggle, and direct cell updates.</li>
+</ul>
+</section>
+
+<section data-help="kunci">
+<h2>5. App Lock (Touch ID &amp; Password)</h2>
+<ul>
+  <li>Enable startup &amp; idle locking in <a data-view-link="settings">Settings</a> or press <kbd>⌃⌘L</kbd> to lock immediately. Unlock with <b>Touch ID</b> or your macOS login password, plus an optional PBKDF2-hashed App Password stored in macOS Keychain.</li>
+  <li>While locked, the backend rejects all database commands at the dispatch layer.</li>
+</ul>
+</section>
+
+<section data-help="audit">
+<h2>6. Upgrade Readiness Audit</h2>
+<p>Open <b>Migration</b> → <a data-view-link="audit">Upgrade Audit</a> (<kbd>⌘5</kbd>) to scan a source server (read-only) and optionally compare against a target server version. Checks engine types (MyISAM/Aria), <code>0000-00-00</code> dates, missing Primary Keys, newly reserved keywords, orphaned <code>DEFINER</code> accounts, charset/row format, and routine/trigger/event counts.</p>
+</section>
+
+<section data-help="clone">
+<h2>7. Clone Database</h2>
+<p>Open <b>Migration</b> → <a data-view-link="clone">Clone Database</a> (<kbd>⌘6</kbd>) to copy full databases safely:</p>
+<ol>
+  <li>Rewrites DDL as requested (MyISAM → InnoDB, <code>0000-00-00</code> → NULL, <code>ROW_FORMAT=DYNAMIC</code>, <code>utf8mb4</code>) while deferring Foreign Keys until all rows are loaded.</li>
+  <li>Transfers data per table in a single transaction sized to target <code>max_allowed_packet</code>, followed by per-column &amp; per-row CRC32 checksum verification.</li>
+  <li>Creates views (in dependency order), routines, triggers, and disabled events last so triggers never mutate migrated data.</li>
+</ol>
+</section>
+
+<section data-help="merge">
+<h2>8. Merge Databases</h2>
+<p>Open <b>Migration</b> → <a data-view-link="merge">Merge Databases</a> to consolidate multiple databases (e.g. <code>app</code>, <code>app_hr</code>, <code>app_sales</code>) into one schema with configurable prefixes, upfront collision checks, cross-database Foreign Key re-linking, and checksum verification.</p>
+</section>
+
+<section data-help="transfer">
+<h2>9. Custom Transfer (Schema Mapping)</h2>
+<p>Open <b>Migration</b> → <a data-view-link="transfer">Custom Transfer</a> (<kbd>⌘7</kbd>) for cross-schema or cross-engine table migrations (MariaDB ↔ MySQL ↔ PostgreSQL ↔ SQLite):</p>
+<ul>
+  <li><b>Mapping modes</b>: 1:1 column copy, multi-column join, fixed value, <code>NULL</code>, custom SQL expression, chained <b>Lookup</b> (legacy code → new parent ID), manual <b>Value Map</b>, <b>First Filled Column</b> priority merge, and skip.</li>
+  <li><b>Full Validation (<kbd>⌘↵</kbd>)</b>: scans source rows up front to catch NULL-in-NOT-NULL, length overflows, invalid dates, non-numeric strings, and missing lookups — with direct <b>Fix ▾</b> quick actions and CSV export of skipped rows.</li>
+  <li><b>Atomic &amp; Checksummed</b>: writes in strict mode with total rollback on error and CRC32 verification afterward.</li>
+</ul>
+</section>
+
+<section data-help="pemetaan">
+<h2>10. Saved Mappings &amp; Batch Pipeline</h2>
+<p>Save Custom Transfer configurations with <kbd>⌘S</kbd> into <code>mappings.json</code>, inspect or rename them in <a data-view-link="maps">Saved Mappings</a>, share via <code>.json</code> Export/Import, and chain multiple mappings sequentially in <a data-view-link="pipeline">Batch Pipeline</a> with mass preflight validation.</p>
+</section>
+
+<section data-help="dump">
+<h2>11. Export / Import Database (.sql / .sql.gz)</h2>
+<p>Open <b>Migration</b> → <a data-view-link="dump">Export / Import</a> to stream consistent read-only SQL dumps (plain or gzipped) with embedded TautDB table checksum headers, preview external dumps before running, flag risky statements (<code>DROP</code>/<code>TRUNCATE</code>), and verify restored tables on import.</p>
+</section>
+
+<section data-help="verifikasi">
+<h2>12. Checksum Verification Badges</h2>
+<table class="doc">
+<tr><th>Badge</th><th>Meaning</th></tr>
+<tr><td><span class="badge ok">Verified identical</span></td><td>Row count plus every per-column and per-row CRC32 checksum matched 100%.</td></tr>
+<tr><td><span class="badge warn">Matched (type conversion)</span></td><td>Row count matched; checksum differed only on type-converted columns (e.g. text → DECIMAL).</td></tr>
+<tr><td><span class="badge err">MISMATCH</span></td><td>Data differed (often caused by target triggers). Inspection details highlight exact mismatched columns.</td></tr>
+</table>
+</section>
+
+<section data-help="keamanan">
+<h2>13. Data Safety Guarantees</h2>
+<ul>
+  <li>Source snapshots run in <code>READ ONLY</code> transactions with UTC session timezone.</li>
+  <li>Strict SQL mode rejects silent truncation; atomic mode rolls back entire batches on any error.</li>
+  <li>Backend Read-Only connection locks block writes across Query, Transfer, Clone, Merge, Import, Diff, Designer, and Monitor.</li>
+  <li>Database &amp; SSH passwords live exclusively in macOS Keychain — never written to JSON files.</li>
+</ul>
+</section>
+
+<section data-help="laporan">
+<h2>14. Audit Reports</h2>
+<p>Every Audit, Clone, Merge, Transfer, Pipeline, Export, and Import saves a detailed JSON report in <code>~/Library/Application Support/TautDB/reports/</code> (viewable anytime via <kbd>⌘8</kbd>).</p>
+</section>
+
+<section data-help="masalah">
+<h2>15. Troubleshooting</h2>
+<table class="doc">
+<tr><th>Message / Symptom</th><th>Cause &amp; Fix</th></tr>
+<tr><td><code>No route to host (os error 65)</code></td><td>Enable <b>TautDB</b> under macOS <i>System Settings → Privacy &amp; Security → Local Network</i>.</td></tr>
+<tr><td><code>Connection refused (os error 61)</code></td><td>Server port is closed, DB service stopped, or bound only to <code>127.0.0.1</code> (use SSH Tunnel for remote hosts).</td></tr>
+<tr><td><code>SSH Tunnel failed</code></td><td>Check SSH host/user/port, Private Key permissions (<code>chmod 600</code>), or verify host key in <code>~/.ssh/known_hosts</code>.</td></tr>
+<tr><td><code>Read-Only mode blocked</code></td><td>Disable Read-Only Mode in Connections only if writes are genuinely intended on that server.</td></tr>
+</table>
+</section>
+
+<section data-help="pintasan">
+<h2>16. Keyboard Shortcuts</h2>
+<table class="doc">
+<tr><td><kbd>⌘B</kbd></td><td>Toggle Database Explorer sidebar</td></tr>
+<tr><td><kbd>⌘K</kbd></td><td>Open Command Palette (jump to views, tables, connections, saved mappings)</td></tr>
+<tr><td><kbd>⌘⇧D</kbd></td><td>Quick-switch database in Explorer</td></tr>
+<tr><td><kbd>⌘1</kbd> … <kbd>⌘9</kbd>, <kbd>⌘,</kbd></td><td>Switch views · Settings</td></tr>
+<tr><td><kbd>⌃⌘L</kbd></td><td>Lock application</td></tr>
+<tr><td><kbd>⇧⌘T</kbd></td><td>Cycle theme (Light → Dark → System)</td></tr>
+<tr><td><kbd>⌘S</kbd></td><td>Save table/object design, SQL query, or Custom Transfer mapping</td></tr>
+<tr><td><kbd>⌘↵</kbd> / <kbd>⇧⌘↵</kbd></td><td>Run query selection / run all statements</td></tr>
+<tr><td><kbd>⇧⌘F</kbd></td><td>Format SQL (selection or active tab)</td></tr>
+<tr><td><kbd>⌘/</kbd></td><td>Toggle SQL line comments</td></tr>
+<tr><td><kbd>⌘T</kbd> / <kbd>⇧⌘[</kbd> / <kbd>⇧⌘]</kbd></td><td>New query tab / previous / next tab</td></tr>
+<tr><td><kbd>⌃Space</kbd> / <kbd>⌥Esc</kbd></td><td>Trigger SQL autocomplete manually</td></tr>
+<tr><td><kbd>Esc</kbd></td><td>Close drawer, dialog, or dropdown</td></tr>
+</table>
+</section>
+`;

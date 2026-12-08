@@ -1,0 +1,21 @@
+# Pembaruan dependensi otomatis (dibuka sebagai Pull Request, wajib lolos CI).
+version: 2
+updates:
+  - package-ecosystem: cargo
+    directory: /tautdb/src-tauri
+    schedule: { interval: weekly, day: monday }
+    open-pull-requests-limit: 5
+    groups:
+      tauri:   { patterns: ["tauri*"] }
+      objc2:   { patterns: ["objc2*", "block2"] }
+      minor-patch:
+        update-types: ["minor", "patch"]
+    labels: ["dependencies"]
+  - package-ecosystem: npm
+    directory: /tautdb/tests
+    schedule: { interval: monthly }
+    labels: ["dependencies"]
+  - package-ecosystem: github-actions
+    directory: /
+    schedule: { interval: monthly }
+    labels: ["dependencies"]

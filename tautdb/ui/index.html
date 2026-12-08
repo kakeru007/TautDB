@@ -1,0 +1,1753 @@
+<!doctype html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>TautDB</title>
+<script src="theme.js"></script>
+<script src="i18n.js"></script>
+<script src="help_en.js"></script>
+<script src="sql_format.js"></script>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <defs>
+    <clipPath id="lg-left"><rect x="0" y="0" width="60" height="140"/></clipPath>
+    <clipPath id="lg-right"><rect x="60" y="0" width="60" height="140"/></clipPath>
+    <symbol id="logo-db" viewBox="0 0 120 140">
+      <circle cx="60" cy="13" r="11" fill="var(--logo-dot)"/>
+      <g clip-path="url(#lg-left)" fill="var(--logo-l)">
+        <path d="M8 40 A52 12 0 0 0 112 40 V64 A52 12 0 0 1 8 64 Z"/>
+        <path d="M8 72 A52 12 0 0 0 112 72 V94 A52 12 0 0 1 8 94 Z"/>
+        <path d="M8 102 A52 12 0 0 0 112 102 V124 A52 12 0 0 1 8 124 Z"/>
+        <ellipse cx="60" cy="40" rx="52" ry="12" fill="var(--logo-top-l)"/>
+      </g>
+      <g clip-path="url(#lg-right)" fill="var(--logo-r)">
+        <path d="M8 40 A52 12 0 0 0 112 40 V64 A52 12 0 0 1 8 64 Z"/>
+        <path d="M8 72 A52 12 0 0 0 112 72 V94 A52 12 0 0 1 8 94 Z"/>
+        <path d="M8 102 A52 12 0 0 0 112 102 V124 A52 12 0 0 1 8 124 Z"/>
+        <ellipse cx="60" cy="40" rx="52" ry="12" fill="var(--logo-top-r)"/>
+      </g>
+    </symbol>
+    <symbol id="ico-home" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M2.5 7.5 8 2.5l5.5 5v6a.8.8 0 0 1-.8.8H9.8v-4H6.2v4H3.3a.8.8 0 0 1-.8-.8z"/>
+    </symbol>
+    <symbol id="ico-conn" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+      <ellipse cx="8" cy="4" rx="5" ry="2"/>
+      <path d="M3 4v4c0 1.1 2.24 2 5 2s5-.9 5-2V4M3 8v4c0 1.1 2.24 2 5 2s5-.9 5-2V8"/>
+    </symbol>
+    <symbol id="ico-designer" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+      <rect x="2.2" y="2.5" width="11.6" height="11" rx="1.6"/>
+      <path d="M2.2 6h11.6M6.5 6v7.5M2.2 9.8h11.6"/>
+    </symbol>
+    <symbol id="ico-query" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+      <rect x="2" y="3" width="12" height="10" rx="1.8"/>
+      <path d="m4.8 6.5 2 1.6-2 1.6M8.3 9.7h2.9"/>
+    </symbol>
+    <symbol id="ico-migrasi" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M2.5 5.5h10.5l-2.3-2.3M13.5 10.5H3l2.3 2.3"/>
+    </symbol>
+    <symbol id="ico-audit" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M8 2.2 13 4.2v3.6c0 3.1-2.1 5.3-5 6-2.9-.7-5-2.9-5-6V4.2z"/>
+      <path d="m5.7 8 1.6 1.6 3-3.2"/>
+    </symbol>
+    <symbol id="ico-clone" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+      <rect x="2.5" y="5" width="8" height="8.5" rx="1.3"/>
+      <path d="M5.5 5V3.5a1 1 0 0 1 1-1h6a1 1 0 0 1 1 1v6a1 1 0 0 1-1 1H10.5"/>
+    </symbol>
+    <symbol id="ico-merge" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+      <circle cx="4" cy="4" r="1.5"/>
+      <circle cx="4" cy="12" r="1.5"/>
+      <circle cx="12.2" cy="8" r="1.5"/>
+      <path d="M5.5 4.4c2.4.4 3.2 3.2 5.2 3.6M5.5 11.6c2.4-.4 3.2-3.2 5.2-3.6"/>
+    </symbol>
+    <symbol id="ico-transfer" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M3 5h9.5l-2-2M13 11H3.5l2 2"/>
+    </symbol>
+    <symbol id="ico-maps" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+      <rect x="2.2" y="3" width="4.4" height="3.2" rx=".8"/>
+      <rect x="2.2" y="9.8" width="4.4" height="3.2" rx=".8"/>
+      <rect x="9.4" y="6.4" width="4.4" height="3.2" rx=".8"/>
+      <path d="M6.6 4.6h1.3v6.8H6.6M7.9 8h1.5"/>
+    </symbol>
+    <symbol id="ico-dump" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M5 10.5V3.5m0 0L3 5.5m2-2 2 2M11 5.5v7m0 0-2-2m2 2 2-2"/>
+    </symbol>
+    <symbol id="ico-reports" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+      <rect x="3" y="2.2" width="10" height="11.6" rx="1.4"/>
+      <path d="M5.5 6h5M5.5 8.6h5M5.5 11.2h3.2"/>
+    </symbol>
+    <symbol id="ico-settings" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+      <circle cx="8" cy="8" r="2.2"/>
+      <path d="M8 2.2v1.3M8 12.5v1.3M2.2 8h1.3M12.5 8h1.3M3.9 3.9l.9.9M11.2 11.2l.9.9M12.1 3.9l-.9.9M4.8 11.2l-.9.9"/>
+    </symbol>
+    <symbol id="ico-help" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+      <circle cx="8" cy="8" r="5.8"/>
+      <path d="M6.3 6.3a1.8 1.8 0 0 1 3.4.7c0 1.1-1.7 1.3-1.7 2.4M8 11.7h.01"/>
+    </symbol>
+    <symbol id="ico-search" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+      <circle cx="7" cy="7" r="4.3"/>
+      <path d="m10.3 10.3 3.2 3.2"/>
+    </symbol>
+    <symbol id="ico-lock" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+      <rect x="3.5" y="7" width="9" height="6.5" rx="1.5"/>
+      <path d="M5.5 7V5a2.5 2.5 0 0 1 5 0v2"/>
+    </symbol>
+    <symbol id="ico-table" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+      <rect x="2.2" y="2.8" width="11.6" height="10.4" rx="1.4"/>
+      <path d="M2.2 6.2h11.6M6.8 6.2v7"/>
+    </symbol>
+    <symbol id="ico-db" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+      <ellipse cx="8" cy="4.2" rx="4.8" ry="1.8"/>
+      <path d="M3.2 4.2v7.6c0 1 2.15 1.8 4.8 1.8s4.8-.8 4.8-1.8V4.2"/>
+    </symbol>
+    <symbol id="ico-pipeline" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+      <rect x="2" y="2.6" width="3.6" height="3.2" rx=".8"/>
+      <rect x="6.2" y="6.4" width="3.6" height="3.2" rx=".8"/>
+      <rect x="10.4" y="10.2" width="3.6" height="3.2" rx=".8"/>
+      <path d="M5.6 4.2H8v2.2M9.8 8h2.4v2.2"/>
+    </symbol>
+    <symbol id="ico-tools" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M10.2 3.2a3.2 3.2 0 0 0-3.8 4.4L2.8 11.2a1.1 1.1 0 1 0 1.6 1.6L8 9.2a3.2 3.2 0 0 0 4.4-3.8l-1.9 1.9-1.8-.4-.4-1.8z"/>
+    </symbol>
+    <symbol id="ico-find" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+      <circle cx="6.8" cy="6.8" r="4.1"/>
+      <path d="m10 10 3.5 3.5M5.2 6.8h3.2M6.8 5.2v3.2"/>
+    </symbol>
+    <symbol id="ico-sheet" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+      <rect x="2.2" y="2.6" width="11.6" height="10.8" rx="1.4"/>
+      <path d="M2.2 6.2h11.6M2.2 9.8h11.6M6.8 2.6v10.8"/>
+    </symbol>
+    <symbol id="ico-diff" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+      <rect x="2" y="2.6" width="5" height="10.8" rx="1.1"/>
+      <rect x="9" y="2.6" width="5" height="10.8" rx="1.1"/>
+      <path d="M3.5 6h2M10.5 6h2M11.5 5v2M3.5 9.8h2M10.5 9.8h2"/>
+    </symbol>
+    <symbol id="ico-monitor" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+      <rect x="2" y="2.8" width="12" height="10.4" rx="1.6"/>
+      <path d="M3.5 8.5h2.2l1.4-3.2 1.8 5.4 1.3-2.2h2.3"/>
+    </symbol>
+  </defs>
+</svg>
+<div class="app">
+  <header class="topbar">
+    <button class="btn icon ghost explorer-toggle" id="explorer-toggle" title="Sembunyikan explorer database (⌘B)" aria-label="Explorer database" aria-controls="explorer" aria-pressed="true"><svg class="sidebar-ico" viewBox="0 0 16 16" aria-hidden="true"><rect x="1.5" y="2.5" width="13" height="11" rx="2" fill="none" stroke="currentColor" stroke-width="1.3"/><path class="pane" d="M2.2 3.2h3.6v9.6H2.2z" fill="currentColor"/><path d="M6 2.5v11" stroke="currentColor" stroke-width="1.3"/></svg></button>
+    <div class="brand" title="TautDB · MariaDB, MySQL, PostgreSQL &amp; SQLite toolkit&#10;🔒 Password di macOS Keychain&#10;🛡 Strict mode &amp; verifikasi checksum">
+      <svg class="logo" role="img" aria-label="Logo TautDB"><use href="#logo-db"/></svg>
+      <div>
+        <div class="brand-kicker">OPEN SOURCE</div>
+        <div class="wordmark">Taut<span class="g">DB</span></div>
+      </div>
+    </div>
+    <nav>
+      <button class="nav active" data-view="home" title="Beranda (⌘1)"><svg class="ico-svg" aria-hidden="true"><use href="#ico-home"/></svg><span class="lbl" data-i18n="nav.home">Beranda</span></button>
+      <button class="nav" data-view="conn" title="Koneksi (⌘2)"><svg class="ico-svg" aria-hidden="true"><use href="#ico-conn"/></svg><span class="lbl" data-i18n="nav.conn">Koneksi</span></button>
+      <button class="nav" data-view="designer" title="DB Designer (⌘3)"><svg class="ico-svg" aria-hidden="true"><use href="#ico-designer"/></svg><span class="lbl" data-i18n="nav.designer">Designer</span></button>
+      <button class="nav" data-view="query" title="SQL Query (⌘4)"><svg class="ico-svg" aria-hidden="true"><use href="#ico-query"/></svg><span class="lbl" data-i18n="nav.query">SQL Query</span></button>
+      <div class="nav-group" id="nav-migrasi">
+        <button class="nav nav-parent" aria-haspopup="menu" aria-expanded="false" aria-controls="nav-migrasi-menu" title="Migrasi: audit, clone, transfer, export/import, laporan"><svg class="ico-svg" aria-hidden="true"><use href="#ico-migrasi"/></svg><span class="lbl" data-i18n="nav.migrasi">Migrasi</span><span class="caret" aria-hidden="true">▾</span></button>
+        <div class="nav-menu" id="nav-migrasi-menu" role="menu" hidden>
+          <button class="nav" role="menuitem" data-view="audit"><svg class="ico-svg" aria-hidden="true"><use href="#ico-audit"/></svg><span class="lbl" data-i18n="nav.audit">Audit Upgrade</span><kbd>⌘5</kbd></button>
+          <button class="nav" role="menuitem" data-view="clone"><svg class="ico-svg" aria-hidden="true"><use href="#ico-clone"/></svg><span class="lbl" data-i18n="nav.clone">Clone Database</span><kbd>⌘6</kbd></button>
+          <button class="nav" role="menuitem" data-view="merge"><svg class="ico-svg" aria-hidden="true"><use href="#ico-merge"/></svg><span class="lbl" data-i18n="nav.merge">Gabung Database</span></button>
+          <button class="nav" role="menuitem" data-view="transfer"><svg class="ico-svg" aria-hidden="true"><use href="#ico-transfer"/></svg><span class="lbl" data-i18n="nav.transfer">Transfer Kustom</span><kbd>⌘7</kbd></button>
+          <button class="nav" role="menuitem" data-view="maps"><svg class="ico-svg" aria-hidden="true"><use href="#ico-maps"/></svg><span class="lbl" data-i18n="nav.maps">Pemetaan Tersimpan</span></button>
+          <button class="nav" role="menuitem" data-view="pipeline"><svg class="ico-svg" aria-hidden="true"><use href="#ico-pipeline"/></svg><span class="lbl" data-i18n="nav.pipeline">Batch Pipeline</span></button>
+          <button class="nav" role="menuitem" data-view="dump"><svg class="ico-svg" aria-hidden="true"><use href="#ico-dump"/></svg><span class="lbl" data-i18n="nav.dump">Export / Import</span></button>
+          <span class="nav-menu-sep" aria-hidden="true"></span>
+          <button class="nav" role="menuitem" data-view="reports"><svg class="ico-svg" aria-hidden="true"><use href="#ico-reports"/></svg><span class="lbl" data-i18n="nav.reports">Laporan</span><kbd>⌘8</kbd></button>
+        </div>
+      </div>
+      <div class="nav-group" id="nav-alat">
+        <button class="nav nav-parent" aria-haspopup="menu" aria-expanded="false" aria-controls="nav-alat-menu" title="Alat bantu: cari lintas tabel, CSV &amp; Excel, bandingkan skema, monitor server"><svg class="ico-svg" aria-hidden="true"><use href="#ico-tools"/></svg><span class="lbl" data-i18n="nav.tools">Alat</span><span class="caret" aria-hidden="true">▾</span></button>
+        <div class="nav-menu" id="nav-alat-menu" role="menu" hidden>
+          <button class="nav" role="menuitem" data-view="find"><svg class="ico-svg" aria-hidden="true"><use href="#ico-find"/></svg><span class="lbl" data-i18n="nav.find">Cari di Database</span></button>
+          <button class="nav" role="menuitem" data-view="tabular"><svg class="ico-svg" aria-hidden="true"><use href="#ico-sheet"/></svg><span class="lbl" data-i18n="nav.tabular">CSV &amp; Excel (.xlsx)</span></button>
+          <span class="nav-menu-sep" aria-hidden="true"></span>
+          <button class="nav" role="menuitem" data-view="diff"><svg class="ico-svg" aria-hidden="true"><use href="#ico-diff"/></svg><span class="lbl" data-i18n="nav.diff">Bandingkan Skema</span></button>
+          <button class="nav" role="menuitem" data-view="monitor"><svg class="ico-svg" aria-hidden="true"><use href="#ico-monitor"/></svg><span class="lbl" data-i18n="nav.monitor">Monitor Server</span></button>
+        </div>
+      </div>
+      <span class="nav-sep" aria-hidden="true"></span>
+      <button class="nav" data-view="settings" title="Pengaturan (⌘,)"><svg class="ico-svg" aria-hidden="true"><use href="#ico-settings"/></svg><span class="lbl" data-i18n="nav.settings">Pengaturan</span></button>
+      <button class="nav" data-view="help" title="Panduan (⌘9)"><svg class="ico-svg" aria-hidden="true"><use href="#ico-help"/></svg><span class="lbl" data-i18n="nav.help">Panduan</span></button>
+    </nav>
+    <div class="topbar-end">
+      <button class="btn small ghost cmd-trigger" id="cmd-open" type="button" title="Lompat cepat ke menu, tabel, koneksi, pemetaan (⌘K)"><svg class="ico-svg" aria-hidden="true"><use href="#ico-search"/></svg><span class="cmd-lbl" data-i18n="nav.cmd">Cari…</span><kbd>⌘K</kbd></button>
+      <button class="btn small ghost lock-btn" id="lock-now" hidden title="Kunci sekarang (⌃⌘L)"><svg class="ico-svg" aria-hidden="true"><use href="#ico-lock"/></svg><span data-i18n="nav.lock">Kunci</span></button>
+      <div class="seg lang-seg" title="Bahasa / Language">
+        <button class="seg-btn" type="button" data-lang-set="id">ID</button>
+        <button class="seg-btn" type="button" data-lang-set="en">EN</button>
+      </div>
+      <div class="seg theme-seg" title="Tema tampilan" data-i18n-title="theme.title">
+        <button class="seg-btn" data-theme-set="light" title="Terang" data-i18n-title="theme.light">☀︎</button>
+        <button class="seg-btn" data-theme-set="dark" title="Gelap" data-i18n-title="theme.dark">☾</button>
+        <button class="seg-btn" data-theme-set="system" title="Ikuti sistem macOS" data-i18n-title="theme.system_mac">◐</button>
+      </div>
+    </div>
+  </header>
+
+  <aside class="explorer ds-tree" id="explorer" aria-label="Explorer database" data-i18n-aria="exp.aria">
+    <div class="ds-conn-row">
+      <label class="ds-conn"><span data-i18n="exp.conn">Koneksi</span><select id="ds-conn" class="conn-select combo"></select></label>
+      <button class="btn icon ghost refresh-btn" id="ds-refresh" title="Segarkan database &amp; tabel koneksi ini dari server (mis. setelah ada tabel baru)" data-i18n-title="exp.refresh_conn" aria-label="Segarkan koneksi">↻</button>
+    </div>
+    <div id="ds-env-bar" class="env-bar" hidden></div>
+    <button class="db-current" id="ds-db-current" hidden aria-expanded="false" title="Ganti database (⌘⇧D)">
+      <span>🗄</span><span class="name" id="ds-db-current-name"></span><span class="chev">▾</span>
+    </button>
+    <div id="ds-db-pane">
+      <div class="tree-head">
+        <b id="ds-ns-title">Database</b>
+        <button class="btn small" id="ds-new-db" title="Buat database baru" data-i18n="exp.new_db">+ Database</button>
+      </div>
+      <input class="filter" id="ds-db-filter" placeholder="Cari database…" data-i18n-placeholder="exp.db_filter">
+      <div id="ds-dbs" class="item-list compact"></div>
+    </div>
+    <div id="ds-tables-head" hidden>
+      <div class="seg" id="ds-kind">
+        <button class="seg-btn active" data-kind="TABLE" title="Tabel" data-i18n="exp.tab_table">Tabel</button>
+        <button class="seg-btn" data-kind="VIEW" title="View" data-i18n="exp.tab_view">View</button>
+        <button class="seg-btn" data-kind="FUNCTION" title="Fungsi" data-i18n="exp.tab_func">Fungsi</button>
+        <button class="seg-btn" data-kind="PROCEDURE" title="Prosedur" data-i18n="exp.tab_proc">Proc</button>
+      </div>
+      <div class="ds-search-row">
+        <input class="filter" id="ds-table-filter" placeholder="Cari…" data-i18n-placeholder="exp.search_ph">
+        <button class="btn small ghost refresh-btn" id="ds-refresh-db" title="Segarkan tabel, view &amp; routine database ini" aria-label="Segarkan database">↻</button>
+        <button class="btn small primary" id="ds-new-table" data-i18n="exp.new_table">+ Tabel</button>
+      </div>
+    </div>
+    <div id="ds-tables" class="item-list compact"></div>
+    <div id="explorer-resizer" class="explorer-resizer" role="separator" aria-orientation="vertical" aria-label="Ubah lebar explorer" title="Seret untuk mengubah lebar · klik dua kali untuk reset"></div>
+  </aside>
+
+  <main id="main">
+    <!-- ================= BERANDA ================= -->
+    <section id="view-home" class="view active">
+      <header class="view-head">
+        <div>
+          <h1 data-i18n="home.title">Selamat datang di TautDB</h1>
+          <p class="muted" data-i18n="home.subtitle">Alat migrasi, explorer, &amp; query untuk MariaDB, MySQL, PostgreSQL &amp; SQLite — ketat (strict mode), verifikasi checksum, dan aman dengan Keychain macOS.</p>
+        </div>
+        <button class="btn" data-goto-help="mulai" data-i18n="nav.help">Panduan</button>
+      </header>
+      <div class="steps" id="home-steps"></div>
+      <div class="grid2">
+        <div class="card">
+          <h2 data-i18n="home.conns_title">Koneksi Tersimpan</h2>
+          <div id="home-conns"></div>
+        </div>
+        <div class="card">
+          <h2 data-i18n="home.reports_title">Laporan Terakhir</h2>
+          <div id="home-reports"></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ================= KONEKSI ================= -->
+    <section id="view-conn" class="view">
+      <header class="view-head">
+        <div>
+          <h1><span data-i18n="conn.title">Koneksi Database</span> <button class="help-btn" data-goto-help="koneksi" title="Bantuan" data-i18n-title="common.help">?</button></h1>
+          <p class="muted" data-i18n="conn.subtitle">Simpan server sumber, staging, maupun tujuan dengan grup, label, &amp; warna pengaman. Semua menu memakai koneksi dari sini.</p>
+        </div>
+        <div class="actions tight">
+          <button class="btn" id="conn-provision-btn" title="Buat docker-compose / panduan repo OS atau jalankan container staging LTS lokal" data-i18n="conn.provision_btn">🚀 Siapkan Server Tujuan LTS…</button>
+          <button class="btn primary" id="conn-new" data-i18n="conn.new_btn">+ Koneksi Baru</button>
+        </div>
+      </header>
+      <div class="split">
+        <div class="card list-card">
+          <div class="conn-list-tools">
+            <input class="filter" id="conn-filter" placeholder="Cari koneksi, grup, tag, host…" data-i18n-placeholder="conn.filter_ph">
+            <div class="conn-filter-pills">
+              <button type="button" class="btn small conn-fpill active" data-conn-flt="all" data-i18n="common.all">Semua</button>
+              <button type="button" class="btn small conn-fpill" data-conn-flt="danger" data-i18n="conn.filter_danger">⚠ Kritis</button>
+              <button type="button" class="btn small conn-fpill" data-conn-flt="ro" data-i18n="conn.filter_ro">🔒 Read-Only</button>
+              <button type="button" class="btn small ghost" id="conn-new-group" data-i18n="conn.new_group_btn" title="Buat atau pindah ke grup">+ Grup</button>
+            </div>
+          </div>
+          <div id="conn-list" class="item-list"></div>
+        </div>
+        <div class="card">
+          <h2 id="conn-form-title">Koneksi Baru</h2>
+          <form id="conn-form" class="form" autocomplete="off">
+            <input type="hidden" name="id">
+            <div class="row2">
+              <label><span data-i18n="conn.name">Nama koneksi</span><input name="name" required placeholder="mis. Produksi Utama" data-i18n-placeholder="conn.name_ph"></label>
+              <label><span data-i18n="conn.engine">Jenis Database</span>
+                <select name="engine">
+                  <option value="mariadb">MariaDB</option>
+                  <option value="mysql">MySQL</option>
+                  <option value="postgres">PostgreSQL</option>
+                  <option value="sqlite">SQLite</option>
+                </select>
+              </label>
+            </div>
+            <div class="row-host">
+              <label><span id="conn-host-lbl" data-i18n="conn.host">Host / IP</span>
+                <span class="path-row">
+                  <input name="host" required placeholder="127.0.0.1">
+                  <button type="button" class="btn small" id="conn-sqlite-browse" hidden data-i18n="common.browse_file">Pilih File…</button>
+                </span>
+              </label>
+              <label id="conn-port-wrap"><span data-i18n="conn.port">Port</span><input name="port" type="number" required value="3306" min="1" max="65535"></label>
+            </div>
+            <div class="row2" id="conn-auth-row">
+              <label><span data-i18n="conn.user">User</span><input name="user" required value="root"></label>
+              <label><span data-i18n="conn.pass">Password</span>
+                <span class="pass-wrap"><input name="pass" type="password" placeholder="(kosong = tidak diubah)"><button type="button" class="eye" id="pass-toggle" title="Tampilkan">👁</button></span>
+              </label>
+            </div>
+            <div class="row3">
+              <label id="conn-db-wrap"><span class="lbl-row" id="conn-db-lbl">Database default <span class="hint">(opsional)</span></span><input name="default_db" placeholder="mis. my_database"></label>
+              <label><span class="lbl-row" data-i18n="conn.role">Peran</span>
+                <select name="role">
+                  <option value="source" data-i18n="conn.role_source">Sumber — server lama</option>
+                  <option value="target" data-i18n="conn.role_target">Tujuan — server baru</option>
+                  <option value="both" data-i18n="conn.role_both">Keduanya</option>
+                </select>
+              </label>
+              <label><span class="lbl-row"><span data-i18n="conn.env">Lingkungan</span> <span class="hint" data-i18n="conn.env_hint">(indikator)</span></span>
+                <select name="env">
+                  <option value="" data-i18n="conn.env_none">Biasa (tanpa indikator)</option>
+                  <option value="prod" data-i18n="conn.env_prod">Produksi (merah — hati-hati)</option>
+                  <option value="staging" data-i18n="conn.env_staging">Staging / Uji (oranye)</option>
+                  <option value="dev" data-i18n="conn.env_dev">Lokal / Dev (hijau)</option>
+                </select>
+              </label>
+            </div>
+            <div class="row2">
+              <label><span class="lbl-row"><span data-i18n="conn.group">Grup / Folder</span> <span class="hint" data-i18n="common.optional">(opsional)</span></span>
+                <input name="group" list="conn-group-list" placeholder="mis. Produksi, Klien A, Internal" data-i18n-placeholder="conn.group_ph" maxlength="60">
+                <datalist id="conn-group-list"></datalist>
+              </label>
+              <label><span class="lbl-row"><span data-i18n="conn.tag">Label / Tag</span> <span class="hint" data-i18n="common.optional">(opsional)</span></span>
+                <input name="tag" placeholder="mis. KRITIS, UTAMA, REPORTING" data-i18n-placeholder="conn.tag_ph" maxlength="24">
+              </label>
+            </div>
+            <div class="row2 conn-visual-row">
+              <div>
+                <span class="lbl-inline" data-i18n="conn.color">Warna penanda</span>
+                <input type="hidden" name="color" value="">
+                <div class="color-swatches" id="conn-color-swatches" role="radiogroup" aria-label="Marker color">
+                  <button type="button" class="swatch swatch-none active" data-color="" title="Default / Auto"></button>
+                  <button type="button" class="swatch c-red" data-color="red" title="Red / Danger"></button>
+                  <button type="button" class="swatch c-orange" data-color="orange" title="Orange / Staging"></button>
+                  <button type="button" class="swatch c-amber" data-color="amber" title="Amber / Caution"></button>
+                  <button type="button" class="swatch c-green" data-color="green" title="Green / Safe"></button>
+                  <button type="button" class="swatch c-blue" data-color="blue" title="Blue / Analytics"></button>
+                  <button type="button" class="swatch c-purple" data-color="purple" title="Purple"></button>
+                  <button type="button" class="swatch c-slate" data-color="slate" title="Slate"></button>
+                </div>
+              </div>
+              <label class="check conn-ro-check">
+                <input type="checkbox" name="read_only">
+                <span><b data-i18n="conn.read_only">Mode Hanya-Baca (Read-Only)</b><br><span class="hint" data-i18n="conn.ro_hint">Blokir semua INSERT, UPDATE, DELETE, DDL, import, &amp; transfer ke koneksi ini</span></span>
+              </label>
+            </div>
+            <div class="row2" id="conn-tls-row">
+              <label><span data-i18n="conn.tls">Enkripsi (TLS/SSL)</span>
+                <select name="tls_mode">
+                  <option value="off" data-i18n="conn.tls_off">Tidak — koneksi tanpa enkripsi</option>
+                  <option value="verify" data-i18n="conn.tls_verify">Ya, verifikasi penuh (disarankan)</option>
+                  <option value="verify_ca" data-i18n="conn.tls_verify_ca">Ya, verifikasi CA saja (sertifikat tanpa nama host/IP)</option>
+                  <option value="insecure" data-i18n="conn.tls_insecure">Ya, tanpa verifikasi (tidak aman)</option>
+                </select>
+              </label>
+              <label id="tls-ca-wrap"><span class="lbl-row"><span data-i18n="conn.tls_ca">File sertifikat CA</span> <span class="hint" data-i18n="conn.tls_ca_hint">(PEM/DER — untuk CA internal)</span></span>
+                <input name="tls_ca" placeholder="/Users/…/ca.pem" spellcheck="false">
+              </label>
+            </div>
+            <p class="hint" id="tls-hint"></p>
+            <div class="ssh-box" id="conn-ssh-section">
+              <label class="check ssh-toggle">
+                <input type="checkbox" name="ssh_enabled">
+                <b data-i18n="conn.ssh_enable">Gunakan SSH Tunnel (Bastion / Jump Host)</b>
+              </label>
+              <div id="conn-ssh-fields" hidden>
+                <div class="row-host">
+                  <label><span data-i18n="conn.ssh_host">SSH Host / IP</span>
+                    <input name="ssh_host" placeholder="bastion.example.com" spellcheck="false">
+                  </label>
+                  <label><span data-i18n="conn.ssh_port">SSH Port</span>
+                    <input name="ssh_port" type="number" value="22" min="1" max="65535">
+                  </label>
+                </div>
+                <div class="row2">
+                  <label><span data-i18n="conn.ssh_user">SSH User</span>
+                    <input name="ssh_user" placeholder="ubuntu / deploy" spellcheck="false">
+                  </label>
+                  <label><span data-i18n="conn.ssh_auth">Autentikasi SSH</span>
+                    <select name="ssh_auth">
+                      <option value="key" data-i18n="conn.ssh_auth_key">Private Key (file)</option>
+                      <option value="password" data-i18n="conn.ssh_auth_password">Password SSH</option>
+                      <option value="agent" data-i18n="conn.ssh_auth_agent">SSH Agent / ~/.ssh/config</option>
+                    </select>
+                  </label>
+                </div>
+                <div id="ssh-key-wrap">
+                  <label><span data-i18n="conn.ssh_key_path">File Private Key</span>
+                    <span class="path-row">
+                      <input name="ssh_key_path" placeholder="~/.ssh/id_ed25519" spellcheck="false">
+                      <button type="button" class="btn small" id="conn-ssh-key-browse" data-i18n="common.browse_file">Pilih File…</button>
+                    </span>
+                  </label>
+                </div>
+                <div class="row2">
+                  <label id="ssh-pass-wrap"><span id="ssh-pass-lbl" data-i18n="conn.ssh_passphrase">Passphrase key</span>
+                    <span class="pass-wrap"><input name="ssh_pass" type="password" placeholder="(kosong = tidak diubah / tanpa passphrase)"><button type="button" class="eye" id="ssh-pass-toggle" title="Tampilkan">👁</button></span>
+                  </label>
+                  <label><span data-i18n="conn.ssh_strict">Verifikasi Host Key</span>
+                    <select name="ssh_strict_host">
+                      <option value="accept-new" data-i18n="conn.ssh_strict_accept">Simpan otomatis host baru (disarankan)</option>
+                      <option value="yes" data-i18n="conn.ssh_strict_yes">Ketat — wajib sudah ada di known_hosts</option>
+                      <option value="no" data-i18n="conn.ssh_strict_no">Abaikan (tidak disarankan)</option>
+                    </select>
+                  </label>
+                </div>
+                <p class="hint" id="ssh-hint"></p>
+              </div>
+            </div>
+            <div class="actions">
+              <button type="button" class="btn" id="conn-test" data-i18n="conn.test_btn">⚡ Tes Koneksi</button>
+              <button type="submit" class="btn primary" data-i18n="common.save">Simpan</button>
+              <button type="button" class="btn" id="conn-detail-btn" hidden title="Versi, siklus hidup (perlu upgrade?), isi database, variabel server" data-i18n="conn.detail_btn">ℹ Detail Server</button>
+              <button type="button" class="btn ghost" id="conn-dup" hidden data-i18n="common.duplicate">Duplikat</button>
+              <span class="spacer"></span>
+              <button type="button" class="btn danger ghost" id="conn-delete" hidden data-i18n="common.delete">Hapus</button>
+            </div>
+          </form>
+          <div id="conn-test-result"></div>
+          <div id="conn-detail"></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ================= DESIGNER ================= -->
+    <section id="view-designer" class="view view-full">
+      <header class="view-head">
+        <div>
+          <h1>DB Designer <button class="help-btn" data-goto-help="designer" title="Bantuan">?</button></h1>
+          <p class="muted">Buat &amp; ubah database, tabel, kolom, index, dan foreign key. Setiap perubahan ditampilkan sebagai SQL sebelum dijalankan.</p>
+        </div>
+      </header>
+      <div class="designer">
+        <div class="ds-editor" id="ds-editor">
+          <div class="card empty-state">
+            <div class="big-ico">▦</div>
+            <h2 data-i18n="ds.empty_title">Pilih koneksi, database, lalu tabel</h2>
+            <p class="muted" data-i18n-html="ds.empty_sub">Atau klik <b>+ Database</b> / <b>+ Tabel</b> untuk membuat yang baru.</p>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ================= SQL QUERY ================= -->
+    <section id="view-query" class="view view-full">
+      <header class="view-head">
+        <div>
+          <h1><span data-i18n="q.title">SQL Query</span> <button class="help-btn" data-goto-help="query" title="Bantuan" data-i18n-title="common.help">?</button></h1>
+          <p class="muted" data-i18n-html="q.subtitle">Jalankan query sendiri. Mode <b>Baca saja</b> aman untuk eksplorasi; mode <b>Transaksi</b> menahan perubahan sampai Anda klik Commit.</p>
+        </div>
+      </header>
+      <div class="query-layout">
+        <div class="card q-side">
+          <div class="seg" id="q-side-tabs">
+            <button class="seg-btn active" data-qside="saved" data-i18n="q.saved">Tersimpan</button>
+            <button class="seg-btn" data-qside="history" data-i18n="q.history">Riwayat</button>
+          </div>
+          <input class="filter" id="q-filter" placeholder="Cari query…" data-i18n-placeholder="q.filter_ph">
+          <div id="q-list" class="item-list compact"></div>
+          <div class="actions tight" style="margin-top:8px"><button class="btn small ghost" id="q-history-clear" hidden data-i18n="q.clear_history">Hapus semua riwayat</button></div>
+        </div>
+        <div class="q-main">
+          <div class="q-tabs" id="q-tabs" role="tablist" title="Klik dua kali area kosong untuk tab baru, klik dua kali sebuah tab untuk mengganti namanya"></div>
+          <div class="card q-toolbar">
+            <div class="q-row">
+              <label><span data-i18n="q.conn">Koneksi</span><select id="q-conn" class="conn-select combo"></select></label>
+              <label><span data-i18n="q.db">Database</span><select id="q-db" class="combo"></select></label>
+              <label><span data-i18n="q.mode">Mode</span>
+                <select id="q-mode">
+                  <option value="read" data-i18n="q.mode_read">🔒 Baca saja (aman)</option>
+                  <option value="tx" data-i18n="q.mode_tx">↩ Transaksi — commit manual</option>
+                  <option value="auto" data-i18n="q.mode_auto">⚡ Auto-commit — langsung permanen</option>
+                </select>
+              </label>
+              <label><span data-i18n="q.max_rows">Maks. baris tampil</span>
+                <select id="q-max"><option>100</option><option selected>1000</option><option>5000</option><option>20000</option></select>
+              </label>
+            </div>
+            <div id="q-ro-warn" class="tgt-warn-bar is-ro" hidden style="margin-bottom:8px"></div>
+            <div class="q-row q-actions">
+              <button class="btn primary" id="q-run" title="⌘↵ — jalankan pilihan, atau semua bila tidak ada pilihan"><span data-i18n="q.run">▶ Jalankan</span> <kbd>⌘↵</kbd></button>
+              <button class="btn" id="q-run-all" title="⇧⌘↵"><span data-i18n="q.run_all">Jalankan semua</span> <kbd>⇧⌘↵</kbd></button>
+              <button class="btn danger" id="q-cancel" hidden data-i18n="common.abort">■ Batalkan</button>
+              <span class="sep-v"></span>
+              <button class="btn ghost" id="q-new" title="Tab query baru (⌘T)" data-i18n="q.new_tab">＋ Tab baru</button>
+              <button class="btn ghost" id="q-format" title="⇧⌘F — rapikan format SQL" data-i18n-title="q.format_title"><span data-i18n="q.format">✨ Format</span> <kbd>⇧⌘F</kbd></button>
+              <button class="btn" id="q-save" title="⌘S"><span data-i18n="common.save">Simpan</span> <kbd>⌘S</kbd></button>
+              <button class="btn ghost" id="q-save-as" data-i18n="common.save_as">Simpan sebagai…</button>
+              <span class="spacer"></span>
+              <span id="q-env-pill" hidden></span>
+              <span class="q-title" id="q-title">Query baru</span><span class="dirty-dot" id="q-dirty"></span>
+            </div>
+          </div>
+          <div class="txbar" id="q-tx" hidden>
+            <span data-i18n-html="q.tx_open">⚠ <b>Transaksi terbuka</b> — perubahan belum permanen dan belum terlihat oleh pengguna lain.</span>
+            <span class="spacer"></span>
+            <button class="btn go small" id="q-commit">✓ Commit</button>
+            <button class="btn danger small" id="q-rollback" data-i18n="q.rollback">↩ Rollback</button>
+          </div>
+          <div class="card editor-card"><div id="q-editor"></div></div>
+          <div id="q-results"></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ================= AUDIT ================= -->
+    <section id="view-audit" class="view">
+      <header class="view-head">
+        <div>
+          <h1><span data-i18n="audit.title">Audit Upgrade Versi</span> <button class="help-btn" data-goto-help="audit" title="Bantuan" data-i18n-title="common.help">?</button></h1>
+          <p class="muted" data-i18n="audit.subtitle">Periksa kesiapan server lama sebelum dipindah ke versi baru. Hanya membaca — tidak ada data yang diubah.</p>
+        </div>
+        <div class="actions tight">
+          <button class="btn" id="audit-to-prov" type="button" data-i18n="upg.to_prov">🚀 Siapkan Server LTS…</button>
+          <button class="btn" id="audit-to-clone" type="button" data-i18n="upg.to_clone">Clone Database →</button>
+        </div>
+      </header>
+      <div class="card">
+        <div class="grid2">
+          <label>Server sumber (lama)<select id="audit-src" class="conn-select combo"></select></label>
+          <label><span class="lbl-row">Server tujuan (baru) <span class="hint">— opsional, untuk membandingkan versi</span></span><select id="audit-tgt" class="conn-select combo" data-optional="1"></select></label>
+        </div>
+        <label><span class="lbl-row">Database yang diaudit <span class="hint">— tidak dicentang satu pun = semua database</span></span></label>
+        <div id="audit-dbs" class="checklist"></div>
+        <div class="actions"><button class="btn primary" id="audit-run">Jalankan Audit</button></div>
+      </div>
+      <div id="audit-result"></div>
+    </section>
+
+    <!-- ================= CLONE ================= -->
+    <section id="view-clone" class="view">
+      <header class="view-head">
+        <div>
+          <h1><span data-i18n="clone.title">Clone Database (Upgrade)</span> <button class="help-btn" data-goto-help="clone" title="Bantuan" data-i18n-title="common.help">?</button></h1>
+          <p class="muted" data-i18n="clone.subtitle">Salin struktur &amp; data seluruh tabel ke server versi baru. Tiap tabel diverifikasi checksum; foreign key dipasang terakhir.</p>
+        </div>
+        <div class="actions tight">
+          <button class="btn" id="clone-to-prov" type="button" data-i18n="upg.to_prov">🚀 Siapkan Server LTS…</button>
+          <button class="btn" id="clone-to-audit" type="button" data-i18n="upg.to_audit">← Audit Upgrade</button>
+        </div>
+      </header>
+      <div class="card">
+        <div class="grid2">
+          <fieldset>
+            <legend>1 · Sumber</legend>
+            <label>Koneksi<select id="clone-src" class="conn-select combo"></select></label>
+            <label>Database<select id="clone-src-db" class="combo"></select></label>
+          </fieldset>
+          <fieldset>
+            <legend data-i18n="clone.tgt_legend">2 · Tujuan</legend>
+            <label><span data-i18n="q.conn">Koneksi</span><select id="clone-tgt" class="conn-select combo"></select></label>
+            <label><span data-i18n="clone.tgt_db">Nama database tujuan</span><input id="clone-tgt-db" placeholder="dibuat otomatis bila belum ada" data-i18n-placeholder="clone.tgt_db_ph"></label>
+            <div id="clone-tgt-warn" class="tgt-warn-bar" hidden></div>
+          </fieldset>
+        </div>
+        <label><span class="lbl-row">3 · Tabel <span class="hint">— tidak dicentang satu pun = semua tabel</span></span></label>
+        <div id="clone-tables" class="checklist"><div class="muted small pad">Pilih database sumber dulu.</div></div>
+        <label style="margin-top:12px">4 · Opsi</label>
+        <div class="opts">
+          <label class="check" title="InnoDB mendukung transaksi & foreign key — wajib untuk Laravel"><input type="checkbox" id="clone-innodb" checked> MyISAM/Aria → InnoDB</label>
+          <label class="check" title="Versi baru menolak tanggal 0000-00-00; diubah menjadi NULL"><input type="checkbox" id="clone-zero" checked> Tanggal '0000-00-00' → NULL</label>
+          <label class="check" title="Format baris modern, batas panjang index lebih longgar"><input type="checkbox" id="clone-dynamic" checked> ROW_FORMAT=DYNAMIC</label>
+          <label class="check" title="Mendukung emoji & karakter 4-byte. Kolom teks ikut dikonversi."><input type="checkbox" id="clone-utf8mb4"> Ubah charset ke utf8mb4</label>
+          <label class="check" title="Dibuat setelah semua data masuk & terverifikasi. Event dibuat nonaktif (DISABLE) agar tidak berjalan ganda dengan server lama."><input type="checkbox" id="clone-objects" checked> Salin view, routine, trigger &amp; event</label>
+          <label class="inline-label">Bila tabel sudah ada
+            <select id="clone-existing">
+              <option value="skip">Lewati (aman)</option>
+              <option value="drop">DROP lalu buat ulang</option>
+            </select>
+          </label>
+        </div>
+        <div class="actions"><button class="btn primary" id="clone-run">Mulai Clone</button></div>
+      </div>
+      <div id="clone-result"></div>
+    </section>
+
+    <!-- ================= GABUNG ================= -->
+    <section id="view-merge" class="view">
+      <header class="view-head">
+        <div>
+          <h1><span data-i18n="merge.title">Gabung Database</span> <button class="help-btn" data-goto-help="merge" title="Bantuan" data-i18n-title="common.help">?</button></h1>
+          <p class="muted" data-i18n-html="merge.subtitle">Gabungkan beberapa database menjadi satu database. Nama tabel &amp; objek tiap database diberi prefix (mis. <span class="mono">app_hr.employees → hr_employees</span>). Bentrok nama dicek sebelum mulai; tiap tabel diverifikasi checksum.</p>
+        </div>
+      </header>
+      <div class="card">
+        <div class="grid2">
+          <fieldset>
+            <legend data-i18n="clone.src_legend">1 · Sumber</legend>
+            <label><span data-i18n="q.conn">Koneksi</span><select id="merge-src" class="conn-select combo"></select></label>
+          </fieldset>
+          <fieldset>
+            <legend data-i18n="clone.tgt_legend">2 · Tujuan</legend>
+            <label><span data-i18n="q.conn">Koneksi</span><select id="merge-tgt" class="conn-select combo"></select></label>
+            <label><span data-i18n="clone.tgt_db">Nama database tujuan</span><input id="merge-tgt-db" placeholder="dibuat otomatis bila belum ada" data-i18n-placeholder="clone.tgt_db_ph"></label>
+            <div id="merge-tgt-warn" class="tgt-warn-bar" hidden></div>
+          </fieldset>
+        </div>
+        <label><span class="lbl-row">3 · Database sumber &amp; prefix <span class="hint">— prefix terisi otomatis, bisa diubah; kosong = nama tetap</span></span></label>
+        <div id="merge-dbs" class="checklist"><div class="muted small pad">Pilih koneksi sumber dulu.</div></div>
+        <label style="margin-top:12px">4 · Opsi</label>
+        <div class="opts">
+          <label class="check" title="InnoDB mendukung transaksi & foreign key"><input type="checkbox" id="merge-innodb" checked> MyISAM/Aria → InnoDB</label>
+          <label class="check" title="Versi baru menolak tanggal 0000-00-00; diubah menjadi NULL"><input type="checkbox" id="merge-zero" checked> Tanggal '0000-00-00' → NULL</label>
+          <label class="check" title="Format baris modern, batas panjang index lebih longgar"><input type="checkbox" id="merge-dynamic" checked> ROW_FORMAT=DYNAMIC</label>
+          <label class="check" title="Mendukung emoji & karakter 4-byte. Kolom teks ikut dikonversi."><input type="checkbox" id="merge-utf8mb4"> Ubah charset ke utf8mb4</label>
+          <label class="check" title="View & trigger ikut diberi prefix dan rujukannya ditulis ulang. Badan routine/event yang menyebut tabel tanpa prefix diberi peringatan. Event dibuat nonaktif."><input type="checkbox" id="merge-objects" checked> Salin view, routine, trigger &amp; event</label>
+          <label class="inline-label">Bila tabel sudah ada
+            <select id="merge-existing">
+              <option value="skip">Lewati (aman)</option>
+              <option value="drop">DROP lalu buat ulang</option>
+            </select>
+          </label>
+        </div>
+        <div class="actions">
+          <button class="btn" id="merge-preview">Pratinjau pemetaan</button>
+          <button class="btn primary" id="merge-run">Mulai Gabung</button>
+        </div>
+      </div>
+      <div id="merge-plan"></div>
+      <div id="merge-result"></div>
+    </section>
+
+    <!-- ================= TRANSFER ================= -->
+    <section id="view-transfer" class="view">
+      <header class="view-head">
+        <div>
+          <h1><span data-i18n="tr.title">Transfer Kustom</span> <button class="help-btn" data-goto-help="transfer" title="Bantuan" data-i18n-title="common.help">?</button></h1>
+          <p class="muted" data-i18n="tr.subtitle">Pindahkan data dari tabel lama ke tabel baru: petakan kolom 1:1, gabung beberapa kolom, nilai tetap, dan transformasi.</p>
+        </div>
+      </header>
+      <div class="card">
+        <div class="q-row" style="margin-bottom:12px">
+          <label style="flex:2;margin:0"><span class="lbl-row">Pemetaan tersimpan <span class="hint">— pilih untuk memuat tabel, kolom &amp; opsi tanpa atur ulang satu-satu</span></span>
+            <select id="tr-saved" class="combo"><option value="">— pilih pemetaan tersimpan —</option></select>
+          </label>
+          <div class="actions tight" style="align-self:flex-end">
+            <button class="btn" id="tr-apply-here" hidden title="Terapkan pemetaan kolom ini ke tabel asal &amp; tujuan yang sedang dipilih">Terapkan ke tabel ini</button>
+            <button class="btn primary" id="tr-save" disabled title="⌘S — simpan pemetaan kolom &amp; opsi">Simpan <kbd>⌘S</kbd></button>
+            <button class="btn ghost" id="tr-save-as" hidden>Simpan sebagai…</button>
+            <button class="btn danger ghost" id="tr-saved-del" hidden>Hapus</button>
+            <button class="btn ghost" id="tr-saved-export" title="Ekspor pemetaan tersimpan ke file .json (untuk cadangan atau dipakai di Mac lain)">Ekspor…</button>
+            <button class="btn ghost" id="tr-saved-import" title="Impor pemetaan dari file .json hasil ekspor">Impor…</button>
+          </div>
+        </div>
+        <div class="grid2">
+          <fieldset>
+            <legend>1 · Asal</legend>
+            <label>Koneksi<select id="tr-src" class="conn-select combo"></select></label>
+            <div class="row2">
+              <label><span id="tr-src-db-lbl">Database</span><select id="tr-src-db" class="combo"></select></label>
+              <label>Tabel / View<select id="tr-src-table" class="combo"></select></label>
+            </div>
+          </fieldset>
+          <fieldset>
+            <legend data-i18n="tr.tgt_legend">2 · Tujuan</legend>
+            <label><span data-i18n="q.conn">Koneksi</span><select id="tr-tgt" class="conn-select combo"></select></label>
+            <div class="row2">
+              <label><span id="tr-tgt-db-lbl" data-i18n="q.db">Database</span><select id="tr-tgt-db" class="combo"></select></label>
+              <label><span data-i18n="tr.tbl">Tabel</span><select id="tr-tgt-table" class="combo"></select></label>
+            </div>
+            <div id="tr-tgt-warn" class="tgt-warn-bar" hidden></div>
+          </fieldset>
+        </div>
+        <div id="tr-joins-wrap" class="tr-joins-wrap" hidden>
+          <div class="tr-joins-head">
+            <div><b>Gabung tabel sumber (LEFT JOIN)</b> <span class="hint">— opsional, gabungkan tabel lain di DB asal agar seluruh baris utama tetap terbawa (full data)</span></div>
+            <button class="btn small" type="button" id="tr-add-join">+ Tambah LEFT JOIN</button>
+          </div>
+          <div id="tr-joins-list" class="tr-joins-list"></div>
+        </div>
+      </div>
+
+      <div class="card" id="tr-mapping-card" hidden>
+        <div class="card-head">
+          <div>
+            <h2>3 · Pemetaan Kolom <span class="q-title" id="tr-saved-title"></span><span class="dirty-dot" id="tr-saved-dirty"></span></h2>
+            <div class="small" id="tr-map-summary"></div>
+          </div>
+          <div class="actions tight">
+            <div class="tr-chips" id="tr-map-chips" role="group" aria-label="Filter status kolom">
+              <button class="btn small tr-chip active" type="button" data-mfilter="all">Semua</button>
+              <button class="btn small tr-chip" type="button" data-mfilter="req">Wajib kosong <span class="cnt" id="tr-cnt-req"></span></button>
+              <button class="btn small tr-chip" type="button" data-mfilter="mapped">Dipetakan <span class="cnt" id="tr-cnt-mapped"></span></button>
+              <button class="btn small tr-chip" type="button" data-mfilter="issues" id="tr-chip-issues" hidden>Bermasalah <span class="cnt" id="tr-cnt-issues"></span></button>
+            </div>
+            <input class="filter slim" id="tr-map-filter" placeholder="Cari kolom tujuan…">
+            <button class="btn small" id="tr-automap" title="Petakan otomatis kolom yang namanya sama">Auto-map nama sama</button>
+            <button class="btn small ghost" id="tr-clear">Kosongkan</button>
+          </div>
+        </div>
+        <div class="table-wrap">
+          <table class="mapping">
+            <thead><tr><th style="width:24%">Kolom tujuan</th><th style="width:16%">Diisi dengan</th><th>Kolom asal</th><th style="width:18%">Transformasi</th></tr></thead>
+            <tbody id="tr-mapping"></tbody>
+          </table>
+        </div>
+      </div>
+
+      <div class="card" id="tr-options-card" hidden>
+        <h2>4 · Opsi &amp; Jalankan</h2>
+        <div class="grid3">
+          <label><span class="lbl-row">Filter baris <span class="hint">(WHERE, opsional)</span></span><input id="tr-where" placeholder="tgl >= '2024-01-01' AND status = 1" title="Bila memakai LEFT JOIN, Anda bisa merujuk kolom dengan alias s.kolom atau j1.kolom"></label>
+          <label>Mode tulis
+            <select id="tr-mode">
+              <option value="INSERT">INSERT — gagal bila duplikat (paling aman)</option>
+              <option value="INSERT_IGNORE">INSERT IGNORE — lewati duplikat</option>
+              <option value="UPSERT">UPSERT — perbarui bila kunci sama</option>
+            </select>
+          </label>
+          <div class="row2">
+            <label>Ukuran batch<input id="tr-batch" type="number" value="1000" min="1" max="5000"></label>
+            <label>Batas baris<input id="tr-limit" type="number" value="0" min="0" title="0 = semua baris"></label>
+          </div>
+        </div>
+        <div class="opts">
+          <label class="check"><input type="checkbox" id="tr-atomic" checked> Atomik — 1 transaksi, ROLLBACK total bila ada error <span class="badge ok">disarankan</span></label>
+          <label class="check danger-text"><input type="checkbox" id="tr-truncate"> Kosongkan tabel tujuan dulu</label>
+        </div>
+        <div class="actions">
+          <button class="btn" id="tr-preview-fast" title="Cepat: struktur & 10 baris contoh">Pratinjau Cepat</button>
+          <button class="btn primary" id="tr-preview" title="⌘↵ — analisis seluruh data sumber">Validasi Penuh <kbd>⌘↵</kbd></button>
+          <button class="btn go" id="tr-run" disabled>▶ Jalankan Transfer</button>
+        </div>
+        <p class="hint" id="tr-run-hint"></p>
+      </div>
+      <div id="tr-result"></div>
+      <div id="tr-sticky-bar" class="tr-sticky" hidden>
+        <div id="tr-sticky-status" class="small"></div>
+        <div class="actions tight">
+          <button class="btn small" type="button" id="tr-st-save" disabled title="⌘S — simpan pemetaan kolom &amp; opsi">Simpan</button>
+          <button class="btn small" type="button" id="tr-st-fast" title="Cepat: struktur &amp; 10 baris contoh">Pratinjau</button>
+          <button class="btn small primary" type="button" id="tr-st-preview" title="⌘↵ — analisis seluruh data sumber">Validasi Penuh <kbd>⌘↵</kbd></button>
+          <button class="btn small go" type="button" id="tr-st-run" disabled>▶ Jalankan</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- ================= EXPORT / IMPORT ================= -->
+    <section id="view-dump" class="view">
+      <header class="view-head">
+        <div>
+          <h1><span data-i18n="dump.title">Export / Import Database</span> <button class="help-btn" data-goto-help="dump" title="Bantuan" data-i18n-title="common.help">?</button></h1>
+          <p class="muted" data-i18n-html="dump.subtitle">Simpan database ke file <span class="mono">.sql</span> / <span class="mono">.sql.gz</span> (backup, pindah server tanpa koneksi langsung), lalu muat kembali ke database mana pun. File hasil export membawa checksum tiap tabel sehingga hasil import bisa dibuktikan identik.</p>
+        </div>
+        <div class="seg" id="dump-mode" role="tablist">
+          <button class="seg-btn active" data-mode="export" role="tab" aria-selected="true">⇣ Export</button>
+          <button class="seg-btn" data-mode="import" role="tab" aria-selected="false">⇡ Import</button>
+        </div>
+      </header>
+
+      <div id="dump-export">
+        <div class="card">
+          <div class="grid2">
+            <fieldset>
+              <legend>1 · Sumber</legend>
+              <label>Koneksi<select id="dump-ex-conn" class="conn-select combo"></select></label>
+              <label>Database<select id="dump-ex-db" class="combo"></select></label>
+            </fieldset>
+            <fieldset>
+              <legend>2 · File tujuan</legend>
+              <label>Simpan ke
+                <span class="q-row" style="margin:0">
+                  <input id="dump-ex-path" class="mono" style="flex:1" placeholder="/Users/nama/Downloads/database.sql" spellcheck="false">
+                  <button class="btn" id="dump-ex-browse" type="button">Pilih…</button>
+                </span>
+              </label>
+              <label class="check" title="File jauh lebih kecil; import di aplikasi ini mendeteksi gzip otomatis"><input type="checkbox" id="dump-ex-gz"> Kompres gzip (.sql.gz)</label>
+            </fieldset>
+          </div>
+          <label><span class="lbl-row">3 · Tabel <span class="hint">— tidak dicentang satu pun = semua tabel</span></span></label>
+          <div id="dump-ex-tables" class="checklist"><div class="muted small pad">Pilih database dulu.</div></div>
+          <label style="margin-top:12px">4 · Isi file</label>
+          <div class="opts">
+            <label class="check" title="CREATE TABLE. Foreign key ditulis terpisah setelah semua data."><input type="checkbox" id="dump-ex-structure" checked> Struktur tabel</label>
+            <label class="check" title="INSERT seluruh baris, dibaca dalam satu snapshot konsisten"><input type="checkbox" id="dump-ex-data" checked> Data</label>
+            <label class="check" title="Ditulis paling akhir. DEFINER dilepas; event ditulis DISABLE."><input type="checkbox" id="dump-ex-objects" checked> View, routine, trigger &amp; event</label>
+            <label class="check" title="Jumlah baris + checksum per kolom/baris dicatat di file; import membandingkannya dengan hasil di tujuan"><input type="checkbox" id="dump-ex-verify" checked> Checksum untuk verifikasi</label>
+            <label class="check" title="Import akan menghapus tabel bernama sama di tujuan sebelum membuatnya ulang (butuh konfirmasi saat import)"><input type="checkbox" id="dump-ex-drop"> Tambah DROP TABLE IF EXISTS</label>
+          </div>
+          <div class="actions"><button class="btn primary" id="dump-ex-run">Mulai Export</button></div>
+        </div>
+        <div id="dump-ex-result"></div>
+      </div>
+
+      <div id="dump-import" hidden>
+        <div class="card">
+          <div class="grid2">
+            <fieldset>
+              <legend>1 · File SQL</legend>
+              <label>File
+                <span class="q-row" style="margin:0">
+                  <input id="dump-im-path" class="mono" style="flex:1" placeholder="/Users/nama/Downloads/database.sql" spellcheck="false">
+                  <button class="btn" id="dump-im-browse" type="button">Pilih…</button>
+                </span>
+              </label>
+              <p class="hint">.sql atau .sql.gz — hasil export aplikasi ini, mysqldump, atau alat lain (UTF-8).</p>
+            </fieldset>
+            <fieldset>
+              <legend data-i18n="clone.tgt_legend">2 · Tujuan</legend>
+              <label><span data-i18n="q.conn">Koneksi</span><select id="dump-im-conn" class="conn-select combo"></select></label>
+              <label><span data-i18n="clone.tgt_db">Nama database tujuan</span><input id="dump-im-db" list="dump-im-dbs" placeholder="disarankan database baru / kosong" spellcheck="false"></label>
+              <datalist id="dump-im-dbs"></datalist>
+              <div id="dump-im-warn" class="tgt-warn-bar" hidden></div>
+            </fieldset>
+          </div>
+          <label style="margin-top:4px">3 · Opsi</label>
+          <div class="opts">
+            <label class="check"><input type="checkbox" id="dump-im-create" checked> Buat database bila belum ada</label>
+            <label class="check" title="Bila dimatikan, statement yang gagal dicatat lalu import berlanjut"><input type="checkbox" id="dump-im-stop" checked> Berhenti di error pertama</label>
+          </div>
+          <div class="actions">
+            <button class="btn" id="dump-im-preview">Pratinjau file</button>
+            <button class="btn primary" id="dump-im-run">Mulai Import</button>
+          </div>
+        </div>
+        <div id="dump-im-plan"></div>
+        <div id="dump-im-result"></div>
+      </div>
+    </section>
+
+    <!-- ================= LAPORAN ================= -->
+    <section id="view-reports" class="view">
+      <header class="view-head">
+        <div>
+          <h1><span data-i18n="reports.title">Laporan</span> <button class="help-btn" data-goto-help="laporan" title="Bantuan" data-i18n-title="common.help">?</button></h1>
+          <p class="muted small" id="reports-dir"></p>
+        </div>
+        <button class="btn" id="reports-refresh">Muat Ulang</button>
+      </header>
+      <div class="split">
+        <div class="card list-card">
+          <input class="filter" id="reports-filter" placeholder="Cari laporan…">
+          <div id="reports-list" class="item-list"></div>
+        </div>
+        <div id="report-view"><div class="card muted">Pilih laporan di sebelah kiri.</div></div>
+      </div>
+    </section>
+
+    <!-- ================= PEMETAAN TERSIMPAN ================= -->
+    <section id="view-maps" class="view">
+      <header class="view-head">
+        <div>
+          <h1><span data-i18n="maps.title">Pemetaan Tersimpan</span> <button class="help-btn" data-goto-help="pemetaan" title="Bantuan" data-i18n-title="common.help">?</button></h1>
+          <p class="muted small">Pemetaan kolom Transfer Kustom yang disimpan di Mac ini. Lihat isinya, ganti nama, hapus, atau buka kembali di Transfer Kustom.</p>
+        </div>
+        <div class="actions tight">
+          <button class="btn small" data-view-link="pipeline">Batch Pipeline →</button>
+          <button class="btn ghost" id="maps-import" title="Tambahkan pemetaan dari file .json hasil ekspor">Impor…</button>
+          <button class="btn ghost" id="maps-export" title="Ekspor pemetaan ke file .json">Ekspor…</button>
+          <button class="btn" id="maps-refresh">Muat Ulang</button>
+        </div>
+      </header>
+      <div class="split">
+        <div class="card list-card">
+          <input class="filter" id="maps-filter" placeholder="Cari nama, tabel, atau database…">
+          <div id="maps-list" class="item-list"></div>
+        </div>
+        <div id="maps-view"><div class="card muted">Pilih pemetaan di sebelah kiri.</div></div>
+      </div>
+    </section>
+
+    <!-- ================= BATCH PIPELINE ================= -->
+    <section id="view-pipeline" class="view">
+      <header class="view-head">
+        <div>
+          <h1><span data-i18n="pipeline.title">Batch Pipeline</span> <button class="help-btn" data-goto-help="pemetaan" title="Bantuan" data-i18n-title="common.help">?</button></h1>
+          <p class="muted">Rangkai beberapa pemetaan tersimpan agar berjalan berurutan dalam satu klik, lengkap dengan validasi massal dan laporan gabungan.</p>
+        </div>
+        <div class="actions tight">
+          <button class="btn primary" id="pl-new">+ Pipeline Baru</button>
+          <button class="btn" id="pl-refresh">Muat Ulang</button>
+        </div>
+      </header>
+      <div class="split">
+        <div class="card list-card">
+          <input class="filter" id="pl-filter" placeholder="Cari pipeline…">
+          <div id="pl-list" class="item-list"></div>
+        </div>
+        <div id="pl-editor">
+          <div class="card">
+            <div class="card-head">
+              <h2 id="pl-form-title">Pipeline Baru</h2>
+              <div class="actions tight">
+                <button class="btn primary small" id="pl-save" title="⌘S — simpan pipeline">Simpan <kbd>⌘S</kbd></button>
+                <button class="btn small ghost" id="pl-dup" hidden>Duplikat</button>
+                <button class="btn small danger ghost" id="pl-del" hidden>Hapus</button>
+              </div>
+            </div>
+            <div class="row2">
+              <label>Nama pipeline<input id="pl-name" maxlength="120" placeholder="mis. Migrasi Master &amp; Transaksi HRD"></label>
+              <label><span class="lbl-row">Catatan <span class="hint">(opsional)</span></span><input id="pl-desc" placeholder="mis. Jalankan master pegawai sebelum transaksi gaji"></label>
+            </div>
+            <label style="margin-top:6px"><span class="lbl-row">Urutan langkah <span class="hint">— dijalankan dari atas ke bawah sesuai urutan</span></span></label>
+            <div class="pl-add-row">
+              <select id="pl-add-sel" class="combo"><option value="">— Pilih pemetaan tersimpan —</option></select>
+              <button class="btn small" type="button" id="pl-add-btn">+ Tambah</button>
+              <button class="btn small ghost" type="button" id="pl-add-all" title="Tambahkan semua pemetaan tersimpan yang belum masuk">＋ Tambah semua</button>
+            </div>
+            <div id="pl-steps" class="pl-steps"></div>
+            <div class="opts">
+              <label class="check" title="Bila dimatikan, langkah yang gagal dicatat lalu pipeline lanjut ke langkah berikutnya"><input type="checkbox" id="pl-stop-err" checked> Berhenti di error pertama</label>
+            </div>
+            <div class="actions">
+              <button class="btn primary" type="button" id="pl-preflight">Validasi Semua Langkah</button>
+              <button class="btn go" type="button" id="pl-run" disabled>▶ Jalankan Pipeline</button>
+            </div>
+            <p class="hint" id="pl-run-hint">Tambahkan langkah lalu klik Validasi Semua Langkah sebelum menjalankan pipeline.</p>
+          </div>
+          <div id="pl-result"></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ================= CARI DI DATABASE ================= -->
+    <section id="view-find" class="view">
+      <header class="view-head">
+        <div>
+          <h1 data-i18n="find.title">Cari di Database</h1>
+          <p class="muted">Cari nama tabel, kolom, view/routine, maupun nilai data di seluruh tabel dalam satu database (hanya baca).</p>
+        </div>
+      </header>
+      <div class="card">
+        <div class="row3">
+          <label>Koneksi<select id="find-conn" class="conn-select combo"></select></label>
+          <label>Database<select id="find-db" class="combo"></select></label>
+          <label>Cakupan
+            <select id="find-scope">
+              <option value="both">Skema + Isi Data</option>
+              <option value="schema">Hanya Skema (tabel, kolom, view, routine)</option>
+              <option value="data">Hanya Isi Data</option>
+            </select>
+          </label>
+        </div>
+        <div class="row-host" style="grid-template-columns: 1fr auto; margin-top: 6px; align-items: end;">
+          <label style="margin:0">Kata kunci pencarian<input id="find-q" placeholder="mis. 2019/01/BPK/DIV, salary_group, nip, atau teks yang dicari…"></label>
+          <button class="btn primary" type="button" id="find-run">🔍 Cari</button>
+        </div>
+        <div class="opts">
+          <label class="check"><input type="checkbox" id="find-case"> Peka huruf besar/kecil (case-sensitive)</label>
+          <label class="check"><input type="checkbox" id="find-exact"> Cocok persis seluruh nilai</label>
+        </div>
+        <details style="margin-top:6px">
+          <summary class="small muted" style="cursor:default">Batasi tabel tertentu (opsional — tidak dicentang = semua tabel)</summary>
+          <div id="find-tables" class="checklist" style="margin-top:6px"><div class="muted small pad">Pilih database dulu.</div></div>
+        </details>
+      </div>
+      <div id="find-result"></div>
+    </section>
+
+    <!-- ================= CSV & EXCEL (.XLSX) ================= -->
+    <section id="view-tabular" class="view">
+      <header class="view-head">
+        <div>
+          <h1>Export / Import CSV &amp; Excel (.xlsx)</h1>
+          <p class="muted">Ekspor tabel ke <span class="mono">.xlsx</span> / <span class="mono">.csv</span>, atau impor spreadsheet langsung ke tabel tujuan dengan pemetaan kolom.</p>
+        </div>
+        <div class="seg" id="tab-mode" role="tablist">
+          <button class="seg-btn active" data-tmode="export" role="tab" aria-selected="true">⇣ Export Tabel</button>
+          <button class="seg-btn" data-tmode="import" role="tab" aria-selected="false">⇡ Import CSV / Excel</button>
+        </div>
+      </header>
+
+      <div id="tab-export">
+        <div class="card">
+          <div class="row3">
+            <label>Koneksi<select id="tab-ex-conn" class="conn-select combo"></select></label>
+            <label>Database<select id="tab-ex-db" class="combo"></select></label>
+            <label>Tabel<select id="tab-ex-table" class="combo"></select></label>
+          </div>
+          <div class="row3" style="margin-top:4px">
+            <label>Format file
+              <select id="tab-ex-fmt">
+                <option value="xlsx">Excel (.xlsx)</option>
+                <option value="csv">CSV (.csv)</option>
+              </select>
+            </label>
+            <label id="tab-ex-delim-wrap" hidden>Pemisah CSV
+              <select id="tab-ex-delim">
+                <option value=",">Koma (,)</option>
+                <option value=";">Titik koma (;) — Excel Indonesia/Eropa</option>
+                <option value="\t">Tab (TSV)</option>
+              </select>
+            </label>
+            <label><span class="lbl-row">Filter baris <span class="hint">(WHERE, opsional)</span></span><input id="tab-ex-where" placeholder="mis. per = '012019'"></label>
+          </div>
+          <div class="q-row" style="grid-template-columns:1fr auto;margin-top:8px;align-items:end">
+            <label style="margin:0">Simpan ke file
+              <input id="tab-ex-path" class="mono" placeholder="/Users/nama/Downloads/tabel.xlsx" spellcheck="false">
+            </label>
+            <button class="btn" type="button" id="tab-ex-browse">Pilih…</button>
+          </div>
+          <div class="opts" id="tab-ex-bom-wrap" hidden>
+            <label class="check"><input type="checkbox" id="tab-ex-bom" checked> Sertakan UTF-8 BOM (agar karakter &amp; Excel tidak berantakan)</label>
+          </div>
+          <div class="actions"><button class="btn primary" type="button" id="tab-ex-run">Mulai Export</button></div>
+        </div>
+        <div id="tab-ex-result"></div>
+      </div>
+
+      <div id="tab-import" hidden>
+        <div class="card">
+          <div class="grid2">
+            <fieldset>
+              <legend>1 · File sumber (.xlsx / .csv)</legend>
+              <div class="q-row" style="grid-template-columns:1fr auto;align-items:end">
+                <label style="margin:0">Pilih file<input id="tab-im-path" class="mono" placeholder="/Users/nama/Downloads/data.xlsx" spellcheck="false"></label>
+                <button class="btn" type="button" id="tab-im-browse">Pilih…</button>
+              </div>
+              <div class="row2" style="margin-top:8px">
+                <label id="tab-im-sheet-wrap" hidden>Worksheet Excel<select id="tab-im-sheet"></select></label>
+                <label id="tab-im-delim-wrap">Pemisah CSV
+                  <select id="tab-im-delim">
+                    <option value="">Deteksi otomatis</option>
+                    <option value=",">Koma (,)</option>
+                    <option value=";">Titik koma (;)</option>
+                    <option value="\t">Tab (TSV)</option>
+                  </select>
+                </label>
+              </div>
+              <label class="check" style="margin-top:6px"><input type="checkbox" id="tab-im-header" checked> Baris pertama adalah nama kolom (header)</label>
+            </fieldset>
+            <fieldset>
+              <legend data-i18n="clone.tgt_legend">2 · Tabel tujuan</legend>
+              <label><span data-i18n="q.conn">Koneksi</span><select id="tab-im-conn" class="conn-select combo"></select></label>
+              <div class="row2">
+                <label><span data-i18n="q.db">Database</span><select id="tab-im-db" class="combo"></select></label>
+                <label><span data-i18n="tr.tbl">Tabel</span><select id="tab-im-table" class="combo"></select></label>
+              </div>
+              <div id="tab-im-warn" class="tgt-warn-bar" hidden></div>
+            </fieldset>
+          </div>
+          <div class="actions"><button class="btn primary" type="button" id="tab-im-preview">Pratinjau &amp; Petakan Kolom</button></div>
+        </div>
+
+        <div class="card" id="tab-im-map-card" hidden>
+          <div class="card-head">
+            <div>
+              <h2>3 · Pemetaan Kolom File → Tabel Tujuan</h2>
+              <div class="small muted" id="tab-im-meta"></div>
+            </div>
+            <button class="btn small" type="button" id="tab-im-automap">Auto-map nama sama</button>
+          </div>
+          <div class="table-wrap" style="max-height:340px">
+            <table class="mapping">
+              <thead><tr><th>Kolom di File</th><th>Contoh nilai</th><th>Kolom Tujuan</th><th>Opsi</th></tr></thead>
+              <tbody id="tab-im-map"></tbody>
+            </table>
+          </div>
+          <div id="tab-im-sample" style="margin-top:12px"></div>
+          <div class="row2" style="margin-top:12px;align-items:end">
+            <label style="margin:0">Mode tulis
+              <select id="tab-im-mode">
+                <option value="INSERT">INSERT — gagal bila duplikat</option>
+                <option value="INSERT_IGNORE">INSERT IGNORE — lewati duplikat</option>
+                <option value="UPSERT">UPSERT — perbarui bila kunci sama</option>
+              </select>
+            </label>
+            <label class="check" style="margin:0"><input type="checkbox" id="tab-im-atomic" checked> Atomik — 1 transaksi, ROLLBACK total bila gagal</label>
+          </div>
+          <div class="actions"><button class="btn go" type="button" id="tab-im-run">▶ Mulai Import</button></div>
+        </div>
+        <div id="tab-im-result"></div>
+      </div>
+    </section>
+
+    <!-- ================= BANDINGKAN SKEMA (STRUCTURE SYNC) ================= -->
+    <section id="view-diff" class="view">
+      <header class="view-head">
+        <div>
+          <h1 data-i18n="diff.title">Bandingkan &amp; Sinkronkan Skema</h1>
+          <p class="muted">Bandingkan struktur tabel, kolom, index, dan foreign key antar dua database (dev/staging → produksi) serta hasilkan DDL sinkronisasi yang aman.</p>
+        </div>
+      </header>
+      <div class="card">
+        <div class="grid2">
+          <fieldset>
+            <legend>1 · Skema Sumber (acuan) <span id="diff-src-env"></span></legend>
+            <label>Koneksi sumber<select id="diff-src-conn" class="conn-select combo"></select></label>
+            <label>Database sumber<select id="diff-src-db" class="combo"></select></label>
+          </fieldset>
+          <fieldset>
+            <legend>2 · Skema Tujuan (yang disinkronkan) <span id="diff-tgt-env"></span></legend>
+            <label>Koneksi tujuan<select id="diff-tgt-conn" class="conn-select combo"></select></label>
+            <label>Database tujuan<select id="diff-tgt-db" class="combo"></select></label>
+          </fieldset>
+        </div>
+        <div class="opts">
+          <label class="check"><input type="checkbox" id="diff-ignore-collation" checked> Abaikan perbedaan collation (disarankan untuk beda versi server)</label>
+          <label class="check"><input type="checkbox" id="diff-ignore-engine"> Abaikan perbedaan engine</label>
+          <label class="check"><input type="checkbox" id="diff-include-drops"> Sertakan perintah DROP (hapus tabel/kolom/index yang hanya ada di tujuan)</label>
+        </div>
+        <div class="actions">
+          <button class="btn primary" type="button" id="diff-run">Bandingkan Skema</button>
+        </div>
+      </div>
+      <div id="diff-result"></div>
+    </section>
+
+    <!-- ================= MONITOR SERVER (PROCESS LIST) ================= -->
+    <section id="view-monitor" class="view">
+      <header class="view-head">
+        <div>
+          <h1><span data-i18n="monitor.title">Monitor Server</span> <span id="mon-env"></span></h1>
+          <p class="muted">Pantau koneksi &amp; query aktif (<code>SHOW FULL PROCESSLIST</code>), antrean lock, serta hentikan query yang macet.</p>
+        </div>
+        <div class="actions tight">
+          <button class="btn" type="button" id="mon-refresh">↻ Segarkan</button>
+        </div>
+      </header>
+      <div class="card">
+        <div class="mon-toolbar">
+          <label>Koneksi<select id="mon-conn" class="conn-select combo"></select></label>
+          <div class="seg" id="mon-filter" role="tablist" aria-label="Filter proses">
+            <button class="seg-btn active" type="button" data-mf="active" role="tab" aria-selected="true">Aktif (non-Sleep)</button>
+            <button class="seg-btn" type="button" data-mf="slow" role="tab" aria-selected="false">Lambat ≥ 5 dtk</button>
+            <button class="seg-btn" type="button" data-mf="all" role="tab" aria-selected="false">Semua</button>
+          </div>
+          <input class="filter" id="mon-q" placeholder="Filter user, database, state, SQL…">
+          <label class="inline-label">Auto-refresh
+            <select id="mon-auto">
+              <option value="0">Mati</option>
+              <option value="3">3 dtk</option>
+              <option value="5">5 dtk</option>
+              <option value="10">10 dtk</option>
+            </select>
+          </label>
+        </div>
+      </div>
+      <div id="mon-stats"></div>
+      <div id="mon-body"></div>
+    </section>
+
+    <!-- ================= PENGATURAN ================= -->
+    <section id="view-settings" class="view">
+      <header class="view-head">
+        <div>
+          <h1><span data-i18n="set.title">Pengaturan</span> <button class="help-btn" data-goto-help="kunci" title="Bantuan" data-i18n-title="common.help">?</button></h1>
+          <p class="muted" data-i18n="set.subtitle">Tampilan, bahasa, keamanan aplikasi, dan data lokal.</p>
+        </div>
+      </header>
+      <div class="card">
+        <h2 data-i18n="set.appearance">🎨 Tampilan &amp; Bahasa</h2>
+        <div class="seg theme-seg theme-big" style="max-width:460px">
+          <button class="seg-btn" data-theme-set="light" data-i18n="theme.light">☀︎ Terang</button>
+          <button class="seg-btn" data-theme-set="dark" data-i18n="theme.dark">☾ Gelap</button>
+          <button class="seg-btn" data-theme-set="system" data-i18n="theme.system">◐ Ikuti sistem</button>
+        </div>
+        <p class="hint" id="theme-hint"></p>
+        <div style="margin-top:14px">
+          <span class="lbl-inline" data-i18n="set.language">Bahasa antarmuka</span>
+          <div class="seg lang-seg theme-big" style="max-width:300px;margin-top:6px">
+            <button class="seg-btn" type="button" data-lang-set="id">🇮🇩 Bahasa Indonesia</button>
+            <button class="seg-btn" type="button" data-lang-set="en">🇬🇧 English</button>
+          </div>
+          <p class="hint" data-i18n="set.language_hint">Ubah bahasa label &amp; navigasi secara instan tanpa menutup aplikasi.</p>
+        </div>
+        <label class="check" style="margin-top:14px"><input type="checkbox" id="set-suggest"> <span data-i18n="set.suggest">Saran otomatis saat mengetik SQL (tabel, kolom, kata kunci, fungsi)</span></label>
+        <p class="hint" data-i18n-html="set.suggest_hint">Bila dimatikan, saran tetap bisa dibuka manual dengan <kbd>⌃Space</kbd> atau <kbd>⌥Esc</kbd>.</p>
+      </div>
+      <div class="card">
+        <h2 data-i18n="set.lock_title">🔒 Kunci aplikasi</h2>
+        <p class="small muted" id="set-method"></p>
+        <div class="opts">
+          <label class="check"><input type="checkbox" id="set-lock-enabled"> <span data-i18n="set.lock_enable">Kunci aplikasi saat dibuka &amp; saat tidak aktif</span></label>
+          <label class="inline-label"><span data-i18n="set.lock_after">Kunci otomatis setelah</span>
+            <select id="set-idle">
+              <option value="5">5 min</option><option value="10">10 min</option><option value="15">15 min</option>
+              <option value="30">30 min</option><option value="60">1 hr</option><option value="0">never / tidak pernah</option>
+            </select>
+          </label>
+        </div>
+        <p class="hint">Saat terkunci, seluruh perintah ke database ditolak oleh aplikasi (bukan hanya disembunyikan). Kunci manual: <kbd>⌃⌘L</kbd> atau tombol 🔒 Kunci di bar atas.</p>
+      </div>
+      <div class="card">
+        <h2><span data-i18n="set.pw_title">🔑 Password aplikasi</span> <span class="hint" data-i18n="common.optional">(opsional)</span></h2>
+        <p class="small" id="set-pw-status"></p>
+        <p class="hint">Alternatif bila Touch ID tidak bisa dipakai (mis. memakai keyboard eksternal tanpa Touch ID). Disimpan sebagai hash PBKDF2 di macOS Keychain — tidak bisa dibaca kembali. Minimal 8 karakter.</p>
+        <div class="actions">
+          <button class="btn" id="set-pw" data-i18n="set.pw_set">Atur password</button>
+          <button class="btn danger ghost" id="set-pw-del" hidden data-i18n="set.pw_del">Hapus password</button>
+        </div>
+      </div>
+      <div class="card" id="set-lts-card">
+        <h2 data-i18n="set.lts_title">🔄 Jadwal Versi LTS &amp; EOL</h2>
+        <p class="small muted">Menentukan rekomendasi target upgrade untuk MariaDB, MySQL, dan PostgreSQL (bawaan offline, dapat diperbarui dari <span class="mono">endoflife.date</span> atau URL katalog JSON kustom).</p>
+        <div id="set-lts-status" class="small" style="margin:8px 0 12px">Memuat katalog LTS…</div>
+        <label><span class="lbl-row">URL Sumber Kustom <span class="hint">(opsional — kosongkan untuk memakai https://endoflife.date/api)</span></span>
+          <input id="set-lts-url" placeholder="https://endoflife.date/api atau https://intranet.contoh/eol-catalog.json" spellcheck="false" autocomplete="off">
+        </label>
+        <div class="actions">
+          <button class="btn primary" id="set-lts-refresh" data-i18n="set.lts_refresh">↻ Perbarui Data LTS Sekarang</button>
+          <button class="btn ghost" id="set-lts-reset" data-i18n="set.lts_reset">Kembalikan Bawaan</button>
+        </div>
+      </div>
+      <div class="card">
+        <h2 data-i18n="set.local_title">💾 Data lokal</h2>
+        <p class="small" data-i18n="set.local_desc">Profil koneksi, query tersimpan, riwayat, pengaturan, dan laporan disimpan di Mac ini:</p>
+        <p class="mono small" id="set-dir"></p>
+        <p class="hint" data-i18n="set.local_keychain">Password database tidak pernah ditulis ke file — selalu di macOS Keychain.</p>
+      </div>
+    </section>
+
+    <!-- ================= PANDUAN ================= -->
+    <section id="view-help" class="view">
+      <header class="view-head">
+        <div>
+          <h1 data-i18n="help.title">Panduan Penggunaan</h1>
+          <p class="muted" data-i18n="help.subtitle">Semua yang perlu diketahui untuk upgrade &amp; transfer data dengan aman.</p>
+        </div>
+        <input class="filter slim" id="help-search" placeholder="Cari di panduan…" data-i18n-placeholder="help.search_ph">
+      </header>
+      <div class="help-layout">
+        <nav class="help-toc card" id="help-toc"></nav>
+        <article class="help card" id="help-body">
+
+<section data-help="mulai">
+<h2>1. Mulai cepat</h2>
+<p><b>Tata letak.</b> Bar menu di atas berisi Beranda, Koneksi, SQL Query, <b>Migrasi ▾</b>, Pengaturan, dan Panduan. Submenu <b>Migrasi</b> mengumpulkan alat untuk alur upgrade: Audit Upgrade, Clone Database, Gabung Database, Transfer Kustom, dan Laporan. Klik untuk membuka, atau fokuskan lalu tekan <kbd>↓</kbd>; <kbd>↑</kbd>/<kbd>↓</kbd> pindah item, <kbd>Esc</kbd> atau klik di luar menutupnya. Menu <b>Migrasi</b> ikut tersorot saat salah satu halamannya terbuka, dan <kbd>⌘5</kbd>–<kbd>⌘8</kbd> langsung membuka halamannya (Gabung Database dibuka dari submenu). Di jendela sempit menu hanya menampilkan ikon; arahkan kursor untuk melihat namanya.</p>
+<p>Sidebar kiri adalah <b>explorer database</b> (lihat <a data-goto-help="designer">DB Designer</a>). Tombol <b>↻</b> di samping pilihan koneksi menyegarkan daftar database &amp; tabel dari server (mis. setelah tabel baru dibuat oleh migrasi Laravel), dan ↻ di samping kotak cari tabel menyegarkan database yang sedang dibuka saja. Sembunyikan/tampilkan dengan tombol panel di kiri atas atau <kbd>⌘B</kbd>; bagian kiri ikon terisi saat explorer tampil. Di jendela sempit explorer tampil melayang di atas halaman.</p>
+<ol class="steps-list">
+  <li><b>Tambah koneksi</b> di menu <a data-view-link="conn">Koneksi</a>: satu untuk server lama (sumber), satu untuk server baru (tujuan). Klik <b>Tes Koneksi</b>, lalu <b>Simpan</b>. Hasil tes langsung menunjukkan apakah versi server <b>harus segera di-upgrade</b>; klik <b>ℹ Detail Server</b> untuk rinciannya.</li>
+  <li><b>Audit</b> server lama di <b>Migrasi</b> → <a data-view-link="audit">Audit Upgrade</a> untuk melihat apa yang perlu disesuaikan sebelum upgrade.</li>
+  <li><b>Pindahkan</b> seluruh database dengan <b>Migrasi</b> → <a data-view-link="clone">Clone Database</a>, gabungkan beberapa database menjadi satu dengan <a data-view-link="merge">Gabung Database</a>, atau siapkan tabel baru di <a data-view-link="designer">DB Designer</a>.</li>
+  <li><b>Transfer data kustom</b> (tabel lama → tabel baru dengan kolom berbeda) di <b>Migrasi</b> → <a data-view-link="transfer">Transfer Kustom</a>.</li>
+  <li><b>Jalankan query sendiri</b> di <a data-view-link="query">SQL Query</a> — mode baca saja secara default.</li>
+  <li><b>Periksa hasil</b> di <b>Migrasi</b> → <a data-view-link="reports">Laporan</a>. Setiap proses tercatat, termasuk yang gagal.</li>
+</ol>
+<div class="callout">💡 Prinsip aplikasi ini: <b>tidak ada data yang diubah tanpa Anda melihat dan menyetujuinya dulu</b>. Setiap aksi yang berisiko meminta konfirmasi.</div>
+<h3>Alur upgrade versi MariaDB (dilakukan mandiri)</h3>
+<p>Aplikasi ini <b>tidak mengganti versi server</b> — itu butuh akses ke mesin server dan dilakukan admin. Aplikasi merekomendasikan versi tujuan, lalu <b>memindahkan data tanpa rusak</b> dan membuktikan hasilnya identik. Cara yang disarankan adalah <i>side-by-side</i>: server baru berjalan di samping server lama.</p>
+<ol class="steps-list">
+  <li><b>Cek status versi</b> di <a data-view-link="conn">Koneksi</a> → Tes Koneksi / ℹ Detail Server. Status <span class="badge err">KRITIS</span> berarti sudah tidak menerima patch keamanan.</li>
+  <li><b>Backup penuh</b> server lama (mis. <code>mariadb-dump --all-databases --routines --triggers --events</code>) dan simpan di luar server.</li>
+  <li><b>Siapkan server baru</b> versi yang direkomendasikan (mis. MariaDB 11.4 LTS) di mesin/kontainer lain atau port lain. Server lama tetap berjalan.</li>
+  <li><b>Tambah koneksi</b> server baru, lalu jalankan <a data-view-link="audit">Audit Upgrade</a> (sumber = lama, tujuan = baru).</li>
+  <li><b>Pindahkan data</b> dengan <a data-view-link="clone">Clone Database</a>: centang MyISAM → InnoDB, tanggal 0000 → NULL, dan <i>Salin view, routine, trigger &amp; event</i>. Pastikan semua tabel <span class="badge ok">Terverifikasi identik</span>.</li>
+  <li><b>Buat ulang user &amp; GRANT</b> aplikasi di server baru (tidak ikut disalin).</li>
+  <li><b>Uji aplikasi</b> Anda ke server baru.</li>
+  <li><b>Pindah resmi</b>: hentikan penulisan ke server lama, clone ulang ke database tujuan yang kosong, aktifkan event (<code>ALTER EVENT … ENABLE</code>), arahkan aplikasi ke server baru.</li>
+  <li><b>Simpan server lama tanpa diubah</b> sampai server baru stabil — itulah jalur rollback Anda.</li>
+</ol>
+<div class="callout warn">⚠ Lompatan versi jauh (mis. 10.1 → 11.4) tidak didukung secara in-place oleh MariaDB (harus naik satu per satu seri). Memindahkan data ke server baru seperti di atas lebih aman, dan server lama tidak tersentuh.</div>
+</section>
+
+<section data-help="koneksi">
+<h2>2. Koneksi</h2>
+<p>Aplikasi mendukung <b>MariaDB</b>, <b>MySQL</b>, <b>PostgreSQL</b>, dan <b>SQLite</b> (file lokal). Untuk PostgreSQL dan SQLite, kini tersedia: Explorer (schema/database, tabel/view/kolom), Pratinjau Data (sortir &amp; filter), <b>SQL Query</b> (lengkap dengan edit grid langsung), <b>Export / Import CSV &amp; Excel</b>, serta <b>Transfer Kustom</b> &amp; <b>Batch Pipeline</b> (termasuk migrasi data <b>antar jenis database</b>: MariaDB ↔ MySQL ↔ PostgreSQL ↔ SQLite). Alat migrasi/DDL lain (<i>Audit Upgrade</i>, <i>Clone</i>, <i>Gabung</i>, <i>Bandingkan Skema</i>, <i>Monitor</i>, <i>Dump .sql</i>, dan <i>DB Designer</i> pengubah skema) saat ini khusus untuk <b>MariaDB / MySQL</b>.</p>
+<table class="doc">
+<tr><th>Isian</th><th>Penjelasan</th></tr>
+<tr><td>Jenis Database</td><td>Pilih <b>MariaDB</b>, <b>MySQL</b>, <b>PostgreSQL</b>, atau <b>SQLite (file lokal)</b>.</td></tr>
+<tr><td>Nama</td><td>Label bebas, mis. "Produksi 10.1 (lama)".</td></tr>
+<tr><td>Host / IP &amp; Port</td><td>Alamat server (port default: <code>3306</code> MariaDB/MySQL, <code>5432</code> PostgreSQL). Untuk SQLite, isi path file <code>.db</code>/<code>.sqlite</code> yang sudah ada.</td></tr>
+<tr><td>User &amp; Password</td><td>Akun MariaDB. Password disimpan di <b>macOS Keychain</b>, tidak di file. Saat mengedit, biarkan kosong bila password tidak berubah.</td></tr>
+<tr><td>Database default</td><td>Database yang otomatis terpilih di menu lain (opsional).</td></tr>
+<tr><td>Peran</td><td>Hanya label penanda: Sumber, Tujuan, atau Keduanya.</td></tr>
+<tr><td>Enkripsi (TLS)</td><td><b>Verifikasi penuh</b> (disarankan): sertifikat server harus dari CA tepercaya <i>dan</i> cocok dengan host/IP. Untuk sertifikat internal (self-signed), isi <b>File sertifikat CA</b>. <b>Verifikasi CA saja</b>: bila sertifikat tidak memuat IP yang Anda pakai. <b>Tanpa verifikasi</b>: tetap terenkripsi tapi rentan disadap (man-in-the-middle) — hindari. <b>Tidak</b>: lalu lintas data &amp; password terbaca di jaringan.</td></tr>
+</table>
+<h3>Perlu upgrade? (siklus hidup versi LTS &amp; Server Tujuan)</h3>
+<p>Setelah <b>Tes Koneksi</b>, aplikasi menilai versi server berdasarkan jadwal dukungan resmi MariaDB, MySQL, dan PostgreSQL (katalog bawaan offline, atau diperbarui dari <b>Pengaturan → Jadwal Versi LTS &amp; EOL</b> memakai <code>endoflife.date</code> / URL JSON kustom):</p>
+<table class="doc">
+<tr><th>Status</th><th>Arti</th></tr>
+<tr><td><span class="badge err">KRITIS</span></td><td>Sudah End Of Life: tidak ada lagi patch keamanan. Harus segera di-upgrade (mis. MariaDB 10.1–10.5).</td></tr>
+<tr><td><span class="badge warn">Segera</span></td><td>Dukungan berakhir dalam 12 bulan, atau rilis jangka pendek (bukan LTS).</td></tr>
+<tr><td><span class="badge info">Disarankan</span></td><td>Masih didukung, tetapi ada LTS yang lebih baru. Upgrade bisa dijadwalkan dengan tenang.</td></tr>
+<tr><td><span class="badge ok">Direkomendasikan</span></td><td>Sudah di seri LTS yang direkomendasikan (mis. MariaDB 11.4, MySQL 8.4, PostgreSQL 17+). Cukup pasang rilis patch terbaru.</td></tr>
+</table>
+<p><b>Urgensi</b> 0–100 menunjukkan seberapa mendesak. Tombol <b>ℹ Detail Server</b> (koneksi tersimpan) menampilkan juga: lama server aktif, ukuran &amp; isi tiap database (tabel, non-InnoDB, view, routine, trigger, event), engine, variabel penting, temuan kesiapan, dan <b>langkah upgrade</b>.</p>
+<div class="callout">💡 Aplikasi ini <b>tidak menimpa server produksi</b> secara langsung. Gunakan tombol <b>🚀 Siapkan Server Tujuan LTS…</b> (di Koneksi atau Detail Server) untuk membuat konfigurasi <code>docker-compose.yml</code>, perintah <code>docker run</code>, panduan repo OS resmi, atau menjalankan container staging LTS lokal secara <i>side-by-side</i> di port terpisah lalu memindahkan data dengan <a data-view-link="clone">Clone Database</a> atau <a data-view-link="transfer">Transfer Kustom</a>.</div>
+<p><b>Tes Koneksi</b> menampilkan versi server, vendor, waktu respons, <code>sql_mode</code>, charset, dan hak akses user (<code>SHOW GRANTS</code>). Pastikan user punya hak yang cukup: <code>SELECT</code> di sumber; <code>CREATE, ALTER, INSERT, DELETE, DROP, INDEX, REFERENCES</code> di tujuan.</p>
+<div class="callout warn">⚠ <b>Izin "Local Network" macOS</b>. Saat pertama kali konek ke server di jaringan lokal, macOS menampilkan dialog izin. Pilih <b>Allow</b>. Bila terlanjur ditolak, koneksi gagal dengan <code>No route to host (os error 65)</code>. Buka <i>System Settings → Privacy &amp; Security → Local Network</i>, aktifkan <b>TautDB</b>, lalu buka ulang aplikasi.</div>
+<div class="callout">💡 <b>Tabel baru tidak muncul?</b> Daftar database &amp; tabel disimpan sementara selama aplikasi terbuka. Klik <b>↻</b> pada baris koneksi (atau di explorer) untuk menyegarkannya dari server tanpa menutup aplikasi. Aplikasi memberi tahu tabel/database yang baru atau hilang, dan pilihan di Transfer Kustom, Clone, Gabung, Audit, Export/Import, serta SQL Query ikut terbarui tanpa menghapus pilihan Anda. Bila server tidak terjangkau, daftar lama tetap dipakai.</div>
+</section>
+
+<section data-help="designer">
+<h2>3. DB Designer</h2>
+<p>Seperti designer di Navicat: <b>explorer database</b> selalu ada di sidebar kiri di semua halaman. Pilih koneksi di bagian atasnya, lalu database, lalu klik tabel/objek — halaman Designer terbuka otomatis. Setelah database dipilih, daftar database diciutkan menjadi satu baris berisi nama database agar daftar tabel mendapat ruang penuh — klik baris itu (atau <kbd>⌘⇧D</kbd>) untuk ganti database, lalu ketik nama dan tekan <kbd>Enter</kbd>; <kbd>Esc</kbd> menutupnya lagi. Sembunyikan/tampilkan explorer dengan tombol panel di kiri atas atau <kbd>⌘B</kbd>.</p>
+<h3>Database</h3>
+<ul>
+  <li><b>+ Database</b>: isi nama dan collation (disarankan <code>utf8mb4_unicode_ci</code>).</li>
+  <li><b>Hapus database</b>: tombol 🗑 di samping nama database. Anda harus mengetik nama database persis sebagai konfirmasi. Database sistem tidak bisa dihapus.</li>
+</ul>
+<h3>Tabel &amp; kolom</h3>
+<ul>
+  <li><b>+ Tabel</b> membuat draf dengan kolom <code>id</code> (BIGINT UNSIGNED, AUTO_INCREMENT, PRIMARY KEY). Tombol <b>+ timestamps</b> menambah <code>created_at</code> &amp; <code>updated_at</code> ala Laravel; <b>+ soft delete</b> menambah <code>deleted_at</code>.</li>
+  <li>Tab <b>Kolom</b>: ubah nama, tipe, panjang, <i>Unsigned</i>, <i>Boleh NULL</i>, default, <i>AI</i> (auto increment), <i>PK</i> (primary key), dan komentar. Urutkan dengan tombol ↑ ↓.</li>
+  <li><b>Panjang</b>: angka untuk VARCHAR/CHAR/INT, <code>presisi,skala</code> untuk DECIMAL (mis. <code>12,2</code>), dan daftar nilai untuk ENUM/SET (mis. <code>'aktif','nonaktif'</code>).</li>
+  <li><b>Default</b>: <i>Tidak ada</i>, <i>NULL</i>, <i>Nilai</i> (teks/angka apa adanya), atau <i>Ekspresi</i> (mis. <code>CURRENT_TIMESTAMP</code>). Untuk TIMESTAMP/DATETIME tersedia <i>ON UPDATE</i>.</li>
+  <li>Mengganti nama kolom otomatis memperbarui index &amp; foreign key yang memakainya. Menghapus kolom ikut melepasnya dari index/foreign key.</li>
+  <li>Tab <b>Index</b>: PRIMARY, UNIQUE, INDEX, FULLTEXT, SPATIAL. Panjang prefix bisa ditulis <code>nama(20)</code>.</li>
+  <li>Tab <b>Foreign Key</b>: pilih kolom, tabel &amp; kolom referensi, aturan ON DELETE / ON UPDATE.</li>
+  <li>Pilihan <b>+ kolom</b> (Index, Foreign Key), <b>tabel referensi</b>, dan <b>kolom referensi</b> bisa dicari: klik lalu ketik sebagian nama; ↑/↓ memilih, Enter memastikan, Esc menutup.</li>
+  <li>Tab <b>Opsi</b>: engine, collation default, komentar tabel. Tab <b>DDL</b> menampilkan <code>SHOW CREATE TABLE</code>, tab <b>Data</b> menampilkan isi tabel (hanya baca).</li>
+</ul>
+<h3>Menyimpan (⌘S)</h3>
+<ol>
+  <li>Klik <b>Simpan</b>: aplikasi membandingkan desain dengan struktur di server dan menampilkan <b>pratinjau SQL</b> beserta peringatan.</li>
+  <li>Peringatan merah (hapus kolom, ubah tipe, ubah PK) wajib dicentang konfirmasinya.</li>
+  <li>Saat dijalankan, SQL dihitung ulang. Bila struktur di server berubah sejak pratinjau, eksekusi ditolak dan Anda diminta meninjau ulang.</li>
+</ol>
+<h3>View, Fungsi &amp; Prosedur</h3>
+<ul>
+  <li>Pilih tab <b>View</b>, <b>Fungsi</b>, atau <b>Proc</b> (prosedur) di panel kiri. Klik objek untuk melihat &amp; mengedit definisinya; <b>+ View / + Fungsi / + Prosedur</b> membuat dari templat.</li>
+  <li>Edit definisi lengkap (<code>CREATE … VIEW / FUNCTION / PROCEDURE</code>). Tidak perlu <code>DELIMITER</code>.</li>
+  <li><b>Simpan</b> memakai <code>CREATE OR REPLACE</code>: bila definisi baru salah, server menolak dan <b>objek lama tetap utuh</b>.</li>
+  <li>Mengganti nama di definisi = buat objek baru lalu hapus yang lama (hanya bila pembuatan berhasil).</li>
+  <li><b>Hapus DEFINER</b>: centang bila Anda tidak punya hak membuat objek atas nama user lain; objek akan dimiliki user koneksi Anda.</li>
+  <li>View punya tab <b>Data</b> untuk melihat hasilnya.</li>
+</ul>
+<h3>Menjalankan Fungsi &amp; Prosedur</h3>
+<ul>
+  <li>Buka fungsi/prosedur, pilih tab <b>▶ Jalankan</b>. Parameter dibaca dari server: isi nilai untuk parameter <b>IN</b>/<b>INOUT</b> (centang <b>NULL</b> untuk NULL); parameter <b>OUT</b> diisi oleh prosedur.</li>
+  <li>Klik <b>Jalankan</b> atau tekan <kbd>⌘↵</kbd>. Hasil menampilkan SQL yang dijalankan, semua result set (tab <b>Result 1, 2, …</b>), dan nilai parameter OUT/INOUT. <b>Buka di SQL Query</b> menyalin pemanggilan itu ke editor.</li>
+  <li><b>Maks baris</b> membatasi baris yang ditampilkan per halaman. Bila hasil SELECT lebih banyak, tombol <b>‹ Sebelumnya</b> / <b>Berikutnya ›</b> di atas tabel memuat halaman lain (statement dijalankan ulang dengan offset, tanpa masuk Riwayat). <b>Hentikan</b> membatalkan eksekusi yang sedang berjalan di server. Setiap eksekusi tercatat di tab <b>Riwayat</b> SQL Query.</li>
+  <li>Nilai dikirim sebagai <b>literal</b> (mis. <code>42</code>, <code>2024-01-31</code>, <code>teks</code>), bukan ekspresi SQL — <code>NOW()</code> akan dikirim sebagai teks.</li>
+  <li>Yang dijalankan adalah versi yang <b>tersimpan di server</b>; simpan dulu bila definisi baru diubah.</li>
+</ul>
+<div class="callout">🔒 Mode <b>Baca saja</b> (default) menjalankan routine di sesi <code>READ ONLY</code> lalu ROLLBACK: INSERT/UPDATE/DELETE/DDL di dalamnya ditolak server, data tidak berubah. Routine (atau prosedur yang dipanggilnya) yang mengubah mode transaksi (<code>READ WRITE</code>, <code>tx_read_only</code>) tidak dijalankan di mode ini.</div>
+<div class="callout warn">⚡ Mode <b>Auto-commit</b> menjalankan routine apa adanya: semua perubahannya <b>langsung permanen</b>. Aplikasi meminta konfirmasi dulu. Untuk mencoba perubahan dengan Rollback, pakai <b>Buka di SQL Query</b> dengan mode <b>Transaksi</b>.</div>
+<div class="callout">🛡 Sesi designer selalu <b>strict mode</b>: perubahan yang akan memotong data (mis. VARCHAR(100) → VARCHAR(5) padahal ada teks 30 karakter) <b>ditolak server</b>, data tetap utuh.</div>
+<div class="callout warn">⚠ Perintah struktur (DDL) di MariaDB tidak bisa di-ROLLBACK. Bila ada beberapa perintah dan salah satunya gagal, perintah sebelumnya sudah berlaku. Hasil eksekusi menunjukkan perintah mana yang sudah dan belum dijalankan.</div>
+</section>
+
+<section data-help="query">
+<h2>4. SQL Query</h2>
+<ol>
+  <li>Pilih <b>Koneksi</b> &amp; <b>Database</b>, tulis query, tekan <kbd>⌘↵</kbd>. Bila ada teks yang dipilih, hanya bagian itu yang dijalankan; <kbd>⇧⌘↵</kbd> menjalankan semua.</li>
+  <li>Beberapa statement dipisah <code>;</code>. Untuk procedure/trigger bisa memakai <code>DELIMITER $$</code> seperti di klien MySQL.</li>
+  <li>Hasil setiap statement tampil di tab terpisah (maks. baris tampil bisa diatur). <code>CALL</code> yang menghasilkan beberapa result set ditampilkan sebagai tab <b>· set 2</b>, <b>· set 3</b>, … (hanya baca). <b>Salin</b> menyalin hasil sebagai tabel (bisa ditempel ke Excel).</li>
+</ol>
+<h3>Saran saat mengetik</h3>
+<ul>
+  <li>Saat Anda mengetik, muncul daftar saran: <b>kolom</b> dari tabel yang ada di statement (FROM/JOIN/UPDATE), <b>tabel/view</b> setelah FROM/JOIN/INTO/UPDATE, <b>database</b> setelah USE, serta <b>kata kunci</b> dan <b>fungsi</b> SQL.</li>
+  <li>Ketik <code>alias.</code> atau <code>tabel.</code> untuk melihat kolomnya, dan <code>database.</code> untuk melihat tabelnya.</li>
+  <li><kbd>↑</kbd>/<kbd>↓</kbd> memilih, <kbd>↵</kbd> atau <kbd>Tab</kbd> memasukkan, <kbd>Esc</kbd> menutup. Buka manual dengan <kbd>⌃Space</kbd> atau <kbd>⌥Esc</kbd>.</li>
+  <li>Nama kolom yang sama di beberapa tabel otomatis diberi awalan alias. Nama yang perlu dikutip otomatis diberi <code>`backtick`</code>.</li>
+  <li>Daftar tabel/kolom dimuat dari server sekali lalu disimpan sementara; diperbarui otomatis setelah perintah struktur (CREATE/ALTER/DROP). Bisa dimatikan di <a data-view-link="settings">Pengaturan</a>.</li>
+</ul>
+<h3>Banyak tab query</h3>
+<ul>
+  <li>Klik <b>＋</b> di baris tab (atau <kbd>⌘T</kbd>) untuk membuka tab baru. Pindah tab dengan klik atau <kbd>⇧⌘[</kbd> / <kbd>⇧⌘]</kbd>; tutup dengan <b>×</b> atau klik tengah. Nomor tab otomatis memakai nomor terkecil yang kosong (menutup <i>Query 1</i> lalu membuka tab baru tetap memberi <i>Query 1</i>). <b>Klik dua kali tab</b> untuk mengganti namanya; klik <b>Simpan</b> agar query tersimpan di Mac ini dan bisa dimuat lagi dari daftar <b>Tersimpan</b> di sisi kiri (mengganti nama tab yang sudah tersimpan ikut mengganti nama query tersimpannya).</li>
+  <li>Setiap tab punya <b>koneksi, database, mode, editor, dan hasil sendiri</b>. Tab baru selalu mulai di mode <b>Baca saja</b>.</li>
+  <li>Setiap tab memakai <b>sesi server terpisah</b>: transaksi yang terbuka di satu tab tidak memengaruhi tab lain. Titik kuning pada tab = transaksi terbuka, titik biru = query sedang berjalan.</li>
+  <li>Menutup tab dengan transaksi terbuka akan <b>me-ROLLBACK</b> transaksi itu (diminta konfirmasi dulu).</li>
+  <li>Membuka query tersimpan yang sudah terbuka akan berpindah ke tab-nya; query lain dibuka di tab kosong atau tab baru, jadi isi tab yang sedang dikerjakan tidak tertimpa.</li>
+  <li>Isi semua tab diingat dan dipulihkan saat aplikasi dibuka lagi (transaksi tidak ikut dipulihkan).</li>
+</ul>
+<table class="doc">
+<tr><th>Mode</th><th>Perilaku</th></tr>
+<tr><td>🔒 Baca saja</td><td>Hanya SELECT, SHOW, DESCRIBE, EXPLAIN, WITH, USE. Dijalankan dalam transaksi <code>READ ONLY</code> lalu dibatalkan — tidak mungkin mengubah data. Mode default.</td></tr>
+<tr><td>↩ Transaksi</td><td>INSERT/UPDATE/DELETE ditahan dalam transaksi. Periksa hasilnya, lalu klik <b>Commit</b> (simpan) atau <b>Rollback</b> (batalkan). Selama transaksi terbuka, pengguna lain belum melihat perubahan. <i>Catatan: perintah struktur (CREATE/ALTER/DROP) otomatis meng-commit di MariaDB.</i></td></tr>
+<tr><td>⚡ Auto-commit</td><td>Setiap statement langsung permanen.</td></tr>
+</table>
+<p>Sebelum statement yang mengubah data dijalankan, aplikasi menampilkan daftarnya untuk dikonfirmasi. <b>UPDATE/DELETE tanpa WHERE, DROP, TRUNCATE</b> ditandai merah dan wajib dicentang.</p>
+<h3>Edit data langsung di hasil</h3>
+<ul>
+  <li>Bila hasil SELECT berasal dari <b>satu tabel</b> yang punya <b>PRIMARY KEY</b> (atau UNIQUE NOT NULL) dan kolom kuncinya ikut di-SELECT, muncul tombol <b>✎ Edit data</b>.</li>
+  <li>Klik dua kali sel (atau pilih sel lalu <kbd>↵</kbd>) untuk mengedit. <kbd>↵</kbd> simpan sel, <kbd>Esc</kbd> batal, <kbd>Tab</kbd> sel berikutnya, tombol <b>NULL</b> mengosongkan.</li>
+  <li><b>+ Baris</b> menambah baris baru (sel yang tidak diisi memakai nilai DEFAULT). 🗑 menandai baris untuk dihapus.</li>
+  <li>Sel kuning = diubah, baris hijau = baru, baris merah = akan dihapus. Belum ada yang tersimpan sampai Anda klik <b>Simpan perubahan</b>.</li>
+  <li>Sebelum disimpan, SQL ditampilkan. Semua perubahan dijalankan dalam <b>satu transaksi</b>, masing-masing dengan WHERE kunci + nilai lama. Bila ada baris yang <b>sudah diubah orang lain</b> sejak dimuat, atau data tidak valid (strict mode), <b>semua dibatalkan</b>.</li>
+  <li>Hanya baca bila: JOIN, VIEW, GROUP BY/DISTINCT/UNION/agregat, tabel tanpa kunci, atau kolom kunci tidak di-SELECT. Kolom hitungan, generated, biner, dan teks sangat panjang terkunci 🔒.</li>
+</ul>
+<p><b>Query tersimpan</b>: klik <b>Simpan</b> (<kbd>⌘S</kbd>) dan beri nama. Tersimpan di Mac ini (<code>~/Library/Application Support/TautDB/queries.json</code>) beserta koneksi &amp; database terakhirnya. <b>Riwayat</b> menyimpan 200 query terakhir yang dijalankan.</p>
+<p><b>Batalkan</b> menghentikan query yang sedang berjalan di server (KILL QUERY).</p>
+</section>
+
+<section data-help="kunci">
+<h2>5. Kunci aplikasi (Touch ID)</h2>
+<ul>
+  <li>Aktifkan di <a data-view-link="settings">Pengaturan</a>. Aplikasi terkunci saat dibuka, saat tidak aktif selama waktu yang dipilih, atau saat Anda menekan <kbd>⌃⌘L</kbd>.</li>
+  <li>Buka kunci dengan <b>sidik jari (Touch ID)</b>. Bila Touch ID belum diatur di Mac, macOS meminta <b>password login Mac</b>.</li>
+  <li><b>Tema</b>: Terang, Gelap, atau Ikuti sistem — di Pengaturan, tombol ☀︎ ☾ ◐ di kanan bar atas, atau <kbd>⇧⌘T</kbd>.</li>
+  <li><b>Password aplikasi</b> (opsional) sebagai alternatif. 5 kali salah → jeda 30 detik, berlipat hingga 15 menit.</li>
+  <li>Menonaktifkan kunci atau mengubah password butuh verifikasi ulang.</li>
+</ul>
+</section>
+
+<section data-help="audit">
+<h2>6. Audit Upgrade</h2>
+<p>Buka dari <b>Migrasi</b> → <b>Audit Upgrade</b> (<kbd>⌘5</kbd>). Pilih server sumber, (opsional) server tujuan, lalu database. Audit hanya membaca. Arti temuan:</p>
+<table class="doc">
+<tr><th>Kategori</th><th>Arti &amp; tindakan</th></tr>
+<tr><td>versi</td><td>Tujuan lebih lama dari sumber = error (downgrade tidak didukung).</td></tr>
+<tr><td>engine</td><td>Tabel MyISAM/Aria: tidak transaksional. Centang <i>MyISAM → InnoDB</i> saat clone.</td></tr>
+<tr><td>tanggal</td><td>Kolom dengan default/isi <code>0000-00-00</code> ditolak versi baru. Centang <i>Tanggal 0000 → NULL</i>.</td></tr>
+<tr><td>primary_key</td><td>Tabel tanpa PK: tambahkan via DB Designer (penting untuk Laravel &amp; replikasi).</td></tr>
+<tr><td>reserved</td><td>Nama tabel/kolom yang menjadi kata kunci di versi baru: wajib ditulis dengan backtick di query aplikasi.</td></tr>
+<tr><td>definer</td><td>View/routine/trigger milik user yang tidak ada: buat user tersebut atau ganti DEFINER.</td></tr>
+<tr><td>charset / row_format</td><td>Saran (info): utf8mb4 dan ROW_FORMAT=DYNAMIC.</td></tr>
+<tr><td>objek</td><td>Jumlah view/routine/trigger/event. Ikut disalin Clone Database bila opsi <i>Salin view, routine, trigger &amp; event</i> dicentang.</td></tr>
+</table>
+</section>
+
+<section data-help="clone">
+<h2>7. Clone Database</h2>
+<p>Buka dari <b>Migrasi</b> → <b>Clone Database</b> (<kbd>⌘6</kbd>). Untuk memindahkan seluruh tabel ke server versi baru. Urutan proses per tabel:</p>
+<ol>
+  <li>Membaca <code>SHOW CREATE TABLE</code> dan menyesuaikannya (engine, tanggal 0000, row format, charset). Foreign key dilepas sementara.</li>
+  <li>Membuat tabel di tujuan. Bila gagal karena <i>error 1075</i> (AUTO_INCREMENT bukan kolom pertama index, umum di tabel eks-MyISAM), otomatis ditambah index <code>idx_auto_&lt;kolom&gt;</code>.</li>
+  <li>Memindahkan data dalam 1 transaksi lalu memverifikasi checksum.</li>
+  <li>Setelah semua tabel selesai, foreign key dipasang kembali. Server memeriksa seluruh data; bila ada baris yatim, FK tersebut dilaporkan gagal tanpa mengubah data.</li>
+</ol>
+<ol start="5">
+  <li><b>Salin view, routine, trigger &amp; event</b> (default aktif): dibuat <i>setelah</i> semua data masuk, sehingga trigger tidak mengubah data saat disalin. View yang memakai view lain dibuat sesuai urutan dependensinya; rujukan nama database sumber diganti ke database tujuan. Routine &amp; trigger memakai <code>sql_mode</code> aslinya.</li>
+</ol>
+<p><b>Bila tabel/objek sudah ada:</b> <i>Lewati</i> (aman, default) atau <i>DROP lalu buat ulang</i> (khusus tabel, butuh konfirmasi). Objek yang sudah ada selalu dilewati.</p>
+<p>Data dikirim per batch yang dibatasi jumlah baris <b>dan</b> ukuran (separuh <code>max_allowed_packet</code> server tujuan), jadi tabel ber-BLOB/TEXT besar tetap bisa dipindah.</p>
+<div class="callout warn">⚠ <b>Event</b> dibuat dalam keadaan <b>DISABLE</b> agar tidak berjalan ganda dengan server lama — aktifkan setelah aplikasi dipindah: <code>ALTER EVENT nama ENABLE</code>. <b>DEFINER</b> yang tidak ada di server tujuan dilepas (objek dimiliki user koneksi) dan ditandai <span class="badge warn">PERINGATAN</span>. <b>User &amp; GRANT</b> tidak ikut — buat ulang di server baru.</div>
+</section>
+
+<section data-help="merge">
+<h2>8. Gabung Database</h2>
+<p>Buka dari <b>Migrasi</b> → <b>Gabung Database</b>. Untuk menyatukan beberapa database (mis. <code>app</code>, <code>app_hr</code>, <code>app_sales</code>) menjadi <b>satu</b> database. Nama tiap objek diberi <b>prefix</b> sesuai database asalnya agar tidak bentrok.</p>
+<ol>
+  <li>Pilih koneksi sumber, lalu centang database yang akan digabung. Prefix terisi otomatis dan bisa diubah: database "induk" yang menjadi awalan nama database lain (mis. <code>app</code>) tanpa prefix, <code>app_hr</code> → <code>hr_</code>, lainnya <code>nama_</code>. Prefix kosong berarti nama tetap. Prefix hanya boleh berisi huruf, angka, <code>_</code> atau <code>$</code>.</li>
+  <li>Pilih koneksi &amp; nama database tujuan. Di server yang sama, database tujuan tidak boleh salah satu database sumber.</li>
+  <li>Klik <b>Pratinjau pemetaan</b> untuk melihat nama baru tiap objek. <span class="badge err">BENTROK</span> muncul bila dua objek menjadi nama yang sama, nama lebih dari 64 karakter, atau di tujuan sudah ada view bernama sama dengan tabel (atau sebaliknya). Selama ada bentrok, penggabungan tidak bisa dijalankan.</li>
+  <li><b>Mulai Gabung</b> menghitung ulang pemetaan dari keadaan server saat itu, lalu memproses tabel seperti Clone: DDL disesuaikan, nama tabel diberi prefix, data disalin dalam 1 transaksi per tabel dan diverifikasi checksum.</li>
+  <li>Foreign key dipasang setelah data dari <b>semua</b> database masuk. Nama constraint dan tabel rujukannya ikut diberi prefix, termasuk rujukan ke database lain yang ikut digabung. Rujukan ke database yang <i>tidak</i> ikut digabung dipertahankan apa adanya dan diberi catatan.</li>
+</ol>
+<p><b>View, routine, trigger &amp; event</b> (opsional) diberi prefix. Rujukan <code>`db`.`objek`</code> ke database yang digabung ditulis ulang ke nama barunya, begitu juga tabel <code>ON</code> trigger. Badan routine/trigger/event yang menyebut tabel <i>tanpa</i> nama database tidak diubah otomatis: objeknya tetap dibuat, tetapi ditandai <span class="badge warn">PERINGATAN</span> dengan daftar nama yang perlu Anda sesuaikan.</p>
+<div class="callout warn">⚠ Periksa setiap objek berstatus PERINGATAN sebelum aplikasi memakai database gabungan. Event dibuat nonaktif seperti pada Clone. Hasil tersimpan di <a data-view-link="reports">Laporan</a> dengan label <span class="badge ok">GABUNG</span>.</div>
+</section>
+<section data-help="transfer">
+<h2>9. Transfer Kustom</h2>
+<p>Buka dari <b>Migrasi</b> → <b>Transfer Kustom</b> (<kbd>⌘7</kbd>). Mendukung transfer satu tabel ke tabel lain pada server yang sama, beda server, maupun <b>beda jenis database</b> (MariaDB, MySQL, PostgreSQL, SQLite) dengan verifikasi checksum CRC32 per kolom dan per baris.</p>
+<ol>
+  <li>Pilih tabel <b>asal</b> dan tabel <b>tujuan</b> (bisa beda server atau beda engine; untuk PostgreSQL, daftar pemilih menampilkan <i>Schema</i>). Kolom yang namanya sama otomatis dipetakan.</li>
+  <li>Untuk tiap kolom tujuan, pilih <b>Diisi dengan</b>:
+    <ul>
+      <li><b>1 kolom</b>: salin dari satu kolom asal.</li>
+      <li><b>Gabung multi-kolom</b>: gabungkan beberapa kolom dengan pemisah. Contoh: <code>nama_depan</code> + <code>nama_belakang</code> dengan pemisah spasi → <code>nama_lengkap</code>. Urutan chip = urutan gabungan; kolom yang NULL dilewati.</li>
+      <li><b>Nilai tetap</b>: semua baris diisi teks yang sama, mis. <code>migrasi-2026</code>.</li>
+      <li><b>NULL</b>: dikosongkan.</li>
+      <li><b>Ekspresi SQL</b>: ekspresi SQL kustom yang boleh merujuk kolom sumber lain dan fungsi MariaDB (mis. <code>COALESCE(NULLIF(tg2, '0000-00-00'), tgl)</code> atau <code>CASE WHEN ckd = 'Y' THEN 1 ELSE 0 END</code>). Hasil ekspresi ikut dievaluasi di <i>Contoh hasil</i>, <i>Validasi Penuh</i>, dan verifikasi checksum.</li>
+      <li><b>Lookup (cari id/nilai)</b>: isi kolom dengan hasil pencarian di tabel lain. Lihat <i>Lookup</i> di bawah.</li>
+      <li><b>Ganti nilai (kode → nilai)</b>: ganti nilai asal dengan nilai lain lewat daftar yang Anda isi sendiri, tanpa tabel acuan. Lihat <i>Ganti nilai</i> di bawah.</li>
+      <li><b>Pilih kolom terisi pertama</b>: beberapa kolom asal digabung jadi satu kolom tujuan. Lihat <i>Kolom terisi pertama</i> di bawah.</li>
+      <li><b>Lewati</b>: kolom tidak diisi (server memakai default kolom).</li>
+    </ul>
+  </li>
+  <li><b>Transformasi</b> (dijalankan berurutan): hapus spasi tepi, teks kosong → NULL, tanggal 0000 → NULL, hapus tag HTML, huruf besar/kecil, hapus selain angka (mis. NIK yang berisi titik/spasi), ubah format periode MMYYYY ↔ YYYYMM, konversi boolean teks (<code>Y/N</code>, <code>Ya/Tidak</code>, <code>true/false</code> → <code>1/0</code>), atau potong sesuai panjang kolom (<code>LEFT</code>).</li>
+  <li><b>&gt; N karakter → NULL / potong</b> (kolom tujuan teks yang berbatas panjang): bila <b>&gt; N karakter → NULL</b> (hanya kolom boleh NULL), nilai yang lebih panjang diisi NULL; bila <b>&gt; N karakter → potong</b> (atau <i>Potong sesuai panjang kolom (LEFT)</i> di menu Transformasi), nilai dipotong menjadi tepat N karakter (<code>LEFT(…, N)</code>). Keduanya dicatat sebagai peringatan di Validasi Penuh lengkap dengan jumlah dan contoh barisnya serta tetap diverifikasi checksum.</li>
+  <li>Klik <b>Validasi Penuh</b> (⌘↵). Seluruh data sumber dianalisis; tombol <b>Jalankan</b> hanya aktif bila tidak ada error.</li>
+</ol>
+<table class="doc">
+<tr><th>Opsi</th><th>Penjelasan</th></tr>
+<tr><td>Filter baris</td><td>Kondisi WHERE, mis. <code>tgl &gt;= '2024-01-01'</code>. Dijalankan dalam transaksi READ ONLY, tidak bisa mengubah data sumber.</td></tr>
+<tr><td>INSERT</td><td>Paling aman: gagal (dan ROLLBACK) bila ada kunci duplikat.</td></tr>
+<tr><td>INSERT IGNORE</td><td>Baris duplikat dilewati; jumlahnya dicatat.</td></tr>
+<tr><td>UPSERT</td><td>Baris dengan kunci sama diperbarui dengan data baru.</td></tr>
+<tr><td>Atomik</td><td>Seluruh transfer 1 transaksi: berhasil semua atau tidak sama sekali.</td></tr>
+<tr><td>Kosongkan tujuan</td><td>Hapus isi tabel tujuan sebelum transfer (butuh konfirmasi; ikut di-ROLLBACK bila mode atomik).</td></tr>
+<tr><td>Batas baris</td><td>Untuk uji coba, mis. 100 baris pertama (urut primary key).</td></tr>
+</table>
+<p><b>Pemetaan tersimpan:</b> klik <b>Simpan</b> (<kbd>⌘S</kbd>) di bagian atas untuk menyimpan seluruh pemetaan kolom (termasuk lookup, ganti nilai, kolom terisi pertama, transformasi) beserta tabel asal/tujuan dan opsi transfer ke <code>~/Library/Application Support/TautDB/mappings.json</code>. Pilih dari daftar <b>Pemetaan tersimpan</b> kapan saja untuk memuat kembali tabel, kolom, dan opsinya tanpa mengatur ulang satu per satu, atau klik <b>Terapkan ke tabel ini</b> untuk memakai pemetaan yang sama pada pasangan tabel/database lain. Selain itu, pemetaan terakhir per pasangan tabel juga diingat otomatis.</p>
+<p><b>Ekspor / Impor pemetaan:</b> klik <b>Ekspor…</b> untuk menyimpan pemetaan pilihan (atau semuanya) ke file <code>.json</code>, mis. sebagai cadangan atau untuk dibawa ke Mac lain. Di Mac tujuan, klik <b>Impor…</b> dan pilih file itu: pemetaan ditambahkan ke daftar dengan ID baru, dan yang namanya sudah ada diberi akhiran <i>(impor)</i> sehingga tidak ada yang tertimpa. Bila koneksi aslinya tidak ada, pemetaan memakai koneksi yang sedang dipilih dan mencari database/tabel dengan nama yang sama.</p>
+<div class="callout">💡 <b>Semua pilihan nama kolom atau tabel di editor pemetaan bisa dicari</b>: kolom asal (1 kolom dan gabungan), tabel &amp; kolom pada Lookup, kolom pada Ganti nilai, dan kolom pada Kolom terisi pertama. Klik kotaknya lalu ketik sebagian nama (huruf besar/kecil tidak dibedakan). Daftar menyaring seketika; ↑/↓ memilih, Enter memastikan, Esc menutup. Berguna untuk tabel dengan puluhan kolom.</div>
+<h3>Lookup: kunci lama → id baru (mis. tabel Laravel)</h3>
+<p>Dipakai bila tabel lama merujuk dengan teks/keterangan atau ID lama, sedangkan tabel baru memakai <code>id</code>. Contoh: <code>alamat.kota = 'Jakarta'</code> → <code>alamats.kota_id = 1</code> (id baris <code>Jakarta</code> di <code>kotas</code>).</p>
+<ol>
+  <li>Transfer tabel <b>induk</b> lebih dulu (mis. <code>kota</code> → <code>kotas</code>, kolom <code>id</code> dilewati agar terisi AUTO_INCREMENT).</li>
+  <li>Di tabel anak, pilih <b>Lookup</b> untuk kolom <code>kota_id</code>. Untuk kolom berakhiran <code>_id</code>, tabel <code>kota</code>/<code>kotas</code> di DB tujuan dan kolom asal <code>kota</code> disarankan otomatis.</li>
+  <li>Tiap langkah: pilih <b>DB asal</b> atau <b>DB tujuan</b>, tabel, kolom pencocok, lalu kolom yang diambil. Pilih lebih dari satu kolom asal untuk <b>kunci gabungan</b> (mis. <code>wil</code> + <code>kode</code>).</li>
+  <li><b>Langkah 2</b> (opsional, bila langkah 1 di DB asal) untuk rantai. Contoh: <code>alamat.kota_id_lama = 7</code> → (DB asal) <code>kota.id_lama</code> → <code>keterangan 'Jakarta'</code> → (DB tujuan) <code>kotas.nama</code> → <code>id</code>. Langkah di DB tujuan selalu terakhir.</li>
+</ol>
+<table class="doc">
+<tr><th>Opsi</th><th>Penjelasan</th></tr>
+<tr><td>Abaikan spasi tepi &amp; huruf besar/kecil</td><td>Default. <code>' jakarta '</code> cocok dengan <code>Jakarta</code>.</td></tr>
+<tr><td>Persis</td><td>Harus sama byte demi byte.</td></tr>
+<tr><td>Nilai kosong → NULL</td><td>Teks kosong atau spasi di kolom asal (termasuk kunci gabungan yang semuanya kosong) dianggap NULL, bukan "tidak ketemu". Kode lain yang tidak ketemu (mis. <code>kw/2</code>) tetap mengikuti pilihan di bawah. Aktif otomatis bila kolom tujuan boleh NULL, termasuk untuk pemetaan yang tersimpan sebelumnya. Kolom pencocok yang dipilih dua kali (mis. <code>code+code</code>) ditolak.</td></tr>
+<tr><td>Bila tidak ketemu: Blokir</td><td>Default. Validasi Penuh menampilkan jumlah &amp; contoh nilai yang tidak ketemu, dan transfer tidak bisa dijalankan.</td></tr>
+<tr><td>Bila tidak ketemu: Isi NULL</td><td>Nilai yang tidak ketemu diisi NULL (hanya untuk kolom tujuan yang boleh NULL) dan dicatat sebagai peringatan.</td></tr>
+</table>
+<p>Nilai yang cocok dengan lebih dari satu baris (<i>ambigu</i>, mis. <code>Jakarta</code> dan <code>jakarta</code> saat huruf diabaikan) selalu memblokir transfer. Kolom hasil di DB tujuan harus PRIMARY KEY atau UNIQUE satu kolom. Setelah transfer, setiap id di tujuan dipetakan balik ke kunci pencocoknya dan dibandingkan dengan kunci di sumber (per kolom dan per baris), sehingga id yang salah pasang menghasilkan <span class="badge err">TIDAK COCOK</span>.</p>
+<h3>Ganti nilai: kode lama → nilai baru (mis. enum di kode aplikasi)</h3>
+<p>Dipakai bila tabel lama menyimpan kode (<code>1</code>, <code>I</code>, <code>H</code>…) dan tabel baru menyimpan nilai lain, tetapi pasangannya <b>tidak ada di tabel</b>. Contoh: enum PHP <code>Religion: string</code> yang disimpan di kolom <code>varchar</code> sebagai <code>islam</code>, <code>kristen</code>, <code>katolik</code>, <code>hindu</code>, <code>buddha</code>, <code>lainnya</code>.</p>
+<ol>
+  <li>Pilih <b>Ganti nilai (kode → nilai)</b> untuk kolom tujuan, lalu pilih <b>1 kolom asal</b>.</li>
+  <li>Klik <b>Ambil nilai dari data</b>. Semua nilai berbeda yang benar-benar dipakai di tabel asal muncul beserta jumlah barisnya (maks 200 teratas). Pada pencocokan longgar (default), nilai yang hanya beda spasi tepi atau huruf besar/kecil (<code>K</code> dan <code>k </code>) digabung menjadi satu baris dengan jumlah baris dijumlahkan; pada <b>Persis</b> keduanya tampil terpisah. Baris NULL tidak perlu dipetakan.</li>
+  <li><b>Nilai kosong → NULL</b> (aktif otomatis bila kolom tujuan boleh NULL): teks kosong/spasi langsung menjadi NULL tanpa perlu didaftarkan.</li>
+  <li>Isi <b>nilai tujuan</b> tiap baris, atau centang <b>NULL</b>. Bila kolom tujuan bertipe ENUM, daftar anggotanya muncul sebagai saran. Baris yang belum diisi menghalangi Validasi Penuh.</li>
+  <li>Pilih apa yang terjadi pada nilai asal yang <b>tidak terdaftar</b>: <b>Blokir transfer</b> (default; Validasi Penuh menampilkan nilai, contoh, dan jumlah barisnya), <b>Isi NULL</b>, atau <b>Biarkan apa adanya</b>.</li>
+</ol>
+<p>Pencocokan default mengabaikan spasi tepi dan huruf besar/kecil (<code>' k '</code> cocok dengan <code>K</code>); pilih <b>Persis</b> bila perlu membedakannya. Dua nilai asal yang sama setelah normalisasi tidak boleh didaftarkan sekaligus. Kolom asal harus teks atau angka. Hasil penggantian diverifikasi checksum seperti kolom biasa. Aplikasi tidak mengecek apakah nilai tujuan sesuai enum di kode Anda; periksa ejaan nilai tujuan.</p>
+<h3>Kolom terisi pertama: beberapa kolom lama → satu kolom baru</h3>
+<p>Dipakai bila tabel lama memisahkan satu informasi ke beberapa kolom, dan tabel baru menyatukannya. Contoh: <code>tgk</code> (keluar), <code>tgp</code> (pensiun), <code>tph</code> (PHK) → <code>exit_type</code> (<code>resigned</code> / <code>retired</code> / <code>terminated</code>) + <code>exit_date</code>. Satu mode dipakai untuk dua kolom tujuan:</p>
+<ol>
+  <li><b><code>exit_date</code></b>: pilih <b>Pilih kolom terisi pertama</b>, tambahkan <code>tgk</code>, <code>tgp</code>, <code>tph</code> berurutan, hasil <b>Nilai kolom yang terisi</b>. Hasilnya tanggal dari kolom pertama yang terisi.</li>
+  <li><b><code>exit_type</code></b>: pilih mode yang sama dengan kolom yang sama, hasil <b>Label kolom yang terisi</b>, lalu isi label tiap kolom (<code>tgk</code> → <code>resigned</code>, <code>tgp</code> → <code>retired</code>, <code>tph</code> → <code>terminated</code>).</li>
+  <li>Urutan kolom adalah <b>prioritas</b>; tombol ▲ menaikkannya. Kolom dianggap kosong bila NULL, teks kosong/spasi, atau tanggal <code>0000-00-00</code>. Angka 0 <i>tidak</i> dianggap kosong.</li>
+  <li><b>Bila lebih dari satu kolom terisi</b>: <b>Blokir transfer</b> (default) atau <b>Pakai yang pertama</b> (dicatat sebagai peringatan). Pilihan ini otomatis sama untuk semua kolom tujuan yang memakai kolom asal yang sama (mis. <code>exit_type</code> dan <code>exit_date</code>).</li>
+  <li><b>Pilih kolom yang diakui</b>: Validasi Penuh menampilkan tabel <i>Baris dengan lebih dari satu kolom terisi</i>, per kombinasi (mis. <code>tgk + tgp</code>), dengan jumlah baris dan contoh berisi kunci primer serta nama kolomnya (<code>id=12, tgk=2012-02-09, tgp=2012-02-09</code>). Pilih kolom yang diakui untuk kombinasi itu (mis. <code>tgp</code> → pensiun), lalu jalankan Validasi Penuh lagi. Aturan tampil sebagai chip di pemetaan dan berlaku hanya bila <i>persis</i> kolom-kolom itu yang terisi.</li>
+  <li>Baris yang semua kolomnya kosong menghasilkan NULL (mis. pegawai yang belum keluar). Bila kolom tujuan NOT NULL, Validasi Penuh melaporkannya sebagai error.</li>
+</ol>
+<p>Kolom asal boleh teks, angka, atau tanggal (tidak untuk biner/JSON). Aplikasi tidak mengecek apakah label sesuai enum di kode Anda; periksa ejaannya. Hasil diverifikasi checksum seperti kolom biasa.</p>
+<h3>Bantuan perbaikan error &amp; lewati baris bermasalah</h3>
+<p>Bila <b>Validasi Penuh</b> menemukan error atau peringatan, tiap temuan memiliki tombol <b>Perbaiki ▾</b> yang menjelaskan artinya dan menawarkan aksi langsung sesuai jenis masalah dan kolom tujuannya:</p>
+<ul>
+  <li><b>Lookup tidak ketemu / ambigu</b>: <i>Lewati baris yang bermasalah</i>, atau <i>Pakai pencocokan persis</i> bila satu kunci cocok ke lebih dari satu baris. (Nilai yang ambigu tidak boleh dilewati.)</li>
+  <li><b>Ganti nilai belum terdaftar</b>: <i>Tambahkan nilai-nilai ini ke daftar</i>, <i>Isi NULL untuk nilai tak terdaftar</i> (bila kolom boleh NULL), <i>Biarkan nilai apa adanya</i>, atau <i>Lewati baris yang bermasalah</i>.</li>
+  <li><b>Panjang / Tanggal 0000 / Angka / NULL di NOT NULL / Kolom terisi</b>: <i>Isi nilai pengganti (default)…</i> (untuk baris yang NULL atau <code>0000-00-00</code> agar tetap bisa masuk ke kolom NOT NULL, mis. tanggal <code>1970-01-01</code>), <i>Ambil dari kolom sumber lain (fallback)…</i> (otomatis menyusun <code>COALESCE(…)</code> dan menangani <code>0000-00-00</code>/kosong), <i>Konversi boolean teks (Y/N, Ya/Tidak, true/false → 1/0)</i> (untuk kolom <code>tinyint(1)</code>/<code>bit(1)</code>/<code>bool</code>), <i>Tulis ekspresi SQL kustom…</i>, <i>Isi NULL bila terlalu panjang</i>, <i>Potong sesuai panjang kolom</i>, <i>Hapus selain angka</i>, <i>Tanggal 0000-00-00 → NULL</i>, <i>Pakai kolom pertama pada urutan</i>, atau <i>Lewati baris yang bermasalah</i>, ditambah tombol <b>Ke kolom ini</b> untuk menyorot baris kolom tujuan di editor pemetaan.</li>
+  <li><b>Lewati baris yang bermasalah</b>: baris sumber yang gagal di kolom tersebut (mis. <code>employee_id</code> yang NIP-nya tidak ada di <code>users.nip</code>) tidak dimigrasikan, sementara baris lain tetap ditransfer dan diverifikasi checksum. Database asal tidak diubah. Kolom ditandai chip <code>↷ lewati baris bermasalah ×</code>, eksekusi mewajibkan centang konfirmasi jumlah baris yang dilewati, dan daftar baris yang dilewati (kunci primer, kolom tujuan, alasan, nilai asal) bisa disimpan ke file CSV lewat <b>Simpan daftar (CSV)…</b>.</li>
+</ul>
+<div class="callout">💡 Lookup tidak membuat baris induk baru. Bila ada nilai yang belum ada di tabel induk, tambahkan dulu ke tabel induk, pilih <i>Isi NULL</i> (bila boleh NULL), atau gunakan <i>Lewati baris yang bermasalah</i> lalu simpan daftarnya sebagai CSV untuk ditindaklanjuti.</div>
+</section>
+
+<section data-help="pemetaan">
+<h2>10. Pemetaan Tersimpan</h2>
+<p>Buka dari <b>Migrasi</b> → <b>Pemetaan Tersimpan</b>. Halaman ini mengelola pemetaan kolom yang disimpan dari <a data-goto-help="transfer">Transfer Kustom</a> (tombol <b>Simpan</b>). Pemetaan disimpan di Mac ini, di file <code>mappings.json</code> dalam folder data aplikasi.</p>
+<ul>
+  <li><b>Daftar &amp; pencarian</b>: kotak cari menyaring menurut nama, tabel, database, atau nama koneksi.</li>
+  <li><b>Lihat isi</b>: klik pemetaan untuk melihat koneksi asal/tujuan, opsi transfer (mode tulis, filter, atomik, ukuran batch), dan tabel kolom tujuan beserta sumbernya (kolom, gabungan, nilai tetap, Lookup, Ganti nilai, Kolom terisi pertama, dan opsi per kolom).</li>
+  <li><b>Ganti nama</b>: hanya mengubah namanya. Isi pemetaan tidak berubah. Nama tidak boleh kosong dan tidak boleh sama dengan pemetaan lain (huruf besar/kecil tidak dibedakan).</li>
+  <li><b>Hapus</b>: menghapus pemetaan dari daftar setelah konfirmasi. Database tidak terpengaruh. Pemetaan yang sudah diekspor ke file <code>.json</code> tidak ikut terhapus.</li>
+  <li><b>Buka di Transfer Kustom</b>: memilih koneksi, database, dan tabelnya lalu memuat pemetaan. Bila tabelnya tidak ditemukan di koneksi aktif, Anda diberi tahu.</li>
+  <li><b>Ekspor…</b> dan <b>Impor…</b> sama dengan tombol di Transfer Kustom: ekspor ke file <code>.json</code>, impor menambahkan tanpa menimpa (nama yang sudah ada diberi akhiran <i>(impor)</i>).</li>
+</ul>
+<div class="callout">💡 Pemetaan yang menyebut koneksi yang sudah tidak ada ditandai <span class="badge warn">koneksi tidak ditemukan</span>. Pemetaannya tetap bisa dibuka; pilih koneksi yang sesuai di Transfer Kustom.</div>
+</section>
+
+<section data-help="dump">
+<h2>11. Export / Import Database</h2>
+<p>Buka dari <b>Migrasi</b> → <b>Export / Import</b>. Untuk backup, memindahkan database ke server yang tidak bisa dijangkau langsung dari Mac ini, atau memuat file dari mysqldump/phpMyAdmin.</p>
+<h3>Export</h3>
+<ol>
+  <li>Pilih koneksi &amp; database, lalu lokasi file (<b>Pilih…</b> membuka dialog simpan macOS; path juga bisa diketik). Centang <i>Kompres gzip</i> untuk file <code>.sql.gz</code>.</li>
+  <li>Pilih tabel (kosong = semua) dan isi file: struktur, data, objek program, checksum, serta opsional <code>DROP TABLE IF EXISTS</code>.</li>
+  <li>Data dibaca dalam satu <b>snapshot konsisten READ ONLY</b>. Foreign key ditulis sebagai <code>ALTER TABLE … ADD</code> setelah semua data; view/routine/trigger/event paling akhir (DEFINER dilepas, event ditulis DISABLE, rujukan nama database asal dibuang sehingga objek mengikuti database tujuan import).</li>
+  <li>File ditulis dulu ke <code>nama.sql.part</code> lalu diganti nama setelah selesai — export yang gagal atau dibatalkan tidak meninggalkan file setengah jadi. Izin file 0600 (hanya Anda yang bisa membaca). File yang sudah ada hanya ditimpa setelah konfirmasi.</li>
+</ol>
+<h3>Import</h3>
+<ol>
+  <li>Pilih file, koneksi, dan nama database tujuan (dibuat bila belum ada). <b>Pratinjau file</b> menampilkan jumlah statement, tabel yang sudah ada di tujuan, statement berisiko, dan statement yang dilewati.</li>
+  <li>File dibaca statement demi statement, jadi file besar tidak dimuat sekaligus ke memori. <code>USE</code> dan <code>CREATE/DROP/ALTER DATABASE</code> dilewati: semua isi masuk ke database yang Anda pilih.</li>
+  <li>Sesi tujuan memakai <b>strict mode</b> dan <code>foreign_key_checks=1</code>. Bila file mengubah <code>sql_mode</code> (umum di mysqldump), strict dipasang lagi sebelum data dimuat sehingga data yang terpotong ditolak. Bila file mematikan <code>foreign_key_checks</code>, hasilnya diberi peringatan.</li>
+  <li>Statement berisiko (<code>DROP</code>, <code>TRUNCATE</code>, <code>DELETE</code>/<code>UPDATE</code> tanpa WHERE, …) hanya dijalankan setelah Anda mencentang konfirmasi.</li>
+  <li>View/routine yang gagal karena objek rujukannya belum ada dicoba lagi di akhir.</li>
+  <li>Bila file berasal dari export aplikasi ini, setiap tabel <b>diverifikasi</b>: jumlah baris dan checksum per kolom &amp; per baris dibandingkan dengan catatan di file (lihat <a data-goto-help="verifikasi">arti hasil verifikasi</a>).</li>
+</ol>
+<div class="callout warn">⚠ Import <b>tidak atomik</b>: MariaDB meng-commit setiap CREATE/ALTER, sehingga statement yang sudah berjalan tidak dibatalkan bila import gagal atau dibatalkan. Import ke <b>database baru/kosong</b>, lalu ganti aplikasi ke database itu setelah hasilnya terverifikasi. Untuk memindahkan antar server yang keduanya bisa dijangkau, <a data-goto-help="clone">Clone Database</a> lebih aman (1 transaksi per tabel).</div>
+<div class="callout">💡 Export menulis INSERT ≤ ±1 MB per statement agar aman untuk <code>max_allowed_packet</code> server lama. File hasil export juga bisa dimuat dengan klien <code>mariadb</code>/<code>mysql</code> biasa.</div>
+</section>
+
+<section data-help="verifikasi">
+<h2>12. Arti hasil verifikasi</h2>
+<table class="doc">
+<tr><th>Hasil</th><th>Arti</th></tr>
+<tr><td><span class="badge ok">Terverifikasi identik</span></td><td>Jumlah baris, checksum setiap kolom, dan checksum per baris sama 100% antara sumber dan tujuan.</td></tr>
+<tr><td><span class="badge warn">Cocok (konversi tipe)</span></td><td>Jumlah baris sama; checksum hanya beda di kolom yang tipenya dikonversi (mis. teks "1.5" → DECIMAL "1.50"). Periksa kolom bertanda <i>KONVERSI TIPE</i>.</td></tr>
+<tr><td><span class="badge warn">Jumlah baris cocok</span></td><td>Tabel tujuan sudah berisi data sebelumnya atau mode UPSERT, jadi hanya jumlah baris yang bisa dibandingkan.</td></tr>
+<tr><td><span class="badge err">TIDAK COCOK</span></td><td>Ada perbedaan. Kolom yang berbeda ditandai. Penyebab umum: trigger di tabel tujuan yang mengubah data.</td></tr>
+<tr><td><span class="badge err">Gagal</span> / <span class="badge warn">Dibatalkan</span></td><td>Proses berhenti; dengan mode atomik tabel tujuan dikembalikan seperti semula (ROLLBACK).</td></tr>
+</table>
+</section>
+
+<section data-help="keamanan">
+<h2>13. Jaminan keamanan data</h2>
+<ul>
+  <li><b>Sumber hanya dibaca</b>, dalam snapshot konsisten <code>READ ONLY</code>.</li>
+  <li><b>Validasi sebelum menulis</b>: NULL ke kolom NOT NULL, data lebih panjang dari kolom tujuan, tanggal 0000, teks bukan angka ke kolom angka → transfer diblokir.</li>
+  <li><b>Strict mode</b> di sesi tujuan: data tidak valid ditolak, bukan dipotong diam-diam. <code>foreign_key_checks</code> tetap aktif.</li>
+  <li><b>Transaksi atomik</b>: gagal di baris mana pun → ROLLBACK total.</li>
+  <li><b>Zona waktu UTC</b> di kedua sesi: nilai TIMESTAMP tidak bergeser.</li>
+  <li><b>Verifikasi checksum</b> per kolom &amp; per baris setelah transfer.</li>
+  <li><b>Batch dibatasi ukuran</b> (separuh <code>max_allowed_packet</code> tujuan): tabel ber-BLOB/TEXT besar tidak gagal di tengah.</li>
+  <li><b>Objek program disalin terakhir</b>: trigger dibuat setelah data masuk sehingga tidak mengubah data yang disalin; event dibuat nonaktif; objek yang sudah ada di tujuan tidak pernah ditimpa.</li>
+  <li><b>Konfirmasi eksplisit</b> untuk semua aksi destruktif; backend menolak tanpa konfirmasi.</li>
+  <li><b>Batalkan</b> kapan saja: query yang sedang berjalan dihentikan (KILL QUERY) lalu ROLLBACK.</li>
+</ul>
+</section>
+
+<section data-help="laporan">
+<h2>14. Laporan</h2>
+<p>Buka dari <b>Migrasi</b> → <b>Laporan</b> (<kbd>⌘8</kbd>): daftar laporan bisa dicari dan dimuat ulang, klik satu laporan untuk melihat rinciannya. Laporan terakhir juga tampil di <a data-view-link="home">Beranda</a>.</p>
+<p>Setiap audit, clone, gabung, transfer, export, dan import menyimpan laporan JSON di <code>~/Library/Application Support/TautDB/reports/</code>, termasuk SQL yang dijalankan, jumlah baris, checksum, dan error. Gunakan sebagai bukti migrasi.</p>
+</section>
+
+<section data-help="masalah">
+<h2>15. Pemecahan masalah</h2>
+<table class="doc">
+<tr><th>Pesan</th><th>Penyebab &amp; solusi</th></tr>
+<tr><td><code>No route to host (os error 65)</code></td><td>Izin <i>Local Network</i> macOS belum diberikan. Lihat bagian Koneksi.</td></tr>
+<tr><td><code>Connection refused (os error 61)</code></td><td>Server terjangkau tapi port tertutup: cek port, MariaDB berjalan, <code>bind-address</code> bukan 127.0.0.1.</td></tr>
+<tr><td><code>Access denied for user</code></td><td>Password salah atau user tidak boleh login dari IP Mac ini (<code>'user'@'host'</code>).</td></tr>
+<tr><td><code>timed out</code></td><td>Firewall/VPN/IP salah.</td></tr>
+<tr><td>Data terpanjang N &gt; kapasitas</td><td>Perbesar kolom tujuan di DB Designer, atau pilih kolom lain.</td></tr>
+<tr><td>N baris bertanggal 0000-00-00</td><td>Tambah transformasi <i>Tanggal 0000 → NULL</i> dan pastikan kolom tujuan boleh NULL.</td></tr>
+<tr><td>Kolom tujuan NOT NULL belum dipetakan</td><td>Petakan kolom tersebut, beri nilai tetap, atau ubah kolom agar boleh NULL / punya default.</td></tr>
+<tr><td>Duplicate entry ... for key</td><td>Data sudah ada di tujuan: pakai INSERT IGNORE/UPSERT, atau kosongkan tabel tujuan.</td></tr>
+<tr><td>Status versi <span class="badge err">KRITIS</span></td><td>Versi server sudah End Of Life. Ikuti <i>Alur upgrade versi</i> di bagian Mulai cepat.</td></tr>
+<tr><td><code>Got a packet bigger than 'max_allowed_packet'</code></td><td>Satu baris sumber lebih besar dari batas server tujuan. Naikkan <code>max_allowed_packet</code> di server tujuan (mis. <code>SET GLOBAL max_allowed_packet = 1073741824</code>) lalu ulangi.</td></tr>
+<tr><td>Objek <span class="badge warn">PERINGATAN</span> — DEFINER tidak ada</td><td>Objek dibuat atas nama user koneksi. Buat user aslinya di server baru lalu simpan ulang objek lewat DB Designer bila DEFINER harus sama.</td></tr>
+<tr><td>Objek gagal — objek yang dirujuk tidak ada</td><td>View/routine merujuk tabel yang tidak ikut di-clone atau ada di database lain. Clone tabel tersebut dulu, lalu clone ulang (objek yang sudah ada dilewati).</td></tr>
+<tr><td>Event tidak berjalan di server baru</td><td>Sengaja dibuat DISABLE. Setelah pindah: <code>ALTER EVENT nama ENABLE</code> dan pastikan <code>event_scheduler=ON</code>.</td></tr>
+<tr><td>Foreign key gagal dipasang (clone)</td><td>Ada baris anak tanpa induk (data lama MyISAM). Bersihkan data lalu tambahkan FK lewat DB Designer.</td></tr>
+<tr><td>Struktur tabel berubah sejak pratinjau</td><td>Orang lain/aplikasi lain mengubah tabel. Klik Simpan lagi untuk pratinjau baru.</td></tr>
+</table>
+</section>
+
+<section data-help="pintasan">
+<h2>16. Pintasan keyboard</h2>
+<table class="doc">
+<tr><td><kbd>⌘B</kbd></td><td>Sembunyikan/tampilkan explorer database (sidebar kiri)</td></tr>
+<tr><td><kbd>⌘K</kbd></td><td>Buka pencarian cepat (Command Palette): pindah menu, tabel aktif, koneksi, pemetaan</td></tr>
+<tr><td><kbd>⌘⇧D</kbd></td><td>Ganti database di explorer (buka pemilih database & kotak cari)</td></tr>
+<tr><td><kbd>⌘1</kbd> … <kbd>⌘9</kbd>, <kbd>⌘,</kbd></td><td>Pindah menu (termasuk item di submenu <b>Migrasi</b>) · Pengaturan</td></tr>
+<tr><td><kbd>⌃⌘L</kbd></td><td>Kunci aplikasi sekarang</td></tr>
+<tr><td><kbd>⇧⌘T</kbd></td><td>Ganti tema: terang → gelap → ikuti sistem</td></tr>
+<tr><td><kbd>⌘S</kbd></td><td>Simpan tabel/objek di DB Designer, simpan query di SQL Query, simpan pemetaan di Transfer Kustom</td></tr>
+<tr><td><kbd>⌘↵</kbd></td><td>Jalankan query (pilihan/semua) · Jalankan fungsi/prosedur di tab <b>▶ Jalankan</b> (DB Designer) · Validasi Penuh di Transfer Kustom</td></tr>
+<tr><td><kbd>⇧⌘↵</kbd></td><td>Jalankan semua statement di editor</td></tr>
+<tr><td><kbd>⌘T</kbd></td><td>Tab query baru (di SQL Query)</td></tr>
+<tr><td><kbd>⌃Space</kbd> / <kbd>⌥Esc</kbd></td><td>Tampilkan saran (tabel, kolom, kata kunci) di editor SQL</td></tr>
+<tr><td><kbd>⇧⌘[</kbd> / <kbd>⇧⌘]</kbd></td><td>Tab query sebelumnya / berikutnya</td></tr>
+<tr><td><kbd>⌘/</kbd></td><td>Jadikan/batalkan komentar baris di editor SQL</td></tr>
+<tr><td><kbd>⇧⌘F</kbd></td><td>Rapikan format SQL (pilihan atau seluruh tab editor)</td></tr>
+<tr><td><kbd>Tab</kbd></td><td>Indentasi di editor SQL</td></tr>
+<tr><td><kbd>Esc</kbd></td><td>Tutup dialog / daftar pilihan</td></tr>
+<tr><td><kbd>↑</kbd> <kbd>↓</kbd> <kbd>↵</kbd></td><td>Pilih item di kotak pencarian dropdown</td></tr>
+</table>
+</section>
+
+        </article>
+      </div>
+    </section>
+  </main>
+</div>
+
+<!-- Layar kunci -->
+<div id="lock" class="lock" hidden>
+  <div class="lock-box">
+    <svg class="lock-logo" role="img" aria-label="Logo"><use href="#logo-db"/></svg>
+    <div class="brand-kicker">OPEN SOURCE</div>
+    <h1 class="wordmark">Taut<span class="g">DB</span></h1>
+    <div class="tagline"><i class="g"></i><i class="o"></i>DESIGNER · QUERY · UPGRADE · TRANSFER</div>
+    <p class="muted" data-i18n="lock.locked">🔒 Aplikasi terkunci</p>
+    <button class="btn primary lock-main" id="lock-system" data-i18n="lock.touchid">👆 Buka dengan Touch ID</button>
+    <div id="lock-pw-wrap" hidden>
+      <div class="lock-or" data-i18n="lock.or">atau</div>
+      <form id="lock-pw-form" class="lock-form" autocomplete="off">
+        <input type="password" id="lock-pw" placeholder="Password aplikasi" data-i18n-placeholder="lock.pw_ph">
+        <button class="btn" type="submit" data-i18n="lock.unlock">Buka</button>
+      </form>
+    </div>
+    <div id="lock-msg" class="lock-msg"></div>
+  </div>
+</div>
+
+<!-- Progress overlay -->
+<div id="progress" class="overlay" hidden>
+  <div class="modal">
+    <div class="prog-head">
+      <span class="prog-spin" aria-hidden="true"></span>
+      <h2 id="progress-title" data-i18n="common.processing">Memproses…</h2>
+      <span id="progress-elapsed" class="muted small mono">00:00</span>
+    </div>
+    <div class="prog-row">
+      <span class="small muted" id="progress-overall-lbl" data-i18n="prog.overall">Progres keseluruhan</span>
+      <span id="progress-pct" class="small mono muted"></span>
+    </div>
+    <div class="bar"><div id="progress-bar"></div></div>
+    <div class="progress-meta"><span id="progress-msg" class="muted small"></span><span id="progress-eta" class="muted small"></span></div>
+    <div id="progress-sub" class="prog-sub" hidden>
+      <div class="prog-row">
+        <b id="progress-sub-title" class="small mono"></b>
+        <div class="prog-steps" id="progress-sub-steps">
+          <span class="pstep" data-pstep="analisis" data-i18n="prog.step_analyze">1. Analisis</span>
+          <span class="pstep" data-pstep="transfer" data-i18n="prog.step_copy">2. Salin data</span>
+          <span class="pstep" data-pstep="verifikasi" data-i18n="prog.step_verify">3. Verifikasi</span>
+        </div>
+      </div>
+      <div class="bar sub"><div id="progress-sub-bar"></div></div>
+      <div class="progress-meta"><span id="progress-sub-msg" class="muted small"></span><span id="progress-sub-eta" class="muted small"></span></div>
+    </div>
+    <div id="progress-heartbeat" class="prog-hb small muted" hidden></div>
+    <div id="progress-log" class="log"></div>
+    <div class="actions"><button class="btn danger" id="progress-cancel" data-i18n="common.abort">Batalkan</button></div>
+  </div>
+</div>
+
+<!-- Dialog umum -->
+<div id="dialog" class="overlay" hidden>
+  <div class="modal" id="dialog-box">
+    <h2 id="dialog-title"></h2>
+    <div id="dialog-body"></div>
+    <div id="dialog-confirm-wrap" hidden>
+      <label class="check" id="dialog-ack-wrap"><input type="checkbox" id="dialog-ack"> <span id="dialog-ack-text"></span></label>
+      <label id="dialog-type-wrap">Ketik <b id="dialog-type-word"></b> untuk konfirmasi<input id="dialog-type" autocomplete="off"></label>
+    </div>
+    <div class="actions end">
+      <button class="btn" id="dialog-no" data-i18n="common.cancel">Batal</button>
+      <button class="btn primary" id="dialog-yes" data-i18n="common.continue">Lanjutkan</button>
+    </div>
+  </div>
+</div>
+
+<div id="ctx-menu" class="ctx-menu" role="menu" hidden></div>
+
+<div id="cmdk" class="overlay cmdk-overlay" hidden>
+  <div class="cmdk-box" role="dialog" aria-modal="true" aria-label="Pencarian cepat">
+    <div class="cmdk-head">
+      <svg class="ico-svg" aria-hidden="true"><use href="#ico-search"/></svg>
+      <input id="cmdk-input" placeholder="Cari menu, tabel aktif, koneksi, atau pemetaan tersimpan…" data-i18n-placeholder="cmdk.ph" autocomplete="off" spellcheck="false">
+      <kbd>Esc</kbd>
+    </div>
+    <div id="cmdk-list" class="cmdk-list" role="listbox"></div>
+    <div class="cmdk-foot muted small">
+      <span><kbd>↑</kbd> <kbd>↓</kbd> <span data-i18n="cmdk.nav">pilih</span></span>
+      <span><kbd>↵</kbd> <span data-i18n="cmdk.open">buka</span></span>
+      <span><kbd>⇧↵</kbd> <span data-i18n="cmdk.open_data">buka data tabel</span></span>
+    </div>
+  </div>
+</div>
+
+<aside id="val-drawer" class="val-drawer" hidden aria-label="Value Inspector">
+  <div class="val-head">
+    <div class="val-title-wrap">
+      <div class="val-title" id="val-col">Column</div>
+      <div class="val-meta muted small" id="val-meta"></div>
+    </div>
+    <button type="button" class="btn icon ghost" id="val-close" title="Close (Esc)">✕</button>
+  </div>
+  <div class="val-bar">
+    <div class="seg" id="val-mode-seg">
+      <button type="button" class="seg-btn active" data-vmode="text" data-i18n="val.text">Teks</button>
+      <button type="button" class="seg-btn" data-vmode="json">JSON</button>
+    </div>
+    <button type="button" class="btn small ghost" id="val-pretty" hidden data-i18n="val.pretty">Rapikan JSON</button>
+    <button type="button" class="btn small ghost" id="val-minify" hidden data-i18n="val.minify">Minify</button>
+    <label class="check val-wrap-chk"><input type="checkbox" id="val-wrap" checked> <span data-i18n="val.wrap">Wrap</span></label>
+    <span class="spacer"></span>
+    <button type="button" class="btn small" id="val-copy" data-i18n="common.copy">Salin</button>
+  </div>
+  <div id="val-json-err" class="val-json-err" hidden></div>
+  <div class="val-body">
+    <textarea id="val-ta" class="val-ta mono" spellcheck="false"></textarea>
+  </div>
+  <div id="val-foot" class="val-foot" hidden>
+    <label class="check"><input type="checkbox" id="val-null"> <span data-i18n="val.null_val">Set NULL</span></label>
+    <span class="spacer"></span>
+    <button type="button" class="btn small" id="val-cancel" data-i18n="common.cancel">Batal</button>
+    <button type="button" class="btn small primary" id="val-apply" data-i18n="val.apply">Terapkan ke Sel</button>
+  </div>
+</aside>
+
+<div id="toasts" class="toasts"></div>
+<script src="app.js"></script>
+</body>
+</html>

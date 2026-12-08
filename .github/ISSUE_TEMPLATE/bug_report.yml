@@ -1,0 +1,66 @@
+name: Laporan bug
+description: Ada yang tidak berjalan sebagaimana mestinya
+labels: ["bug", "perlu-triase"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Terima kasih sudah melapor. **Jangan tempel password, IP server produksi, atau data pelanggan.**
+        Untuk celah keamanan, jangan buat issue — ikuti SECURITY.md.
+  - type: textarea
+    id: what
+    attributes:
+      label: Apa yang terjadi?
+      description: Jelaskan masalahnya. Sertakan pesan error persis seperti yang tampil.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Langkah untuk mengulang
+      placeholder: |
+        1. Buka menu …
+        2. Pilih koneksi …
+        3. Klik …
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Yang seharusnya terjadi
+    validations:
+      required: true
+  - type: dropdown
+    id: area
+    attributes:
+      label: Bagian aplikasi
+      options: [Koneksi, DB Designer, SQL Query, Edit data di grid, Audit Upgrade, Clone Database, Transfer Kustom, Laporan, Kunci aplikasi / Pengaturan, Script migrasi dump, Lainnya]
+    validations:
+      required: true
+  - type: dropdown
+    id: data
+    attributes:
+      label: Apakah ada data yang berubah / rusak?
+      options: ["Tidak", "Ya — jelaskan di atas", "Tidak tahu"]
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Versi aplikasi
+      placeholder: "1.0.0"
+  - type: input
+    id: db
+    attributes:
+      label: Versi MariaDB/MySQL (sumber → tujuan)
+      placeholder: "10.1.38 → 11.4.13"
+  - type: input
+    id: macos
+    attributes:
+      label: Versi macOS & chip
+      placeholder: "macOS 15.4, Apple M2"
+  - type: textarea
+    id: extra
+    attributes:
+      label: Lampiran
+      description: Screenshot atau isi laporan JSON (Laporan → pilih → salin) dengan data sensitif disamarkan.

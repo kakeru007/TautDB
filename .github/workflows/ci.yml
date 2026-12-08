@@ -1,0 +1,157 @@
+name: CI
+
+# Berjalan di setiap Pull Request dan setiap push ke main.
+# Semua job harus hijau sebelum PR boleh di-merge (lihat CONTRIBUTING.md).
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  APP_DIR: tautdb
+  TAURI_DIR: tautdb/src-tauri
+
+jobs:
+  # ---------------------------------------------------------------- 1. Lint
+  lint:
+    name: Lint (fmt · clippy · JS)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Dependensi sistem Tauri (Linux)
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq libwebkit2gtk-4.1-dev libgtk-3-dev libsoup-3.0-dev \
+            libjavascriptcoregtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libssl-dev pkg-config
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: ${{ env.TAURI_DIR }}
+
+      - name: cargo fmt --check
+        working-directory: ${{ env.TAURI_DIR }}
+        run: cargo fmt --check
+
+      - name: cargo clippy (warning = error)
+        working-directory: ${{ env.TAURI_DIR }}
+        run: cargo clippy --all-targets --locked -- -D warnings
+
+      - name: Sintaks JavaScript
+        run: |
+          for f in $APP_DIR/ui/*.js $APP_DIR/tests/*.js; do node --check "$f"; done
+
+  # ---------------------------------------------------------------- 2. Test
+  test:
+    name: Test (unit · integration MariaDB 10.1 & 11.4 · TLS · E2E UI)
+    runs-on: ubuntu-24.04
+    needs: lint
+    services:
+      src101:
+        image: mariadb:10.1.38
+        env:
+          MYSQL_ROOT_PASSWORD: testpw
+        ports: ["3391:3306"]
+      tgt114:
+        image: mariadb:11.4
+        env:
+          MARIADB_ROOT_PASSWORD: testpw
+        ports: ["3392:3306"]
+    env:
+      ADS_IT: "1"
+      ADS_SRC: 127.0.0.1:3391
+      ADS_TGT: 127.0.0.1:3392
+      ADS_PW: testpw
+      ADS_TLS_DIR: ${{ github.workspace }}/tls
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Dependensi sistem Tauri (Linux)
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq libwebkit2gtk-4.1-dev libgtk-3-dev libsoup-3.0-dev \
+            libjavascriptcoregtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libssl-dev pkg-config
+
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: ${{ env.TAURI_DIR }}
+
+      - name: Server MariaDB ber-TLS (CA internal, sertifikat benar & salah nama host)
+        run: |
+          set -e
+          mkdir -p "$ADS_TLS_DIR" && cd "$ADS_TLS_DIR"
+          ca() { openssl req -x509 -newkey rsa:2048 -nodes -keyout $1.key -out $1.pem -days 30 -subj "/CN=$1" \
+                   -addext "basicConstraints=critical,CA:TRUE" -addext "keyUsage=critical,keyCertSign,cRLSign"; }
+          ca ca; ca other-ca
+          srv() {
+            openssl req -newkey rsa:2048 -nodes -keyout $1.key -out $1.csr -subj "/CN=$1"
+            printf "subjectAltName=%s\nextendedKeyUsage=serverAuth\nbasicConstraints=CA:FALSE\n" "$2" > $1.ext
+            openssl x509 -req -in $1.csr -CA ca.pem -CAkey ca.key -CAcreateserial -out $1.pem -days 30 -sha256 -extfile $1.ext
+          }
+          srv good "IP:127.0.0.1,DNS:localhost"
+          srv wrongname "DNS:db.internal"
+          chmod 644 *.key *.pem
+          for n in good wrongname; do
+            p=$([ $n = good ] && echo 3393 || echo 3394)
+            docker run -d --name tls_$n -e MARIADB_ROOT_PASSWORD=testpw -p 127.0.0.1:$p:3306 -v "$ADS_TLS_DIR":/certs:ro \
+              mariadb:11.4 --ssl-ca=/certs/ca.pem --ssl-cert=/certs/$n.pem --ssl-key=/certs/$n.key --require-secure-transport=ON
+          done
+
+      - name: Tunggu semua server MariaDB siap
+        run: |
+          for p in 3391 3392; do
+            for i in $(seq 1 60); do mysqladmin ping -h127.0.0.1 -P$p -uroot -ptestpw --silent && break; sleep 2; done
+          done
+          for n in good wrongname; do
+            for i in $(seq 1 60); do docker exec tls_$n healthcheck.sh --connect >/dev/null 2>&1 && break; sleep 2; done
+          done
+
+      - name: Unit & integration test
+        working-directory: ${{ env.TAURI_DIR }}
+        run: cargo test --lib --locked -- --test-threads=1
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: ${{ env.APP_DIR }}/tests/package-lock.json
+
+      - name: Siapkan Playwright
+        working-directory: ${{ env.APP_DIR }}/tests
+        run: |
+          npm ci --no-audit --no-fund
+          npx playwright-core install --with-deps chromium
+
+      - name: E2E UI (bridge + Playwright)
+        env:
+          TLS_CA: ${{ github.workspace }}/tls/ca.pem
+          SHOTS_DIR: ${{ github.workspace }}/screenshots
+        run: |
+          mkdir -p "$SHOTS_DIR"
+          cd $TAURI_DIR
+          cargo build --example ui_bridge --locked
+          (cargo run -q --example ui_bridge -- 1430 > "$SHOTS_DIR/bridge.log" 2>&1 &)
+          for i in $(seq 1 60); do curl -s -o /dev/null http://127.0.0.1:1430/ && break; sleep 1; done
+          cd ../tests && node ui.test.js
+
+      - name: Unggah screenshot E2E
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: e2e-screenshots
+          path: screenshots
+          retention-days: 7
+          if-no-files-found: ignore

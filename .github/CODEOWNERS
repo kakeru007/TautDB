@@ -1,0 +1,11 @@
+# Pemilik kode — otomatis diminta me-review setiap Pull Request.
+*                                              @adhisuranto
+
+# Jalur tulis data: wajib di-review pemilik (lihat "Keamanan data" di CONTRIBUTING.md)
+/tautdb/src-tauri/src/transfer.rs @adhisuranto
+/tautdb/src-tauri/src/clone.rs    @adhisuranto
+/tautdb/src-tauri/src/designer.rs @adhisuranto
+/tautdb/src-tauri/src/grid.rs     @adhisuranto
+/tautdb/src-tauri/src/query.rs    @adhisuranto
+/tautdb/src-tauri/src/lock.rs     @adhisuranto
+/.github/                                      @adhisuranto
