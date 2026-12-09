@@ -75,15 +75,32 @@ fn render_ref(schema: &str, table: &str) -> String {
 // Tipe & default
 // --------------------------------------------------------------------------
 
+/// Huruf besar hanya di luar tanda kutip: `"char"` (tipe internal) dan tipe buatan pengguna bertanda kutip peka huruf besar-kecil.
+fn upper_outside_quotes(s: &str) -> String {
+    let mut in_q = false;
+    s.chars()
+        .map(|c| {
+            if c == '"' {
+                in_q = !in_q;
+            }
+            if in_q || c == '"' {
+                c.to_string()
+            } else {
+                c.to_uppercase().to_string()
+            }
+        })
+        .collect()
+}
+
 /// Pecah `format_type()` menjadi (tipe tanpa argumen, argumen). `timestamp(3) with time zone` → ("TIMESTAMP WITH TIME ZONE", "3").
 pub fn split_type(formatted: &str) -> (String, String) {
     match (formatted.find('('), formatted.find(')')) {
         (Some(a), Some(b)) if b > a => {
             let length = formatted[a + 1..b].to_string();
             let base = format!("{}{}", &formatted[..a], &formatted[b + 1..]);
-            (base.trim().to_uppercase(), length)
+            (upper_outside_quotes(base.trim()), length)
         }
-        _ => (formatted.trim().to_uppercase(), String::new()),
+        _ => (upper_outside_quotes(formatted.trim()), String::new()),
     }
 }
 
@@ -93,7 +110,7 @@ fn valid_type_text(t: &str) -> bool {
 
 /// Gabungkan tipe + argumen: `CHARACTER VARYING`+`255` → `CHARACTER VARYING(255)`, `TIMESTAMP WITH TIME ZONE`+`3` → `TIMESTAMP(3) WITH TIME ZONE`.
 pub fn render_type(c: &ColumnDef) -> Result<String, String> {
-    let t = c.data_type.trim().to_uppercase();
+    let t = upper_outside_quotes(c.data_type.trim());
     if !valid_type_text(&t) {
         return Err(format!("Kolom '{}': tipe '{}' tidak valid.", c.name, c.data_type));
     }
@@ -816,6 +833,9 @@ mod tests {
         assert_eq!(split_type("numeric(10,2)"), ("NUMERIC".into(), "10,2".into()));
         assert_eq!(split_type("timestamp(3) with time zone"), ("TIMESTAMP WITH TIME ZONE".into(), "3".into()));
         assert_eq!(split_type("integer"), ("INTEGER".into(), String::new()));
+        // Tipe bertanda kutip dipertahankan persis ("char" ≠ CHAR; nama tipe pengguna peka huruf besar-kecil).
+        assert_eq!(split_type("\"char\""), ("\"char\"".into(), String::new()));
+        assert_eq!(split_type("\"MyEnum\"[]"), ("\"MyEnum\"[]".into(), String::new()));
         assert_eq!(split_type("character varying(10)[]"), ("CHARACTER VARYING[]".into(), "10".into()));
         let r = |t: &str, l: &str| render_type(&ColumnDef { data_type: t.into(), length: l.into(), ..Default::default() }).unwrap();
         assert_eq!(r("CHARACTER VARYING", "255"), "CHARACTER VARYING(255)");
