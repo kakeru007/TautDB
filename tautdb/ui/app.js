@@ -5039,9 +5039,29 @@ async function dumpSuggestPath() {
   $('dump-ex-path').value = dumpState.autoPath;
 }
 
+/** Teks & opsi khusus engine: export dan import bisa memakai koneksi berbeda (MariaDB/MySQL atau PostgreSQL). */
+function dumpApplyEngine() {
+  const exPg = isPgConn(connById($('dump-ex-conn').value)), imPg = isPgConn(connById($('dump-im-conn').value));
+  const apply = (root, pg) => {
+    root.querySelectorAll('[data-mysql-only]').forEach((el) => { el.hidden = pg; });
+    root.querySelectorAll('[data-pg-only]').forEach((el) => { el.hidden = !pg; });
+  };
+  apply($('dump-export'), exPg);
+  apply($('dump-import'), imPg);
+  const lbl = $('dump-ex-objects').closest('label');
+  lbl.title = exPg
+    ? L('Tipe enum/domain & fungsi dulu, view & trigger paling akhir (trigger tidak menyala saat data dimuat).', 'Enum/domain types & functions first, views & triggers last (triggers do not fire while data loads).')
+    : tt('dump.opt_objects_title', null, lbl.title);
+  $('dump-im-db').placeholder = imPg
+    ? L('schema tujuan — disarankan schema baru / kosong', 'target schema — a new / empty schema is recommended')
+    : tt('dump.im_db_ph', null, 'disarankan database baru / kosong');
+}
+$('dump-im-conn').addEventListener('change', dumpApplyEngine);
+
 $('dump-ex-conn').addEventListener('change', safe(async () => { await fillDbSelect($('dump-ex-conn'), $('dump-ex-db')); await dumpExDbChanged(); }));
 $('dump-ex-db').addEventListener('change', safe(dumpExDbChanged));
 async function dumpExDbChanged({ selected = [] } = {}) {
+  dumpApplyEngine();
   const el = $('dump-ex-tables');
   if (!$('dump-ex-db').value) { el.innerHTML = `<div class="muted small pad">${esc(tt('dump.pick_db_first', null, 'Pilih database dulu.'))}</div>`; return; }
   el.innerHTML = `<div class="muted small pad">${esc(L('Memuat tabel…', 'Loading tables…'))}</div>`;
@@ -5191,7 +5211,10 @@ $('dump-im-run').onclick = (e) => busy(e.currentTarget, async () => {
       <li>${esc(L('Ke', 'To'))} <b>${esc(tgt?.name || spec.conn)}</b> · <span class="mono">${esc(spec.db)}</span>${p.target_exists ? '' : esc(L(' (dibuat baru)', ' (created new)'))}</li>
       <li>${esc(spec.stop_on_error ? L('Berhenti di error pertama', 'Stop on first error') : L('Lanjut meski ada error (semua dicatat)', 'Continue on errors (all logged)'))}${p.verify_tables ? ` · ${fmt(p.verify_tables)} ${esc(L('tabel diverifikasi checksum', 'tables checksum verified'))}` : ''}</li>
       ${risky ? `<li class="danger-text"><b>${fmt(p.destructive_count)} ${esc(L('statement berisiko', 'risky statement(s)'))}</b> (DROP/TRUNCATE/…) ${esc(L('akan dijalankan.', 'will run.'))}</li>` : ''}
-      <li class="${notEmpty ? 'danger-text' : ''}">${esc(L('Import tidak atomik: statement yang sudah berjalan tidak dibatalkan bila gagal di tengah.', 'Import is non-atomic: committed statements are not rolled back if a later one fails.'))}</li>
+      <li class="${notEmpty ? 'danger-text' : ''}">${esc(isPgConn(tgt)
+        ? (spec.stop_on_error ? L('Import berjalan dalam SATU transaksi: bila ada yang gagal, seluruhnya di-rollback dan schema tujuan tidak berubah.', 'The import runs in ONE transaction: if anything fails, it is all rolled back and the target schema is unchanged.')
+          : L('Mode lanjut-saat-error tidak atomik: statement yang sudah berjalan tidak dibatalkan bila ada yang gagal.', 'Continue-on-error mode is non-atomic: committed statements are not rolled back if a later one fails.'))
+        : L('Import tidak atomik: statement yang sudah berjalan tidak dibatalkan bila gagal di tengah.', 'Import is non-atomic: committed statements are not rolled back if a later one fails.'))}</li>
     </ul>`,
     ack: risky ? L(`Saya paham ${p.destructive_count} statement berisiko akan dijalankan di ${spec.db}.`, `I understand ${p.destructive_count} risky statement(s) will run on ${spec.db}.`)
       : notEmpty ? L(`Saya paham ${spec.db} sudah berisi ${p.target_tables} tabel.`, `I understand ${spec.db} already contains ${p.target_tables} table(s).`) : null,
@@ -5237,7 +5260,7 @@ function renderDump(r, target) {
         <tbody>${r.errors.map((x) => `<tr><td class="num">${fmt(x.line)}</td><td class="mono small" style="white-space:pre-wrap">${esc(x.sql)}</td><td class="small">${esc(x.message)}</td></tr>`).join('')}</tbody>
       </table></div>` : ''}
       ${r.tables.length ? `<h3>${esc(isExport ? L('Tabel', 'Tables') : L('Verifikasi tabel', 'Table verification'))}</h3><div class="table-wrap"><table>${tables}</table></div>` : ''}
-      ${r.objects?.length ? `<h3>${esc(L('View, routine, trigger & event', 'Views, routines, triggers & events'))}</h3>
+      ${r.objects?.length ? `<h3>${esc(r.objects.some((o) => /^(ENUM|DOMAIN|MATERIALIZED VIEW)$/.test(o.verdict)) || r.objects.some((o) => o.verdict === 'TRIGGER' && o.table.includes('.')) ? L('Tipe, fungsi, view & trigger', 'Types, functions, views & triggers') : L('View, routine, trigger & event', 'Views, routines, triggers & events'))}</h3>
       <div class="table-wrap"><table>
         <thead><tr><th>${esc(L('Jenis', 'Type'))}</th><th>${esc(L('Nama', 'Name'))}</th><th>Status</th><th>${esc(L('Keterangan', 'Details'))}</th></tr></thead>
         <tbody>${r.objects.map((t) => `<tr><td><span class="badge">${esc(t.verdict)}</span></td><td class="mono">${esc(t.table)}</td>

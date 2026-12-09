@@ -782,7 +782,7 @@
           <div class="opts">
             <label class="check" title="CREATE TABLE. Foreign key ditulis terpisah setelah semua data." data-i18n-title="dump.opt_structure_title"><input type="checkbox" id="dump-ex-structure" checked> <span data-i18n="dump.opt_structure">Struktur tabel</span></label>
             <label class="check" title="INSERT seluruh baris, dibaca dalam satu snapshot konsisten" data-i18n-title="dump.opt_data_title"><input type="checkbox" id="dump-ex-data" checked> <span data-i18n="dump.opt_data">Data</span></label>
-            <label class="check" title="Ditulis paling akhir. DEFINER dilepas; event ditulis DISABLE." data-i18n-title="dump.opt_objects_title"><input type="checkbox" id="dump-ex-objects" checked> <span data-i18n="clone.opt_objects">View, routine, trigger &amp; event</span></label>
+            <label class="check" title="Ditulis paling akhir. DEFINER dilepas; event ditulis DISABLE." data-i18n-title="dump.opt_objects_title"><input type="checkbox" id="dump-ex-objects" checked> <span data-i18n="clone.opt_objects" data-mysql-only>View, routine, trigger &amp; event</span><span data-i18n="dump.opt_objects_pg" data-pg-only hidden>Fungsi, view, materialized view &amp; trigger</span></label>
             <label class="check" title="Jumlah baris + checksum per kolom/baris dicatat di file; import membandingkannya dengan hasil di tujuan" data-i18n-title="dump.opt_verify_title"><input type="checkbox" id="dump-ex-verify" checked> <span data-i18n="dump.opt_verify">Checksum untuk verifikasi</span></label>
             <label class="check" title="Import akan menghapus tabel bernama sama di tujuan sebelum membuatnya ulang (butuh konfirmasi saat import)" data-i18n-title="dump.opt_drop_title"><input type="checkbox" id="dump-ex-drop"> <span data-i18n="dump.opt_drop">Tambah DROP TABLE IF EXISTS</span></label>
           </div>
@@ -802,19 +802,19 @@
                   <button class="btn" id="dump-im-browse" type="button" data-i18n="common.browse">Pilih…</button>
                 </span>
               </label>
-              <p class="hint" data-i18n="dump.im_file_hint">.sql atau .sql.gz — hasil export aplikasi ini, mysqldump, atau alat lain (UTF-8).</p>
+              <p class="hint" data-i18n="dump.im_file_hint">.sql atau .sql.gz — hasil export aplikasi ini, mysqldump, pg_dump, atau alat lain (UTF-8).</p>
             </fieldset>
             <fieldset>
               <legend data-i18n="clone.tgt_legend">2 · Tujuan</legend>
               <label><span data-i18n="q.conn">Koneksi</span><select id="dump-im-conn" class="conn-select combo"></select></label>
-              <label><span data-i18n="clone.tgt_db">Nama database tujuan</span><input id="dump-im-db" list="dump-im-dbs" placeholder="disarankan database baru / kosong" data-i18n-placeholder="dump.im_db_ph" spellcheck="false"></label>
+              <label><span data-i18n="clone.tgt_db" data-mysql-only>Nama database tujuan</span><span data-i18n="dump.im_db_lbl_pg" data-pg-only hidden>Nama schema tujuan</span><input id="dump-im-db" list="dump-im-dbs" placeholder="disarankan database baru / kosong" data-i18n-placeholder="dump.im_db_ph" spellcheck="false"></label>
               <datalist id="dump-im-dbs"></datalist>
               <div id="dump-im-warn" class="tgt-warn-bar" hidden></div>
             </fieldset>
           </div>
           <label style="margin-top:4px" data-i18n="dump.im_opts_lbl">3 · Opsi</label>
           <div class="opts">
-            <label class="check"><input type="checkbox" id="dump-im-create" checked> <span data-i18n="dump.im_create">Buat database bila belum ada</span></label>
+            <label class="check"><input type="checkbox" id="dump-im-create" checked> <span data-i18n="dump.im_create" data-mysql-only>Buat database bila belum ada</span><span data-i18n="dump.im_create_pg" data-pg-only hidden>Buat schema bila belum ada</span></label>
             <label class="check" title="Bila dimatikan, statement yang gagal dicatat lalu import berlanjut" data-i18n-title="dump.im_stop_title"><input type="checkbox" id="dump-im-stop" checked> <span data-i18n="dump.im_stop">Berhenti di error pertama</span></label>
           </div>
           <div class="actions">
@@ -1301,7 +1301,7 @@
 
 <section data-help="koneksi">
 <h2>2. Koneksi</h2>
-<p>Aplikasi mendukung <b>MariaDB</b>, <b>MySQL</b>, <b>PostgreSQL</b>, dan <b>SQLite</b> (file lokal). Untuk PostgreSQL dan SQLite, kini tersedia: Explorer (schema/database, tabel/view/kolom), Pratinjau Data (sortir &amp; filter), <b>SQL Query</b> (lengkap dengan edit grid langsung), <b>Export / Import CSV &amp; Excel</b>, serta <b>Transfer Kustom</b> &amp; <b>Batch Pipeline</b> (termasuk migrasi data <b>antar jenis database</b>: MariaDB ↔ MySQL ↔ PostgreSQL ↔ SQLite). Khusus <b>PostgreSQL</b> tersedia juga: <i>DB Designer</i> (tabel, kolom, index, foreign key), <i>Cari di Database</i>, <i>Monitor Server</i>, <i>Audit Upgrade</i>, <i>Clone Database</i> (PostgreSQL → PostgreSQL), dan <i>Bandingkan Skema</i> (PostgreSQL → PostgreSQL; semua perubahan dijalankan dalam <b>satu transaksi</b>, gagal = tidak ada yang berubah). Bandingkan Skema PostgreSQL membandingkan tabel, kolom, index btree, dan foreign key; tabel baru dibuat menurut urutan foreign key, kolom <i>serial</i> menjadi <i>identity</i>, dan tabel partisi dilewati. Index khusus (GIN, parsial, berekspresi) serta <code>CHECK</code> hanya dilaporkan bila berbeda (tidak disinkronkan otomatis), kecuali pada tabel baru yang disalin lengkap. <i>Gabung</i>, <i>Dump .sql</i>, dan editor view/routine saat ini khusus <b>MariaDB / MySQL</b>; SQLite tidak punya alat-alat ini.</p>
+<p>Aplikasi mendukung <b>MariaDB</b>, <b>MySQL</b>, <b>PostgreSQL</b>, dan <b>SQLite</b> (file lokal). Untuk PostgreSQL dan SQLite, kini tersedia: Explorer (schema/database, tabel/view/kolom), Pratinjau Data (sortir &amp; filter), <b>SQL Query</b> (lengkap dengan edit grid langsung), <b>Export / Import CSV &amp; Excel</b>, serta <b>Transfer Kustom</b> &amp; <b>Batch Pipeline</b> (termasuk migrasi data <b>antar jenis database</b>: MariaDB ↔ MySQL ↔ PostgreSQL ↔ SQLite). Khusus <b>PostgreSQL</b> tersedia juga: <i>DB Designer</i> (tabel, kolom, index, foreign key), <i>Cari di Database</i>, <i>Monitor Server</i>, <i>Audit Upgrade</i>, <i>Clone Database</i> (PostgreSQL → PostgreSQL), dan <i>Bandingkan Skema</i> (PostgreSQL → PostgreSQL; semua perubahan dijalankan dalam <b>satu transaksi</b>, gagal = tidak ada yang berubah). Bandingkan Skema PostgreSQL membandingkan tabel, kolom, index btree, dan foreign key; tabel baru dibuat menurut urutan foreign key, kolom <i>serial</i> menjadi <i>identity</i>, dan tabel partisi dilewati. Index khusus (GIN, parsial, berekspresi) serta <code>CHECK</code> hanya dilaporkan bila berbeda (tidak disinkronkan otomatis), kecuali pada tabel baru yang disalin lengkap. <i>Export / Import .sql</i> juga tersedia untuk PostgreSQL (per schema; import atomik dalam satu transaksi, mendukung file <code>pg_dump</code> teks). <i>Gabung</i> dan editor view/routine saat ini khusus <b>MariaDB / MySQL</b>; SQLite tidak punya alat-alat ini.</p>
 <table class="doc">
 <tr><th>Isian</th><th>Penjelasan</th></tr>
 <tr><td>Jenis Database</td><td>Pilih <b>MariaDB</b>, <b>MySQL</b>, <b>PostgreSQL</b>, atau <b>SQLite (file lokal)</b>.</td></tr>
@@ -1619,6 +1619,15 @@
 </ol>
 <div class="callout warn">⚠ Import <b>tidak atomik</b>: MariaDB meng-commit setiap CREATE/ALTER, sehingga statement yang sudah berjalan tidak dibatalkan bila import gagal atau dibatalkan. Import ke <b>database baru/kosong</b>, lalu ganti aplikasi ke database itu setelah hasilnya terverifikasi. Untuk memindahkan antar server yang keduanya bisa dijangkau, <a data-goto-help="clone">Clone Database</a> lebih aman (1 transaksi per tabel).</div>
 <div class="callout">💡 Export menulis INSERT ≤ ±1 MB per statement agar aman untuk <code>max_allowed_packet</code> server lama. File hasil export juga bisa dimuat dengan klien <code>mariadb</code>/<code>mysql</code> biasa.</div>
+<h3>PostgreSQL</h3>
+<p>Berlaku juga untuk koneksi PostgreSQL; &ldquo;database&rdquo; di sini adalah <b>schema</b>. Bedanya:</p>
+<ul>
+  <li><b>Isi file tanpa nama schema</b>: dijalankan dengan <code>search_path</code> = schema tujuan yang Anda pilih, jadi file bisa dimuat ke schema bernama lain. Urutannya: tipe enum/domain → fungsi → tabel + data (+ constraint, index, posisi sequence) → foreign key → view &amp; materialized view → trigger (tidak menyala saat data dimuat).</li>
+  <li>Data ditulis sebagai <code>INSERT</code>; checksum per kolom/baris dicatat dan <b>diverifikasi saat import</b> seperti pada MariaDB/MySQL.</li>
+  <li><b>Import atomik</b> (default, &ldquo;Berhenti di error pertama&rdquo;): seluruh import berjalan dalam <b>satu transaksi</b>; bila ada yang gagal, semuanya di-<i>rollback</i> dan schema tujuan tidak berubah. Matikan opsi itu untuk melanjutkan setelah error (tiap statement berdiri sendiri, tidak atomik).</li>
+  <li>File <code>pg_dump</code> (format teks biasa) bisa diimpor, termasuk blok <code>COPY … FROM stdin</code>. <i>Owner</i>, <code>GRANT</code>/<code>REVOKE</code>, <code>CREATE/DROP DATABASE</code>, perintah transaksi, dan perintah meta <code>psql</code> (<code>&#92;connect</code>, <code>&#92;restrict</code>) dilewati. Nama schema yang tertulis di file (mis. <code>public.tabel</code>) tetap dipakai apa adanya.</li>
+  <li>Fungsi yang isinya menyebut nama schema sumber ditulis apa adanya dan diberi peringatan. Agregat, tipe composite/range, sequence mandiri, tabel partisi, dan hak akses tidak ikut (dilaporkan sebagai peringatan).</li>
+</ul>
 </section>
 
 <section data-help="erd">

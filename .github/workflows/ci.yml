@@ -234,7 +234,7 @@ jobs:
           cargo build --example ui_bridge --locked
           (cargo run -q --example ui_bridge -- 1437 > "$SHOTS_DIR/bridge-pg.log" 2>&1 &)
           for i in $(seq 1 60); do curl -s -o /dev/null http://127.0.0.1:1437/ && break; sleep 1; done
-          cd ../tests && node pg.ui.test.js && node pg.clone.ui.test.js
+          cd ../tests && node pg.ui.test.js && node pg.clone.ui.test.js && node pg.dump.ui.test.js
 
       - name: Unggah screenshot E2E PostgreSQL
         if: always()

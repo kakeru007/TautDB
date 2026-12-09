@@ -11,6 +11,7 @@
 
 use crate::clone::{emit_table_done, CloneReport, CloneSpec, TableResult};
 use crate::clone_pg_objs;
+use crate::designer;
 use crate::designer_pg;
 use crate::driver::pg;
 use crate::store::ConnConfig;
@@ -19,7 +20,7 @@ use postgres::Client;
 use std::sync::atomic::Ordering;
 use std::time::Instant;
 
-fn qi(s: &str) -> String {
+pub(crate) fn qi(s: &str) -> String {
     format!("\"{}\"", s.replace('"', "\"\""))
 }
 
@@ -112,11 +113,44 @@ pub(crate) fn advance_seq_to_source(tgt: &mut Client, tgt_schema: &str, table: &
     Ok(Some(want))
 }
 
-struct Extra {
+pub(crate) struct Extra {
     /// ADD CONSTRAINT unique / check / exclusion: (nama, definisi)
-    constraints: Vec<(String, String)>,
+    pub constraints: Vec<(String, String)>,
     /// CREATE INDEX untuk index non-primary yang tidak dibackup constraint.
-    indexes: Vec<(String, String)>,
+    pub indexes: Vec<(String, String)>,
+}
+
+/// Rancangan tabel sumber untuk disalin: hanya PRIMARY KEY lewat designer (unique/check/index/FK menyusul setelah data),
+/// kolom serial menjadi IDENTITY, `GENERATED ALWAYS` menjadi `BY DEFAULT`, default angka ditulis sebagai ekspresi.
+/// Mengembalikan rancangan dan catatan untuk laporan.
+pub(crate) fn copy_design(src: &mut Client, schema: &str, table: &str) -> Result<(designer::TableDesign, String), String> {
+    let mut design = designer_pg::load_table(src, schema, table)?;
+    let serials = serial_cols(src, schema, table)?;
+    let always = identity_always_cols(src, schema, table)?;
+    let mut notes = String::new();
+    design.original = None;
+    design.fks.clear();
+    design.indexes.retain(|x| x.kind == "PRIMARY");
+    for x in design.indexes.iter_mut() {
+        x.original = None;
+    }
+    for c in design.columns.iter_mut() {
+        c.original = None;
+        // Default angka pada kolom numerik ditulis apa adanya (0), bukan string literal ('0') seperti di Designer.
+        if c.default_kind == "value" && is_numeric_type(&c.data_type) && c.default_value.parse::<f64>().is_ok() {
+            c.default_kind = "expr".into();
+        }
+        if serials.contains(&c.name) {
+            c.auto_increment = true;
+            c.default_kind = "none".into();
+            c.default_value.clear();
+            notes.push_str(&format!("Kolom {} (serial) menjadi IDENTITY di tujuan. ", c.name));
+        }
+    }
+    if !always.is_empty() {
+        notes.push_str(&format!("Kolom {} (GENERATED ALWAYS) menjadi BY DEFAULT di tujuan agar data bisa disalin. ", always.join(", ")));
+    }
+    Ok((design, notes))
 }
 
 fn serial_cols(src: &mut Client, schema: &str, table: &str) -> Result<Vec<String>, String> {
@@ -144,7 +178,7 @@ fn identity_always_cols(src: &mut Client, schema: &str, table: &str) -> Result<V
     Ok(rows.into_iter().map(|r| r.get(0)).collect())
 }
 
-fn extras(src: &mut Client, schema: &str, table: &str, tgt_schema: &str) -> Result<Extra, String> {
+pub(crate) fn extras(src: &mut Client, schema: &str, table: &str, tgt_schema: &str) -> Result<Extra, String> {
     let fq = format!("{}.{}", qi(schema), qi(table));
     let constraints = src
         .query(
@@ -176,7 +210,7 @@ fn extras(src: &mut Client, schema: &str, table: &str, tgt_schema: &str) -> Resu
     Ok(Extra { constraints, indexes })
 }
 
-fn foreign_keys(src: &mut Client, schema: &str) -> Result<Vec<(String, String, String)>, String> {
+pub(crate) fn foreign_keys(src: &mut Client, schema: &str) -> Result<Vec<(String, String, String)>, String> {
     // search_path sesi sumber sudah diarahkan ke schema sumber → referensi sesama schema tidak dikualifikasi.
     let rows = src
         .query(
@@ -355,35 +389,10 @@ pub(crate) fn run_inner(
             }
         }
 
-        let mut design = designer_pg::load_table(&mut src, &spec.src_db, table)?;
-        let serials = serial_cols(&mut src, &spec.src_db, table)?;
-        let always = identity_always_cols(&mut src, &spec.src_db, table)?;
+        let (design, notes) = copy_design(&mut src, &spec.src_db, table)?;
+        res.message.push_str(&notes);
         let ex = extras(&mut src, &spec.src_db, table, &spec.tgt_db)?;
         let seqs = seq_infos(&mut src, &spec.src_db, table)?;
-        // Hanya PRIMARY KEY lewat designer; unique/check/index/FK dipasang setelah data masuk.
-        design.original = None;
-        design.fks.clear();
-        design.indexes.retain(|x| x.kind == "PRIMARY");
-        for x in design.indexes.iter_mut() {
-            x.original = None;
-        }
-        for c in design.columns.iter_mut() {
-            c.original = None;
-            // Default angka pada kolom numerik ditulis apa adanya (0), bukan string literal ('0') seperti di Designer.
-            if c.default_kind == "value" && is_numeric_type(&c.data_type) && c.default_value.parse::<f64>().is_ok() {
-                c.default_kind = "expr".into();
-            }
-            if serials.contains(&c.name) {
-                c.auto_increment = true;
-                c.default_kind = "none".into();
-                c.default_value.clear();
-                res.message.push_str(&format!("Kolom {} (serial) menjadi IDENTITY di tujuan. ", c.name));
-            }
-        }
-        if !always.is_empty() {
-            res.message
-                .push_str(&format!("Kolom {} (GENERATED ALWAYS) menjadi BY DEFAULT di tujuan agar data bisa disalin. ", always.join(", ")));
-        }
         let plan = match designer_pg::plan_create_opts(&spec.tgt_db, &design, true) {
             Ok(p) => p,
             Err(e) => {

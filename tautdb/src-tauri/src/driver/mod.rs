@@ -79,7 +79,7 @@ impl Engine {
             routines: mysql,
             transfer: true,
             clone_merge: mysql,
-            dump: mysql,
+            dump: mysql || self == Engine::Postgres,
             audit: mysql || self == Engine::Postgres,
             diff: mysql || self == Engine::Postgres,
             monitor: mysql || self == Engine::Postgres,
@@ -332,6 +332,7 @@ mod tests {
         assert!(Engine::Postgres.capabilities().query);
         assert!(Engine::Postgres.capabilities().transfer);
         assert!(Engine::Postgres.capabilities().audit && Engine::Postgres.capabilities().diff);
+        assert!(Engine::Postgres.capabilities().dump && Engine::MariaDb.capabilities().dump && !Engine::Sqlite.capabilities().dump);
         assert!(!Engine::Sqlite.capabilities().audit && !Engine::Sqlite.capabilities().diff);
         assert!(Engine::Sqlite.capabilities().grid_edit);
         assert!(Engine::Sqlite.capabilities().transfer);

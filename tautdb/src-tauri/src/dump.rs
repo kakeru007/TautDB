@@ -36,9 +36,9 @@ use std::sync::atomic::Ordering;
 use std::time::Instant;
 
 /// Batas kira-kira panjang satu statement INSERT di file (di bawah max_allowed_packet MariaDB 10.1 = 4 MB).
-const MAX_STMT: usize = 1 << 20;
+pub(crate) const MAX_STMT: usize = 1 << 20;
 /// Batas jumlah error statement yang disimpan di laporan (jumlah total tetap dihitung).
-const MAX_ERRORS: usize = 200;
+pub(crate) const MAX_ERRORS: usize = 200;
 
 fn yes() -> bool {
     true
@@ -135,7 +135,7 @@ pub struct DumpReport {
     pub report_path: Option<String>,
 }
 
-fn new_report(kind: &str, conn: &str, db: &str, path: &str) -> DumpReport {
+pub(crate) fn new_report(kind: &str, conn: &str, db: &str, path: &str) -> DumpReport {
     let now = chrono::Local::now();
     DumpReport {
         id: format!("{}_{}", now.format("%Y%m%d_%H%M%S"), db),
@@ -148,7 +148,7 @@ fn new_report(kind: &str, conn: &str, db: &str, path: &str) -> DumpReport {
     }
 }
 
-fn finalize(rep: &mut DumpReport, t0: Instant) {
+pub(crate) fn finalize(rep: &mut DumpReport, t0: Instant) {
     rep.duration_ms = t0.elapsed().as_millis();
     rep.finished = chrono::Local::now().format("%Y-%m-%d %H:%M:%S").to_string();
     rep.report_path = store::save_report(&rep.kind.clone(), &rep.id, rep);
@@ -165,18 +165,18 @@ pub struct Manifest {
     pub checksums: Vec<String>,
 }
 
-const TAG_DUMP: &str = "-- ADS-DUMP ";
-const TAG_VERIFY: &str = "-- ADS-VERIFY ";
+pub(crate) const TAG_DUMP: &str = "-- ADS-DUMP ";
+pub(crate) const TAG_VERIFY: &str = "-- ADS-VERIFY ";
 
 // --------------------------------------------------------------------------
 // Validasi path
 // --------------------------------------------------------------------------
 
-fn is_gz_name(path: &str) -> bool {
+pub(crate) fn is_gz_name(path: &str) -> bool {
     path.to_lowercase().ends_with(".gz")
 }
 
-fn check_export_path(path: &str, overwrite: bool) -> Result<PathBuf, String> {
+pub(crate) fn check_export_path(path: &str, overwrite: bool) -> Result<PathBuf, String> {
     let p = PathBuf::from(path.trim());
     if path.trim().is_empty() {
         return Err("Pilih lokasi file export dulu.".into());
@@ -201,7 +201,7 @@ fn check_export_path(path: &str, overwrite: bool) -> Result<PathBuf, String> {
     Ok(p)
 }
 
-fn check_import_path(path: &str) -> Result<PathBuf, String> {
+pub(crate) fn check_import_path(path: &str) -> Result<PathBuf, String> {
     let p = PathBuf::from(path.trim());
     if path.trim().is_empty() {
         return Err("Pilih file SQL yang akan di-import dulu.".into());
@@ -302,13 +302,13 @@ enum Out {
     Gz(flate2::write::GzEncoder<BufWriter<File>>),
 }
 
-struct Sink {
+pub(crate) struct Sink {
     out: Out,
-    statements: u64,
+    pub(crate) statements: u64,
 }
 
 impl Sink {
-    fn create(path: &Path, gz: bool) -> Result<Self, String> {
+    pub(crate) fn create(path: &Path, gz: bool) -> Result<Self, String> {
         let mut o = fs::OpenOptions::new();
         o.write(true).create(true).truncate(true);
         #[cfg(unix)]
@@ -321,7 +321,7 @@ impl Sink {
         let out = if gz { Out::Gz(flate2::write::GzEncoder::new(w, flate2::Compression::default())) } else { Out::Plain(w) };
         Ok(Sink { out, statements: 0 })
     }
-    fn w(&mut self, s: &str) -> Result<(), String> {
+    pub(crate) fn w(&mut self, s: &str) -> Result<(), String> {
         let r = match &mut self.out {
             Out::Plain(w) => w.write_all(s.as_bytes()),
             Out::Gz(w) => w.write_all(s.as_bytes()),
@@ -329,12 +329,12 @@ impl Sink {
         r.map_err(|e| format!("Gagal menulis file: {e}"))
     }
     /// Tulis satu statement (diakhiri `;` + baris baru).
-    fn stmt(&mut self, s: &str) -> Result<(), String> {
+    pub(crate) fn stmt(&mut self, s: &str) -> Result<(), String> {
         self.statements += 1;
         self.w(s)?;
         self.w(";\n")
     }
-    fn finish(self) -> Result<(), String> {
+    pub(crate) fn finish(self) -> Result<(), String> {
         let r = match self.out {
             Out::Plain(mut w) => w.flush().and_then(|_| w.get_ref().sync_all()),
             Out::Gz(g) => g.finish().and_then(|mut w| w.flush().and_then(|_| w.get_ref().sync_all())),
@@ -343,7 +343,7 @@ impl Sink {
     }
 }
 
-fn part_path(p: &Path) -> PathBuf {
+pub(crate) fn part_path(p: &Path) -> PathBuf {
     let mut s = p.as_os_str().to_owned();
     s.push(".part");
     PathBuf::from(s)
@@ -379,18 +379,32 @@ const SESSION_HEADER: [&str; 3] = [
     "SET SESSION sql_mode = TRIM(BOTH ',' FROM CONCAT(REPLACE(CONCAT(',', @@SESSION.sql_mode, ','), ',NO_BACKSLASH_ESCAPES,', ','), ',NO_AUTO_VALUE_ON_ZERO'))",
 ];
 
+/// MariaDB/MySQL atau PostgreSQL; true bila PostgreSQL.
+fn require_dump_engine(c: &store::ConnConfig, feature: &str) -> Result<bool, String> {
+    if c.engine_kind() == crate::driver::Engine::Postgres {
+        return Ok(true);
+    }
+    crate::driver::require_mysql_family(c, feature)?;
+    Ok(false)
+}
+
 pub fn export(spec: &ExportSpec, job: &str, progress: &dyn Fn(Progress)) -> Result<DumpReport, String> {
     let path = check_export_path(&spec.path, spec.overwrite)?;
     if !spec.structure && !spec.data && !spec.objects {
         return Err("Pilih minimal satu isi export: struktur, data, atau objek program.".into());
     }
     let c = store::get(&spec.conn)?;
-    crate::driver::require_mysql_family(&c, "Export SQL Dump")?;
+    let pg = require_dump_engine(&c, "Export SQL Dump")?;
     let mut rep = new_report("export", &c.name, &spec.db, &path.to_string_lossy());
     rep.compressed = is_gz_name(&spec.path);
     let t0 = Instant::now();
     let part = part_path(&path);
-    match export_inner(spec, &c, &part, job, progress, &mut rep) {
+    let done = if pg {
+        crate::dump_pg::export_inner(spec, &c, &part, job, progress, &mut rep)
+    } else {
+        export_inner(spec, &c, &part, job, progress, &mut rep)
+    };
+    match done {
         Ok(()) => match fs::rename(&part, &path) {
             Ok(()) => rep.bytes = fs::metadata(&path).map(|m| m.len()).unwrap_or(0),
             Err(e) => {
@@ -928,9 +942,9 @@ impl<R: BufRead> Iterator for StmtReader<R> {
 }
 
 /// Pembaca yang menghitung byte mentah (terkompresi) yang sudah dibaca — untuk progres.
-struct Counting<R> {
-    inner: R,
-    n: Rc<Cell<u64>>,
+pub(crate) struct Counting<R> {
+    pub(crate) inner: R,
+    pub(crate) n: Rc<Cell<u64>>,
 }
 impl<R: Read> Read for Counting<R> {
     fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
@@ -1050,7 +1064,7 @@ pub fn create_table_name(stmt: &str) -> Option<String> {
     parts.pop().filter(|p| !p.is_empty())
 }
 
-fn snippet(stmt: &str) -> String {
+pub(crate) fn snippet(stmt: &str) -> String {
     let s = query::strip_leading_comments(stmt);
     let mut out: String = s.chars().take(300).collect();
     if s.chars().count() > 300 {
@@ -1096,6 +1110,11 @@ pub struct ImportPreview {
 
 pub fn import_preview(spec: &ImportSpec) -> Result<ImportPreview, String> {
     let path = check_import_path(&spec.path)?;
+    if let Ok(c) = store::get(&spec.conn) {
+        if c.engine_kind() == crate::driver::Engine::Postgres {
+            return crate::dump_pg::import_preview(spec, &c, &path);
+        }
+    }
     if spec.db.trim().is_empty() {
         return Err("Isi nama database tujuan.".into());
     }
@@ -1150,10 +1169,15 @@ pub fn import(spec: &ImportSpec, job: &str, progress: &dyn Fn(Progress)) -> Resu
         return Err("Isi nama database tujuan.".into());
     }
     let c = store::get(&spec.conn)?;
-    crate::driver::require_mysql_family(&c, "Import SQL Dump")?;
+    let pg = require_dump_engine(&c, "Import SQL Dump")?;
     let mut rep = new_report("import", &c.name, &spec.db, &path.to_string_lossy());
     let t0 = Instant::now();
-    if let Err(e) = import_inner(spec, &c, &path, job, progress, &mut rep) {
+    let done = if pg {
+        crate::dump_pg::import_inner(spec, &c, &path, job, progress, &mut rep)
+    } else {
+        import_inner(spec, &c, &path, job, progress, &mut rep)
+    };
+    if let Err(e) = done {
         rep.issues.push(Issue::new("error", "import", &spec.db, e));
     }
     let mismatched = rep.tables.iter().filter(|t| t.verdict != "TERVERIFIKASI").count();
