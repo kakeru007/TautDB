@@ -102,13 +102,9 @@ fn it_pg_clone_schema() {
     }
     assert_eq!(rep.foreign_keys.len(), 2);
     assert!(rep.foreign_keys.iter().all(|f| f.status == "ok"), "{:?}", rep.foreign_keys);
-    assert_eq!(rep.objects.len(), 3, "{:?}", rep.objects);
+    assert_eq!(rep.objects.len(), 4, "3 view + 1 fungsi: {:?}", rep.objects);
     assert!(rep.objects.iter().all(|o| o.status == "ok"), "{:?}", rep.objects);
-    assert!(
-        rep.issues.iter().any(|i| i.category == "tidak_disalin" && i.object == "fungsi/prosedur"),
-        "fungsi harus dilaporkan: {:?}",
-        rep.issues
-    );
+    assert!(rep.objects.iter().any(|o| o.verdict == "FUNCTION" && o.status == "ok"), "fungsi ikut disalin: {:?}", rep.objects);
 
     // 2. Isi identik (hash seluruh baris) per tabel.
     for (tb, ord) in [("customers", "id"), ("orders", "id"), ("items", "order_id, line_no"), ("always_id", "id")] {
@@ -298,6 +294,147 @@ fn it_pg_clone_sequence_unusual() {
     assert_eq!(clone_pg::advance_seq_to_source(&mut t, "cl_tgt", "fresh", &low).unwrap(), None);
     assert_eq!(scalar(&tgt, "INSERT INTO cl_tgt.fresh (v) VALUES ('m') RETURNING id::text"), "1001");
 
+    t.batch_execute("DROP SCHEMA cl_tgt CASCADE").unwrap();
+    s.batch_execute("DROP SCHEMA cl_src CASCADE").unwrap();
+}
+
+/// Tipe enum/domain, fungsi/prosedur, dan trigger ikut disalin (ke schema bernama lain) dan berfungsi di tujuan.
+#[test]
+fn it_pg_clone_functions_triggers_types() {
+    let (Some(src), Some(tgt)) = (cfg("cl_src", "ADS_PG", "ADS_PG"), cfg("cl_tgt", "ADS_PG_TGT", "ADS_PG")) else { return };
+    {
+        let mut reg = TEST_CONNS.lock().unwrap_or_else(|e| e.into_inner());
+        reg.retain(|c| c.id != "cl_src" && c.id != "cl_tgt");
+        reg.push(src.clone());
+        reg.push(tgt.clone());
+    }
+    let mut s = pg::connect(&src).unwrap();
+    let mut t = pg::connect(&tgt).unwrap();
+    t.batch_execute("DROP SCHEMA IF EXISTS cl_tgt CASCADE").unwrap();
+    s.batch_execute(
+        r#"DROP SCHEMA IF EXISTS cl_src CASCADE; CREATE SCHEMA cl_src; SET search_path = cl_src, public;
+         CREATE TYPE cl_src.mood AS ENUM ('sad', 'ok', 'happy');
+         ALTER TYPE cl_src.mood ADD VALUE 'meh' BEFORE 'ok';
+         CREATE DOMAIN cl_src.posint AS integer DEFAULT 1 NOT NULL CONSTRAINT posint_pos CHECK (VALUE > 0);
+         CREATE DOMAIN cl_src.smallpos AS cl_src.posint CONSTRAINT smallpos_lt CHECK (VALUE < 100);
+         CREATE FUNCTION cl_src.f_code() RETURNS text LANGUAGE sql IMMUTABLE AS $$ SELECT 'C-' $$;
+         CREATE FUNCTION cl_src.f_x(int) RETURNS int LANGUAGE sql IMMUTABLE AS 'SELECT $1 + 1';
+         CREATE FUNCTION cl_src.f_x(text) RETURNS text LANGUAGE sql AS $$ SELECT $1 || '!' $$;
+         CREATE TABLE cl_src.items (
+           id serial PRIMARY KEY, feeling cl_src.mood NOT NULL DEFAULT 'ok', qty cl_src.smallpos,
+           code text DEFAULT cl_src.f_code(), note text, CONSTRAINT ck_x CHECK (cl_src.f_x(qty) > 0));
+         CREATE INDEX idx_fx ON cl_src.items (cl_src.f_x(qty));
+         CREATE TABLE cl_src.log (id serial PRIMARY KEY, msg text);
+         CREATE FUNCTION cl_src.tg_stamp() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN NEW.note := coalesce(NEW.note, '') || '#stamp'; RETURN NEW; END $$;
+         CREATE FUNCTION cl_src.tg_log() RETURNS trigger LANGUAGE plpgsql AS $$
+           BEGIN EXECUTE format('INSERT INTO %I.log (msg) VALUES ($1)', TG_TABLE_SCHEMA) USING TG_OP || ' ' || NEW.id; RETURN NEW; END $$;
+         CREATE FUNCTION cl_src.f_all() RETURNS SETOF cl_src.items LANGUAGE sql AS 'SELECT * FROM items ORDER BY id';
+         CREATE FUNCTION cl_src.f_ref() RETURNS bigint LANGUAGE sql AS 'SELECT count(*) FROM cl_src.items';
+         CREATE PROCEDURE cl_src.p_add(n text) LANGUAGE plpgsql AS $$ BEGIN INSERT INTO items (note) VALUES (n); END $$;
+         CREATE TRIGGER trg_stamp BEFORE INSERT ON cl_src.items FOR EACH ROW EXECUTE FUNCTION cl_src.tg_stamp();
+         CREATE TRIGGER trg_log AFTER INSERT OR UPDATE ON cl_src.items FOR EACH ROW EXECUTE FUNCTION cl_src.tg_log();
+         CREATE TRIGGER trg_off AFTER DELETE ON cl_src.items FOR EACH ROW EXECUTE FUNCTION cl_src.tg_log();
+         ALTER TABLE cl_src.items DISABLE TRIGGER trg_off;
+         CREATE VIEW cl_src.v_items AS SELECT id, note FROM cl_src.items;
+         CREATE FUNCTION cl_src.tg_view() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN INSERT INTO items (note) VALUES (NEW.note); RETURN NEW; END $$;
+         CREATE TRIGGER trg_view INSTEAD OF INSERT ON cl_src.v_items FOR EACH ROW EXECUTE FUNCTION cl_src.tg_view();
+         INSERT INTO cl_src.items (qty, note) VALUES (5, 'a'), (6, 'b'), (7, 'c'); RESET search_path;"#,
+    )
+    .unwrap();
+
+    let rep = clone::run(&spec("skip", false), "clone", &|_p| {});
+    let msgs: Vec<String> = rep.objects.iter().map(|o| format!("{}:{}:{}:{}", o.verdict, o.table, o.status, o.message)).collect();
+    let tmsgs: Vec<String> = rep.tables.iter().map(|t| format!("{}:{}:{}", t.table, t.status, t.message)).collect();
+    assert!(rep.ok, "{} | {tmsgs:?} | {msgs:?} | {:?}", rep.summary, rep.issues.iter().map(|i| &i.message).collect::<Vec<_>>());
+    assert!(rep.tables.iter().all(|t| t.status == "ok" && t.verdict == "TERVERIFIKASI"), "{:?}", rep.tables);
+    let n = |kind: &str| rep.objects.iter().filter(|o| o.verdict == kind && o.status == "ok").count();
+    assert_eq!((n("ENUM"), n("DOMAIN"), n("FUNCTION"), n("PROCEDURE"), n("TRIGGER"), n("VIEW")), (1, 2, 8, 1, 4, 1), "{msgs:?}");
+    assert!(rep.objects.iter().all(|o| o.status == "ok"), "{msgs:?}");
+    assert!(rep.issues.iter().any(|i| i.message.contains("merujuk schema sumber") && i.message.contains("f_ref")), "{:?}", rep.issues);
+    assert!(!rep.issues.iter().any(|i| i.message.contains("merujuk schema sumber") && i.message.contains("f_code")), "{:?}", rep.issues);
+
+    // Trigger tidak aktif saat data disalin: log tujuan sama dengan sumber (3), bukan berlipat.
+    assert_eq!(scalar(&tgt, "SELECT count(*)::text FROM cl_tgt.log"), "3");
+    // Urutan label enum (termasuk ADD VALUE BEFORE) identik.
+    let labels = |c: &ConnConfig, sc: &str| {
+        scalar(
+            c,
+            &format!(
+                "SELECT string_agg(e.enumlabel, ',' ORDER BY e.enumsortorder) FROM pg_enum e WHERE e.enumtypid = '{sc}.mood'::regtype"
+            ),
+        )
+    };
+    assert_eq!(labels(&src, "cl_src"), "sad,meh,ok,happy");
+    assert_eq!(labels(&tgt, "cl_tgt"), "sad,meh,ok,happy");
+
+    t.batch_execute("SET search_path = cl_tgt, public").unwrap();
+    // Domain (CHECK bertingkat) aktif.
+    assert!(t.batch_execute("INSERT INTO items (qty) VALUES (0)").is_err());
+    assert!(t.batch_execute("INSERT INTO items (qty) VALUES (100)").is_err());
+    // DEFAULT memakai fungsi, enum default, trigger BEFORE dan AFTER bekerja.
+    let row = t.query_one("INSERT INTO items (qty, note) VALUES (9, 'z') RETURNING code, feeling::text, note", &[]).unwrap();
+    assert_eq!((row.get::<_, String>(0), row.get::<_, String>(1), row.get::<_, String>(2)), ("C-".into(), "ok".into(), "z#stamp".into()));
+    assert_eq!(scalar(&tgt, "SELECT count(*)::text FROM cl_tgt.log"), "4");
+    // Trigger nonaktif di sumber tetap nonaktif; trigger lain aktif.
+    let st = |c: &ConnConfig, sc: &str| {
+        scalar(c, &format!("SELECT string_agg(tgname::text || tgenabled::text, ',' ORDER BY tgname) FROM pg_trigger WHERE tgrelid = '{sc}.items'::regclass AND NOT tgisinternal"))
+    };
+    assert_eq!(st(&src, "cl_src"), st(&tgt, "cl_tgt"));
+    assert!(st(&tgt, "cl_tgt").contains("trg_offD"));
+    // Fungsi overload, set-returning (tipe baris tabel), prosedur, dan trigger INSTEAD OF pada view.
+    assert_eq!(scalar(&tgt, "SELECT cl_tgt.f_x(1)::text || cl_tgt.f_x('a')"), "2a!");
+    // (sesi `t` ber-search_path tujuan: isi fungsi memakai nama tabel tanpa schema, sama seperti di sumber)
+    assert_eq!(t.query_one("SELECT count(*)::text FROM f_all()", &[]).unwrap().get::<_, String>(0), "4");
+    t.batch_execute("CALL cl_tgt.p_add('p')").unwrap();
+    t.batch_execute("INSERT INTO cl_tgt.v_items (note) VALUES ('v')").unwrap();
+    assert_eq!(t.query_one("SELECT count(*)::text FROM items", &[]).unwrap().get::<_, String>(0), "6");
+    // Index ekspresi yang memakai fungsi ikut terpasang.
+    assert!(scalar(&tgt, "SELECT string_agg(indexdef, ' ') FROM pg_indexes WHERE schemaname = 'cl_tgt' AND tablename = 'items'")
+        .contains("f_x"));
+
+    // Jalankan ulang: semua objek dilewati, tidak ada trigger ganda.
+    let rep2 = clone::run(&spec("skip", false), "clone", &|_p| {});
+    let skipped: Vec<_> = rep2.objects.iter().map(|o| (&o.table, &o.status, &o.message)).collect();
+    assert!(rep2.objects.iter().all(|o| o.status == "dilewati"), "{skipped:?}");
+    assert_eq!(scalar(&tgt, "SELECT count(*)::text FROM pg_trigger WHERE tgrelid = 'cl_tgt.items'::regclass AND NOT tgisinternal"), "3");
+
+    t.batch_execute("RESET search_path; DROP SCHEMA cl_tgt CASCADE").unwrap();
+    s.batch_execute("DROP SCHEMA cl_src CASCADE").unwrap();
+}
+
+/// Fungsi yang tidak bisa dibuat (bergantung pada tipe composite yang belum disalin) dilaporkan gagal,
+/// tanpa menghentikan tabel, fungsi lain, atau trigger.
+#[test]
+fn it_pg_clone_function_failure_is_isolated() {
+    let (Some(src), Some(tgt)) = (cfg("cl_src", "ADS_PG", "ADS_PG"), cfg("cl_tgt", "ADS_PG_TGT", "ADS_PG")) else { return };
+    {
+        let mut reg = TEST_CONNS.lock().unwrap_or_else(|e| e.into_inner());
+        reg.retain(|c| c.id != "cl_src" && c.id != "cl_tgt");
+        reg.push(src.clone());
+        reg.push(tgt.clone());
+    }
+    let mut s = pg::connect(&src).unwrap();
+    let mut t = pg::connect(&tgt).unwrap();
+    t.batch_execute("DROP SCHEMA IF EXISTS cl_tgt CASCADE").unwrap();
+    s.batch_execute(
+        "DROP SCHEMA IF EXISTS cl_src CASCADE; CREATE SCHEMA cl_src;
+         CREATE TYPE cl_src.pair AS (a int, b int);
+         CREATE FUNCTION cl_src.f_pair() RETURNS cl_src.pair LANGUAGE sql AS 'SELECT 1, 2';
+         CREATE FUNCTION cl_src.f_ok() RETURNS int LANGUAGE sql AS 'SELECT 7';
+         CREATE TABLE cl_src.t1 (id int PRIMARY KEY, v text);
+         INSERT INTO cl_src.t1 VALUES (1, 'a');
+         CREATE FUNCTION cl_src.tg() RETURNS trigger LANGUAGE plpgsql AS 'BEGIN RETURN NEW; END';
+         CREATE TRIGGER trg BEFORE INSERT ON cl_src.t1 FOR EACH ROW EXECUTE FUNCTION cl_src.tg();",
+    )
+    .unwrap();
+    let rep = clone::run(&spec("skip", false), "clone", &|_p| {});
+    let st = |name: &str| rep.objects.iter().find(|o| o.table.starts_with(name)).map(|o| o.status.clone()).unwrap_or_default();
+    assert_eq!(st("f_pair"), "gagal", "{:?}", rep.objects);
+    assert_eq!((st("f_ok"), st("tg"), st("t1.trg")), ("ok".into(), "ok".into(), "ok".into()), "{:?}", rep.objects);
+    assert!(rep.tables.iter().all(|t| t.status == "ok"), "{:?}", rep.tables);
+    assert!(!rep.ok, "kegagalan objek harus tampak di ringkasan");
+    assert!(rep.issues.iter().any(|i| i.object == "tipe composite/range"), "{:?}", rep.issues);
+    assert_eq!(scalar(&tgt, "SELECT cl_tgt.f_ok()::text"), "7");
     t.batch_execute("DROP SCHEMA cl_tgt CASCADE").unwrap();
     s.batch_execute("DROP SCHEMA cl_src CASCADE").unwrap();
 }

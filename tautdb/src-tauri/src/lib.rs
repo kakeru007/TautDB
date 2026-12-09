@@ -6,6 +6,7 @@ pub mod audit;
 pub mod audit_pg;
 pub mod clone;
 pub mod clone_pg;
+pub mod clone_pg_objs;
 pub mod db;
 pub mod designer;
 pub mod designer_pg;
