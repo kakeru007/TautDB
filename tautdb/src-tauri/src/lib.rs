@@ -18,6 +18,8 @@ mod it_pg_seq_tests;
 #[cfg(test)]
 mod it_pg_tests;
 #[cfg(test)]
+mod it_pg_seq_tests;
+#[cfg(test)]
 mod it_tests;
 pub mod lifecycle;
 pub mod lock;
