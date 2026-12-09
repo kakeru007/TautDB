@@ -18,9 +18,7 @@ Semua perubahan penting **TautDB** dicatat di sini. Format mengikuti [Keep a Cha
 - **Cari di Database** dan **Monitor Server** kini mendukung **PostgreSQL**: pencarian skema (tabel, view, kolom + komentar, fungsi/prosedur) dan isi data per schema dalam transaksi `READ ONLY`; monitor memakai `pg_stat_activity` (proses, lama berjalan, wait event) dengan tombol *Batalkan Query* (`pg_cancel_backend`) dan *Putuskan Koneksi* (`pg_terminate_backend`). SQLite tetap tidak didukung (tidak ada server).
 ### Diperbaiki
 - Transfer ke **PostgreSQL**: sequence identity/serial kini dimajukan ke `max(kolom)+1` setelah baris disalin dengan id eksplisit. Sebelumnya `INSERT` tanpa id di server tujuan gagal `duplicate key` (mis. setelah upgrade PostgreSQL 13 → 17). Berjalan dalam transaksi yang sama bila atomik; sequence tidak pernah dimundurkan; kegagalan hanya menjadi peringatan di laporan.
-
-### Diperbaiki
-- Transfer ke **PostgreSQL**: sequence identity/serial kini dimajukan ke `max(kolom)+1` setelah baris disalin dengan id eksplisit. Sebelumnya `INSERT` tanpa id di server tujuan gagal `duplicate key` (mis. setelah upgrade PostgreSQL 13 → 17). Berjalan dalam transaksi yang sama bila atomik; sequence tidak pernah dimundurkan; kegagalan hanya menjadi peringatan di laporan.
+- **Clone PostgreSQL** kini membawa opsi sequence sumber (`START`, `INCREMENT`, `MINVALUE`/`MAXVALUE`, `CYCLE`, `CACHE`) dan posisinya: identity `START 1000 INCREMENT 5` yang sudah memberi 1000–1010 melanjutkan ke 1015 di tujuan, dan sequence serial yang sudah di 5000 melanjutkan ke 5001 (sebelumnya mulai dari `max(id)+1` dengan opsi bawaan). Kolom bertipe `"char"` (tipe internal berkutip) tidak lagi diubah menjadi `CHAR` oleh Designer/Clone.
 
 ## [1.1.1] — 2026-12-09
 

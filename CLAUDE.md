@@ -37,7 +37,7 @@ Backend modules in `src-tauri/src/`:
 - `grid.rs`: inline result editing. Editability comes from server column metadata (org table + alias, key present, base table). Changes are applied in one tx with key + old-value WHERE and CLIENT_FOUND_ROWS.
 - `objects.rs`: views/routines via CREATE OR REPLACE.
 - `lock.rs`: while locked, `dispatch` rejects everything except `lock_status`/`unlock`. Touch ID uses objc2-local-authentication; the optional app password is PBKDF2 in the Keychain.
-- `audit.rs`, `transfer.rs`, `clone.rs`: the upgrade and migration workflows.
+- `audit.rs`, `transfer.rs`, `clone.rs`: the upgrade and migration workflows. PostgreSQL has its own halves: `clone_pg.rs` (schema clone: designer CREATE → CRC32-verified transfer → exact server index/constraint definitions → FKs after data → views; copies sequence options/position), `audit_pg.rs` (upgrade audit), `diff_pg.rs` (schema diff/sync in one transaction; shared core `diff::diff_designs`), `designer_pg.rs`. `clone`/`audit`/`diff` dispatch on engine; mixed-engine clone is rejected. PG integration tests are `it_pg*` (need `ADS_PG`, optional `ADS_PG_TGT`, `ADS_PW`; CI job `test-postgres` on PG 13/17).
 
 Data-safety invariants (also in CONTRIBUTING.md; keep them when editing write paths):
 

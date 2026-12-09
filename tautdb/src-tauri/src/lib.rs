@@ -23,6 +23,7 @@ mod it_pg_clone_tests;
 #[cfg(test)]
 mod it_pg_diff_tests;
 #[cfg(test)]
+#[cfg(test)]
 mod it_pg_seq_tests;
 #[cfg(test)]
 mod it_pg_tests;

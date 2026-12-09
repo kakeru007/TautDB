@@ -34,6 +34,82 @@ pub(crate) fn is_numeric_type(t: &str) -> bool {
     ["INT", "NUMERIC", "DECIMAL", "REAL", "DOUBLE", "FLOAT"].iter().any(|k| u.contains(k))
 }
 
+/// Sequence milik kolom (identity maupun serial) beserta opsi dan posisinya di sumber.
+struct SeqInfo {
+    col: String,
+    incr: i64,
+    min: i64,
+    max: i64,
+    start: i64,
+    cycle: bool,
+    cache: i64,
+    /// Nilai terakhir yang sudah dibagikan sequence sumber (None = belum pernah dipakai).
+    last: Option<i64>,
+}
+
+fn seq_infos(src: &mut Client, schema: &str, table: &str) -> Result<Vec<SeqInfo>, String> {
+    let fq = format!("{}.{}", qi(schema), qi(table));
+    let rows = src
+        .query(
+            "SELECT a.attname::text, s.seqincrement, s.seqmin, s.seqmax, s.seqstart, s.seqcycle, s.seqcache, pg_sequence_last_value(s.seqrelid) \
+             FROM pg_attribute a JOIN pg_depend d ON d.refobjid = a.attrelid AND d.refobjsubid = a.attnum \
+               AND d.refclassid = 'pg_class'::regclass AND d.classid = 'pg_class'::regclass AND d.deptype IN ('a', 'i') \
+             JOIN pg_sequence s ON s.seqrelid = d.objid \
+             WHERE a.attrelid = $1::text::regclass AND a.attnum > 0 AND NOT a.attisdropped ORDER BY a.attnum",
+            &[&fq],
+        )
+        .map_err(pg::pg_err)?;
+    Ok(rows
+        .into_iter()
+        .map(|r| SeqInfo {
+            col: r.get(0),
+            incr: r.get(1),
+            min: r.get(2),
+            max: r.get(3),
+            start: r.get(4),
+            cycle: r.get(5),
+            cache: r.get(6),
+            last: r.get(7),
+        })
+        .collect())
+}
+
+/// Opsi sequence sumber (increment, batas, start, cycle, cache) dipasang di tujuan, sebelum data masuk.
+fn seq_options_sql(tfq: &str, q: &SeqInfo) -> String {
+    format!(
+        "ALTER TABLE {tfq} ALTER COLUMN {} SET INCREMENT BY {} SET MINVALUE {} SET MAXVALUE {} SET START WITH {} SET {} SET CACHE {}",
+        qi(&q.col),
+        q.incr,
+        q.min,
+        q.max,
+        q.start,
+        if q.cycle { "CYCLE" } else { "NO CYCLE" },
+        q.cache
+    )
+}
+
+/// Posisi sequence tujuan tidak boleh lebih rendah dari sumber (id yang pernah dibagikan tidak dipakai ulang).
+/// Mengembalikan nilai berikutnya bila dimajukan.
+fn advance_seq_to_source(tgt: &mut Client, tgt_schema: &str, table: &str, q: &SeqInfo) -> Result<Option<i64>, String> {
+    let Some(last) = q.last else { return Ok(None) };
+    if q.incr <= 0 {
+        return Ok(None);
+    }
+    let Some(want) = last.checked_add(q.incr).filter(|w| *w <= q.max) else { return Ok(None) };
+    let fq = format!("{}.{}", qi(tgt_schema), qi(table));
+    let seq: Option<String> =
+        tgt.query_one("SELECT pg_get_serial_sequence($1::text, $2::text)", &[&fq, &q.col]).map_err(pg::pg_err)?.get(0);
+    let Some(seq) = seq else { return Ok(None) };
+    let row = tgt.query_one(&format!("SELECT last_value, is_called FROM {seq}"), &[]).map_err(pg::pg_err)?;
+    let (cur_last, called): (i64, bool) = (row.get(0), row.get(1));
+    let cur_next = if called { cur_last.saturating_add(q.incr) } else { cur_last };
+    if want <= cur_next {
+        return Ok(None);
+    }
+    tgt.execute("SELECT setval($1::text::regclass, $2, false)", &[&seq, &want]).map_err(pg::pg_err)?;
+    Ok(Some(want))
+}
+
 struct Extra {
     /// ADD CONSTRAINT unique / check / exclusion: (nama, definisi)
     constraints: Vec<(String, String)>,
@@ -263,6 +339,7 @@ pub(crate) fn run_inner(
         let serials = serial_cols(&mut src, &spec.src_db, table)?;
         let always = identity_always_cols(&mut src, &spec.src_db, table)?;
         let ex = extras(&mut src, &spec.src_db, table, &spec.tgt_db)?;
+        let seqs = seq_infos(&mut src, &spec.src_db, table)?;
         // Hanya PRIMARY KEY lewat designer; unique/check/index/FK dipasang setelah data masuk.
         design.original = None;
         design.fks.clear();
@@ -303,6 +380,16 @@ pub(crate) fn run_inner(
             res.message.push_str(&format!("CREATE TABLE gagal: {e}"));
             finish(res, rep);
             continue;
+        }
+
+        // Opsi sequence sumber (mis. identity START 1000 INCREMENT 5) dibawa ke tujuan sebelum data masuk.
+        if !seqs.is_empty() {
+            let tfq0 = format!("{}.{}", qi(&spec.tgt_db), qi(table));
+            for q in &seqs {
+                if let Err(e) = tgt.batch_execute(&seq_options_sql(&tfq0, q)) {
+                    res.message.push_str(&format!("Opsi sequence kolom {} tidak bisa disalin: {}. ", q.col, pg::pg_err(e)));
+                }
+            }
         }
 
         let mappings: Vec<Mapping> = design
@@ -362,6 +449,18 @@ pub(crate) fn run_inner(
         }
         res.message.push_str(&r.verdict_detail);
         copied.push(table.clone());
+        for q in &seqs {
+            match advance_seq_to_source(&mut tgt, &spec.tgt_db, table, q) {
+                Ok(Some(n)) => res.message.push_str(&format!(" Posisi sequence {} dipertahankan seperti sumber (berikutnya {n}).", q.col)),
+                Ok(None) => {}
+                Err(e) => rep.issues.push(Issue::new(
+                    "warn",
+                    "sequence",
+                    &format!("{}.{}", table, q.col),
+                    format!("Posisi sequence tidak bisa disamakan dengan sumber: {e}"),
+                )),
+            }
+        }
 
         // Constraint unique/check/exclusion + index sekunder, dipasang setelah data masuk.
         let tfq = format!("{}.{}", qi(&spec.tgt_db), qi(table));
