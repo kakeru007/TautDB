@@ -1010,3 +1010,27 @@ body.conn-dragging { cursor: grabbing !important; user-select: none !important; 
 .prov-bind-row > .btn { flex: none; }
 
 
+
+/* ------------------------------------------------------------- Diagram ERD */
+.erd-bar { display: flex; flex-wrap: wrap; gap: 10px 12px; align-items: end; padding: 12px 14px; }
+.erd-bar > label { margin: 0; min-width: 180px; flex: 1 1 180px; }
+.erd-bar .erd-search { flex: 1 1 200px; }
+.erd-opts { display: flex; flex-direction: column; gap: 2px; }
+.erd-actions { display: flex; gap: 6px; margin-left: auto; }
+.erd-stage { position: relative; height: 560px; min-height: 360px; background: var(--bg); border: 1px solid var(--line); border-radius: 10px; overflow: hidden; outline: none;
+  background-image: radial-gradient(var(--line) 1px, transparent 1px); background-size: 22px 22px; }
+.erd-stage:focus-visible { box-shadow: 0 0 0 2px var(--accent); }
+.erd-stage.panning, .erd-stage.panning .erd-table { cursor: grabbing; }
+#erd-svg { width: 100%; height: 100%; display: block; touch-action: none; user-select: none; -webkit-user-select: none; }
+.erd-table { cursor: grab; transition: opacity .12s; }
+.erd-table.sel > rect { stroke: var(--accent); stroke-width: 2.2; }
+.erd-table.match > rect { stroke: var(--warn); stroke-width: 2.2; }
+.erd-table.dim, .erd-edge.dim { opacity: .22; }
+.erd-edge { transition: opacity .12s; }
+.erd-edge:hover path:not(.hit), .erd-edge.hl path:not(.hit) { stroke: var(--accent); }
+.erd-edge.hl path:first-of-type { stroke-width: 2.2; }
+.erd-empty { position: absolute; inset: 0; display: grid; place-items: center; color: var(--muted); pointer-events: none; padding: 20px; text-align: center; }
+.erd-zoom { position: absolute; right: 10px; bottom: 10px; display: flex; gap: 4px; align-items: center; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 4px; box-shadow: var(--shadow); }
+.erd-zoom #erd-zoom-val { min-width: 44px; text-align: center; }
+.erd-status { position: absolute; left: 12px; bottom: 12px; background: var(--panel); border: 1px solid var(--line); border-radius: 6px; padding: 3px 8px; pointer-events: none; }
+.erd-status:empty { display: none; }

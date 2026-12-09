@@ -9,6 +9,7 @@ pub mod designer;
 pub mod diff;
 pub mod driver;
 pub mod dump;
+pub mod erd;
 pub mod find;
 pub mod grid;
 #[cfg(test)]
@@ -296,6 +297,8 @@ pub fn dispatch(cmd: &str, a: &JsonValue, emit: &dyn Fn(transfer::Progress)) -> 
             tx_session: arg::<Option<String>>(a, "txSession")?,
         })),
         "find_in_db" => ok(find::search(&arg(a, "req")?, emit)),
+        "erd_schema" => ok(store::get(&arg::<String>(a, "connId")?).and_then(|c| erd::load(&c, &arg::<String>(a, "dbName")?))),
+        "erd_export_svg" => ok(erd::export_svg(&arg(a, "spec")?)),
         "export_table_tabular" => ok(api::export_table_tabular(arg(a, "spec")?, emit)),
         "export_rows_tabular" => ok(tabular::export_rows(&arg(a, "spec")?)),
         "import_tabular_preview" => ok(tabular::import_preview(&arg(a, "req")?)),

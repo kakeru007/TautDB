@@ -478,6 +478,32 @@ async function pick(id, text) {
   await page.locator('#q-results .badge.ok').first().waitFor({ timeout: 15000 });
   await page.selectOption('#q-mode', 'read');
 
+  step('Diagram ERD: tabel, relasi FK, sorot, opsi tampilan, export SVG');
+  await page.click('#nav-alat .nav-parent');
+  await page.locator('#nav-alat-menu [data-view=erd]').click();
+  await pick('erd-conn', 'Lama 10.1');
+  await pick('erd-db', 'legacy');
+  await page.locator('#erd-svg .erd-table[data-t="kota"]').waitFor({ timeout: 15000 });
+  if (!(await page.locator('#erd-svg .erd-edge[data-a="alamat"][data-b="kota"]').count())) throw 'relasi alamat → kota tidak tergambar';
+  if (!(await page.locator('#erd-status').innerText()).match(/relasi|relations/)) throw 'status ERD kosong';
+  await page.locator('#erd-svg .erd-table[data-t="kota"] rect').first().click();
+  if (!(await page.locator('#erd-svg .erd-table[data-t="kota"]').getAttribute('class')).includes('sel')) throw 'tabel kota tidak terpilih';
+  if ((await page.locator('#erd-svg .erd-table[data-t="alamat"]').getAttribute('class')).includes('dim')) throw 'tetangga kota ikut diredupkan';
+  if (!(await page.locator('#erd-svg .erd-table[data-t="pelanggan"]').getAttribute('class')).includes('dim')) throw 'tabel tanpa relasi tidak diredupkan';
+  await shot('06b-erd');
+  if (!(await page.locator('#erd-svg .erd-table[data-t="alamat"]').textContent()).includes('jalan')) throw 'kolom alamat.jalan tidak tampil';
+  await page.check('#erd-keys');
+  if ((await page.locator('#erd-svg .erd-table[data-t="alamat"]').textContent()).includes('jalan')) throw '"Hanya kolom kunci" masih menampilkan alamat.jalan';
+  await page.uncheck('#erd-keys');
+  if (await page.locator('#erd-views').isChecked()) await page.uncheck('#erd-views');
+  if (await page.locator('#erd-svg .erd-table[data-t="v_alamat"]').count()) throw 'view masih tampil saat "Tampilkan view" mati';
+  await page.check('#erd-views');
+  await page.locator('#erd-svg .erd-table[data-t="v_alamat"]').waitFor();
+  const erdFile = require('path').join(require('os').tmpdir(), 'ads_e2e_erd.svg');
+  const erdOut = await page.evaluate((path) => api('erd_export_svg', { spec: { path, svg: erdExportSvg(), overwrite: true } }), erdFile);
+  const erdSvg = require('fs').readFileSync(erdOut.path, 'utf8');
+  if (!erdSvg.includes('<svg') || !erdSvg.includes('kota') || erdSvg.includes('var(--')) throw 'file SVG ERD tidak lengkap / masih memakai variabel CSS';
+
   step('Audit');
   await page.keyboard.press('Meta+5');
   await pick('audit-src', 'Lama 10.1');
