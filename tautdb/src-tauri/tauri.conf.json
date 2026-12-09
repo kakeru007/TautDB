@@ -26,6 +26,7 @@
   },
   "bundle": {
     "active": true,
+    "createUpdaterArtifacts": true,
     "targets": "all",
     "icon": [
       "icons/32x32.png",
@@ -43,6 +44,13 @@
     "macOS": {
       "minimumSystemVersion": "11.0",
       "signingIdentity": "-"
+    }
+  },
+  "plugins": {
+    "updater": {
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDQ1NkIzMUEyNTkyMTc2Q0YKUldUUGRpRlpvakZyUmNLaVl5Wng4RGxFYnRXbVpIQUl2SmhJUE9YSkFhM1g1RUFOZzd3d2hURmkK",
+      "endpoints": ["https://github.com/adhisuranto/TautDB/releases/latest/download/latest.json"],
+      "windows": { "installMode": "passive" }
     }
   }
 }

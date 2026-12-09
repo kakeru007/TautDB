@@ -1195,6 +1195,19 @@
           <button class="btn ghost" id="set-lts-reset" data-i18n="set.lts_reset">Kembalikan Bawaan</button>
         </div>
       </div>
+      <div class="card" id="set-upd-card">
+        <h2 data-i18n="set.upd_title">⬆️ Pembaruan aplikasi</h2>
+        <p class="small" id="set-upd-ver"></p>
+        <div id="set-upd-status" class="small" style="margin:8px 0"></div>
+        <pre id="set-upd-notes" class="mono small" hidden style="white-space:pre-wrap;max-height:200px;overflow:auto"></pre>
+        <progress id="set-upd-prog" max="100" value="0" hidden style="width:100%"></progress>
+        <div class="actions">
+          <button class="btn primary" id="set-upd-check" data-i18n="set.upd_check">Cek Pembaruan</button>
+          <button class="btn" id="set-upd-install" hidden data-i18n="set.upd_install">Pasang &amp; Restart</button>
+        </div>
+        <label class="check" style="margin-top:12px"><input type="checkbox" id="set-upd-auto"> <span data-i18n="set.upd_auto">Cek pembaruan otomatis saat aplikasi dibuka</span></label>
+        <p class="hint" data-i18n="set.upd_hint">Pembaruan diunduh dari GitHub Releases dan diverifikasi tanda tangannya sebelum dipasang. Koneksi, query tersimpan, laporan, dan password Keychain tidak terpengaruh. Pemasangan ditolak selama ada transaksi SQL terbuka atau transfer/clone berjalan. macOS: aplikasi harus berada di /Applications.</p>
+      </div>
       <div class="card">
         <h2 data-i18n="set.local_title">💾 Data lokal</h2>
         <p class="small" data-i18n="set.local_desc">Profil koneksi, query tersimpan, riwayat, pengaturan, dan laporan disimpan di Mac ini:</p>
@@ -1376,6 +1389,7 @@
 <ul>
   <li>Aktifkan di <a data-view-link="settings">Pengaturan</a>. Aplikasi terkunci saat dibuka, saat tidak aktif selama waktu yang dipilih, atau saat Anda menekan <kbd>⌃⌘L</kbd>.</li>
   <li>Buka kunci dengan <b>sidik jari (Touch ID)</b>. Bila Touch ID belum diatur di Mac, macOS meminta <b>password login Mac</b>.</li>
+  <li><b>Pembaruan</b>: <a data-view-link="settings">Pengaturan</a> → <i>Pembaruan aplikasi</i> → <b>Cek Pembaruan</b>, lalu <b>Pasang &amp; Restart</b>. Data Anda tidak berubah. Ditolak bila ada transaksi SQL terbuka atau transfer berjalan. Di macOS aplikasi harus ada di <b>/Applications</b>.</li>
   <li><b>Tema</b>: Terang, Gelap, atau Ikuti sistem — di Pengaturan, tombol ☀︎ ☾ ◐ di kanan bar atas, atau <kbd>⇧⌘T</kbd>.</li>
   <li><b>Password aplikasi</b> (opsional) sebagai alternatif. 5 kali salah → jeda 30 detik, berlipat hingga 15 menit.</li>
   <li>Menonaktifkan kunci atau mengubah password butuh verifikasi ulang.</li>

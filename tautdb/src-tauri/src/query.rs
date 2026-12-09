@@ -1024,6 +1024,11 @@ pub fn close(session: &str) {
     }
 }
 
+/// Ada sesi query yang masih memegang transaksi terbuka?
+pub fn any_open_tx() -> bool {
+    sessions().lock().unwrap_or_else(|e| e.into_inner()).values().any(|s| s.in_tx)
+}
+
 pub fn status(session: &str) -> bool {
     session_in_tx(session)
 }

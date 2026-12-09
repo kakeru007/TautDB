@@ -108,6 +108,15 @@ Aturan keamanan untuk private key sertifikat ini:
 - Bila key bocor atau Mac hilang: hapus sertifikat, buat sertifikat baru, rilis ulang, dan umumkan agar pengguna mencabut izin lama. Caranya: Keychain Access → item `dev.tautdb.studio` → *Access Control* → hapus aplikasi lama.
 - Sertifikat ini tidak menggantikan Apple Developer ID: Gatekeeper tetap memperingatkan saat aplikasi pertama kali dibuka.
 
+### Pembaruan otomatis
+
+Aplikasi membaca `latest.json` dari GitHub Release terbaru dan memverifikasi artefak dengan public key di `tauri.conf.json` (`plugins.updater.pubkey`). Ini **kunci berbeda** dari sertifikat code signing di atas.
+
+- Kunci dibuat sekali: `cargo tauri signer generate -w ~/.tauri/tautdb.key`. Private key tidak pernah di-commit; kehilangannya berarti pengguna lama tidak bisa diperbarui otomatis.
+- Simpan di GitHub Actions secrets `TAURI_SIGNING_PRIVATE_KEY` (isi file) dan `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` (kosong bila tanpa password).
+- `build-signed.sh` memakai `~/.tauri/tautdb.key` (atau `TAURI_SIGNING_PRIVATE_KEY_PATH`) untuk menandatangani ulang `.app.tar.gz` dan memperbarui entri `darwin-*` di `latest.json` pada draf. Draf harus dipublikasikan agar `releases/latest/download/latest.json` melayaninya.
+- Repo harus public agar endpoint tanpa token bisa diakses.
+
 ## Review
 
 Reviewer memeriksa: kebenaran, keamanan data (checklist di template PR), test yang memadai, kejelasan UI & pesan error (bahasa Indonesia), dan dokumentasi/Panduan ikut diperbarui. Beri komentar yang spesifik dan usulkan perbaikannya.
