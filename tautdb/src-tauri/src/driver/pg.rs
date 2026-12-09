@@ -1830,15 +1830,16 @@ mod tests {
         let cnt_empty: i64 = client.query_one("SELECT COUNT(*)::bigint FROM public.empty_tbl", &[]).unwrap().get(0);
         assert_eq!(cnt_empty, 2);
 
-        // 6. Guardrails for MariaDB-only modules
-        assert!(crate::designer::load(&cfg.id, "public", "items").is_err());
-        assert!(crate::audit::run(&cfg.id, &["public".into()], None).is_err());
-        assert!(crate::monitor::snapshot(&cfg.id).is_err());
-        assert!(crate::find::search(
+        // 6. Modul yang kini mendukung PostgreSQL harus bekerja (dulu di sini berupa guardrail "belum didukung").
+        assert!(crate::designer::load(&cfg.id, "public", "items").is_ok());
+        let audit = crate::audit::run(&cfg.id, &["public".into()], None).unwrap();
+        assert!(audit.databases.iter().any(|d| d.name == "public" && d.tables >= 1), "audit PostgreSQL harus meringkas schema public");
+        assert!(crate::monitor::snapshot(&cfg.id).is_ok());
+        let found = crate::find::search(
             &crate::find::FindReq { conn_id: cfg.id.clone(), db_name: "public".into(), query: "Alpha".into(), ..Default::default() },
             &|_| {},
-        )
-        .is_err());
+        );
+        assert!(found.is_ok(), "{:?}", found.err());
 
         let _ = fs::remove_file(&csv_p);
         let _ = fs::remove_file(&xlsx_p);

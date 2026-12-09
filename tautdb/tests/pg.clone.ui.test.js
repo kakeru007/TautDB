@@ -56,7 +56,7 @@ const { chromium } = require(process.env.PLAYWRIGHT_CORE || 'playwright-core');
   await page.waitForSelector('#clone-result .verdict', { timeout: 60000 });
   const verdict = await page.locator('#clone-result .verdict').textContent();
   console.log('  hasil:', verdict.replace(/\s+/g, ' ').trim());
-  if (!/selesai/i.test(verdict) || /masalah/i.test(verdict)) throw new Error('clone tidak bersih: ' + verdict);
+  if (!/selesai/i.test(verdict) || /masalah/i.test(verdict)) throw new Error('clone tidak bersih: ' + verdict + ' | ' + (await page.locator('#clone-result').textContent()).replace(/\s+/g, ' ').slice(0, 600));
   const text = await page.locator('#clone-result').textContent();
   for (const w of ['pel', 'ord', 'v_pel', 'TERVERIFIKASI', 'Terverifikasi']) if (w !== 'TERVERIFIKASI' && !text.includes(w)) throw new Error('hasil tidak memuat ' + w);
   step('clone selesai: tabel, FK, dan view');
