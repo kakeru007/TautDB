@@ -2298,3 +2298,22 @@ fn it_mysql8_flow() {
     let _ = std::fs::remove_file(&csv_p);
     conn.query_drop("DROP DATABASE IF EXISTS ads_mysql_it").unwrap();
 }
+
+#[test]
+fn it_erd_schema() {
+    if !enabled() {
+        return;
+    }
+    let _ = setup();
+    let erd = crate::erd::load(&cfg("src", "ADS_SRC"), "legacy").unwrap();
+    let kota = erd.tables.iter().find(|t| t.name == "kota").expect("tabel kota");
+    assert!(!kota.is_view);
+    assert!(kota.columns.iter().any(|c| c.name == "id" && c.pk && !c.nullable));
+    assert!(erd.tables.iter().any(|t| t.name == "v_alamat" && t.is_view && t.columns.len() == 2));
+    let rel = erd.relations.iter().find(|r| r.name == "fk_alamat_kota").expect("relasi alamat → kota");
+    assert_eq!((rel.table.as_str(), rel.ref_table.as_str()), ("alamat", "kota"));
+    assert_eq!(rel.columns, vec!["kota_id"]);
+    assert_eq!(rel.ref_columns, vec!["id"]);
+    assert!(rel.ref_schema.is_empty());
+    assert!(crate::erd::load(&cfg("src", "ADS_SRC"), "").is_err());
+}

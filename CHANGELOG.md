@@ -10,6 +10,7 @@ Semua perubahan penting **TautDB** dicatat di sini. Format mengikuti [Keep a Cha
 - **Transaksi manual di tab Data** (`🔒 Mulai Transaksi` → `Commit` / `Rollback`, command backend `tx_begin`). Perubahan grid dijalankan di dalam transaksi lewat `SAVEPOINT`, jadi batch yang gagal tidak membatalkan transaksi. Menyimpan struktur atau menghapus tabel/database meminta transaksi diselesaikan dulu agar tidak menunggu lock.
 - Edit grid di **SQL Query** kini bisa dilakukan saat transaksi terbuka (`Terapkan ke Transaksi`).
 - Peringatan di form koneksi bila host remote dipakai tanpa TLS maupun SSH Tunnel.
+- **Diagram ERD** (menu **Alat** → *Diagram ERD*, atau klik kanan database/tabel di explorer): pratinjau tabel, kolom, primary key, dan relasi foreign key satu database untuk MariaDB, MySQL, PostgreSQL (per skema), dan SQLite. Tata letak otomatis berdasarkan ketergantungan FK, notasi *crow's foot* (garis putus-putus = FK boleh NULL), FK komposit & FK ke tabel sendiri, klik untuk menyorot relasi, seret tabel (posisi tersimpan per database), cari & fokus tabel, mode *hanya kolom kunci*, serta **Export SVG**. Hanya membaca metadata — isi tabel tidak disentuh.
 
 ### Diubah
 - Koneksi **Read-Only** di SQL Query selalu dijalankan dalam transaksi `READ ONLY` di level database, apa pun mode yang dipilih (`auto`/`tx`).

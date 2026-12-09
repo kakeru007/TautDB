@@ -126,8 +126,23 @@ window.HELP_EN_HTML = `
 <p>Open <b>Migration</b> → <a data-view-link="dump">Export / Import</a> to stream consistent read-only SQL dumps (plain or gzipped) with embedded TautDB table checksum headers, preview external dumps before running, flag risky statements (<code>DROP</code>/<code>TRUNCATE</code>), and verify restored tables on import.</p>
 </section>
 
+<section data-help="erd">
+<h2>12. ERD Diagram</h2>
+<p>Open <b>Tools</b> → <a data-view-link="erd">ERD Diagram</a>, or right-click a database in the explorer → <b>View ERD Diagram</b> (right-click a table → <b>Show in ERD Diagram</b> highlights that table). Works with MariaDB, MySQL, PostgreSQL (per schema), and SQLite. It reads structure only; table data is never read or changed.</p>
+<ol>
+  <li>Pick a connection &amp; database. All tables, columns, primary keys, and foreign keys are read at once and laid out automatically: parent tables on the left, child tables on the right, unrelated tables below.</li>
+  <li>Line notation: two bars at the parent end (<i>exactly one</i>), a crow's foot at the child end (<i>many</i>). A dashed line with a circle means the FK column is nullable (optional relation). <b>PK</b> and <b>FK</b> badges precede column names; hover a column or line for details (FK target, <code>ON DELETE</code>/<code>ON UPDATE</code>).</li>
+  <li><b>Click</b> a table to highlight its relations (other tables are dimmed); click the background to clear. <b>Double-click</b> opens its structure in the Designer; right-click for more (focus, view data, open in SQL Query).</li>
+  <li>Drag the background or scroll to pan; <kbd>⌘</kbd>/<kbd>Ctrl</kbd> + scroll (or trackpad pinch) to zoom. With the diagram focused: <kbd>+</kbd>/<kbd>−</kbd> zoom, <kbd>0</kbd> fit all, arrow keys pan, <kbd>Esc</kbd> clears the highlight.</li>
+  <li>Drag tables to arrange them; positions are saved per connection &amp; database. <b>Re-arrange</b> returns to the automatic layout.</li>
+  <li><b>Find table</b> marks matching tables; <kbd>Enter</kbd> focuses the first match and its relations. <b>Key columns only</b> hides non-PK/FK columns; <b>Show views</b> includes views (dashed border, no relations).</li>
+  <li><b>Export SVG…</b> saves the diagram (current positions, active theme colors) as an <code>.svg</code> file you can open in a browser or insert into documents. Existing files are only replaced after confirmation.</li>
+</ol>
+<div class="callout">💡 Relations to tables in another database (MariaDB/MySQL) are not drawn as lines; their count appears in the bottom status, and the FK column keeps its <b>FK</b> badge with the target in the tooltip. Tables with more than 30 columns are condensed (key columns are always shown).</div>
+</section>
+
 <section data-help="verifikasi">
-<h2>12. Checksum Verification Badges</h2>
+<h2>13. Checksum Verification Badges</h2>
 <table class="doc">
 <tr><th>Badge</th><th>Meaning</th></tr>
 <tr><td><span class="badge ok">Verified identical</span></td><td>Row count plus every per-column and per-row CRC32 checksum matched 100%.</td></tr>
@@ -137,7 +152,7 @@ window.HELP_EN_HTML = `
 </section>
 
 <section data-help="keamanan">
-<h2>13. Data Safety Guarantees</h2>
+<h2>14. Data Safety Guarantees</h2>
 <ul>
   <li>Source snapshots run in <code>READ ONLY</code> transactions with UTC session timezone.</li>
   <li>Strict SQL mode rejects silent truncation; atomic mode rolls back entire batches on any error.</li>
@@ -147,12 +162,12 @@ window.HELP_EN_HTML = `
 </section>
 
 <section data-help="laporan">
-<h2>14. Audit Reports</h2>
+<h2>15. Audit Reports</h2>
 <p>Every Audit, Clone, Merge, Transfer, Pipeline, Export, and Import saves a detailed JSON report in <code>~/Library/Application Support/TautDB/reports/</code> (viewable anytime via <kbd>⌘8</kbd>).</p>
 </section>
 
 <section data-help="masalah">
-<h2>15. Troubleshooting</h2>
+<h2>16. Troubleshooting</h2>
 <table class="doc">
 <tr><th>Message / Symptom</th><th>Cause &amp; Fix</th></tr>
 <tr><td><code>No route to host (os error 65)</code></td><td>Enable <b>TautDB</b> under macOS <i>System Settings → Privacy &amp; Security → Local Network</i>.</td></tr>
@@ -163,7 +178,7 @@ window.HELP_EN_HTML = `
 </section>
 
 <section data-help="pintasan">
-<h2>16. Keyboard Shortcuts</h2>
+<h2>17. Keyboard Shortcuts</h2>
 <table class="doc">
 <tr><td><kbd>⌘B</kbd></td><td>Toggle Database Explorer sidebar</td></tr>
 <tr><td><kbd>⌘K</kbd></td><td>Open Command Palette (jump to views, tables, connections, saved mappings)</td></tr>

@@ -348,7 +348,7 @@ function checklist(el, items, { placeholder = null, emptyText = null, selected =
 /* ------------------------------------------------------------- Navigasi */
 let currentView = 'home';
 // Urutan = pintasan ⌘1…⌘9; view sesudah indeks 9 tidak punya pintasan angka.
-const VIEWS = ['home', 'conn', 'designer', 'query', 'audit', 'clone', 'transfer', 'reports', 'help', 'settings', 'merge', 'dump', 'maps', 'pipeline', 'find', 'tabular', 'diff', 'monitor'];
+const VIEWS = ['home', 'conn', 'designer', 'query', 'audit', 'clone', 'transfer', 'reports', 'help', 'settings', 'merge', 'dump', 'maps', 'pipeline', 'find', 'tabular', 'diff', 'monitor', 'erd'];
 
 async function go(view) {
   if (view === currentView) return;
@@ -369,6 +369,7 @@ async function go(view) {
   if (view === 'tabular') tabularEnter().catch(fail);
   if (view === 'diff') diffEnter().catch(fail);
   if (view === 'monitor') monEnter().catch(fail);
+  if (view === 'erd') erdEnter().catch(fail);
   if (view === 'designer') dsEnter().catch(fail);
   if (view === 'query') qEnter().catch(fail);
   if (view === 'transfer') { trSyncSideLabels(); trLoadSavedList().catch(fail); }
@@ -8672,6 +8673,7 @@ $('ds-tables').addEventListener('contextmenu', (e) => {
     { label: L('Lihat Data', 'View Data'), run: () => { ds.tab = 'data'; return dsOpenTable(t); } },
     { label: L('Lihat DDL', 'View DDL'), run: () => { ds.tab = 'ddl'; return dsOpenTable(t); } },
     { label: L('Buka di SQL Query (SELECT 100)', 'Open in SQL Query (SELECT 100)'), run: () => qOpenWith(ds.conn, ds.db, `SELECT * FROM ${qidFor(t, ds.conn)} LIMIT 100;`) },
+    { label: L('Lihat di Diagram ERD', 'Show in ERD Diagram'), run: () => erdOpen(ds.conn, ds.db, t) },
     '-',
     { label: L('Jadikan Sumber Transfer Kustom', 'Set as Custom Transfer Source'), run: async () => { await go('transfer'); await trSelectSide('src', ds.conn, ds.db, t); await trLoadCols(); } },
     { label: L('Jadikan Tujuan Transfer Kustom', 'Set as Custom Transfer Target'), run: async () => { await go('transfer'); await trSelectSide('tgt', ds.conn, ds.db, t); await trLoadCols(); } },
@@ -8691,6 +8693,7 @@ $('ds-dbs').addEventListener('contextmenu', (e) => {
   const items = [
     { label: L('Buka', 'Open'), run: () => dsSelectDb(db) },
     { label: L('Buka di SQL Query', 'Open in SQL Query'), run: async () => { await go('query'); await qSetConnDb(ds.conn, db); } },
+    { label: L('Lihat Diagram ERD', 'View ERD Diagram'), run: () => erdOpen(ds.conn, db) },
     ...(mysql ? [
       { label: L('Cari di Database ini…', 'Find in this Database…'), run: () => findOpenDb(ds.conn, db) },
       { label: L('Bandingkan Skema…', 'Compare Schema…'), run: () => diffOpenSrc(ds.conn, db) },
@@ -8717,6 +8720,7 @@ const getCmdkViews = () => [
   ['pipeline', L('Batch Pipeline', 'Batch Pipeline'), L('Jalankan banyak pemetaan tersimpan berurutan', 'Run multiple saved mappings sequentially'), ''],
   ['dump', L('Export / Import Database', 'Export / Import Database'), L('Cadangkan & muat file .sql / .sql.gz', 'Back up & load .sql / .sql.gz files'), ''],
   ['find', L('Cari di Database', 'Find in Database'), L('Cari teks/kolom lintas tabel dalam 1 database', 'Search text/columns across tables in one database'), ''],
+  ['erd', L('Diagram ERD', 'ERD Diagram'), L('Pratinjau tabel & relasi foreign key satu database', 'Preview tables & foreign key relations of a database'), ''],
   ['tabular', L('Export / Import CSV & Excel', 'Export / Import CSV & Excel'), L('Ekspor & impor file .csv dan .xlsx', 'Export & import .csv and .xlsx files'), ''],
   ['diff', L('Bandingkan Skema', 'Compare Schema'), L('Structure Sync: bandingkan & sinkronkan DDL antar database', 'Structure Sync: compare & synchronize DDL between databases'), ''],
   ['monitor', L('Monitor Server', 'Server Monitor'), L('Lihat proses aktif (SHOW PROCESSLIST) & hentikan query lambat', 'View active processes (SHOW PROCESSLIST) & stop slow queries'), ''],

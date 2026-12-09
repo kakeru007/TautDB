@@ -29,6 +29,7 @@ Most lightweight GUIs stop at ad-hoc queries, while bulk migration tools silentl
   - Side-by-side **LTS Target Provisioner** supporting **Docker** (auto-detecting **Kiri**, OrbStack, Rancher Desktop, and Docker Desktop), **Podman**, and **Native OS** (`apt` / `dnf` / Homebrew), with selectable **Named Volume**, **Bind Mount (Host Folder)** via native folder picker, or **Ephemeral** storage — plus **1-click upgrade workflow shortcuts** across Provision → Audit → Clone → Schema Diff.
   - Multi-tab **SQL Editor** with schema autocomplete (`⌃Space`), **SQL Formatter** (`⇧⌘F`), multi-statement & `DELIMITER` support.
   - Inline **Data Grid Editor** with old-value optimistic concurrency checks + **Value / JSON Inspector** drawer — in SQL Query results and in the DB Designer **Data tab**, with optional manual transactions (**Start Transaction → Commit / Rollback**).
+  - **ERD Diagram preview** for all 4 engines: auto-layout by FK dependency, crow's foot notation (dashed = nullable FK), click-to-highlight relations, drag & saved positions, keys-only view, and **SVG export**.
   - Instant **Bilingual UI (`EN | ID`)** and **2-bar progress overlay** (overall + per-table progress, step pills, live stopwatch, and server heartbeat).
 
 ---
@@ -45,6 +46,7 @@ TautDB supports 4 engines natively and is transparent about which features are c
 | **Multi-Tab SQL Query, Autocomplete & Formatter (`⇧⌘F`)** | ✅ | ✅ | ✅ | ✅ | Safe **Read-Only**, manual **Transaction**, or **Auto-Commit** modes. |
 | **Custom Transfer & Batch Pipelines (6-Way Cross-Engine)** | ✅ | ✅ | ✅ | ✅ | `1:1`, multi-column concat, SQL expressions, `LEFT JOIN`, 1–2 hop **Lookup**, **ValueMap**, **First-Filled**, transforms (`0000-00-00 → NULL`, bool text → `1/0`), `INSERT` / `INSERT IGNORE` / `UPSERT`, canonical CRC32 verification. |
 | **CSV & Excel (`.xlsx`) Export / Import** | ✅ | ✅ | ✅ | ✅ | Column mapping import & streaming export. |
+| **ERD Diagram Preview & SVG Export** | ✅ | ✅ | ✅ | ✅ | Read-only metadata (tables, PK, FK incl. composite & self-references); PostgreSQL per schema. |
 | **Side-by-Side LTS Target Provisioner** | ✅ | ✅ | ✅ | — | Docker (Kiri/OrbStack/Docker Desktop), Podman & Native OS; Named Volume, Bind Mount & Ephemeral storage + EOL/LTS catalog. |
 | **Upgrade Readiness Audit** | ✅ | ✅ | ❌ | ❌ | Detects MyISAM/Aria, `0000-00-00` dates, missing PKs, reserved words, orphan `DEFINER`s, legacy charsets, and version downgrade checks. |
 | **Full Database Clone (Upgrade) & Multi-DB Merge (Prefix)** | ✅ | ✅ | ❌ | ❌ | `MariaDB ↔ MySQL`: DDL adaptation (`MyISAM → InnoDB`, `AUTO_INCREMENT` key auto-fix for Error `1075`, `utf8mb4`, `ROW_FORMAT=DYNAMIC`), atomic table copy, deferred Foreign Keys, and views/routines/triggers/events (`DISABLED`). |
@@ -174,6 +176,7 @@ PLAYWRIGHT_CORE=/path/to/node_modules/playwright-core CHROME_PATH=/path/to/chrom
 - `audit.rs` & `lifecycle.rs` — Upgrade compatibility scanner & LTS/EOL catalog (`endoflife.date` + offline fallback).
 - `provision.rs` — Side-by-side LTS staging generator & container manager across Docker (Kiri/OrbStack/Docker Desktop), Podman, and Native OS with Named Volume, Bind Mount, and Ephemeral storage modes.
 - `query.rs`, `grid.rs`, `designer.rs`, `objects.rs`, `objcopy.rs` — SQL editor/execution, safe inline grid edits, visual table designer, views/routines/triggers/events.
+- `erd.rs` — ERD diagram metadata (tables, columns, PK, FK for all 4 engines in bulk queries) and SVG export.
 - `diff.rs`, `find.rs`, `monitor.rs`, `dump.rs`, `tabular.rs`, `pipeline.rs`, `serverinfo.rs` — Schema diff/sync, cross-table search, process monitor, `.sql`/`.sql.gz` dump/import, CSV/Excel `.xlsx`, and batch pipelines.
 
 ---
