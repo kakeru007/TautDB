@@ -402,7 +402,7 @@ fn it_pg_clone_functions_triggers_types() {
     s.batch_execute("DROP SCHEMA cl_src CASCADE").unwrap();
 }
 
-/// Fungsi yang tidak bisa dibuat (bergantung pada tipe composite yang belum disalin) dilaporkan gagal,
+/// Fungsi yang tidak bisa dibuat (bergantung pada tipe dasar buatan yang tidak bisa disalin) dilaporkan gagal,
 /// tanpa menghentikan tabel, fungsi lain, atau trigger.
 #[test]
 fn it_pg_clone_function_failure_is_isolated() {
@@ -418,8 +418,11 @@ fn it_pg_clone_function_failure_is_isolated() {
     t.batch_execute("DROP SCHEMA IF EXISTS cl_tgt CASCADE").unwrap();
     s.batch_execute(
         "DROP SCHEMA IF EXISTS cl_src CASCADE; CREATE SCHEMA cl_src;
-         CREATE TYPE cl_src.pair AS (a int, b int);
-         CREATE FUNCTION cl_src.f_pair() RETURNS cl_src.pair LANGUAGE sql AS 'SELECT 1, 2';
+         CREATE TYPE cl_src.mybase;
+         CREATE FUNCTION cl_src.mybase_in(cstring) RETURNS cl_src.mybase LANGUAGE internal IMMUTABLE STRICT AS 'int4in';
+         CREATE FUNCTION cl_src.mybase_out(cl_src.mybase) RETURNS cstring LANGUAGE internal IMMUTABLE STRICT AS 'int4out';
+         CREATE TYPE cl_src.mybase (INPUT = cl_src.mybase_in, OUTPUT = cl_src.mybase_out, LIKE = int4);
+         CREATE FUNCTION cl_src.f_pair() RETURNS cl_src.mybase LANGUAGE sql AS 'SELECT NULL::cl_src.mybase';
          CREATE FUNCTION cl_src.f_ok() RETURNS int LANGUAGE sql AS 'SELECT 7';
          CREATE TABLE cl_src.t1 (id int PRIMARY KEY, v text);
          INSERT INTO cl_src.t1 VALUES (1, 'a');
@@ -433,8 +436,214 @@ fn it_pg_clone_function_failure_is_isolated() {
     assert_eq!((st("f_ok"), st("tg"), st("t1.trg")), ("ok".into(), "ok".into(), "ok".into()), "{:?}", rep.objects);
     assert!(rep.tables.iter().all(|t| t.status == "ok"), "{:?}", rep.tables);
     assert!(!rep.ok, "kegagalan objek harus tampak di ringkasan");
-    assert!(rep.issues.iter().any(|i| i.object == "tipe composite/range"), "{:?}", rep.issues);
+    assert!(rep.issues.iter().any(|i| i.object == "tipe dasar"), "{:?}", rep.issues);
     assert_eq!(scalar(&tgt, "SELECT cl_tgt.f_ok()::text"), "7");
     t.batch_execute("DROP SCHEMA cl_tgt CASCADE").unwrap();
     s.batch_execute("DROP SCHEMA cl_src CASCADE").unwrap();
+}
+
+/// Tipe composite/range dan sequence mandiri ikut Clone: kolom bertipe tsb, DEFAULT nextval(seq), posisi sequence.
+#[test]
+fn it_pg_clone_composite_range_standalone_sequence() {
+    let (Some(src), Some(tgt)) = (cfg("cl_src", "ADS_PG", "ADS_PG"), cfg("cl_tgt", "ADS_PG_TGT", "ADS_PG")) else { return };
+    {
+        let mut reg = TEST_CONNS.lock().unwrap_or_else(|e| e.into_inner());
+        reg.retain(|c| c.id != "cl_src" && c.id != "cl_tgt");
+        reg.push(src.clone());
+        reg.push(tgt.clone());
+    }
+    let mut s = pg::connect(&src).unwrap();
+    let mut t = pg::connect(&tgt).unwrap();
+    t.batch_execute("DROP SCHEMA IF EXISTS cl_tgt CASCADE").unwrap();
+    s.batch_execute(
+        r#"DROP SCHEMA IF EXISTS cl_src CASCADE; CREATE SCHEMA cl_src; SET search_path = cl_src, public;
+         CREATE TYPE mood AS ENUM ('a', 'b');
+         CREATE TYPE alamat AS (jalan text, no int, suasana mood);
+         CREATE TYPE frange AS RANGE (subtype = float8, subtype_diff = float8mi);
+         CREATE SEQUENCE kode_seq AS bigint START WITH 100 INCREMENT BY 10 MAXVALUE 100000 CYCLE;
+         CREATE SEQUENCE belum_seq START WITH 7;
+         SELECT nextval('kode_seq'), nextval('kode_seq');
+         CREATE TABLE lokasi (
+           id serial PRIMARY KEY, kode bigint NOT NULL DEFAULT nextval('kode_seq'), alamat alamat, jarak frange, hari daterange, daftar alamat[]);
+         INSERT INTO lokasi (alamat, jarak, hari, daftar) VALUES
+           (ROW('Jl. A; "B"', 5, 'b'), '[1.5,2.5)', '[2024-01-01,2024-02-01)', ARRAY[ROW('x', 1, 'a')::alamat]),
+           (NULL, NULL, 'empty', NULL), (ROW(NULL, NULL, NULL), '(,3]', NULL, '{}');
+         RESET search_path;"#,
+    )
+    .unwrap();
+    let rep = clone::run(&spec("skip", false), "clone", &|_p| {});
+    let tm: Vec<String> = rep.tables.iter().map(|t| format!("{}:{}:{}:{}", t.table, t.status, t.verdict, t.message)).collect();
+    let om: Vec<String> = rep.objects.iter().map(|o| format!("{}:{}:{}:{}", o.verdict, o.table, o.status, o.message)).collect();
+    assert!(rep.ok, "{} | {tm:?} | {om:?} | {:?}", rep.summary, rep.issues.iter().map(|i| &i.message).collect::<Vec<_>>());
+    let n = |k: &str| rep.objects.iter().filter(|o| o.verdict == k && o.status == "ok").count();
+    assert_eq!((n("ENUM"), n("COMPOSITE"), n("RANGE"), n("SEQUENCE")), (1, 1, 1, 2), "{om:?}");
+    assert!(rep.tables.iter().all(|t| t.verdict == "TERVERIFIKASI"), "{tm:?}");
+    assert!(
+        !rep.issues.iter().any(|i| i.category == "tidak_disalin" && (i.object == "sequence mandiri" || i.object == "tipe composite/range")),
+        "{:?}",
+        rep.issues
+    );
+    // Isi identik (komposit, range, array komposit, NULL).
+    let q = |sc: &str| format!("SELECT count(*)::text || ':' || md5(string_agg(x::text, '|' ORDER BY id)) FROM {sc}.lokasi x");
+    assert_eq!(scalar(&src, &q("cl_src")), scalar(&tgt, &q("cl_tgt")));
+    // Sequence mandiri: opsi sama, posisi dilanjutkan (sumber sudah memberi 100, 110, dan 3 baris tabel 120/130/140 → berikutnya 150); belum terpakai mulai dari 7.
+    let opts = |c: &ConnConfig, sc: &str, sq: &str| {
+        scalar(c, &format!("SELECT s.seqincrement || ',' || s.seqmin || ',' || s.seqmax || ',' || s.seqstart || ',' || s.seqcycle || ',' || s.seqtypid::regtype FROM pg_sequence s WHERE s.seqrelid = '{sc}.{sq}'::regclass"))
+    };
+    assert_eq!(opts(&src, "cl_src", "kode_seq"), opts(&tgt, "cl_tgt", "kode_seq"));
+    assert_eq!(scalar(&tgt, "SELECT nextval('cl_tgt.kode_seq')::text"), "150");
+    assert_eq!(scalar(&tgt, "SELECT nextval('cl_tgt.belum_seq')::text"), "7");
+    // DEFAULT memakai sequence mandiri tujuan, bukan sumber.
+    assert_eq!(scalar(&tgt, "INSERT INTO cl_tgt.lokasi (hari) VALUES ('empty') RETURNING kode::text"), "160");
+    assert_eq!(scalar(&src, "SELECT nextval('cl_src.kode_seq')::text"), "150");
+    t.batch_execute("DROP SCHEMA cl_tgt CASCADE").unwrap();
+    s.batch_execute("DROP SCHEMA cl_src CASCADE").unwrap();
+}
+
+/// Tabel berpartisi (range + sub-partisi list + hash + default) ikut Clone dengan struktur, data, dan index per partisi.
+#[test]
+fn it_pg_clone_partitioned_tables() {
+    let (Some(src), Some(tgt)) = (cfg("cl_src", "ADS_PG", "ADS_PG"), cfg("cl_tgt", "ADS_PG_TGT", "ADS_PG")) else { return };
+    {
+        let mut reg = TEST_CONNS.lock().unwrap_or_else(|e| e.into_inner());
+        reg.retain(|c| c.id != "cl_src" && c.id != "cl_tgt");
+        reg.push(src.clone());
+        reg.push(tgt.clone());
+    }
+    let mut s = pg::connect(&src).unwrap();
+    let mut t = pg::connect(&tgt).unwrap();
+    t.batch_execute("DROP SCHEMA IF EXISTS cl_tgt CASCADE").unwrap();
+    s.batch_execute(
+        r#"DROP SCHEMA IF EXISTS cl_src CASCADE; CREATE SCHEMA cl_src; SET search_path = cl_src, public;
+         CREATE TABLE toko (id int PRIMARY KEY, nama text);
+         CREATE TABLE jual (
+           id int GENERATED BY DEFAULT AS IDENTITY, tgl date NOT NULL, wilayah text NOT NULL, toko_id int REFERENCES toko(id), jumlah numeric(10,2),
+           PRIMARY KEY (id, tgl, wilayah)) PARTITION BY RANGE (tgl);
+         CREATE TABLE jual_2023 PARTITION OF jual FOR VALUES FROM ('2023-01-01') TO ('2024-01-01');
+         CREATE TABLE jual_2024 PARTITION OF jual FOR VALUES FROM ('2024-01-01') TO ('2025-01-01') PARTITION BY LIST (wilayah);
+         CREATE TABLE jual_2024_jkt PARTITION OF jual_2024 FOR VALUES IN ('jkt');
+         CREATE TABLE jual_2024_lain PARTITION OF jual_2024 DEFAULT;
+         CREATE TABLE jual_lama PARTITION OF jual DEFAULT;
+         CREATE INDEX idx_jual_wil ON jual (wilayah);
+         CREATE INDEX idx_jual_2023_khusus ON jual_2023 (jumlah) WHERE jumlah > 100;
+         CREATE TABLE hasan (k int, v text) PARTITION BY HASH (k);
+         CREATE TABLE hasan_0 PARTITION OF hasan FOR VALUES WITH (MODULUS 2, REMAINDER 0);
+         CREATE TABLE hasan_1 PARTITION OF hasan FOR VALUES WITH (MODULUS 2, REMAINDER 1);
+         CREATE TABLE log (id serial PRIMARY KEY, msg text);
+         CREATE FUNCTION tg() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN EXECUTE format('INSERT INTO %I.log (msg) VALUES (''ins'')', TG_TABLE_SCHEMA); RETURN NEW; END $$;
+         CREATE TRIGGER trg_j AFTER INSERT ON jual FOR EACH ROW EXECUTE FUNCTION tg();
+         INSERT INTO toko SELECT g, 'T' || g FROM generate_series(1, 5) g;
+         INSERT INTO jual (tgl, wilayah, toko_id, jumlah)
+           SELECT date '2022-06-01' + (g * 7), CASE WHEN g % 3 = 0 THEN 'jkt' WHEN g % 3 = 1 THEN 'bdg' ELSE 'sby' END, 1 + g % 5, g * 1.5 FROM generate_series(1, 300) g;
+         INSERT INTO hasan SELECT g, 'v' || g FROM generate_series(1, 50) g;
+         RESET search_path;"#,
+    )
+    .unwrap();
+    let rep = clone::run(&spec("skip", false), "clone", &|_p| {});
+    let tm: Vec<String> = rep.tables.iter().map(|t| format!("{}:{}:{}:{}", t.table, t.status, t.verdict, t.message)).collect();
+    assert!(rep.ok, "{} | {tm:?} | {:?}", rep.summary, rep.issues.iter().map(|i| &i.message).collect::<Vec<_>>());
+    assert!(rep.tables.iter().all(|t| t.status == "ok" && t.verdict == "TERVERIFIKASI"), "{tm:?}");
+    assert_eq!(rep.tables.len(), 4, "toko, jual, hasan, log: {tm:?}");
+    assert!(!rep.issues.iter().any(|i| i.object == "tabel partisi"), "{:?}", rep.issues);
+    // Struktur partisi identik: relkind, kunci, batas tiap partisi, hubungan induk-anak.
+    let tree = |c: &ConnConfig, sc: &str| {
+        scalar(c, &format!(
+            "SELECT string_agg(c.relname || ':' || c.relkind::text || ':' || coalesce(pg_get_partkeydef(c.oid), '-') || ':' || coalesce(pg_get_expr(c.relpartbound, c.oid), '-') || ':' || coalesce(p.relname, '-'), E'\\n' ORDER BY c.relname)
+             FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace LEFT JOIN pg_inherits i ON i.inhrelid = c.oid LEFT JOIN pg_class p ON p.oid = i.inhparent
+             WHERE n.nspname = '{sc}' AND c.relkind IN ('r', 'p')"))
+    };
+    assert_eq!(tree(&src, "cl_src"), tree(&tgt, "cl_tgt"));
+    assert!(tree(&tgt, "cl_tgt").contains("jual:p:RANGE (tgl)"), "{}", tree(&tgt, "cl_tgt"));
+    // Isi identik; baris tersebar di partisi yang sama.
+    for tb in ["toko", "jual", "hasan", "jual_2023", "jual_2024_jkt", "jual_lama", "hasan_1"] {
+        let q = |sc: &str| format!("SELECT count(*)::text || ':' || md5(string_agg(x::text, '|' ORDER BY x::text)) FROM {sc}.{tb} x");
+        assert_eq!(scalar(&src, &q("cl_src")), scalar(&tgt, &q("cl_tgt")), "isi {tb}");
+    }
+    // Index: induk (turun ke tiap partisi) dan index khusus satu partisi.
+    let idx = |c: &ConnConfig, sc: &str| {
+        scalar(c, &format!("SELECT string_agg(replace(indexdef, '{sc}.', ''), E'\\n' ORDER BY indexname) FROM pg_indexes WHERE schemaname = '{sc}' AND tablename LIKE 'jual%'"))
+    };
+    assert_eq!(idx(&src, "cl_src"), idx(&tgt, "cl_tgt"));
+    assert!(idx(&tgt, "cl_tgt").contains("idx_jual_2023_khusus"), "{}", idx(&tgt, "cl_tgt"));
+    // FK dari tabel berpartisi, trigger pada induk, identity berlanjut, INSERT diarahkan ke partisi yang benar.
+    assert_eq!(scalar(&tgt, "SELECT count(*)::text FROM pg_constraint WHERE conrelid = 'cl_tgt.jual'::regclass AND contype = 'f'"), "1");
+    assert_eq!(scalar(&tgt, "INSERT INTO cl_tgt.jual (tgl, wilayah, toko_id) VALUES ('2024-05-05', 'jkt', 1) RETURNING id::text"), "301");
+    assert_eq!(scalar(&tgt, "SELECT count(*)::text FROM cl_tgt.jual_2024_jkt WHERE id = 301"), "1");
+    assert_eq!(scalar(&tgt, "SELECT count(*)::text FROM cl_tgt.log"), "301", "trigger induk menyala (300 dari sumber + 1 baru)");
+    // FK aktif (dijalankan setelah uji identity: insert gagal pun memakai satu nomor).
+    assert!(t.batch_execute("INSERT INTO cl_tgt.jual (tgl, wilayah, toko_id) VALUES ('2023-05-05', 'x', 99)").is_err(), "FK aktif");
+    // Jalankan ulang: dilewati, tanpa membuat partisi ganda.
+    let rep2 = clone::run(&spec("skip", false), "clone", &|_p| {});
+    assert!(
+        rep2.tables.iter().all(|t| t.status == "dilewati"),
+        "{:?}",
+        rep2.tables.iter().map(|t| (&t.table, &t.status, &t.message)).collect::<Vec<_>>()
+    );
+    t.batch_execute("DROP SCHEMA cl_tgt CASCADE").unwrap();
+    s.batch_execute("DROP SCHEMA cl_src CASCADE").unwrap();
+}
+
+/// Hak akses (GRANT) ikut Clone: schema, tabel, kolom, sequence, fungsi, tipe, PUBLIC, WITH GRANT OPTION; role yang tidak ada di tujuan dilewati.
+#[test]
+fn it_pg_clone_grants() {
+    let (Some(src), Some(tgt)) = (cfg("cl_src", "ADS_PG", "ADS_PG"), cfg("cl_tgt", "ADS_PG_TGT", "ADS_PG")) else { return };
+    {
+        let mut reg = TEST_CONNS.lock().unwrap_or_else(|e| e.into_inner());
+        reg.retain(|c| c.id != "cl_src" && c.id != "cl_tgt");
+        reg.push(src.clone());
+        reg.push(tgt.clone());
+    }
+    let mut s = pg::connect(&src).unwrap();
+    let mut t = pg::connect(&tgt).unwrap();
+    t.batch_execute("DROP SCHEMA IF EXISTS cl_tgt CASCADE").unwrap();
+    s.batch_execute("DROP SCHEMA IF EXISTS cl_src CASCADE").unwrap();
+    for c in [&mut s, &mut t] {
+        c.batch_execute(
+            "DO $$ BEGIN IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname='ads_reader') THEN CREATE ROLE ads_reader; END IF; END $$",
+        )
+        .unwrap();
+    }
+    s.batch_execute(
+        "DO $$ BEGIN IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname='ads_only_src') THEN CREATE ROLE ads_only_src; END IF; END $$",
+    )
+    .unwrap();
+    let same_server = std::env::var("ADS_PG").ok() == std::env::var("ADS_PG_TGT").ok() || std::env::var("ADS_PG_TGT").is_err();
+    if !same_server {
+        t.batch_execute("DROP ROLE IF EXISTS ads_only_src").unwrap();
+    }
+    s.batch_execute(
+        r#"CREATE SCHEMA cl_src; SET search_path = cl_src, public;
+         CREATE TYPE mood AS ENUM ('a', 'b');
+         CREATE TABLE barang (id serial PRIMARY KEY, nama text, rahasia text);
+         CREATE FUNCTION dua(x int) RETURNS int LANGUAGE sql AS 'SELECT x * 2';
+         REVOKE EXECUTE ON FUNCTION dua(int) FROM PUBLIC;
+         GRANT USAGE ON SCHEMA cl_src TO ads_reader;
+         GRANT SELECT, UPDATE ON barang TO ads_reader WITH GRANT OPTION;
+         GRANT SELECT (nama) ON barang TO ads_only_src;
+         GRANT SELECT ON barang TO PUBLIC;
+         GRANT USAGE ON SEQUENCE barang_id_seq TO ads_reader;
+         GRANT EXECUTE ON FUNCTION dua(int) TO ads_reader;
+         REVOKE USAGE ON TYPE mood FROM PUBLIC; GRANT USAGE ON TYPE mood TO ads_reader;
+         RESET search_path;"#,
+    )
+    .unwrap();
+    let rep = clone::run(&spec("skip", false), "clone", &|_p| {});
+    let om: Vec<String> = rep.objects.iter().map(|o| format!("{}:{}:{}:{}", o.verdict, o.table, o.status, o.message)).collect();
+    assert!(rep.ok, "{} | {om:?}", rep.summary);
+    let mut n = |q: &str| -> i64 { t.query_one(&format!("SELECT ({})::bigint", q), &[]).unwrap().get(0) };
+    assert_eq!(n("SELECT has_schema_privilege('ads_reader','cl_tgt','USAGE')::int"), 1, "{om:?}");
+    assert_eq!(n("SELECT has_table_privilege('ads_reader','cl_tgt.barang','SELECT')::int"), 1);
+    assert_eq!(n("SELECT has_table_privilege('ads_reader','cl_tgt.barang','UPDATE')::int"), 1);
+    assert_eq!(n("SELECT has_table_privilege('ads_reader','cl_tgt.barang','DELETE')::int"), 0);
+    assert_eq!(n("SELECT count(*) FROM information_schema.table_privileges WHERE table_schema='cl_tgt' AND table_name='barang' AND grantee='ads_reader' AND is_grantable='YES'"), 2);
+    assert_eq!(n("SELECT count(*) FROM information_schema.table_privileges WHERE table_schema='cl_tgt' AND table_name='barang' AND grantee='PUBLIC' AND privilege_type='SELECT'"), 1);
+    assert_eq!(n("SELECT has_sequence_privilege('ads_reader','cl_tgt.barang_id_seq','USAGE')::int"), 1);
+    assert_eq!(n("SELECT has_function_privilege('ads_reader','cl_tgt.dua(int)','EXECUTE')::int"), 1);
+    assert_eq!(n("SELECT has_type_privilege('ads_reader','cl_tgt.mood','USAGE')::int"), 1);
+    // Role yang tidak ada di tujuan dilewati dengan catatan, bukan membuat Clone gagal.
+    assert!(
+        same_server || rep.objects.iter().any(|o| o.verdict == "GRANT" && o.status == "dilewati" && o.message.contains("ads_only_src")),
+        "{om:?}"
+    );
+    assert_eq!(rep.objects.iter().filter(|o| o.verdict == "GRANT" && o.status == "gagal").count(), 0, "{om:?}");
 }

@@ -15,7 +15,7 @@
 //!   bersarang, `BEGIN ATOMIC`, dan blok `COPY … FROM stdin` (file `pg_dump` standar) dikenali.
 //! - Dengan "berhenti di error pertama" (default) seluruh import berjalan dalam SATU transaksi: gagal = ROLLBACK,
 //!   tidak ada yang berubah. Dengan "lanjutkan" tiap statement berdiri sendiri (tidak atomik).
-//! - Owner, GRANT/REVOKE, `CREATE/DROP DATABASE`, dan perintah transaksi dilewati. Statement berisiko (DROP,
+//! - Hak akses ditulis sebagai blok DO yang hanya berlaku bila rolenya ada di tujuan. Owner, GRANT/REVOKE mentah, `CREATE/DROP DATABASE`, dan perintah transaksi dilewati. Statement berisiko (DROP,
 //!   TRUNCATE, DELETE tanpa WHERE, …) hanya dijalankan dengan `confirm_destructive`.
 
 use crate::clone::TableResult;
@@ -177,7 +177,7 @@ pub(crate) fn export_inner(
     let all: Vec<(String, u64)> = src
         .query(
             "SELECT c.relname::text, GREATEST(c.reltuples::bigint, 0) FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace \
-             WHERE n.nspname = $1 AND c.relkind = 'r' AND NOT c.relispartition ORDER BY c.relname",
+             WHERE n.nspname = $1 AND c.relkind IN ('r', 'p') AND NOT c.relispartition ORDER BY c.relname",
             &[&spec.db],
         )
         .map_err(pg::pg_err)?
@@ -246,8 +246,21 @@ pub(crate) fn export_inner(
     if spec.structure {
         let types = objs::types_items(&mut src, &spec.db, PLACEHOLDER)?;
         if !types.is_empty() {
-            out.w("--\n-- Tipe enum/domain\n--\n")?;
+            out.w("--\n-- Tipe (enum/domain/composite/range)\n--\n")?;
             for it in &types {
+                let sql = unqualify(&it.sql);
+                out.stmt(&sql)?;
+                rep.objects.push(obj_ok(it.kind, &it.name, &sql, ""));
+            }
+            out.w("\n")?;
+        }
+    }
+    // Sequence mandiri (DEFAULT nextval(...) memakainya).
+    if spec.structure {
+        let seqs = objs::sequences_items(&mut src, &spec.db, PLACEHOLDER)?;
+        if !seqs.is_empty() {
+            out.w("--\n-- Sequence mandiri\n--\n")?;
+            for it in &seqs {
                 let sql = unqualify(&it.sql);
                 out.stmt(&sql)?;
                 rep.objects.push(obj_ok(it.kind, &it.name, &sql, ""));
@@ -297,8 +310,19 @@ pub(crate) fn export_inner(
         let (design, notes) = clone_pg::copy_design(&mut src, &spec.db, t)?;
         let ex = clone_pg::extras(&mut src, &spec.db, t, PLACEHOLDER)?;
         let seqs = clone_pg::seq_infos(&mut src, &spec.db, t)?;
+        let mut parts: Vec<String> = Vec::new();
         if spec.structure {
-            let plan = designer_pg::plan_create_opts(PLACEHOLDER, &design, true).map_err(|e| format!("Tabel \"{t}\": {e}"))?;
+            let mut plan = designer_pg::plan_create_opts(PLACEHOLDER, &design, true).map_err(|e| format!("Tabel \"{t}\": {e}"))?;
+            // Tabel berpartisi: induk dengan PARTITION BY, lalu pohon partisinya (data ditulis dari induk).
+            if let Some(key) = clone_pg::partition_key(&mut src, &spec.db, t)? {
+                plan.statements[0].push_str(&format!(" PARTITION BY {key}"));
+                let tree = clone_pg::partition_tree(&mut src, &spec.db, t, &|n| format!("\"{PLACEHOLDER}\".{}", qi(n)))?;
+                res.message.push_str(&format!("tabel berpartisi: {} partisi · ", tree.len()));
+                for (name, sql) in tree {
+                    parts.push(name);
+                    plan.statements.push(sql);
+                }
+            }
             let stmts: Vec<String> = plan.statements.iter().map(|s| unqualify(s)).collect();
             for st in &stmts {
                 out.stmt(st)?;
@@ -319,7 +343,7 @@ pub(crate) fn export_inner(
             let (rows, manifest) = export_table_data(&mut src, &mut out, &spec.db, t, &cols, *est, spec.verify, job, &label, progress)?;
             res.rows = rows;
             rep.rows += rows;
-            res.message = format!("{rows} baris");
+            res.message.push_str(&format!("{rows} baris"));
             if let Some(m) = manifest {
                 if m.rows != rows {
                     res.status = "peringatan".into();
@@ -331,7 +355,7 @@ pub(crate) fn export_inner(
                 out.w(&format!("{TAG_VERIFY}{}\n", serde_json::to_string(&m).map_err(|e| e.to_string())?))?;
             }
         } else {
-            res.message = "struktur saja".into();
+            res.message.push_str("struktur saja");
         }
         if spec.structure {
             for (name, def) in &ex.constraints {
@@ -339,6 +363,16 @@ pub(crate) fn export_inner(
             }
             for (_, def) in &ex.indexes {
                 out.stmt(&unqualify(def))?;
+            }
+            // Constraint/index yang hanya dimiliki satu partisi (bukan turunan induk).
+            for child in &parts {
+                let cex = clone_pg::extras(&mut src, &spec.db, child, PLACEHOLDER)?;
+                for (name, def) in &cex.constraints {
+                    out.stmt(&format!("ALTER TABLE {} ADD CONSTRAINT {} {def}", qi(child), qi(name)))?;
+                }
+                for (_, def) in &cex.indexes {
+                    out.stmt(&unqualify(def))?;
+                }
             }
         }
         // Posisi sequence: tidak lebih rendah dari sumber dan dari max(kolom)+1 (INSERT tanpa id tidak bentrok).
@@ -433,6 +467,26 @@ pub(crate) fn export_inner(
                 let sql = unqualify(&it.sql);
                 out.stmt(&sql)?;
                 rep.objects.push(obj_ok(it.kind, &it.name, &sql, ""));
+            }
+            out.w("\n")?;
+        }
+        // Hak akses: dibungkus DO agar hanya berlaku bila role-nya ada di server tujuan (import tidak gagal karena role).
+        let grants: Vec<_> =
+            objs::grant_items(&mut src, &spec.db, PLACEHOLDER)?.into_iter().filter(|g| !g.sql.contains(" ON SCHEMA ")).collect();
+        if !grants.is_empty() {
+            out.w("--\n-- Hak akses (hanya untuk role yang ada di server tujuan)\n--\n")?;
+            for g in &grants {
+                let sql = unqualify(&g.sql);
+                let stmt = match &g.role {
+                    Some(r) => format!(
+                        "DO $ads$ BEGIN IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = '{}') THEN EXECUTE {}; END IF; END $ads$",
+                        r.replace('\'', "''"),
+                        quote_literal(&sql)
+                    ),
+                    None => format!("DO $ads$ BEGIN EXECUTE {}; END $ads$", quote_literal(&sql)),
+                };
+                out.stmt(&stmt)?;
+                rep.objects.push(obj_ok("GRANT", &g.what, &sql, ""));
             }
             out.w("\n")?;
         }
@@ -878,6 +932,10 @@ fn head_words(stmt: &str, n: usize) -> Vec<String> {
         .take(n)
         .map(|w| w.to_uppercase())
         .collect()
+}
+
+fn quote_literal(s: &str) -> String {
+    format!("'{}'", s.replace('\'', "''"))
 }
 
 /// Statement yang dilewati saat import (mengarah ke objek di luar schema tujuan, atau di luar cakupan).

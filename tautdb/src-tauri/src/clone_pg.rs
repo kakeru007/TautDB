@@ -7,7 +7,7 @@
 //! Definisi constraint dan index diambil apa adanya dari server (`pg_get_constraintdef`, `pg_get_indexdef`),
 //! sehingga index non-btree/parsial/berekspresi, DEFERRABLE, dan CHECK ikut terbawa persis.
 //! Tipe enum/domain, fungsi/prosedur, dan trigger disalin lewat `clone_pg_objs`. Yang TIDAK disalin dilaporkan
-//! sebagai peringatan (agregat, tipe composite/range, sequence mandiri, tabel partisi, hak akses/owner).
+//! sebagai peringatan (agregat, tipe dasar buatan, large object, owner). Hak akses (GRANT) disalin untuk role yang ada di tujuan.
 
 use crate::clone::{emit_table_done, CloneReport, CloneSpec, TableResult};
 use crate::clone_pg_objs;
@@ -120,6 +120,42 @@ pub(crate) struct Extra {
     pub indexes: Vec<(String, String)>,
 }
 
+/// Kunci partisi (`RANGE (kolom)`, `LIST (…)`, `HASH (…)`) bila tabel adalah tabel induk berpartisi.
+pub(crate) fn partition_key(src: &mut Client, schema: &str, table: &str) -> Result<Option<String>, String> {
+    let fq = format!("{}.{}", qi(schema), qi(table));
+    let row = src.query_one("SELECT pg_get_partkeydef($1::text::regclass)", &[&fq]).map_err(pg::pg_err)?;
+    Ok(row.get(0))
+}
+
+/// Pernyataan `CREATE TABLE … PARTITION OF …` untuk seluruh pohon partisi di bawah `table` (induk dulu, lalu anaknya),
+/// beserta nama partisinya. `tq` menghasilkan nama tabel yang dikualifikasi untuk tujuan.
+pub(crate) fn partition_tree(
+    src: &mut Client,
+    schema: &str,
+    table: &str,
+    tq: &dyn Fn(&str) -> String,
+) -> Result<Vec<(String, String)>, String> {
+    let mut out = Vec::new();
+    let fq = format!("{}.{}", qi(schema), qi(table));
+    let rows = src
+        .query(
+            "SELECT c.relname::text, pg_get_expr(c.relpartbound, c.oid), pg_get_partkeydef(c.oid) FROM pg_inherits i \
+             JOIN pg_class c ON c.oid = i.inhrelid WHERE i.inhparent = $1::text::regclass AND c.relispartition ORDER BY c.oid",
+            &[&fq],
+        )
+        .map_err(pg::pg_err)?;
+    for r in rows {
+        let (name, bound, key): (String, String, Option<String>) = (r.get(0), r.get(1), r.get(2));
+        let mut sql = format!("CREATE TABLE {} PARTITION OF {} {bound}", tq(&name), tq(table));
+        if let Some(k) = key {
+            sql.push_str(&format!(" PARTITION BY {k}"));
+        }
+        out.push((name.clone(), sql));
+        out.extend(partition_tree(src, schema, &name, tq)?);
+    }
+    Ok(out)
+}
+
 /// Rancangan tabel sumber untuk disalin: hanya PRIMARY KEY lewat designer (unique/check/index/FK menyusul setelah data),
 /// kolom serial menjadi IDENTITY, `GENERATED ALWAYS` menjadi `BY DEFAULT`, default angka ditulis sebagai ekspresi.
 /// Mengembalikan rancangan dan catatan untuk laporan.
@@ -183,7 +219,7 @@ pub(crate) fn extras(src: &mut Client, schema: &str, table: &str, tgt_schema: &s
     let constraints = src
         .query(
             "SELECT conname::text, pg_get_constraintdef(oid, true) FROM pg_constraint \
-             WHERE conrelid = $1::text::regclass AND contype IN ('u', 'x', 'c') ORDER BY CASE contype WHEN 'u' THEN 0 WHEN 'x' THEN 1 ELSE 2 END, conname",
+             WHERE conrelid = $1::text::regclass AND conparentid = 0 AND contype IN ('u', 'x', 'c') ORDER BY CASE contype WHEN 'u' THEN 0 WHEN 'x' THEN 1 ELSE 2 END, conname",
             &[&fq],
         )
         .map_err(pg::pg_err)?
@@ -196,6 +232,7 @@ pub(crate) fn extras(src: &mut Client, schema: &str, table: &str, tgt_schema: &s
         .query(
             "SELECT i.indexrelid::regclass::text, pg_get_indexdef(i.indexrelid) FROM pg_index i \
              WHERE i.indrelid = $1::text::regclass AND NOT i.indisprimary \
+             AND NOT EXISTS (SELECT 1 FROM pg_inherits h WHERE h.inhrelid = i.indexrelid) \
              AND NOT EXISTS (SELECT 1 FROM pg_constraint k WHERE k.conindid = i.indexrelid AND k.contype IN ('p', 'u', 'x')) \
              ORDER BY i.indexrelid",
             &[&fq],
@@ -216,7 +253,7 @@ pub(crate) fn foreign_keys(src: &mut Client, schema: &str) -> Result<Vec<(String
         .query(
             "SELECT t.relname::text, k.conname::text, pg_get_constraintdef(k.oid, true) FROM pg_constraint k \
              JOIN pg_class t ON t.oid = k.conrelid JOIN pg_namespace n ON n.oid = t.relnamespace \
-             WHERE k.contype = 'f' AND n.nspname = $1 ORDER BY t.relname, k.conname",
+             WHERE k.contype = 'f' AND k.conparentid = 0 AND n.nspname = $1 ORDER BY t.relname, k.conname",
             &[&schema],
         )
         .map_err(pg::pg_err)?;
@@ -264,31 +301,13 @@ pub(crate) fn unsupported(src: &mut Client, schema: &str) -> Vec<Issue> {
         "Salin manual (pg_dump --schema-only).",
     );
     add(
-        "tipe composite/range",
+        "tipe dasar",
         q(
             src,
-            "SELECT t.typname::text FROM pg_type t JOIN pg_namespace n ON n.oid = t.typnamespace \
-             WHERE n.nspname = $1 AND (t.typtype = 'r' OR (t.typtype = 'c' AND EXISTS (SELECT 1 FROM pg_class c WHERE c.oid = t.typrelid AND c.relkind = 'c'))) ORDER BY 1",
+            "SELECT t.typname::text FROM pg_type t JOIN pg_namespace n ON n.oid = t.typnamespace WHERE n.nspname = $1 AND t.typtype = 'b' \
+             AND t.typelem = 0 AND NOT EXISTS (SELECT 1 FROM pg_depend d WHERE d.objid = t.oid AND d.deptype = 'e') ORDER BY 1",
         ),
-        "Tabel yang memakai tipe ini akan gagal dibuat; buat tipenya di tujuan terlebih dulu.",
-    );
-    add(
-        "sequence mandiri",
-        q(
-            src,
-            "SELECT c.relname::text FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace WHERE n.nspname = $1 AND c.relkind = 'S' \
-             AND NOT EXISTS (SELECT 1 FROM pg_depend d WHERE d.objid = c.oid AND d.deptype IN ('a', 'i')) ORDER BY 1",
-        ),
-        "Salin manual beserta nilai terakhirnya (setval).",
-    );
-    add(
-        "tabel partisi",
-        q(
-            src,
-            "SELECT c.relname::text FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace WHERE n.nspname = $1 \
-             AND (c.relkind = 'p' OR c.relispartition) ORDER BY 1",
-        ),
-        "Tabel induk dan partisinya dilewati karena struktur partisi belum didukung.",
+        "Tipe dasar buatan (butuh fungsi bahasa C) tidak bisa disalin; tabel yang memakainya akan gagal dibuat.",
     );
     out
 }
@@ -328,8 +347,10 @@ pub(crate) fn run_inner(
             "Fungsi, prosedur, dan trigger tidak disalin karena opsi salin objek dimatikan; DEFAULT/CHECK yang memakai fungsi akan gagal.",
         ));
     }
-    // Tipe enum/domain selalu disalin: kolom yang memakainya tidak bisa dibuat tanpa tipenya.
+    // Tipe (enum/domain/composite/range) selalu disalin: kolom yang memakainya tidak bisa dibuat tanpa tipenya.
     clone_pg_objs::copy_types(&mut src, &mut tgt, spec, &mut rep.objects)?;
+    // Sequence mandiri (DEFAULT nextval(...)) juga dibutuhkan tabel.
+    clone_pg_objs::copy_sequences(&mut src, &mut tgt, spec, &mut rep.objects)?;
     // Fungsi dibuat sebelum tabel agar DEFAULT/CHECK/index yang memakainya bisa dipasang; yang gagal diulang setelah tabel ada.
     let mut late_funcs = Vec::new();
     if spec.copy_objects {
@@ -348,7 +369,7 @@ pub(crate) fn run_inner(
     let list: Vec<String> = src
         .query(
             "SELECT c.relname::text FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace \
-             WHERE n.nspname = $1 AND c.relkind = 'r' AND NOT c.relispartition ORDER BY c.relname",
+             WHERE n.nspname = $1 AND c.relkind IN ('r', 'p') AND NOT c.relispartition ORDER BY c.relname",
             &[&spec.src_db],
         )
         .map_err(pg::pg_err)?
@@ -393,7 +414,7 @@ pub(crate) fn run_inner(
         res.message.push_str(&notes);
         let ex = extras(&mut src, &spec.src_db, table, &spec.tgt_db)?;
         let seqs = seq_infos(&mut src, &spec.src_db, table)?;
-        let plan = match designer_pg::plan_create_opts(&spec.tgt_db, &design, true) {
+        let mut plan = match designer_pg::plan_create_opts(&spec.tgt_db, &design, true) {
             Ok(p) => p,
             Err(e) => {
                 res.status = "gagal".into();
@@ -402,6 +423,18 @@ pub(crate) fn run_inner(
                 continue;
             }
         };
+        // Tabel berpartisi: induk dibuat dengan PARTITION BY, lalu seluruh pohon partisinya (data masuk lewat induk).
+        let mut parts: Vec<String> = Vec::new();
+        if let Some(key) = partition_key(&mut src, &spec.src_db, table)? {
+            plan.statements[0].push_str(&format!(" PARTITION BY {key}"));
+            let tgt_db = spec.tgt_db.clone();
+            let tree = partition_tree(&mut src, &spec.src_db, table, &|n| format!("{}.{}", qi(&tgt_db), qi(n)))?;
+            for (name, sql) in tree {
+                parts.push(name);
+                plan.statements.push(sql);
+            }
+            res.message.push_str(&format!("Tabel berpartisi ({key}): {} partisi. ", parts.len()));
+        }
         res.ddl = plan.statements.join(";\n");
         // Koneksi transaksi baru tidak mewarisi search_path sesi ini; tipe enum/domain schema tujuan harus bisa ditemukan.
         let mut stmts = vec![format!("SET LOCAL search_path = {}, public", qi(&spec.tgt_db))];
@@ -504,6 +537,23 @@ pub(crate) fn run_inner(
                 Err(e) => errs.push(format!("constraint {name}: {}", pg::pg_err(e))),
             }
         }
+        // Constraint/index yang hanya dimiliki satu partisi (bukan turunan induk).
+        for child in &parts {
+            let cex = extras(&mut src, &spec.src_db, child, &spec.tgt_db)?;
+            let cfq = format!("{}.{}", qi(&spec.tgt_db), qi(child));
+            for (name, def) in &cex.constraints {
+                match tgt.batch_execute(&format!("ALTER TABLE {cfq} ADD CONSTRAINT {} {def}", qi(name))) {
+                    Ok(_) => ok_n += 1,
+                    Err(e) => errs.push(format!("{child}: constraint {name}: {}", pg::pg_err(e))),
+                }
+            }
+            for (name, def) in &cex.indexes {
+                match tgt.batch_execute(def) {
+                    Ok(_) => ok_n += 1,
+                    Err(e) => errs.push(format!("{child}: index {name}: {}", pg::pg_err(e))),
+                }
+            }
+        }
         for (name, def) in &ex.indexes {
             match tgt.batch_execute(def) {
                 Ok(_) => ok_n += 1,
@@ -555,6 +605,8 @@ pub(crate) fn run_inner(
         rep.objects.extend(views);
         clone_pg_objs::create_all(&mut tgt, late_funcs, &mut rep.objects, true);
         clone_pg_objs::copy_triggers(&mut src, &mut tgt, spec, &allowed, &mut rep.objects)?;
+        // Hak akses (GRANT) paling akhir: semua objeknya sudah ada. Role yang tidak ada di tujuan dilewati.
+        clone_pg_objs::copy_grants(&mut src, &mut tgt, spec, &mut rep.objects)?;
     }
     progress(Progress { job: job.into(), stage: "selesai".into(), done: total, total, message: "Selesai".into() });
     Ok(())

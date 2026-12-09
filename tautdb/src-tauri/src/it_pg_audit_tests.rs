@@ -68,11 +68,8 @@ fn it_pg_audit_upgrade() {
     assert!(has("info", "hak_akses", "au_s"), "{}", dump());
     assert!(has("info", "ekstensi", "pg_trgm"), "{}", dump());
     assert!(has("warn", "large_object", "server"), "{}", dump());
-    for o in ["sequence mandiri", "tabel partisi"] {
-        assert!(has("warn", "tidak_disalin", o), "{o} harus dilaporkan\n{}", dump());
-    }
-    // Fungsi, trigger, dan tipe enum/domain kini disalin Clone, jadi tidak lagi dilaporkan sebagai "tidak disalin".
-    for o in ["fungsi/prosedur", "trigger", "tipe enum/domain"] {
+    // Fungsi, trigger, tipe, sequence mandiri, dan tabel partisi kini disalin Clone, jadi tidak dilaporkan sebagai "tidak disalin".
+    for o in ["fungsi/prosedur", "trigger", "tipe enum/domain", "sequence mandiri", "tabel partisi"] {
         assert!(!has("warn", "tidak_disalin", o), "{o} tidak boleh dilaporkan\n{}", dump());
     }
     assert!(has("info", "objek", "au_s"), "{}", dump());
