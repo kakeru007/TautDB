@@ -53,7 +53,7 @@ TautDB supports 4 engines natively and is transparent about which features are c
 | **Global Find & Server Monitor** | ✅ | ✅ | ✅ | ❌ | PostgreSQL: search per schema (`pg_catalog`), process list from `pg_stat_activity`, cancel (`pg_cancel_backend`) / terminate (`pg_terminate_backend`). SQLite has no server to monitor. |
 | **Visual DB Designer** | ✅ | ✅ | ✅ | ❌ | PostgreSQL: columns (identity, defaults, comments), btree indexes, foreign keys, create/drop schema & table; changes run in a single transaction (all-or-nothing). Routines/views editor remains MariaDB/MySQL-only. |
 | **Schema Diff & Sync** | ✅ | ✅ | ✅ | ❌ | PostgreSQL → PostgreSQL: tables, columns, btree indexes, foreign keys; new tables created in FK order, `serial` → identity, partitions skipped, all changes in **one transaction** (all-or-nothing). GIN/partial/expression indexes and `CHECK` are reported, not synced (copied fully on new tables). |
-| **SQL Dump/Import** | ✅ | ✅ | ❌ | ❌ | Tailored for MariaDB/MySQL `information_schema` & DDL. |
+| **SQL Dump/Import** | ✅ | ✅ | ✅ | ❌ | PostgreSQL per schema: schema-agnostic file, atomic single-transaction import, plain `pg_dump` files incl. `COPY`. |
 
 > **Cross-Engine Note (`MariaDB / MySQL ↔ PostgreSQL ↔ SQLite`)**: Cross-engine migration uses **Custom Transfer** and **Batch Pipelines** into existing target tables (with preflight validation and canonical CRC32 checksum verification), while automated DDL creation (`Clone Database` / `Merge Databases`) targets `MariaDB ↔ MySQL` upgrades and, for Clone only, `PostgreSQL → PostgreSQL` upgrades.
 
@@ -183,7 +183,7 @@ PLAYWRIGHT_CORE=/path/to/node_modules/playwright-core CHROME_PATH=/path/to/chrom
 - `provision.rs` — Side-by-side LTS staging generator & container manager across Docker (Kiri/OrbStack/Docker Desktop), Podman, and Native OS with Named Volume, Bind Mount, and Ephemeral storage modes.
 - `query.rs`, `grid.rs`, `designer.rs`, `objects.rs`, `objcopy.rs` — SQL editor/execution, safe inline grid edits, visual table designer, views/routines/triggers/events.
 - `erd.rs` — ERD diagram metadata (tables, columns, PK, FK for all 4 engines in bulk queries) and SVG export.
-- `diff.rs`, `find.rs`, `monitor.rs`, `dump.rs`, `tabular.rs`, `pipeline.rs`, `serverinfo.rs` — Schema diff/sync, cross-table search, process monitor, `.sql`/`.sql.gz` dump/import, CSV/Excel `.xlsx`, and batch pipelines.
+- `diff.rs`, `find.rs`, `monitor.rs`, `dump.rs`/`dump_pg.rs`, `tabular.rs`, `pipeline.rs`, `serverinfo.rs` — Schema diff/sync, cross-table search, process monitor, `.sql`/`.sql.gz` dump/import, CSV/Excel `.xlsx`, and batch pipelines.
 
 ---
 

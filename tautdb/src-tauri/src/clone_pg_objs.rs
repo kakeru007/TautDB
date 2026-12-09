@@ -26,10 +26,23 @@ fn norm_sig(sig: &str) -> String {
 
 /// Satu objek yang siap dibuat di tujuan.
 pub(crate) struct Item {
+    /// Kunci "sudah ada di tujuan?": nama tipe, tanda tangan fungsi `f(args)`, atau `tabel.trigger`.
     pub name: String,
     pub kind: &'static str,
     pub sql: String,
     pub note: String,
+    /// Perintah untuk membuang objek lama di tujuan (opsi existing = drop).
+    pub drop_sql: String,
+    /// Fungsi yang memakai tipe baris tabel/view schema ini: baru bisa dibuat setelah tabelnya ada.
+    pub late: bool,
+}
+
+/// Nama schema sementara untuk menghasilkan SQL tanpa kualifikasi schema (file dump): kualifikasinya dibuang sesudahnya.
+pub(crate) const PLACEHOLDER: &str = "__ads_schema__";
+
+/// Buang kualifikasi schema sementara sehingga SQL bisa dijalankan di schema tujuan mana pun (search_path).
+pub(crate) fn unqualify(sql: &str) -> String {
+    sql.replace(&format!("\"{PLACEHOLDER}\"."), "")
 }
 
 /// Jalankan semua item; yang gagal diulang selama masih ada kemajuan (urutan dependensi tidak diketahui).
@@ -95,48 +108,51 @@ fn failed(out: &mut Vec<TableResult>, name: String, kind: &str, msg: String) {
     out.push(TableResult { table: name, status: "gagal".into(), verdict: kind.into(), message: msg, ..Default::default() });
 }
 
-/// Enum dan domain. Selalu disalin (tabel yang memakainya tidak bisa dibuat tanpa tipenya).
-pub(crate) fn copy_types(src: &mut Client, tgt: &mut Client, spec: &CloneSpec, out: &mut Vec<TableResult>) -> Result<(), String> {
-    let have: Vec<String> = tgt
-        .query(
-            "SELECT t.typname::text FROM pg_type t JOIN pg_namespace n ON n.oid = t.typnamespace WHERE n.nspname = $1 AND t.typtype IN ('e', 'd')",
-            &[&spec.tgt_db],
-        )
-        .map_err(pg::pg_err)?
-        .into_iter()
-        .map(|r| r.get(0))
-        .collect();
+/// Pilah item yang sudah ada di tujuan: dilewati, atau dibuang dulu bila `drop`. Mengembalikan yang harus dibuat.
+fn filter_existing(tgt: &mut Client, items: Vec<Item>, have: &[String], drop: bool, out: &mut Vec<TableResult>) -> Vec<Item> {
+    let mut keep = Vec::new();
+    for it in items {
+        if have.contains(&it.name) {
+            if drop {
+                if let Err(e) = tgt.batch_execute(&it.drop_sql) {
+                    failed(out, it.name, it.kind, format!("Gagal DROP lama: {}", pg::pg_err(e)));
+                    continue;
+                }
+            } else {
+                skipped(out, it.name, it.kind);
+                continue;
+            }
+        }
+        keep.push(it);
+    }
+    keep
+}
+
+const NOT_EXT: &str = "NOT EXISTS (SELECT 1 FROM pg_depend d WHERE d.objid = t.oid AND d.deptype = 'e')";
+
+/// Enum dan domain schema sumber, dengan nama schema tujuan `tgt_schema` pada CREATE.
+pub(crate) fn types_items(src: &mut Client, src_schema: &str, tgt_schema: &str) -> Result<Vec<Item>, String> {
     let mut items: Vec<Item> = Vec::new();
-    let ext = "NOT EXISTS (SELECT 1 FROM pg_depend d WHERE d.objid = t.oid AND d.deptype = 'e')";
     for r in src
         .query(
             &format!(
                 "SELECT t.typname::text, array_agg(e.enumlabel::text ORDER BY e.enumsortorder) FROM pg_type t \
                  JOIN pg_namespace n ON n.oid = t.typnamespace JOIN pg_enum e ON e.enumtypid = t.oid \
-                 WHERE n.nspname = $1 AND t.typtype = 'e' AND {ext} GROUP BY t.oid, t.typname ORDER BY t.oid"
+                 WHERE n.nspname = $1 AND t.typtype = 'e' AND {NOT_EXT} GROUP BY t.oid, t.typname ORDER BY t.oid"
             ),
-            &[&spec.src_db],
+            &[&src_schema],
         )
         .map_err(pg::pg_err)?
     {
         let (name, labels): (String, Vec<String>) = (r.get(0), r.get(1));
-        if have.contains(&name) {
-            if spec.existing == "drop" {
-                if let Err(e) = tgt.batch_execute(&format!("DROP TYPE {}.{}", qi(&spec.tgt_db), qi(&name))) {
-                    failed(out, name, "ENUM", format!("Gagal DROP tipe lama: {}", pg::pg_err(e)));
-                    continue;
-                }
-            } else {
-                skipped(out, name, "ENUM");
-                continue;
-            }
-        }
         let list: Vec<String> = labels.iter().map(|l| ql(l)).collect();
         items.push(Item {
-            sql: format!("CREATE TYPE {}.{} AS ENUM ({})", qi(&spec.tgt_db), qi(&name), list.join(", ")),
+            sql: format!("CREATE TYPE {}.{} AS ENUM ({})", qi(tgt_schema), qi(&name), list.join(", ")),
+            drop_sql: format!("DROP TYPE {}.{}", qi(tgt_schema), qi(&name)),
             name,
             kind: "ENUM",
             note: String::new(),
+            late: false,
         });
     }
     for r in src
@@ -146,27 +162,16 @@ pub(crate) fn copy_types(src: &mut Client, tgt: &mut Client, spec: &CloneSpec, o
                    CASE WHEN t.typcollation <> 0 AND t.typcollation IS DISTINCT FROM (SELECT b.typcollation FROM pg_type b WHERE b.oid = t.typbasetype) \
                         THEN (SELECT quote_ident(cn.nspname) || '.' || quote_ident(c.collname) FROM pg_collation c JOIN pg_namespace cn ON cn.oid = c.collnamespace WHERE c.oid = t.typcollation) END \
                  FROM pg_type t JOIN pg_namespace n ON n.oid = t.typnamespace \
-                 WHERE n.nspname = $1 AND t.typtype = 'd' AND {ext} ORDER BY t.oid"
+                 WHERE n.nspname = $1 AND t.typtype = 'd' AND {NOT_EXT} ORDER BY t.oid"
             ),
-            &[&spec.src_db],
+            &[&src_schema],
         )
         .map_err(pg::pg_err)?
     {
         let oid: u32 = r.get(0);
         let (name, base, notnull, dflt, coll): (String, String, bool, Option<String>, Option<String>) =
             (r.get(1), r.get(2), r.get(3), r.get(4), r.get(5));
-        if have.contains(&name) {
-            if spec.existing == "drop" {
-                if let Err(e) = tgt.batch_execute(&format!("DROP DOMAIN {}.{}", qi(&spec.tgt_db), qi(&name))) {
-                    failed(out, name, "DOMAIN", format!("Gagal DROP domain lama: {}", pg::pg_err(e)));
-                    continue;
-                }
-            } else {
-                skipped(out, name, "DOMAIN");
-                continue;
-            }
-        }
-        let mut sql = format!("CREATE DOMAIN {}.{} AS {base}", qi(&spec.tgt_db), qi(&name));
+        let mut sql = format!("CREATE DOMAIN {}.{} AS {base}", qi(tgt_schema), qi(&name));
         if let Some(c) = coll {
             sql.push_str(&format!(" COLLATE {c}"));
         }
@@ -183,14 +188,83 @@ pub(crate) fn copy_types(src: &mut Client, tgt: &mut Client, spec: &CloneSpec, o
             let (cn, def): (String, String) = (c.get(0), c.get(1));
             sql.push_str(&format!(" CONSTRAINT {} {def}", qi(&cn)));
         }
-        items.push(Item { name, kind: "DOMAIN", sql, note: String::new() });
+        items.push(Item {
+            drop_sql: format!("DROP DOMAIN {}.{}", qi(tgt_schema), qi(&name)),
+            name,
+            kind: "DOMAIN",
+            sql,
+            note: String::new(),
+            late: false,
+        });
     }
+    Ok(items)
+}
+
+/// Enum dan domain. Selalu disalin (tabel yang memakainya tidak bisa dibuat tanpa tipenya).
+pub(crate) fn copy_types(src: &mut Client, tgt: &mut Client, spec: &CloneSpec, out: &mut Vec<TableResult>) -> Result<(), String> {
+    let have: Vec<String> = tgt
+        .query(
+            "SELECT t.typname::text FROM pg_type t JOIN pg_namespace n ON n.oid = t.typnamespace WHERE n.nspname = $1 AND t.typtype IN ('e', 'd')",
+            &[&spec.tgt_db],
+        )
+        .map_err(pg::pg_err)?
+        .into_iter()
+        .map(|r| r.get(0))
+        .collect();
+    let items = types_items(src, &spec.src_db, &spec.tgt_db)?;
+    let items = filter_existing(tgt, items, &have, spec.existing == "drop", out);
     create_all(tgt, items, out, true);
     Ok(())
 }
 
-/// Fungsi & prosedur (bukan agregat, bukan milik ekstensi). Mengembalikan yang belum berhasil untuk dicoba lagi
-/// setelah tabel ada (`final_pass = false`), dan nama fungsi yang isinya merujuk schema sumber.
+/// Fungsi & prosedur (bukan agregat, bukan milik ekstensi). Kedua nilai kembalian: item yang siap dibuat, dan tanda tangan
+/// fungsi yang isinya merujuk schema sumber (hanya bila nama schema tujuan berbeda).
+pub(crate) fn functions_items(src: &mut Client, src_schema: &str, tgt_schema: &str) -> Result<(Vec<Item>, Vec<String>), String> {
+    let rows = src
+        .query(
+            "SELECT p.proname::text, p.prokind::text, pg_get_function_identity_arguments(p.oid), \
+                    quote_ident(n.nspname) || '.' || quote_ident(p.proname), pg_get_functiondef(p.oid), \
+                    EXISTS (SELECT 1 FROM pg_depend d WHERE d.classid = 'pg_proc'::regclass AND d.objid = p.oid \
+                              AND d.refclassid = 'pg_type'::regclass \
+                              AND d.refobjid IN (SELECT c.reltype FROM pg_class c WHERE c.relnamespace = n.oid AND c.relkind IN ('r', 'v', 'm', 'p'))) \
+             FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace \
+             WHERE n.nspname = $1 AND p.prokind IN ('f', 'p') \
+               AND NOT EXISTS (SELECT 1 FROM pg_depend d WHERE d.objid = p.oid AND d.deptype = 'e') ORDER BY p.oid",
+            &[&src_schema],
+        )
+        .map_err(pg::pg_err)?;
+    let mut items = Vec::new();
+    let mut refs_src = Vec::new();
+    let marker = format!("{}.", src_schema.to_lowercase());
+    let marker_q = format!("{}.", qi(src_schema).to_lowercase());
+    for r in rows {
+        let (name, kind, idargs, qname, def, late): (String, String, String, String, String, bool) =
+            (r.get(0), r.get(1), r.get(2), r.get(3), r.get(4), r.get(5));
+        let label = if kind == "p" { "PROCEDURE" } else { "FUNCTION" };
+        let sig = norm_sig(&format!("{name}({idargs})"));
+        let target_q = format!("{}.{}", qi(tgt_schema), qi(&name));
+        let sql = def.replacen(&format!("{qname}("), &format!("{target_q}("), 1);
+        let mut note = String::new();
+        // Dicek pada teks yang sudah memakai nama tujuan di header, sehingga hanya rujukan di dalam isi yang terhitung.
+        let lower = sql.to_lowercase();
+        if src_schema != tgt_schema && (lower.contains(&marker) || lower.contains(&marker_q)) {
+            note = format!(" Isi merujuk schema sumber \"{src_schema}\"; periksa manual.");
+            refs_src.push(sig.clone());
+        }
+        items.push(Item {
+            drop_sql: format!("DROP {label} {target_q}({idargs})"),
+            name: sig,
+            kind: label,
+            sql: sql.trim_end().trim_end_matches(';').to_string(),
+            note,
+            late,
+        });
+    }
+    Ok((items, refs_src))
+}
+
+/// Fungsi & prosedur untuk Clone. Mengembalikan yang belum berhasil untuk dicoba lagi setelah tabel ada
+/// (`final_pass = false`), dan nama fungsi yang isinya merujuk schema sumber.
 pub(crate) fn collect_functions(
     src: &mut Client,
     tgt: &mut Client,
@@ -207,47 +281,52 @@ pub(crate) fn collect_functions(
         .into_iter()
         .map(|r| norm_sig(&r.get::<_, String>(0)))
         .collect();
+    let (items, refs) = functions_items(src, &spec.src_db, &spec.tgt_db)?;
+    Ok((filter_existing(tgt, items, &have, spec.existing == "drop", out), refs))
+}
+
+/// Trigger (selain internal) pada tabel/view di `allowed` (None = semua), tanpa partisi turunan.
+pub(crate) fn triggers_items(
+    src: &mut Client,
+    src_schema: &str,
+    tgt_schema: &str,
+    allowed: Option<&[String]>,
+) -> Result<Vec<Item>, String> {
     let rows = src
         .query(
-            "SELECT p.proname::text, p.prokind::text, pg_get_function_identity_arguments(p.oid), \
-                    quote_ident(n.nspname) || '.' || quote_ident(p.proname), pg_get_functiondef(p.oid) \
-             FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace \
-             WHERE n.nspname = $1 AND p.prokind IN ('f', 'p') \
-               AND NOT EXISTS (SELECT 1 FROM pg_depend d WHERE d.objid = p.oid AND d.deptype = 'e') ORDER BY p.oid",
-            &[&spec.src_db],
+            "SELECT c.relname::text, t.tgname::text, pg_get_triggerdef(t.oid, true), t.tgenabled::text \
+             FROM pg_trigger t JOIN pg_class c ON c.oid = t.tgrelid JOIN pg_namespace n ON n.oid = c.relnamespace \
+             WHERE n.nspname = $1 AND NOT t.tgisinternal AND c.relkind IN ('r', 'v') AND NOT c.relispartition ORDER BY t.oid",
+            &[&src_schema],
         )
         .map_err(pg::pg_err)?;
     let mut items = Vec::new();
-    let mut refs_src = Vec::new();
-    let marker = format!("{}.", spec.src_db.to_lowercase());
-    let marker_q = format!("{}.", qi(&spec.src_db).to_lowercase());
     for r in rows {
-        let (name, kind, idargs, qname, def): (String, String, String, String, String) = (r.get(0), r.get(1), r.get(2), r.get(3), r.get(4));
-        let label = if kind == "p" { "PROCEDURE" } else { "FUNCTION" };
-        let sig = norm_sig(&format!("{name}({idargs})"));
-        if have.contains(&sig) {
-            if spec.existing == "drop" {
-                if let Err(e) = tgt.batch_execute(&format!("DROP {label} {}.{}({idargs})", qi(&spec.tgt_db), qi(&name))) {
-                    failed(out, sig, label, format!("Gagal DROP lama: {}", pg::pg_err(e)));
-                    continue;
-                }
-            } else {
-                skipped(out, sig, label);
-                continue;
-            }
+        let (table, name, def, enabled): (String, String, String, String) = (r.get(0), r.get(1), r.get(2), r.get(3));
+        if allowed.is_some_and(|a| !a.contains(&table)) {
+            continue;
         }
-        let target_q = format!("{}.{}", qi(&spec.tgt_db), qi(&name));
-        let sql = def.replacen(&format!("{qname}("), &format!("{target_q}("), 1);
-        let mut note = String::new();
-        // Dicek pada teks yang sudah memakai nama tujuan di header, sehingga hanya rujukan di dalam isi yang terhitung.
-        let lower = sql.to_lowercase();
-        if spec.src_db != spec.tgt_db && (lower.contains(&marker) || lower.contains(&marker_q)) {
-            note = format!(" Isi merujuk schema sumber \"{}\"; periksa manual.", spec.src_db);
-            refs_src.push(sig.clone());
+        let mut sql = def.trim_end().trim_end_matches(';').to_string();
+        // Status aktif/nonaktif sumber dipertahankan (O = aktif, D = nonaktif, R = hanya replika, A = selalu).
+        let state = match enabled.as_str() {
+            "D" => Some("DISABLE"),
+            "R" => Some("ENABLE REPLICA"),
+            "A" => Some("ENABLE ALWAYS"),
+            _ => None,
+        };
+        if let Some(st) = state {
+            sql.push_str(&format!(";\nALTER TABLE {}.{} {st} TRIGGER {}", qi(tgt_schema), qi(&table), qi(&name)));
         }
-        items.push(Item { name: sig, kind: label, sql: sql.trim_end().trim_end_matches(';').to_string(), note });
+        items.push(Item {
+            drop_sql: format!("DROP TRIGGER {} ON {}.{}", qi(&name), qi(tgt_schema), qi(&table)),
+            name: format!("{table}.{name}"),
+            kind: "TRIGGER",
+            sql,
+            note: String::new(),
+            late: false,
+        });
     }
-    Ok((items, refs_src))
+    Ok(items)
 }
 
 /// Trigger pada tabel yang berhasil disalin dan view yang berhasil dibuat. Dipasang setelah data masuk.
@@ -268,61 +347,9 @@ pub(crate) fn copy_triggers(
         .into_iter()
         .map(|r| r.get(0))
         .collect();
-    let rows = src
-        .query(
-            "SELECT c.relname::text, t.tgname::text, pg_get_triggerdef(t.oid, true), t.tgenabled::text \
-             FROM pg_trigger t JOIN pg_class c ON c.oid = t.tgrelid JOIN pg_namespace n ON n.oid = c.relnamespace \
-             WHERE n.nspname = $1 AND NOT t.tgisinternal AND c.relkind IN ('r', 'v') AND NOT c.relispartition ORDER BY t.oid",
-            &[&spec.src_db],
-        )
-        .map_err(pg::pg_err)?;
-    for r in rows {
-        let (table, name, def, enabled): (String, String, String, String) = (r.get(0), r.get(1), r.get(2), r.get(3));
-        if !allowed.contains(&table) {
-            continue;
-        }
-        let label = format!("{table}.{name}");
-        if have.contains(&label) {
-            if spec.existing == "drop" {
-                if let Err(e) = tgt.batch_execute(&format!("DROP TRIGGER {} ON {}.{}", qi(&name), qi(&spec.tgt_db), qi(&table))) {
-                    failed(out, label, "TRIGGER", format!("Gagal DROP trigger lama: {}", pg::pg_err(e)));
-                    continue;
-                }
-            } else {
-                skipped(out, label, "TRIGGER");
-                continue;
-            }
-        }
-        let mut sql = def.trim_end().trim_end_matches(';').to_string();
-        // Status aktif/nonaktif sumber dipertahankan (O = aktif, D = nonaktif, R = hanya replika, A = selalu).
-        let state = match enabled.as_str() {
-            "D" => Some("DISABLE"),
-            "R" => Some("ENABLE REPLICA"),
-            "A" => Some("ENABLE ALWAYS"),
-            _ => None,
-        };
-        if let Some(s) = state {
-            sql.push_str(&format!(";\nALTER TABLE {}.{} {s} TRIGGER {}", qi(&spec.tgt_db), qi(&table), qi(&name)));
-        }
-        match tgt.batch_execute(&sql) {
-            Ok(_) => out.push(TableResult {
-                table: label,
-                status: "ok".into(),
-                verdict: "TRIGGER".into(),
-                message: "Dibuat.".into(),
-                ddl: sql,
-                ..Default::default()
-            }),
-            Err(e) => out.push(TableResult {
-                table: label,
-                status: "gagal".into(),
-                verdict: "TRIGGER".into(),
-                message: pg::pg_err(e),
-                ddl: sql,
-                ..Default::default()
-            }),
-        }
-    }
+    let items = triggers_items(src, &spec.src_db, &spec.tgt_db, Some(allowed))?;
+    let items = filter_existing(tgt, items, &have, spec.existing == "drop", out);
+    create_all(tgt, items, out, true);
     Ok(())
 }
 

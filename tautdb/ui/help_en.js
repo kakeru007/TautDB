@@ -31,7 +31,7 @@ window.HELP_EN_HTML = `
 
 <section data-help="koneksi">
 <h2>2. Connections, Groups, Read-Only &amp; SSH Tunnel</h2>
-<p>TautDB supports <b>MariaDB</b>, <b>MySQL</b>, <b>PostgreSQL</b>, and <b>SQLite</b> (local files). Explorer, Data Preview, <b>SQL Query</b> (with inline grid edit &amp; Value/JSON Inspector), <b>CSV/Excel Export &amp; Import</b>, and cross-engine <b>Custom Transfer</b> work across all four engines. <b>PostgreSQL</b> additionally has the Visual Designer, Global Find, Server Monitor, Upgrade Audit, Clone Database (PostgreSQL → PostgreSQL), and Schema Sync (PostgreSQL → PostgreSQL; every change runs in <b>one transaction</b>, so a failure changes nothing). PostgreSQL Schema Sync compares tables, columns, btree indexes and foreign keys; new tables are created in foreign-key order, <i>serial</i> columns become <i>identity</i>, and partitioned tables are skipped. Special indexes (GIN, partial, expression) and <code>CHECK</code> constraints are only reported when they differ (not synced automatically), except on new tables, which are copied completely. Merge, SQL Dump, and the view/routine editor currently target <b>MariaDB / MySQL</b>; SQLite has none of these tools.</p>
+<p>TautDB supports <b>MariaDB</b>, <b>MySQL</b>, <b>PostgreSQL</b>, and <b>SQLite</b> (local files). Explorer, Data Preview, <b>SQL Query</b> (with inline grid edit &amp; Value/JSON Inspector), <b>CSV/Excel Export &amp; Import</b>, and cross-engine <b>Custom Transfer</b> work across all four engines. <b>PostgreSQL</b> additionally has the Visual Designer, Global Find, Server Monitor, Upgrade Audit, Clone Database (PostgreSQL → PostgreSQL), and Schema Sync (PostgreSQL → PostgreSQL; every change runs in <b>one transaction</b>, so a failure changes nothing). PostgreSQL Schema Sync compares tables, columns, btree indexes and foreign keys; new tables are created in foreign-key order, <i>serial</i> columns become <i>identity</i>, and partitioned tables are skipped. Special indexes (GIN, partial, expression) and <code>CHECK</code> constraints are only reported when they differ (not synced automatically), except on new tables, which are copied completely. SQL Export / Import is also available for PostgreSQL (per schema, atomic single-transaction import, plain <code>pg_dump</code> files). Merge and the view/routine editor currently target <b>MariaDB / MySQL</b>; SQLite has none of these tools.</p>
 <table class="doc">
 <tr><th>Field</th><th>Details</th></tr>
 <tr><td>Group / Folder</td><td>Organize connections into collapsible folders (e.g. Production, Client A, Local). You can also drag connections onto group headers or right-click / click <code>⋯</code> in the list.</td></tr>
@@ -129,6 +129,15 @@ window.HELP_EN_HTML = `
 <section data-help="dump">
 <h2>11. Export / Import Database (.sql / .sql.gz)</h2>
 <p>Open <b>Migration</b> → <a data-view-link="dump">Export / Import</a> to stream consistent read-only SQL dumps (plain or gzipped) with embedded TautDB table checksum headers, preview external dumps before running, flag risky statements (<code>DROP</code>/<code>TRUNCATE</code>), and verify restored tables on import.</p>
+<h3>PostgreSQL</h3>
+<p>Also works for PostgreSQL connections; &ldquo;database&rdquo; means <b>schema</b>. Differences:</p>
+<ul>
+  <li><b>No schema names in the file</b>: it runs with <code>search_path</code> set to the target schema you pick, so it can be loaded into a schema with a different name. Order: enum/domain types → functions → tables + data (+ constraints, indexes, sequence positions) → foreign keys → views &amp; materialized views → triggers (they do not fire while data loads).</li>
+  <li>Data is written as <code>INSERT</code>; per-column/row checksums are recorded and <b>verified on import</b>, as for MariaDB/MySQL.</li>
+  <li><b>Atomic import</b> (default, &ldquo;Stop at first error&rdquo;): the whole import runs in <b>one transaction</b>; on any failure everything is rolled back and the target schema is unchanged. Turn the option off to continue after errors (each statement stands alone, not atomic).</li>
+  <li>Plain-text <code>pg_dump</code> files can be imported, including <code>COPY … FROM stdin</code> blocks. Owners, <code>GRANT</code>/<code>REVOKE</code>, <code>CREATE/DROP DATABASE</code>, transaction commands and <code>psql</code> meta-commands (<code>&#92;connect</code>, <code>&#92;restrict</code>) are skipped. Schema names written in the file (e.g. <code>public.table</code>) are used as-is.</li>
+  <li>Functions whose body mentions the source schema name are written as-is with a warning. Aggregates, composite/range types, standalone sequences, partitioned tables and privileges are not included (reported as warnings).</li>
+</ul>
 </section>
 
 <section data-help="erd">
