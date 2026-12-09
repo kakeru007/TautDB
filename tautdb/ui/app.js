@@ -18,7 +18,13 @@ const $ = (id) => document.getElementById(id);
 const $$ = (sel, root = document) => [...root.querySelectorAll(sel)];
 
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-const fmt = (n) => Number(n || 0).toLocaleString('id-ID');
+const isEn = () => (typeof window.isEn === 'function' ? window.isEn() : false);
+const L = (id, en) => (isEn() ? en : id);
+const tt = (k, vars, fb) => (typeof window.t === 'function' ? window.t(k, vars) : fb);
+const IS_MAC = /Mac|iPhone|iPad|iPod/i.test(navigator.platform || navigator.userAgent || '');
+const isMod = (e) => e.metaKey || (!IS_MAC && e.ctrlKey);
+const joinPath = (dir, name) => (dir ? dir.replace(/[\/\\]+$/, '') + (dir.includes('\\') ? '\\' : '/') : '') + name;
+const fmt = (n) => Number(n || 0).toLocaleString(isEn() ? 'en-US' : 'id-ID');
 const bytes = (n) => {
   n = Number(n || 0);
   const u = ['B', 'KB', 'MB', 'GB', 'TB'];
@@ -26,7 +32,9 @@ const bytes = (n) => {
   while (n >= 1024 && i < u.length - 1) { n /= 1024; i++; }
   return `${n.toFixed(i ? 1 : 0)} ${u[i]}`;
 };
-const dur = (ms) => ms < 1000 ? `${ms} md` : ms < 60000 ? `${(ms / 1000).toFixed(1)} dtk` : `${Math.floor(ms / 60000)} mnt ${Math.round((ms % 60000) / 1000)} dtk`;
+const dur = (ms) => isEn()
+  ? (ms < 1000 ? `${ms} ms` : ms < 60000 ? `${(ms / 1000).toFixed(1)} s` : `${Math.floor(ms / 60000)} min ${Math.round((ms % 60000) / 1000)} s`)
+  : (ms < 1000 ? `${ms} md` : ms < 60000 ? `${(ms / 1000).toFixed(1)} dtk` : `${Math.floor(ms / 60000)} mnt ${Math.round((ms % 60000) / 1000)} dtk`);
 const clone = (o) => JSON.parse(JSON.stringify(o));
 
 const ls = {
@@ -38,7 +46,7 @@ const ls = {
 function toast(msg, kind = '') {
   const el = document.createElement('div');
   el.className = 'toast ' + kind;
-  el.innerHTML = `<span>${esc(msg)}</span><button class="x" title="Tutup">✕</button>`;
+  el.innerHTML = `<span>${esc(msg)}</span><button class="x" title="${esc(tt('common.close', null, 'Tutup'))}">✕</button>`;
   $('toasts').appendChild(el);
   const close = () => el.remove();
   el.querySelector('.x').onclick = close;
@@ -58,7 +66,9 @@ const safe = (fn) => (...a) => Promise.resolve().then(() => fn(...a)).catch(fail
 
 /* ------------------------------------------------------------- Dialog */
 let dialogResolve = null;
-function dialog({ title, body = '', yes = 'Lanjutkan', no = 'Batal', danger = false, ack = null, typeWord = null, wide = false, hideNo = false, onOpen = null }) {
+function dialog({ title, body = '', yes = null, no = null, danger = false, ack = null, typeWord = null, wide = false, hideNo = false, onOpen = null }) {
+  yes = yes ?? tt('common.continue', null, 'Lanjutkan');
+  no = no ?? tt('common.cancel', null, 'Batal');
   return new Promise((resolve) => {
     $('dialog-title').textContent = title;
     $('dialog-body').innerHTML = body;
@@ -296,34 +306,42 @@ document.addEventListener('change', (e) => {
 });
 
 /* ------------------------------------------------------------- Checklist */
-function checklist(el, items, { placeholder = 'Cari…', emptyText = 'Tidak ada data.', selected = [] } = {}) {
+function checklist(el, items, { placeholder = null, emptyText = null, selected = [] } = {}) {
+  const customPh = placeholder, customEmpty = emptyText;
   const state = new Set(selected.filter((v) => items.some((i) => i.value === v)));
   el.innerHTML = `
     <div class="cl-head">
-      <input placeholder="${esc(placeholder)}">
-      <button class="btn small" data-a="all">Pilih semua yang tampil</button>
-      <button class="btn small ghost" data-a="none">Hapus pilihan</button>
+      <input placeholder="${esc(customPh ?? L('Cari…', 'Search…'))}">
+      <button class="btn small" data-a="all">${esc(L('Pilih semua yang tampil', 'Select all visible'))}</button>
+      <button class="btn small ghost" data-a="none">${esc(L('Hapus pilihan', 'Clear selection'))}</button>
       <span class="cl-count"></span>
     </div>
     <div class="cl-body"></div>`;
   const input = el.querySelector('input'), body = el.querySelector('.cl-body'), count = el.querySelector('.cl-count');
+  const allBtn = el.querySelector('[data-a=all]'), noneBtn = el.querySelector('[data-a=none]');
   const visible = () => {
     const qv = input.value.toLowerCase().trim();
     return items.filter((it) => !qv || it.label.toLowerCase().includes(qv));
   };
   const render = () => {
+    input.placeholder = customPh ?? L('Cari…', 'Search…');
+    allBtn.textContent = L('Pilih semua yang tampil', 'Select all visible');
+    noneBtn.textContent = L('Hapus pilihan', 'Clear selection');
     const vis = visible();
+    const emp = customEmpty ?? L('Tidak ada data.', 'No data.');
     body.innerHTML = vis.length
       ? vis.map((it) => `<label class="check cl-item" title="${esc(it.label)}"><input type="checkbox" value="${esc(it.value)}" ${state.has(it.value) ? 'checked' : ''}> ${esc(it.label)}${it.hint ? `<span class="hint">${esc(it.hint)}</span>` : ''}</label>`).join('')
-      : `<div class="muted small pad">${esc(emptyText)}</div>`;
-    count.textContent = state.size ? `${fmt(state.size)} dari ${fmt(items.length)} dipilih` : `${fmt(items.length)} item · belum ada yang dipilih (= semua)`;
+      : `<div class="muted small pad">${esc(emp)}</div>`;
+    count.textContent = state.size
+      ? L(`${fmt(state.size)} dari ${fmt(items.length)} dipilih`, `${fmt(state.size)} of ${fmt(items.length)} selected`)
+      : L(`${fmt(items.length)} item · belum ada yang dipilih (= semua)`, `${fmt(items.length)} items · none selected (= all)`);
   };
   input.addEventListener('input', render);
   body.addEventListener('change', (e) => { e.target.checked ? state.add(e.target.value) : state.delete(e.target.value); render(); });
-  el.querySelector('[data-a=all]').onclick = () => { visible().forEach((it) => state.add(it.value)); render(); };
-  el.querySelector('[data-a=none]').onclick = () => { state.clear(); render(); };
+  allBtn.onclick = () => { visible().forEach((it) => state.add(it.value)); render(); };
+  noneBtn.onclick = () => { state.clear(); render(); };
   render();
-  el._cl = { values: () => items.map((i) => i.value).filter((v) => state.has(v)) };
+  el._cl = { values: () => items.map((i) => i.value).filter((v) => state.has(v)), refresh: render };
   return el._cl;
 }
 
@@ -448,9 +466,9 @@ document.addEventListener('keydown', (e) => {
     cmdkOpen();
     return;
   }
-  if (!e.metaKey) return;
+  if (!isMod(e)) return;
   if (!$('lock').hidden) { e.preventDefault(); return; }
-  if (e.ctrlKey && e.key.toLowerCase() === 'l') { e.preventDefault(); lockNow(); return; }
+  if (((e.metaKey && e.ctrlKey) || (!IS_MAC && e.ctrlKey && e.altKey)) && e.key.toLowerCase() === 'l') { e.preventDefault(); lockNow(); return; }
   if (e.key === ',') { e.preventDefault(); go('settings'); return; }
   if (e.key.toLowerCase() === 'b' && !e.shiftKey && !e.altKey) { e.preventDefault(); explorerToggle(); return; }
   if (e.key.toLowerCase() === 'd' && e.shiftKey && !e.altKey && ds.db) { e.preventDefault(); dsDbSwitch(); return; }
@@ -587,7 +605,8 @@ T.event.listen('progress', (ev) => {
   if (!live) appendProgressLog(p.message);
 });
 
-function showProgress(title, msg = 'Menyiapkan…') {
+function showProgress(title, msg = null) {
+  msg = msg ?? L('Menyiapkan…', 'Preparing…');
   progressLog = [];
   progressStart = Date.now();
   progressLastEventAt = progressStart;
@@ -627,7 +646,7 @@ const hideProgress = () => {
 $('progress-cancel').onclick = () => {
   cancelJob();
   $('progress-cancel').disabled = true;
-  $('progress-msg').textContent = 'Membatalkan… query dihentikan lalu perubahan di-ROLLBACK.';
+  $('progress-msg').textContent = L('Membatalkan… query dihentikan lalu perubahan di-ROLLBACK.', 'Canceling… stopping query and rolling back changes.');
 };
 
 /* ------------------------------------------------------------- Koneksi */
@@ -645,9 +664,9 @@ async function loadConns() {
 
 const tlsMode = (c) => c.tls_mode || (c.tls ? 'insecure' : 'off');
 const tlsBadge = (c) => ({
-  verify: '<span class="badge ok" title="TLS, sertifikat & host diverifikasi">🔒 TLS</span>',
-  verify_ca: '<span class="badge ok" title="TLS, rantai CA diverifikasi (nama host tidak)">🔒 TLS·CA</span>',
-  insecure: '<span class="badge warn" title="Terenkripsi tetapi sertifikat tidak diverifikasi — rentan penyadapan">⚠ TLS</span>',
+  verify: `<span class="badge ok" title="${esc(L('TLS, sertifikat & host diverifikasi', 'TLS, certificate & host verified'))}">🔒 TLS</span>`,
+  verify_ca: `<span class="badge ok" title="${esc(L('TLS, rantai CA diverifikasi (nama host tidak)', 'TLS, CA chain verified (hostname not checked)'))}">🔒 TLS·CA</span>`,
+  insecure: `<span class="badge warn" title="${esc(L('Terenkripsi tetapi sertifikat tidak diverifikasi — rentan penyadapan', 'Encrypted without certificate verification — vulnerable to MITM'))}">⚠ TLS</span>`,
   off: '',
 }[tlsMode(c)]);
 const TLS_HINT = {
@@ -663,8 +682,6 @@ function tlsHint() {
   $('tls-hint').className = 'hint ' + (m === 'off' || m === 'insecure' ? 'danger-text' : '');
 }
 $('conn-form').tls_mode.addEventListener('change', tlsHint);
-
-const tt = (k, vars, fb) => (typeof window.t === 'function' ? window.t(k, vars) : fb);
 
 function roleBadge(r) {
   if (r === 'source') return `<span class="badge warn">${esc(tt('conn.role.source', null, 'SUMBER'))}</span>`;
@@ -838,9 +855,9 @@ function syncConnEngineUi(resetDefaults = false) {
   f.port.required = !isSq;
   f.user.required = !isSq;
   $('conn-db-lbl').innerHTML = isPg
-    ? `Database <span class="hint">${esc(tt('conn.db_schema_hint', null, '(default: postgres)'))}</span>`
+    ? `${esc(L('Database', 'Database'))} <span class="hint">${esc(tt('conn.db_schema_hint', null, '(default: postgres)'))}</span>`
     : `${esc(tt('conn.default_db', null, 'Database default'))} <span class="hint">${esc(tt('common.optional', null, '(opsional)'))}</span>`;
-  f.default_db.placeholder = isPg ? 'postgres' : 'mis. my_database';
+  f.default_db.placeholder = isPg ? 'postgres' : tt('conn.default_db_ph', null, 'mis. my_database');
   if (resetDefaults) {
     if (eng === 'postgres') {
       if (!f.port.value || f.port.value === '3306') f.port.value = 5432;
@@ -1436,15 +1453,15 @@ if ($('conn-provision-btn')) {
 }
 
 function copyTextWithFeedback(text, btn) {
-  if (!navigator.clipboard) return toast('Clipboard tidak tersedia di lingkungan ini.', 'err');
+  if (!navigator.clipboard) return toast(L('Clipboard tidak tersedia di lingkungan ini.', 'Clipboard is unavailable in this environment.'), 'err');
   navigator.clipboard.writeText(text).then(() => {
     if (btn) {
       const old = btn.textContent;
-      btn.textContent = '✓ Tersalin';
+      btn.textContent = tt('common.copied', null, '✓ Tersalin');
       setTimeout(() => { btn.textContent = old; }, 1400);
     }
-    toast('Konfigurasi disalin ke clipboard.', 'ok');
-  }).catch(() => toast('Gagal menyalin ke clipboard.', 'err'));
+    toast(L('Konfigurasi disalin ke clipboard.', 'Copied configuration to clipboard.'), 'ok');
+  }).catch(() => toast(L('Gagal menyalin ke clipboard.', 'Failed to copy to clipboard.'), 'err'));
 }
 
 async function openProvisionDialog(defaultEngine = 'mariadb', opts = {}) {
@@ -1649,11 +1666,11 @@ async function openProvisionDialog(defaultEngine = 'mariadb', opts = {}) {
         try {
           const p = await api('provision_plan', { spec: collectSpec() });
           currentPlan = p;
-          if (!$('prov-version').value.trim()) $('prov-version').placeholder = `Otomatis: ${p.version}`;
+          if (!$('prov-version').value.trim()) $('prov-version').placeholder = L(`Otomatis: ${p.version}`, `Auto: ${p.version}`);
           if (!$('prov-port').value) $('prov-port').placeholder = String(p.port);
           if (!$('prov-container').value.trim()) $('prov-container').placeholder = p.container_name;
           if ($('prov-volume-name') && !$('prov-volume-name').value.trim() && p.storage_mode === 'volume' && p.storage_source) {
-            $('prov-volume-name').placeholder = `Otomatis: ${p.storage_source}`;
+            $('prov-volume-name').placeholder = L(`Otomatis: ${p.storage_source}`, `Auto: ${p.storage_source}`);
           }
           if ($('prov-bind-path') && !$('prov-bind-path').value.trim() && p.storage_mode === 'bind' && p.storage_source) {
             $('prov-bind-path').placeholder = p.storage_source;
@@ -1687,7 +1704,7 @@ async function openProvisionDialog(defaultEngine = 'mariadb', opts = {}) {
             return;
           }
           const rtName = st.runtime_label || (rtSnap === 'podman' ? 'Podman' : 'Docker');
-          stEl.innerHTML = `<span class="badge ok">${esc(rtName)} v${esc(st.server_version || '?')} aktif</span>`;
+          stEl.innerHTML = `<span class="badge ok">${esc(rtName)} v${esc(st.server_version || '?')} ${esc(L('aktif', 'active'))}</span>`;
           startBtn.disabled = false;
           if (!st.containers.length) {
             listEl.innerHTML = `<span class="muted">${tt('prov.none_running', null, 'Belum ada container staging <span class="mono">ads-lts-*</span> yang berjalan.')}</span>`;
@@ -1846,7 +1863,7 @@ $('conn-dup').onclick = () => {
   editConn(null);
   const f = $('conn-form');
   Object.entries({
-    engine: connEngine(c), name: c.name + ' (salinan)', host: c.host, port: c.port || 3306,
+    engine: connEngine(c), name: c.name + L(' (salinan)', ' (copy)'), host: c.host, port: c.port || 3306,
     user: c.user || '', default_db: c.default_db || '', role: c.role || 'both', env: c.env || '',
     tls_mode: tlsMode(c), tls_ca: c.tls_ca || '',
     group: c.group || '', tag: c.tag || '', color: c.color || '',
@@ -1857,19 +1874,19 @@ $('conn-dup').onclick = () => {
   if (f.ssh_enabled) f.ssh_enabled.checked = Boolean(c.ssh_enabled);
   syncColorSwatches(c.color || '');
   syncConnEngineUi(false);
-  toast(connEngine(c) === 'sqlite' ? 'Salinan dibuat. Klik Simpan.' : 'Salinan dibuat. Isi password lalu Simpan.');
+  toast(connEngine(c) === 'sqlite' ? L('Salinan dibuat. Klik Simpan.', 'Duplicate created. Click Save.') : L('Salinan dibuat. Isi password lalu Simpan.', 'Duplicate created. Enter password then Save.'));
 };
 
 $('conn-form').addEventListener('submit', (e) => {
   e.preventDefault();
   busy(e.submitter, async () => {
     const data = formData();
-    if (data.engine !== 'sqlite' && !data.id && !data.pass && !(await dialog({ title: 'Simpan tanpa password?', body: '<p>Password kosong. Lanjutkan bila akun ini memang tanpa password.</p>', yes: 'Simpan' }))) return;
+    if (data.engine !== 'sqlite' && !data.id && !data.pass && !(await dialog({ title: L('Simpan tanpa password?', 'Save without password?'), body: `<p>${esc(L('Password kosong. Lanjutkan bila akun ini memang tanpa password.', 'Password is blank. Continue if this account has no password.'))}</p>`, yes: tt('common.save', null, 'Simpan') }))) return;
     const saved = await api('save_connection', { conn: data });
     editingId = saved.id;
     await loadConns();
     editConn(saved.id);
-    toast(data.engine === 'sqlite' ? 'Koneksi SQLite tersimpan.' : 'Koneksi tersimpan. Password aman di Keychain.', 'ok');
+    toast(data.engine === 'sqlite' ? L('Koneksi SQLite tersimpan.', 'SQLite connection saved.') : L('Koneksi tersimpan. Password aman di Keychain.', 'Connection saved. Password stored safely in Keychain.'), 'ok');
   });
 });
 
@@ -1884,39 +1901,40 @@ $('conn-test').onclick = (e) => busy(e.currentTarget, async () => {
     const isPg = i.engine === 'postgres';
     const nsLabel = isPg ? 'Schema' : 'Database';
     $('conn-test-result').innerHTML = `
-      <div class="verdict ok" style="margin-top:14px"><div class="big">✓ Terhubung</div><div class="detail">${esc(i.version)} · ${r.latency_ms} md</div></div>
+      <div class="verdict ok" style="margin-top:14px"><div class="big">${esc(L('✓ Terhubung', '✓ Connected'))}</div><div class="detail">${esc(i.version)} · ${r.latency_ms} ${L('md', 'ms')}</div></div>
       ${r.lifecycle ? lifeBanner(r.lifecycle, !!data.id) : ''}
       <div class="stats">
-        <div class="stat"><div class="k">Versi</div><div class="v">${i.major}.${i.minor}.${i.patch}</div></div>
+        <div class="stat"><div class="k">${esc(L('Versi', 'Version'))}</div><div class="v">${i.major}.${i.minor}.${i.patch}</div></div>
         <div class="stat"><div class="k">Engine</div><div class="v">${esc(vendor)}</div></div>
         <div class="stat"><div class="k">${nsLabel}</div><div class="v">${r.databases.length}</div></div>
         <div class="stat"><div class="k">Charset</div><div class="v small">${esc(i.charset)}</div><div class="small muted">${esc(i.collation)}</div></div>
       </div>
       ${isSq ? `<div class="small"><b>File:</b> <span class="mono">${esc(data.host)}</span></div>` : `
-      <div class="small"><b>Enkripsi:</b> ${r.tls_version ? `<span class="badge ${r.tls_mode === 'insecure' ? 'warn' : 'ok'}">🔒 ${esc(r.tls_version)}</span> <span class="mono">${esc(r.tls_cipher)}</span>${r.tls_mode === 'insecure' ? ' <span class="danger-text">— sertifikat TIDAK diverifikasi</span>' : ' — sertifikat terverifikasi'}` : '<span class="badge warn">⚠ TIDAK TERENKRIPSI</span>'}</div>
-      <div class="small"><b>Login sebagai:</b> <span class="mono">${esc(i.current_user)}</span></div>`}
-      ${i.sql_mode ? `<div class="small"><b>sql_mode:</b> <span class="mono">${esc(i.sql_mode)}</span></div>` : (isMysqlFamily({ engine: i.engine }) ? '<div class="small"><b>sql_mode:</b> <span class="mono">(kosong — non-strict)</span></div>' : '')}
-      ${r.pg_databases?.length ? `<div class="small"><b>Database di server:</b> <span class="mono">${esc(r.pg_databases.join(', '))}</span></div>` : ''}
-      ${r.grants?.length ? `<h3>Hak akses</h3><pre>${esc(r.grants.join('\n'))}</pre>` : ''}
-      ${data.id ? '' : '<p class="hint" style="margin-top:8px">Koneksi berhasil — jangan lupa klik <b>Simpan</b>.</p>'}`;
+      <div class="small"><b>${esc(L('Enkripsi:', 'Encryption:'))}</b> ${r.tls_version ? `<span class="badge ${r.tls_mode === 'insecure' ? 'warn' : 'ok'}">🔒 ${esc(r.tls_version)}</span> <span class="mono">${esc(r.tls_cipher)}</span>${r.tls_mode === 'insecure' ? ` <span class="danger-text">${esc(L('— sertifikat TIDAK diverifikasi', '— certificate NOT verified'))}</span>` : esc(L(' — sertifikat terverifikasi', ' — certificate verified'))}` : `<span class="badge warn">${esc(L('⚠ TIDAK TERENKRIPSI', '⚠ UNENCRYPTED'))}</span>`}</div>
+      <div class="small"><b>${esc(L('Login sebagai:', 'Logged in as:'))}</b> <span class="mono">${esc(i.current_user)}</span></div>`}
+      ${i.sql_mode ? `<div class="small"><b>sql_mode:</b> <span class="mono">${esc(i.sql_mode)}</span></div>` : (isMysqlFamily({ engine: i.engine }) ? `<div class="small"><b>sql_mode:</b> <span class="mono">${esc(L('(kosong — non-strict)', '(empty — non-strict)'))}</span></div>` : '')}
+      ${r.pg_databases?.length ? `<div class="small"><b>${esc(L('Database di server:', 'Server databases:'))}</b> <span class="mono">${esc(r.pg_databases.join(', '))}</span></div>` : ''}
+      ${r.grants?.length ? `<h3>${esc(L('Hak akses', 'Privileges / Grants'))}</h3><pre>${esc(r.grants.join('\n'))}</pre>` : ''}
+      ${data.id ? '' : `<p class="hint" style="margin-top:8px">${L('Koneksi berhasil — jangan lupa klik <b>Simpan</b>.', 'Connection succeeded — remember to click <b>Save</b>.')}</p>`}`;
   } catch (err) {
     if (data.id) connStatus[data.id] = 'err';
-    $('conn-test-result').innerHTML = `<div class="verdict err" style="margin-top:14px"><div class="big">✕ Gagal terhubung</div><div class="detail">${esc(err)}</div></div>
-      <p class="small"><a data-goto-help="masalah">Lihat pemecahan masalah →</a></p>`;
+    $('conn-test-result').innerHTML = `<div class="verdict err" style="margin-top:14px"><div class="big">${esc(L('✕ Gagal terhubung', '✕ Connection failed'))}</div><div class="detail">${esc(err)}</div></div>
+      <p class="small"><a data-goto-help="masalah">${esc(L('Lihat pemecahan masalah →', 'View troubleshooting →'))}</a></p>`;
   }
   renderConnList();
 });
 
 /* ------------------------------------------------------------- Detail server & rekomendasi upgrade */
-const LIFE = {
-  kritis: ['err', '⛔ KRITIS — harus segera di-upgrade'],
-  segera: ['warn', '⚠ Segera jadwalkan upgrade'],
-  disarankan: ['info', 'ℹ Upgrade disarankan (tidak mendesak)'],
-  terbaru: ['ok', '✓ Versi direkomendasikan'],
-  tidak_dikenal: ['info', '? Versi tidak ada di data siklus hidup'],
-};
+const lifeLabels = () => ({
+  kritis: ['err', L('⛔ KRITIS — harus segera di-upgrade', '⛔ CRITICAL — immediate upgrade needed')],
+  segera: ['warn', L('⚠ Segera jadwalkan upgrade', '⚠ Schedule upgrade soon')],
+  disarankan: ['info', L('ℹ Upgrade disarankan (tidak mendesak)', 'ℹ Upgrade recommended (non-urgent)')],
+  terbaru: ['ok', L('✓ Versi direkomendasikan', '✓ Recommended version')],
+  tidak_dikenal: ['info', L('? Versi tidak ada di data siklus hidup', '? Version missing from lifecycle catalog')],
+});
 function lifeBanner(l, canDetail = false) {
-  const [cls, label] = LIFE[l.status] || LIFE.tidak_dikenal;
+  const map = lifeLabels();
+  const [cls, label] = map[l.status] || map.tidak_dikenal;
   const vcls = cls === 'info' ? 'warn' : cls;
   return `
     <div class="life ${cls}">
@@ -1924,17 +1942,17 @@ function lifeBanner(l, canDetail = false) {
         <span class="badge ${cls}">${esc(label)}</span>
         <span class="life-series">${esc(l.vendor)} ${esc(l.series)}${l.lts ? ' <span class="badge acc">LTS</span>' : ''}</span>
         <span class="spacer"></span>
-        <span class="small muted" title="0 = aman, 100 = harus segera">Urgensi upgrade <b>${l.urgency}</b>/100</span>
+        <span class="small muted" title="${esc(L('0 = aman, 100 = harus segera', '0 = safe, 100 = urgent'))}">${esc(L('Urgensi upgrade', 'Upgrade urgency'))} <b>${l.urgency}</b>/100</span>
       </div>
       <div class="meter ${vcls}" role="meter" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${l.urgency}"><i style="width:${l.urgency}%"></i></div>
       <div class="life-title">${esc(l.headline)}</div>
       <ul class="small">${l.reasons.map((x) => `<li>${esc(x)}</li>`).join('')}</ul>
-      <div class="small muted">Dukungan berakhir: <b>${esc(l.eol || 'mengikuti rilis berikutnya (jangka pendek)')}</b>${l.days_left != null ? ` (${l.days_left < 0 ? fmt(-l.days_left) + ' hari lalu' : fmt(l.days_left) + ' hari lagi'})` : ''}
-        · Rekomendasi: <b>${esc(l.vendor)} ${esc(l.recommended)} LTS</b> (sampai ${esc(l.recommended_eol)}) · data per ${esc(l.data_as_of)}
-        ${canDetail ? ' · <a data-act="conn-detail">Lihat detail server →</a>' : ''}</div>
+      <div class="small muted">${esc(L('Dukungan berakhir:', 'End of support:'))} <b>${esc(l.eol || L('mengikuti rilis berikutnya (jangka pendek)', 'tracks next release (short-term)'))}</b>${l.days_left != null ? ` (${l.days_left < 0 ? fmt(-l.days_left) + L(' hari lalu', ' days ago') : fmt(l.days_left) + L(' hari lagi', ' days left')})` : ''}
+        · ${esc(L('Rekomendasi:', 'Recommended:'))} <b>${esc(l.vendor)} ${esc(l.recommended)} LTS</b> (${esc(L('sampai', 'until'))} ${esc(l.recommended_eol)}) · ${esc(L('data per', 'as of'))} ${esc(l.data_as_of)}
+        ${canDetail ? ` · <a data-act="conn-detail">${esc(L('Lihat detail server →', 'View server details →'))}</a>` : ''}</div>
     </div>`;
 }
-const uptime = (s) => { const d = Math.floor(s / 86400), h = Math.floor((s % 86400) / 3600); return d ? `${d} hari ${h} jam` : `${h} jam ${Math.floor((s % 3600) / 60)} mnt`; };
+const uptime = (s) => { const d = Math.floor(s / 86400), h = Math.floor((s % 86400) / 3600); return d ? L(`${d} hari ${h} jam`, `${d}d ${h}h`) : L(`${h} jam ${Math.floor((s % 3600) / 60)} mnt`, `${h}h ${Math.floor((s % 3600) / 60)}m`); };
 
 function renderServerDetail(d, target) {
   const v = d.variables || {};
@@ -1945,37 +1963,37 @@ function renderServerDetail(d, target) {
   const isSq = eng === 'sqlite';
   target.innerHTML = `
     <div class="card inner">
-      <h2>Detail server ${engineBadge({ engine: eng })}</h2>
+      <h2>${esc(L('Detail server', 'Server details'))} ${engineBadge({ engine: eng })}</h2>
       ${d.lifecycle ? lifeBanner(d.lifecycle) : ''}
       <div class="stats">
-        <div class="stat"><div class="k">Versi</div><div class="v">${esc(d.info.major + '.' + d.info.minor + '.' + d.info.patch)}</div><div class="small muted">${esc(d.info.version)}</div></div>
-        ${isSq ? '' : `<div class="stat"><div class="k">Aktif sejak</div><div class="v small">${uptime(d.uptime_s)}</div><div class="small muted">${fmt(d.threads_connected)} koneksi aktif</div></div>`}
+        <div class="stat"><div class="k">${esc(L('Versi', 'Version'))}</div><div class="v">${esc(d.info.major + '.' + d.info.minor + '.' + d.info.patch)}</div><div class="small muted">${esc(d.info.version)}</div></div>
+        ${isSq ? '' : `<div class="stat"><div class="k">${esc(L('Aktif sejak', 'Uptime'))}</div><div class="v small">${uptime(d.uptime_s)}</div><div class="small muted">${fmt(d.threads_connected)} ${esc(L('koneksi aktif', 'active threads'))}</div></div>`}
         <div class="stat"><div class="k">${isPg ? 'Schema' : 'Database'}</div><div class="v">${fmt(d.databases.length)}</div></div>
-        <div class="stat"><div class="k">Tabel</div><div class="v">${fmt(d.total_tables)}</div></div>
-        <div class="stat"><div class="k">Ukuran data</div><div class="v">${bytes(d.total_size)}</div></div>
+        <div class="stat"><div class="k">${esc(L('Tabel', 'Tables'))}</div><div class="v">${fmt(d.total_tables)}</div></div>
+        <div class="stat"><div class="k">${esc(L('Ukuran data', 'Data size'))}</div><div class="v">${bytes(d.total_size)}</div></div>
       </div>
       <div class="small"><b>Engine:</b> ${d.engines.map(([e, n]) => `<span class="badge ${['InnoDB', 'PostgreSQL', 'SQLite'].includes(e) ? 'ok' : 'warn'}">${esc(e || '?')} ${fmt(n)}</span>`).join(' ') || '-'}</div>
-      <h3>Temuan</h3>
+      <h3>${esc(L('Temuan', 'Findings'))}</h3>
       ${issuesView(d.findings)}
-      ${d.upgrade_steps?.length ? `<h3>Langkah upgrade (dilakukan mandiri)</h3>
-      <p class="hint">Aplikasi ini tidak mengganti versi server — itu dilakukan admin di mesin server.${isMysql ? ' Aplikasi membantu <b>audit</b>, <b>memindahkan data tanpa rusak</b> ke server versi baru, dan <b>membuktikan hasilnya identik</b>.' : ''}</p>
+      ${d.upgrade_steps?.length ? `<h3>${esc(L('Langkah upgrade (dilakukan mandiri)', 'Upgrade steps (manual)'))}</h3>
+      <p class="hint">${L('Aplikasi ini tidak mengganti versi server — itu dilakukan admin di mesin server.', 'TautDB does not upgrade the server binary in-place — an admin handles that on the server.')}${isMysql ? L(' Aplikasi membantu <b>audit</b>, <b>memindahkan data tanpa rusak</b> ke server versi baru, dan <b>membuktikan hasilnya identik</b>.', ' TautDB helps you <b>audit</b>, <b>migrate rows safely</b> to the new server, and <b>prove the checksums match</b>.') : ''}</p>
       <ol class="small steps-list">${d.upgrade_steps.map((x) => `<li>${esc(x)}</li>`).join('')}</ol>` : ''}
       ${!isSq ? `<div class="actions tight" style="margin-top:8px">
-        <button class="btn small primary" type="button" data-provision-engine="${esc(eng)}">🚀 Siapkan Server Tujuan LTS…</button>
-        ${isMysql ? '<button class="btn small" data-view-link="audit">Audit Upgrade →</button><button class="btn small" data-view-link="clone">Clone Database →</button>' : ''}
+        <button class="btn small primary" type="button" data-provision-engine="${esc(eng)}">${esc(tt('conn.provision_btn', null, '🚀 Siapkan Server Tujuan LTS…'))}</button>
+        ${isMysql ? `<button class="btn small" data-view-link="audit">${esc(tt('upg.to_audit_next', null, 'Audit Upgrade →'))}</button><button class="btn small" data-view-link="clone">${esc(tt('upg.to_clone', null, 'Clone Database →'))}</button>` : ''}
       </div>` : ''}
       <h3>${isPg ? 'Schema' : 'Database'}</h3>
       <div class="table-wrap" style="max-height:320px"><table>
-        <thead><tr><th>${isPg ? 'Schema' : 'Database'}</th><th>Charset</th><th>Tabel</th>${isMysql ? '<th>Non-InnoDB</th>' : ''}<th>~Baris</th><th>Ukuran</th><th>View</th>${isMysql ? '<th>Routine</th><th>Trigger</th><th>Event</th>' : ''}</tr></thead>
+        <thead><tr><th>${isPg ? 'Schema' : 'Database'}</th><th>Charset</th><th>${esc(L('Tabel', 'Tables'))}</th>${isMysql ? '<th>Non-InnoDB</th>' : ''}<th>${esc(L('~Baris', '~Rows'))}</th><th>${esc(L('Ukuran', 'Size'))}</th><th>${esc(L('View', 'Views'))}</th>${isMysql ? `<th>${esc(L('Routine', 'Routines'))}</th><th>${esc(L('Trigger', 'Triggers'))}</th><th>${esc(L('Event', 'Events'))}</th>` : ''}</tr></thead>
         <tbody>${d.databases.map((x) => `<tr>
           <td class="mono">${esc(x.name)}</td><td class="small">${esc(x.charset)}</td><td class="num">${fmt(x.tables)}</td>
           ${isMysql ? `<td class="num">${x.non_innodb ? `<span class="badge warn">${fmt(x.non_innodb)}</span>` : '0'}</td>` : ''}
           <td class="num">${fmt(x.rows_estimate)}</td><td class="num">${bytes(x.size_bytes)}</td>
-          <td class="num">${fmt(x.views)}</td>${isMysql ? `<td class="num">${fmt(x.routines)}</td><td class="num">${fmt(x.triggers)}</td><td class="num">${fmt(x.events)}</td>` : ''}</tr>`).join('') || '<tr><td colspan="10" class="muted">Tidak ada database.</td></tr>'}</tbody>
+          <td class="num">${fmt(x.views)}</td>${isMysql ? `<td class="num">${fmt(x.routines)}</td><td class="num">${fmt(x.triggers)}</td><td class="num">${fmt(x.events)}</td>` : ''}</tr>`).join('') || `<tr><td colspan="10" class="muted">${esc(L('Tidak ada database.', 'No databases.'))}</td></tr>`}</tbody>
       </table></div>
-      <h3>${isSq ? 'Pragma & file' : 'Variabel server'}</h3>
+      <h3>${isSq ? L('Pragma & file', 'Pragmas & file') : L('Variabel server', 'Server variables')}</h3>
       <div class="table-wrap" style="max-height:260px"><table><tbody>
-        ${isMysql ? row('sql_mode', d.info.sql_mode || '(kosong — non-strict)') : ''}
+        ${isMysql ? row('sql_mode', d.info.sql_mode || L('(kosong — non-strict)', '(empty — non-strict)')) : ''}
         ${row('charset / collation', d.info.charset + ' / ' + d.info.collation)}
         ${Object.entries(v).map(([k, val]) => row(k, k.endsWith('_size') || k === 'max_allowed_packet' ? `${val} (${bytes(val)})` : val)).join('')}
       </tbody></table></div>
@@ -1989,7 +2007,7 @@ async function showServerDetail(btn) {
   const id = editingId;
   if (!id) return;
   await busy(btn, async () => {
-    $('conn-detail').innerHTML = '<div class="card muted" style="margin-top:12px">Membaca detail server…</div>';
+    $('conn-detail').innerHTML = `<div class="card muted" style="margin-top:12px">${esc(L('Membaca detail server…', 'Loading server details…'))}</div>`;
     try {
       const d = await api('server_detail', { connId: id });
       connStatus[id] = 'ok';
@@ -2009,7 +2027,7 @@ $('conn-test-result').addEventListener('click', (e) => {
 $('conn-delete').onclick = async () => {
   const c = conns.find((x) => x.id === editingId);
   if (!c) return;
-  if (!(await dialog({ title: 'Hapus koneksi?', body: `<p>Profil <b>${esc(c.name)}</b> dan passwordnya di Keychain akan dihapus. <b>Database di server tidak terpengaruh.</b></p>`, yes: 'Hapus', danger: true }))) return;
+  if (!(await dialog({ title: L('Hapus koneksi?', 'Delete connection?'), body: `<p>${L(`Profil <b>${esc(c.name)}</b> dan passwordnya di Keychain akan dihapus. <b>Database di server tidak terpengaruh.</b>`, `Profile <b>${esc(c.name)}</b> and its Keychain password will be deleted. <b>The database server itself is untouched.</b>`)}</p>`, yes: tt('common.delete', null, 'Hapus'), danger: true }))) return;
   await api('delete_connection', { id: c.id }).catch(fail);
   editingId = null;
   await loadConns();
@@ -2115,12 +2133,12 @@ async function refreshConn(connId, { dbName = null } = {}) {
     }
     const list = (xs) => xs.slice(0, 5).join(', ') + (xs.length > 5 ? `, … (+${fmt(xs.length - 5)})` : '');
     const parts = [];
-    if (added.length) parts.push(`+${fmt(added.length)} tabel baru (${list(added)})`);
-    if (removed.length) parts.push(`${fmt(removed.length)} tabel hilang (${list(removed)})`);
-    if (dbDiff.added.length) parts.push(`+${fmt(dbDiff.added.length)} database baru (${list(dbDiff.added)})`);
-    if (dbDiff.removed.length || goneDbs.length) parts.push(`database hilang: ${list([...new Set([...dbDiff.removed, ...goneDbs])])}`);
-    const what = dbName ? `database ${dbName} (${fmt(tableCount)} tabel)` : `${fmt(freshDbs.length)} database`;
-    toast(parts.length ? `${name} disegarkan: ${parts.join(' · ')}.` : `${name} disegarkan: tidak ada perubahan (${what}).`, parts.length ? 'ok' : 'info');
+    if (added.length) parts.push(`+${fmt(added.length)} ${L('tabel baru', 'new table(s)')} (${list(added)})`);
+    if (removed.length) parts.push(`${fmt(removed.length)} ${L('tabel hilang', 'removed table(s)')} (${list(removed)})`);
+    if (dbDiff.added.length) parts.push(`+${fmt(dbDiff.added.length)} ${L('database baru', 'new database(s)')} (${list(dbDiff.added)})`);
+    if (dbDiff.removed.length || goneDbs.length) parts.push(`${L('database hilang:', 'removed database(s):')} ${list([...new Set([...dbDiff.removed, ...goneDbs])])}`);
+    const what = dbName ? `database ${dbName} (${fmt(tableCount)} ${L('tabel', 'tables')})` : `${fmt(freshDbs.length)} database`;
+    toast(parts.length ? L(`${name} disegarkan: ${parts.join(' · ')}.`, `${name} refreshed: ${parts.join(' · ')}.`) : L(`${name} disegarkan: tidak ada perubahan (${what}).`, `${name} refreshed: no changes (${what}).`), parts.length ? 'ok' : 'info');
     return { added, removed, dbs: dbDiff };
   } finally {
     refreshing.delete(connId);
@@ -2168,7 +2186,21 @@ async function renderHome() {
 /* ------------------------------------------------------------- Temuan (issues) */
 let issuesSeq = 0;
 /* Penjelasan singkat per kategori temuan untuk panel "Perbaiki" (Transfer Kustom). */
-const ISSUE_HELP = {
+const issueHelpMap = () => isEn() ? {
+  lookup: 'Source value was not found (or matched multiple rows) in the Lookup reference table. Either clean up the source data / add the missing reference row, skip those rows (and export them to CSV), or pick "Set NULL" in Lookup options if the target column allows NULL.',
+  'ganti-nilai': 'A source value has no pair in the Value Map list. Add the value and map a target, choose Set NULL, keep as-is, or skip matching rows.',
+  panjang: 'Value exceeds the target column length and will be rejected in strict mode. Clean the text (e.g. "Strip non-digits" for formatted IDs), pick "Truncate to column length" if trimming is safe, Set NULL, or skip those rows.',
+  null: 'Mapped result is NULL for a NOT NULL target column. Provide a default replacement, fall back to another column, write a custom SQL expression (e.g. COALESCE), fix source data, allow NULL in DB Designer, or skip null rows.',
+  tanggal: '0000-00-00 dates are rejected by newer servers (strict mode). Convert to NULL (if nullable), supply a valid fallback date (e.g. 1970-01-01), fall back to another date column, write a SQL expression, or skip those rows.',
+  angka: 'Non-numeric text found for a numeric target column. Use boolean conversion (Y/N, true/false → 1/0) for tinyint(1)/bit(1), "Strip non-digits" for numbers with symbols, write a custom CASE WHEN expression, or skip those rows.',
+  'kolom-terisi': 'Rows have more than one candidate source column populated. Pick which column takes precedence in the conflicts table below, use first in order, or skip conflicting rows.',
+  wajib: 'A required NOT NULL target column without a default value is still unmapped. Choose a source column, constant, SQL expression, or Lookup for it.',
+  lewati: 'These rows will be skipped (source database is untouched). Export the skipped list to CSV to review and fix later, or disable row-skipping for this column.',
+  tipe: 'Source and target data types differ. Check sample rows carefully — strict mode rejects unconvertible values.',
+  engine: 'Non-InnoDB source table cannot provide a transactional snapshot. Pause writes on the source table during transfer or ensure target uses InnoDB.',
+  kunci: 'UPSERT requires a PRIMARY or UNIQUE key on the target table so matching rows are updated rather than inserted.',
+  join: 'LEFT JOIN can duplicate rows if one primary row matches multiple joined rows (fan-out). Ensure join keys are unique or use a VIEW with GROUP BY.',
+} : {
   lookup: 'Nilai di tabel asal tidak ditemukan (atau cocok ke lebih dari satu baris) di tabel acuan Lookup. Pilihan: perbaiki nilainya di database asal atau tambahkan barisnya ke tabel acuan; lewati baris itu (tidak dimigrasikan, daftarnya bisa disimpan sebagai CSV); atau, bila kolom tujuan boleh NULL, pilih "Isi NULL" di opsi Lookup. Nilai yang cocok ke lebih dari satu baris harus dibuat jelas dulu: pakai pencocokan persis atau rapikan tabel acuan.',
   'ganti-nilai': 'Ada nilai di kolom asal yang belum punya pasangan di daftar Ganti nilai. Tambahkan nilainya ke daftar lalu isi nilai tujuannya, isi NULL, biarkan apa adanya, atau lewati barisnya.',
   panjang: 'Nilai lebih panjang dari kapasitas kolom tujuan dan akan ditolak server (tidak pernah dipotong diam-diam). Rapikan isinya (mis. "Hapus selain angka" untuk NIK yang berisi titik/spasi), pilih "Potong sesuai panjang kolom" bila memang boleh dipotong menjadi N karakter, isi NULL bila kolom boleh kosong, atau lewati barisnya. Jangan sekadar memperbesar kolom tujuan bila datanya memang salah.',
@@ -2188,7 +2220,8 @@ function issuesView(issues, { onFix = null, onGoto = null } = {}) {
   const id = 'iss' + (++issuesSeq);
   const counts = { error: 0, warn: 0, info: 0 };
   issues.forEach((i) => counts[i.level]++);
-  const labels = { error: 'ERROR', warn: 'PERINGATAN', info: 'INFO' };
+  const labels = { error: 'ERROR', warn: L('PERINGATAN', 'WARNING'), info: 'INFO' };
+  const helpMap = issueHelpMap();
   setTimeout(() => {
     $$(`.filters[data-for="${id}"] .btn`).forEach((b) => b.onclick = () => {
       b.parentElement.querySelectorAll('.btn').forEach((x) => x.classList.toggle('on', x === b));
@@ -2198,36 +2231,36 @@ function issuesView(issues, { onFix = null, onGoto = null } = {}) {
     $$(`#${id} .fix-toggle`).forEach((b) => b.onclick = () => {
       const panel = b.closest('.issue-wrap').querySelector('.fix-panel');
       panel.hidden = !panel.hidden;
-      b.textContent = panel.hidden ? 'Perbaiki ▾' : 'Perbaiki ▴';
+      b.textContent = panel.hidden ? L('Perbaiki ▾', 'Fix ▾') : L('Perbaiki ▴', 'Fix ▴');
     });
     $$(`#${id} [data-fix]`).forEach((b) => b.onclick = () => onFix(issues[Number(b.dataset.n)], b.dataset.fix, b));
     $$(`#${id} [data-goto]`).forEach((b) => b.onclick = () => onGoto?.(b.dataset.goto));
   });
-  if (!issues.length) return '<div class="muted small">Tidak ada temuan.</div>';
+  if (!issues.length) return `<div class="muted small">${esc(L('Tidak ada temuan.', 'No issues found.'))}</div>`;
   return `
     <div class="filters" data-for="${id}">
-      <button class="btn small on" data-f="all">Semua (${issues.length})</button>
+      <button class="btn small on" data-f="all">${esc(L(`Semua (${issues.length})`, `All (${issues.length})`))}</button>
       ${counts.error ? `<button class="btn small" data-f="error">Error (${counts.error})</button>` : ''}
-      ${counts.warn ? `<button class="btn small" data-f="warn">Peringatan (${counts.warn})</button>` : ''}
+      ${counts.warn ? `<button class="btn small" data-f="warn">${esc(L(`Peringatan (${counts.warn})`, `Warnings (${counts.warn})`))}</button>` : ''}
       ${counts.info ? `<button class="btn small" data-f="info">Info (${counts.info})</button>` : ''}
     </div>
     <div class="issues" id="${id}">${issues.map((i, n) => {
-      const extra = i.category === 'lewati' ? [{ id: 'export_skipped', label: 'Simpan daftar baris (CSV)…' }, { id: 'skip_off', label: 'Batalkan lewati baris' }] : [];
+      const extra = i.category === 'lewati' ? [{ id: 'export_skipped', label: L('Simpan daftar baris (CSV)…', 'Export skipped rows (CSV)…') }, { id: 'skip_off', label: L('Batalkan lewati baris', 'Disable row skipping') }] : [];
       const fixes = [...(i.fixes || []), ...extra];
-      const help = ISSUE_HELP[i.category];
+      const help = helpMap[i.category];
       const fixable = onFix && i.level !== 'info' && (fixes.length || help || i.target);
       return `<div class="issue-wrap" data-l="${i.level}">
       <div class="issue ${i.level}" data-l="${i.level}">
         <span class="badge ${i.level}">${labels[i.level]}</span>
         <span class="cat">${esc(i.category)}</span>
         <span><span class="obj">${esc(i.object)}</span> — ${esc(i.message)}</span>
-        ${fixable ? '<button class="btn small ghost fix-toggle" type="button">Perbaiki ▾</button>' : ''}
+        ${fixable ? `<button class="btn small ghost fix-toggle" type="button">${esc(L('Perbaiki ▾', 'Fix ▾'))}</button>` : ''}
       </div>
       ${fixable ? `<div class="fix-panel" hidden>
-        ${help ? `<p class="hint"><b>Apa artinya:</b> ${esc(help)}</p>` : ''}
+        ${help ? `<p class="hint"><b>${esc(L('Apa artinya:', 'What this means:'))}</b> ${esc(help)}</p>` : ''}
         <div class="actions tight">
           ${fixes.map((f) => `<button class="btn small ${f.id === 'skip_rows' ? 'danger ghost' : ''}" type="button" data-fix="${esc(f.id)}" data-n="${n}">${esc(f.label)}</button>`).join('')}
-          ${i.target ? `<button class="btn small ghost" type="button" data-goto="${esc(i.target)}">Ke kolom ini</button>` : ''}
+          ${i.target ? `<button class="btn small ghost" type="button" data-goto="${esc(i.target)}">${esc(L('Ke kolom ini', 'Go to column'))}</button>` : ''}
         </div></div>` : ''}
       </div>`;
     }).join('')}</div>`;
@@ -2251,10 +2284,10 @@ async function openAuditFromUpgrade({ srcConn, tgtConn, db } = {}) {
     syncCombo(srcEl);
     if (changed || db) {
       const el = $('audit-dbs');
-      el.innerHTML = '<div class="muted small pad">Memuat database…</div>';
+      el.innerHTML = `<div class="muted small pad">${esc(L('Memuat database…', 'Loading databases…'))}</div>`;
       const dbs = await getDbs(srcConn);
       const selected = db ? (dbs.includes(db) ? [db] : []) : (el._cl?.values() || []);
-      checklist(el, dbs.map((d) => ({ value: d, label: d })), { placeholder: 'Cari database…', selected });
+      checklist(el, dbs.map((d) => ({ value: d, label: d })), { placeholder: tt('exp.db_filter', null, 'Cari database…'), selected });
     }
   }
   if (hasOpt(tgtEl, tgtConn)) {
@@ -2317,16 +2350,16 @@ async function openDiffFromUpgrade({ srcConn, srcDb, tgtConn, tgtDb } = {}) {
 $('audit-src').addEventListener('change', safe(async () => {
   const el = $('audit-dbs');
   if (!$('audit-src').value) { el.innerHTML = ''; return; }
-  el.innerHTML = '<div class="muted small pad">Memuat database…</div>';
+  el.innerHTML = `<div class="muted small pad">${esc(L('Memuat database…', 'Loading databases…'))}</div>`;
   const dbs = await getDbs($('audit-src').value);
-  checklist(el, dbs.map((d) => ({ value: d, label: d })), { placeholder: 'Cari database…' });
+  checklist(el, dbs.map((d) => ({ value: d, label: d })), { placeholder: tt('exp.db_filter', null, 'Cari database…') });
 }));
 
 onConnRefresh(async (connId) => {
   if ($('audit-src').value !== connId) return;
   const keep = $('audit-dbs')._cl?.values() || [];
   const dbs = await getDbs(connId);
-  checklist($('audit-dbs'), dbs.map((d) => ({ value: d, label: d })), { placeholder: 'Cari database…', selected: keep });
+  checklist($('audit-dbs'), dbs.map((d) => ({ value: d, label: d })), { placeholder: tt('exp.db_filter', null, 'Cari database…'), selected: keep });
 });
 
 function renderAudit(r, target) {
@@ -2335,27 +2368,27 @@ function renderAudit(r, target) {
   target.innerHTML = `
     <div class="card">
       <div class="verdict ${cls}">
-        <div class="big">${ne ? 'Ada masalah yang memblokir upgrade' : nw ? 'Bisa di-upgrade dengan beberapa penyesuaian' : 'Siap di-upgrade'}</div>
-        <div class="detail">${ne} error · ${nw} peringatan · ${ni} info</div>
+        <div class="big">${esc(ne ? L('Ada masalah yang memblokir upgrade', 'Blocking upgrade issues found') : nw ? L('Bisa di-upgrade dengan beberapa penyesuaian', 'Upgradeable with adjustments') : L('Siap di-upgrade', 'Ready to upgrade'))}</div>
+        <div class="detail">${ne} error · ${nw} ${L('peringatan', 'warnings')} · ${ni} info</div>
       </div>
       <div class="stats">
-        <div class="stat"><div class="k">Sumber</div><div class="v">${esc(r.source.major + '.' + r.source.minor + '.' + r.source.patch)}</div><div class="small muted">${esc(r.source.version)}</div></div>
-        ${r.target ? `<div class="stat"><div class="k">Tujuan</div><div class="v">${esc(r.target.major + '.' + r.target.minor + '.' + r.target.patch)}</div><div class="small muted">${esc(r.target.version)}</div></div>` : ''}
+        <div class="stat"><div class="k">${esc(L('Sumber', 'Source'))}</div><div class="v">${esc(r.source.major + '.' + r.source.minor + '.' + r.source.patch)}</div><div class="small muted">${esc(r.source.version)}</div></div>
+        ${r.target ? `<div class="stat"><div class="k">${esc(L('Tujuan', 'Target'))}</div><div class="v">${esc(r.target.major + '.' + r.target.minor + '.' + r.target.patch)}</div><div class="small muted">${esc(r.target.version)}</div></div>` : ''}
         <div class="stat"><div class="k">Database</div><div class="v">${r.databases.length}</div></div>
-        <div class="stat"><div class="k">Tabel</div><div class="v">${fmt(r.databases.reduce((a, d) => a + d.tables, 0))}</div></div>
-        <div class="stat"><div class="k">Ukuran</div><div class="v">${bytes(r.databases.reduce((a, d) => a + d.size_bytes, 0))}</div></div>
+        <div class="stat"><div class="k">${esc(L('Tabel', 'Tables'))}</div><div class="v">${fmt(r.databases.reduce((a, d) => a + d.tables, 0))}</div></div>
+        <div class="stat"><div class="k">${esc(L('Ukuran', 'Size'))}</div><div class="v">${bytes(r.databases.reduce((a, d) => a + d.size_bytes, 0))}</div></div>
       </div>
-      <h3>Ringkasan per database</h3>
+      <h3>${esc(L('Ringkasan per database', 'Per-database summary'))}</h3>
       <div class="table-wrap" style="max-height:300px"><table>
-        <thead><tr><th>Database</th><th>Tabel</th><th>Engine</th><th>~Baris</th><th>Ukuran</th><th>View</th><th>Routine</th><th>Trigger</th><th>Event</th></tr></thead>
+        <thead><tr><th>Database</th><th>${esc(L('Tabel', 'Tables'))}</th><th>Engine</th><th>${esc(L('~Baris', '~Rows'))}</th><th>${esc(L('Ukuran', 'Size'))}</th><th>${esc(L('View', 'Views'))}</th><th>${esc(L('Routine', 'Routines'))}</th><th>${esc(L('Trigger', 'Triggers'))}</th><th>${esc(L('Event', 'Events'))}</th></tr></thead>
         <tbody>${r.databases.map((d) => `<tr>
           <td class="mono">${esc(d.name)}</td><td class="num">${d.tables}</td>
           <td>${d.engines.map(([e, n]) => `<span class="badge ${e === 'InnoDB' ? 'ok' : 'warn'}">${esc(e)} ${n}</span>`).join(' ')}</td>
           <td class="num">${fmt(d.rows_estimate)}</td><td class="num">${bytes(d.size_bytes)}</td><td class="num">${d.views}</td><td class="num">${d.routines}</td><td class="num">${d.triggers}</td><td class="num">${d.events}</td></tr>`).join('')}</tbody>
       </table></div>
-      <h3>Temuan <a class="small" data-goto-help="audit">apa artinya?</a></h3>
+      <h3>${esc(L('Temuan', 'Findings'))} <a class="small" data-goto-help="audit">${esc(L('apa artinya?', 'what does this mean?'))}</a></h3>
       ${issuesView(r.issues)}
-      <p class="hint" style="margin-top:10px">Laporan: <span class="mono">${esc(r.report_path || '-')}</span></p>
+      <p class="hint" style="margin-top:10px">${esc(L('Laporan:', 'Report:'))} <span class="mono">${esc(r.report_path || '-')}</span></p>
       ${target === $('audit-result') ? `<div class="actions">
         ${!r.target ? `<button type="button" class="btn" id="audit-res-prov">${esc(tt('upg.to_prov', null, '🚀 Siapkan Server LTS…'))}</button>` : ''}
         <button type="button" class="btn ${ne === 0 ? 'primary' : ''}" id="audit-res-clone">${esc(tt('upg.to_clone_next', null, 'Lanjut ke Clone Database →'))}</button>
@@ -2391,9 +2424,9 @@ $('audit-to-clone').onclick = safe(() => openCloneFromUpgrade({
 }));
 
 $('audit-run').onclick = (e) => busy(e.currentTarget, async () => {
-  if (!$('audit-src').value) throw 'Pilih server sumber dulu.';
+  if (!$('audit-src').value) throw L('Pilih server sumber dulu.', 'Select a source server first.');
   const dbs = $('audit-dbs')._cl?.values() || [];
-  $('audit-result').innerHTML = '<div class="card muted">Menjalankan audit… (bisa beberapa detik untuk server dengan banyak tabel)</div>';
+  $('audit-result').innerHTML = `<div class="card muted">${esc(L('Menjalankan audit… (bisa beberapa detik untuk server dengan banyak tabel)', 'Running audit… (may take a few seconds for large servers)'))}</div>`;
   try {
     const r = await api('audit_upgrade', { srcConn: $('audit-src').value, dbs, tgtConn: $('audit-tgt').value || null });
     renderAudit(r, $('audit-result'));
@@ -2406,10 +2439,10 @@ $('clone-src-db').addEventListener('change', safe(cloneDbChanged));
 
 async function cloneDbChanged({ selected = [] } = {}) {
   const el = $('clone-tables');
-  if (!$('clone-src-db').value) { el.innerHTML = '<div class="muted small pad">Pilih database sumber dulu.</div>'; return; }
-  el.innerHTML = '<div class="muted small pad">Memuat tabel…</div>';
+  if (!$('clone-src-db').value) { el.innerHTML = `<div class="muted small pad">${esc(tt('clone.pick_db_first', null, 'Pilih database sumber dulu.'))}</div>`; return; }
+  el.innerHTML = `<div class="muted small pad">${esc(L('Memuat tabel…', 'Loading tables…'))}</div>`;
   const base = (await getTables($('clone-src').value, $('clone-src-db').value)).filter((t) => t.table_type === 'BASE TABLE');
-  checklist(el, base.map((t) => ({ value: t.name, label: t.name, hint: `${t.engine} · ~${fmt(t.rows_estimate)}` })), { placeholder: 'Cari tabel…', selected });
+  checklist(el, base.map((t) => ({ value: t.name, label: t.name, hint: `${t.engine} · ~${fmt(t.rows_estimate)}` })), { placeholder: L('Cari tabel…', 'Search tables…'), selected });
   if (!$('clone-tgt-db').value) $('clone-tgt-db').value = $('clone-src-db').value;
 }
 onConnRefresh(async (connId) => {
@@ -2445,32 +2478,32 @@ $('clone-run').onclick = async () => {
     existing: $('clone-existing').value, confirm_drop: false,
     copy_objects: $('clone-objects').checked,
   };
-  if (!spec.src_conn || !spec.src_db) return fail('Pilih koneksi & database sumber.');
-  if (!spec.tgt_conn || !spec.tgt_db) return fail('Pilih koneksi tujuan & isi nama database tujuan.');
-  if (spec.src_conn === spec.tgt_conn && spec.src_db === spec.tgt_db) return fail('Sumber dan tujuan tidak boleh database yang sama.');
+  if (!spec.src_conn || !spec.src_db) return fail(L('Pilih koneksi & database sumber.', 'Select source connection & database.'));
+  if (!spec.tgt_conn || !spec.tgt_db) return fail(L('Pilih koneksi tujuan & isi nama database tujuan.', 'Select target connection & enter target database name.'));
+  if (spec.src_conn === spec.tgt_conn && spec.src_db === spec.tgt_db) return fail(L('Sumber dan tujuan tidak boleh database yang sama.', 'Source and target cannot be the same database.'));
   const src = conns.find((c) => c.id === spec.src_conn), tgt = conns.find((c) => c.id === spec.tgt_conn);
   const drop = spec.existing === 'drop';
   const ok = await dialog({
-    title: 'Mulai clone database?',
+    title: L('Mulai clone database?', 'Start database clone?'),
     body: `<ul>
-      <li>Dari <b>${esc(src.name)}</b> · <span class="mono">${esc(spec.src_db)}</span> <span class="badge ok">hanya dibaca</span></li>
-      <li>Ke <b>${esc(tgt.name)}</b> · <span class="mono">${esc(spec.tgt_db)}</span></li>
-      <li>${spec.tables.length ? fmt(spec.tables.length) : 'Semua'} tabel · tiap tabel 1 transaksi + verifikasi checksum</li>
-      ${spec.copy_objects ? '<li>View, routine, trigger &amp; event disalin setelah data selesai (event dibuat nonaktif)</li>' : ''}
-      ${drop ? '<li class="danger-text"><b>Tabel bernama sama di tujuan akan di-DROP (dihapus permanen).</b></li>' : '<li>Tabel yang sudah ada di tujuan dilewati.</li>'}
+      <li>${esc(L('Dari', 'From'))} <b>${esc(src.name)}</b> · <span class="mono">${esc(spec.src_db)}</span> <span class="badge ok">${esc(L('hanya dibaca', 'read-only'))}</span></li>
+      <li>${esc(L('Ke', 'To'))} <b>${esc(tgt.name)}</b> · <span class="mono">${esc(spec.tgt_db)}</span></li>
+      <li>${spec.tables.length ? fmt(spec.tables.length) : L('Semua', 'All')} ${esc(L('tabel · tiap tabel 1 transaksi + verifikasi checksum', 'tables · 1 transaction per table + checksum verification'))}</li>
+      ${spec.copy_objects ? `<li>${esc(L('View, routine, trigger & event disalin setelah data selesai (event dibuat nonaktif)', 'Views, routines, triggers & events copied after data completes (events disabled)'))}</li>` : ''}
+      ${drop ? `<li class="danger-text"><b>${esc(L('Tabel bernama sama di tujuan akan di-DROP (dihapus permanen).', 'Existing target tables with matching names will be DROPPED permanently.'))}</b></li>` : `<li>${esc(L('Tabel yang sudah ada di tujuan dilewati.', 'Existing target tables will be skipped.'))}</li>`}
     </ul>`,
-    ack: drop ? `Saya paham tabel di ${spec.tgt_db} yang bernama sama akan dihapus permanen.` : null,
-    yes: 'Mulai Clone', danger: drop,
+    ack: drop ? L(`Saya paham tabel di ${spec.tgt_db} yang bernama sama akan dihapus permanen.`, `I understand matching tables in ${spec.tgt_db} will be permanently dropped.`) : null,
+    yes: tt('clone.run', null, 'Mulai Clone'), danger: drop,
   });
   if (!ok) return;
   spec.confirm_drop = drop;
-  showProgress('Clone database…');
+  showProgress(L('Clone database…', 'Cloning database…'));
   try {
     const r = await api('run_clone', { spec });
     renderClone(r, $('clone-result'));
     delete cache.dbs[spec.tgt_conn];
     dropTableCache(spec.tgt_conn, spec.tgt_db);
-    toast(r.ok ? 'Clone selesai.' : 'Clone selesai dengan masalah — lihat hasil.', r.ok ? 'ok' : 'err');
+    toast(r.ok ? L('Clone selesai.', 'Clone completed.') : L('Clone selesai dengan masalah — lihat hasil.', 'Clone finished with issues — see results.'), r.ok ? 'ok' : 'err');
   } catch (e) { fail(e); }
   finally { hideProgress(); }
 };
@@ -2480,49 +2513,53 @@ function verdictClass(v) {
   if (['TERVERIFIKASI_KONVERSI', 'JUMLAH_SAJA', 'DIBATALKAN'].includes(v)) return 'warn';
   return 'err';
 }
-const verdictLabel = {
-  TERVERIFIKASI: 'Terverifikasi identik', TERVERIFIKASI_KONVERSI: 'Cocok (dengan konversi tipe)',
-  JUMLAH_SAJA: 'Jumlah baris cocok', TIDAK_COCOK: 'TIDAK COCOK', GAGAL: 'Gagal', DIBATALKAN: 'Dibatalkan',
-};
+const getVerdictLabel = (v) => ({
+  TERVERIFIKASI: L('Terverifikasi identik', 'Verified identical'),
+  TERVERIFIKASI_KONVERSI: L('Cocok (dengan konversi tipe)', 'Matched (with type conversion)'),
+  JUMLAH_SAJA: L('Jumlah baris cocok', 'Row count matched'),
+  TIDAK_COCOK: L('TIDAK COCOK', 'MISMATCH'),
+  GAGAL: L('Gagal', 'Failed'),
+  DIBATALKAN: L('Dibatalkan', 'Canceled'),
+}[v] || v);
 
 function renderClone(r, target) {
   const st = (s) => s === 'ok' ? 'ok' : s === 'dilewati' ? 'info' : s === 'peringatan' ? 'warn' : 'err';
   const objs = r.objects || [];
-  const what = r.kind === 'merge' ? 'Penggabungan' : 'Clone';
+  const what = r.kind === 'merge' ? L('Penggabungan', 'Merge') : 'Clone';
   // Gabung: tampilkan asal objek di bawah nama tujuannya.
-  const nm = (t) => `${esc(t.table)}${t.source ? `<div class="hint">dari ${esc(t.source)}</div>` : ''}`;
+  const nm = (t) => `${esc(t.table)}${t.source ? `<div class="hint">${esc(L('dari', 'from'))} ${esc(t.source)}</div>` : ''}`;
   target.innerHTML = `
     <div class="card">
       <div class="verdict ${r.ok ? 'ok' : 'err'}">
-        <div class="big">${r.ok ? `✓ ${what} selesai` : `${what} selesai dengan masalah`}</div>
+        <div class="big">${r.ok ? L(`✓ ${what} selesai`, `✓ ${what} completed`) : L(`${what} selesai dengan masalah`, `${what} finished with issues`)}</div>
         <div class="detail">${esc(r.summary)} · ${dur(r.duration_ms)}</div>
       </div>
       ${r.issues.length ? issuesView(r.issues) : ''}
-      <h3>Tabel</h3>
+      <h3>${esc(L('Tabel', 'Tables'))}</h3>
       <div class="table-wrap"><table>
-        <thead><tr><th>Tabel</th><th>Status</th><th>Baris</th><th>Verifikasi</th><th>Keterangan</th></tr></thead>
+        <thead><tr><th>${esc(L('Tabel', 'Table'))}</th><th>Status</th><th>${esc(L('Baris', 'Rows'))}</th><th>${esc(L('Verifikasi', 'Verification'))}</th><th>${esc(L('Keterangan', 'Details'))}</th></tr></thead>
         <tbody>${r.tables.map((t) => `<tr>
           <td class="mono">${nm(t)}</td>
           <td><span class="badge ${st(t.status)}">${esc(t.status.toUpperCase())}</span></td>
           <td class="num">${fmt(t.rows)}</td>
-          <td>${t.verdict ? `<span class="badge ${verdictClass(t.verdict)}">${esc(verdictLabel[t.verdict] || t.verdict)}</span>` : ''}</td>
-          <td class="small" style="white-space:pre-wrap">${esc(t.message)}</td></tr>`).join('') || '<tr><td colspan="5" class="muted">Tidak ada tabel.</td></tr>'}</tbody>
+          <td>${t.verdict ? `<span class="badge ${verdictClass(t.verdict)}">${esc(getVerdictLabel(t.verdict))}</span>` : ''}</td>
+          <td class="small" style="white-space:pre-wrap">${esc(t.message)}</td></tr>`).join('') || `<tr><td colspan="5" class="muted">${esc(L('Tidak ada tabel.', 'No tables.'))}</td></tr>`}</tbody>
       </table></div>
       ${r.foreign_keys.length ? `<h3>Foreign key</h3>
       <div class="table-wrap"><table>
-        <thead><tr><th>Tabel</th><th>Status</th><th>Constraint</th><th>Keterangan</th></tr></thead>
+        <thead><tr><th>${esc(L('Tabel', 'Table'))}</th><th>Status</th><th>Constraint</th><th>${esc(L('Keterangan', 'Details'))}</th></tr></thead>
         <tbody>${r.foreign_keys.map((t) => `<tr><td class="mono">${esc(t.table)}</td>
           <td><span class="badge ${st(t.status)}">${esc(t.status.toUpperCase())}</span></td>
           <td class="mono">${esc(t.ddl)}</td><td class="small">${esc(t.message)}</td></tr>`).join('')}</tbody>
       </table></div>` : ''}
-      ${objs.length ? `<h3>View, routine, trigger &amp; event</h3>
+      ${objs.length ? `<h3>${esc(L('View, routine, trigger & event', 'Views, routines, triggers & events'))}</h3>
       <div class="table-wrap"><table>
-        <thead><tr><th>Jenis</th><th>Nama</th><th>Status</th><th>Keterangan</th></tr></thead>
+        <thead><tr><th>${esc(L('Jenis', 'Type'))}</th><th>${esc(L('Nama', 'Name'))}</th><th>Status</th><th>${esc(L('Keterangan', 'Details'))}</th></tr></thead>
         <tbody>${objs.map((t) => `<tr><td><span class="badge">${esc(t.verdict)}</span></td><td class="mono">${nm(t)}</td>
           <td><span class="badge ${st(t.status)}">${esc(t.status.toUpperCase())}</span></td>
           <td class="small" style="white-space:pre-wrap" title="${esc(t.ddl)}">${esc(t.message)}</td></tr>`).join('')}</tbody>
       </table></div>` : ''}
-      <p class="hint" style="margin-top:10px">Laporan: <span class="mono">${esc(r.report_path || '-')}</span></p>
+      <p class="hint" style="margin-top:10px">${esc(L('Laporan:', 'Report:'))} <span class="mono">${esc(r.report_path || '-')}</span></p>
       ${target === $('clone-result') ? `<div class="actions">
         <button type="button" class="btn" id="clone-res-audit">${esc(tt('upg.reaudit', null, '← Audit Ulang'))}</button>
         <button type="button" class="btn ${r.ok ? 'primary' : ''}" id="clone-res-diff">${esc(tt('upg.to_diff', null, 'Bandingkan Skema →'))}</button>
@@ -2575,23 +2612,25 @@ function mergeSelected() { return mg.dbs.filter((d) => mg.rows[d]?.on); }
 
 function mergeRender() {
   const el = $('merge-dbs');
-  if (!mg.dbs.length) { el.innerHTML = '<div class="muted small pad">Pilih koneksi sumber dulu.</div>'; return; }
+  if (!mg.dbs.length) { el.innerHTML = `<div class="muted small pad">${esc(tt('merge.pick_src_first', null, 'Pilih koneksi sumber dulu.'))}</div>`; return; }
   const sel = mergeSelected();
   for (const d of sel) if (!mg.rows[d].edited) mg.rows[d].prefix = mergeDefaultPrefix(d, sel);
   const qv = (el.querySelector('.cl-head input')?.value || '').toLowerCase();
   if (!el.querySelector('.cl-head')) {
-    el.innerHTML = `<div class="cl-head"><input placeholder="Cari database…"><span class="cl-count"></span></div><div class="cl-body"></div>`;
+    el.innerHTML = `<div class="cl-head"><input placeholder="${esc(tt('exp.db_filter', null, 'Cari database…'))}"><span class="cl-count"></span></div><div class="cl-body"></div>`;
     el.querySelector('.cl-head input').addEventListener('input', mergeRender);
+  } else {
+    el.querySelector('.cl-head input').placeholder = tt('exp.db_filter', null, 'Cari database…');
   }
   const vis = mg.dbs.filter((d) => !qv || d.toLowerCase().includes(qv));
   el.querySelector('.cl-body').innerHTML = vis.map((d) => {
     const r = mg.rows[d];
     return `<div class="merge-row" data-db="${esc(d)}">
       <label class="check" title="${esc(d)}"><input type="checkbox" ${r.on ? 'checked' : ''}> ${esc(d)}</label>
-      <input class="merge-prefix mono" value="${esc(r.on ? r.prefix : '')}" placeholder="${r.on ? '(tanpa prefix)' : ''}" ${r.on ? '' : 'disabled'} aria-label="Prefix untuk ${esc(d)}">
+      <input class="merge-prefix mono" value="${esc(r.on ? r.prefix : '')}" placeholder="${r.on ? esc(L('(tanpa prefix)', '(no prefix)')) : ''}" ${r.on ? '' : 'disabled'} aria-label="${esc(L(`Prefix untuk ${d}`, `Prefix for ${d}`))}">
     </div>`;
-  }).join('') || '<div class="muted small pad">Tidak ada database.</div>';
-  el.querySelector('.cl-count').textContent = `${fmt(sel.length)} dari ${fmt(mg.dbs.length)} database dipilih`;
+  }).join('') || `<div class="muted small pad">${esc(L('Tidak ada database.', 'No databases.'))}</div>`;
+  el.querySelector('.cl-count').textContent = L(`${fmt(sel.length)} dari ${fmt(mg.dbs.length)} database dipilih`, `${fmt(sel.length)} of ${fmt(mg.dbs.length)} databases selected`);
   $('merge-plan').innerHTML = '';
 }
 
@@ -2616,7 +2655,7 @@ $('merge-src').addEventListener('change', safe(async () => {
   mg.rows = {};
   $('merge-dbs').innerHTML = '';
   if ($('merge-src').value) {
-    $('merge-dbs').innerHTML = '<div class="muted small pad">Memuat database…</div>';
+    $('merge-dbs').innerHTML = `<div class="muted small pad">${esc(L('Memuat database…', 'Loading databases…'))}</div>`;
     mg.dbs = (await getDbs($('merge-src').value)).filter((d) => !SYSTEM_DBS.includes(d.toLowerCase()));
     for (const d of mg.dbs) mg.rows[d] = { on: false, prefix: '', edited: false };
     $('merge-dbs').innerHTML = '';
@@ -2637,33 +2676,33 @@ function mergeSpec() {
 }
 
 function mergeCheck(spec) {
-  if (!spec.src_conn) throw 'Pilih koneksi sumber.';
-  if (spec.sources.length < 1) throw 'Centang minimal satu database sumber.';
-  if (!spec.tgt_conn || !spec.tgt_db) throw 'Pilih koneksi tujuan & isi nama database tujuan.';
-  if (spec.src_conn === spec.tgt_conn && spec.sources.some((s) => s.db === spec.tgt_db)) throw 'Database tujuan tidak boleh salah satu database sumber di server yang sama.';
+  if (!spec.src_conn) throw L('Pilih koneksi sumber.', 'Select a source connection.');
+  if (spec.sources.length < 1) throw L('Centang minimal satu database sumber.', 'Check at least one source database.');
+  if (!spec.tgt_conn || !spec.tgt_db) throw L('Pilih koneksi tujuan & isi nama database tujuan.', 'Select target connection & enter target database name.');
+  if (spec.src_conn === spec.tgt_conn && spec.sources.some((s) => s.db === spec.tgt_db)) throw L('Database tujuan tidak boleh salah satu database sumber di server yang sama.', 'Target database cannot be one of the source databases on the same server.');
   const bad = spec.sources.find((s) => !/^[A-Za-z0-9_$]*$/.test(s.prefix));
-  if (bad) throw `Prefix "${bad.prefix}" untuk ${bad.db} hanya boleh huruf, angka, _ atau $.`;
+  if (bad) throw L(`Prefix "${bad.prefix}" untuk ${bad.db} hanya boleh huruf, angka, _ atau $.`, `Prefix "${bad.prefix}" for ${bad.db} may only contain letters, digits, _ or $.`);
 }
 
 function renderMergePlan(p, target) {
-  const act = { buat: ['ok', 'BUAT'], lewati: ['info', 'LEWATI'], drop: ['err', 'DROP & BUAT'], bentrok: ['err', 'BENTROK'] };
+  const act = { buat: ['ok', L('BUAT', 'CREATE')], lewati: ['info', L('LEWATI', 'SKIP')], drop: ['err', L('DROP & BUAT', 'DROP & CREATE')], bentrok: ['err', L('BENTROK', 'CONFLICT')] };
   // Bentrok dulu agar terlihat walau daftarnya panjang.
   const items = [...p.items].sort((a, b) => (a.action === 'bentrok' ? 0 : 1) - (b.action === 'bentrok' ? 0 : 1));
   const n = (k) => p.items.filter((i) => i.kind === 'TABLE' && i.action === k).length;
   target.innerHTML = `
     <div class="card">
       <div class="verdict ${p.ok ? 'ok' : 'err'}">
-        <div class="big">${p.ok ? '✓ Pemetaan siap' : 'Ada bentrok — perbaiki prefix dulu'}</div>
-        <div class="detail">${fmt(p.items.length)} objek · tabel: ${fmt(n('buat'))} dibuat, ${fmt(n('lewati'))} dilewati, ${fmt(n('drop'))} di-DROP, ${fmt(n('bentrok'))} bentrok</div>
+        <div class="big">${esc(p.ok ? L('✓ Pemetaan siap', '✓ Merge plan ready') : L('Ada bentrok — perbaiki prefix dulu', 'Name conflicts found — adjust prefixes first'))}</div>
+        <div class="detail">${fmt(p.items.length)} ${esc(L(`objek · tabel: ${fmt(n('buat'))} dibuat, ${fmt(n('lewati'))} dilewati, ${fmt(n('drop'))} di-DROP, ${fmt(n('bentrok'))} bentrok`, `objects · tables: ${fmt(n('buat'))} create, ${fmt(n('lewati'))} skip, ${fmt(n('drop'))} DROP, ${fmt(n('bentrok'))} conflict`))}</div>
       </div>
       ${p.issues.length ? issuesView(p.issues) : ''}
-      <h3>Pemetaan nama</h3>
+      <h3>${esc(L('Pemetaan nama', 'Name mapping'))}</h3>
       <div class="table-wrap" style="max-height:360px"><table>
-        <thead><tr><th>Jenis</th><th>Asal</th><th>Nama tujuan</th><th>Aksi</th></tr></thead>
+        <thead><tr><th>${esc(L('Jenis', 'Type'))}</th><th>${esc(L('Asal', 'Source'))}</th><th>${esc(L('Nama tujuan', 'Target name'))}</th><th>${esc(L('Aksi', 'Action'))}</th></tr></thead>
         <tbody>${items.map((i) => `<tr><td><span class="badge">${esc(i.kind)}</span></td>
           <td class="mono">${esc(i.src_db)}.${esc(i.name)}</td><td class="mono">${esc(i.tgt_name)}</td>
           <td><span class="badge ${act[i.action]?.[0] || ''}">${esc(act[i.action]?.[1] || i.action)}</span></td></tr>`).join('')
-          || '<tr><td colspan="4" class="muted">Tidak ada objek.</td></tr>'}</tbody>
+          || `<tr><td colspan="4" class="muted">${esc(L('Tidak ada objek.', 'No objects.'))}</td></tr>`}</tbody>
       </table></div>
     </div>`;
 }
@@ -2681,32 +2720,32 @@ $('merge-run').onclick = async () => {
   let plan;
   try { plan = await api('preflight_merge', { spec }); } catch (e) { return fail(e); }
   renderMergePlan(plan, $('merge-plan'));
-  if (!plan.ok) return fail('Ada bentrok nama atau nama terlalu panjang — lihat pratinjau, lalu ubah prefix.');
+  if (!plan.ok) return fail(L('Ada bentrok nama atau nama terlalu panjang — lihat pratinjau, lalu ubah prefix.', 'Name conflicts or overly long names detected — check preview and adjust prefixes.'));
   const src = conns.find((c) => c.id === spec.src_conn), tgt = conns.find((c) => c.id === spec.tgt_conn);
   const drop = spec.existing === 'drop';
   const tables = plan.items.filter((i) => i.kind === 'TABLE');
   const ok = await dialog({
-    title: 'Mulai gabung database?',
+    title: L('Mulai gabung database?', 'Start merging databases?'),
     body: `<ul>
-      <li>Dari <b>${esc(src.name)}</b> · ${spec.sources.map((s) => `<span class="mono">${esc(s.db)}</span> → <span class="mono">${esc(s.prefix || '(tanpa prefix)')}</span>`).join(', ')} <span class="badge ok">hanya dibaca</span></li>
-      <li>Ke <b>${esc(tgt.name)}</b> · <span class="mono">${esc(spec.tgt_db)}</span></li>
-      <li>${fmt(tables.length)} tabel · tiap tabel 1 transaksi + verifikasi checksum · FK dipasang setelah semua data masuk</li>
-      ${spec.copy_objects ? '<li>View, routine, trigger &amp; event diberi prefix dan disalin setelah data selesai (event dibuat nonaktif)</li>' : ''}
-      ${drop ? '<li class="danger-text"><b>Tabel bernama sama di tujuan akan di-DROP (dihapus permanen).</b></li>' : '<li>Tabel yang sudah ada di tujuan dilewati.</li>'}
+      <li>${esc(L('Dari', 'From'))} <b>${esc(src.name)}</b> · ${spec.sources.map((s) => `<span class="mono">${esc(s.db)}</span> → <span class="mono">${esc(s.prefix || L('(tanpa prefix)', '(no prefix)'))}</span>`).join(', ')} <span class="badge ok">${esc(L('hanya dibaca', 'read-only'))}</span></li>
+      <li>${esc(L('Ke', 'To'))} <b>${esc(tgt.name)}</b> · <span class="mono">${esc(spec.tgt_db)}</span></li>
+      <li>${fmt(tables.length)} ${esc(L('tabel · tiap tabel 1 transaksi + verifikasi checksum · FK dipasang setelah semua data masuk', 'tables · 1 transaction per table + checksum verification · FKs attached last'))}</li>
+      ${spec.copy_objects ? `<li>${esc(L('View, routine, trigger & event diberi prefix dan disalin setelah data selesai (event dibuat nonaktif)', 'Views, routines, triggers & events prefixed and copied after data completes (events disabled)'))}</li>` : ''}
+      ${drop ? `<li class="danger-text"><b>${esc(L('Tabel bernama sama di tujuan akan di-DROP (dihapus permanen).', 'Existing target tables with matching names will be DROPPED permanently.'))}</b></li>` : `<li>${esc(L('Tabel yang sudah ada di tujuan dilewati.', 'Existing target tables will be skipped.'))}</li>`}
     </ul>`,
-    ack: drop ? `Saya paham tabel di ${spec.tgt_db} yang bernama sama akan dihapus permanen.` : null,
-    yes: 'Mulai Gabung', danger: drop,
+    ack: drop ? L(`Saya paham tabel di ${spec.tgt_db} yang bernama sama akan dihapus permanen.`, `I understand matching tables in ${spec.tgt_db} will be permanently dropped.`) : null,
+    yes: tt('merge.run', null, 'Mulai Gabung'), danger: drop,
   });
   if (!ok) return;
   spec.confirm_drop = drop;
-  showProgress('Gabung database…');
+  showProgress(L('Gabung database…', 'Merging databases…'));
   try {
     const r = await api('run_merge', { spec });
     $('merge-plan').innerHTML = '';
     renderClone(r, $('merge-result'));
     delete cache.dbs[spec.tgt_conn];
     dropTableCache(spec.tgt_conn, spec.tgt_db);
-    toast(r.ok ? 'Penggabungan selesai.' : 'Penggabungan selesai dengan masalah — lihat hasil.', r.ok ? 'ok' : 'err');
+    toast(r.ok ? L('Penggabungan selesai.', 'Merge completed.') : L('Penggabungan selesai dengan masalah — lihat hasil.', 'Merge finished with issues — see results.'), r.ok ? 'ok' : 'err');
   } catch (e) { fail(e); }
   finally { hideProgress(); }
 };
@@ -2720,18 +2759,18 @@ const tr = {
   saved: [], savedId: null, savedBase: '', loadingSaved: false,
   mapFilter: 'all', issueCols: {},
 };
-const TRANSFORMS = [
-  ['trim', 'Hapus spasi tepi (TRIM)'],
-  ['null_if_empty', 'Teks kosong → NULL'],
-  ['zero_date_null', 'Tanggal 0000-00-00 → NULL'],
-  ['strip_html', 'Hapus tag HTML'],
-  ['upper', 'HURUF BESAR'],
-  ['lower', 'huruf kecil'],
-  ['digits_only', 'Hapus selain angka (mis. NIK)'],
-  ['bool_to_01', 'Boolean teks (Y/N, Ya/Tidak, true/false → 1/0)'],
+const getTransforms = () => [
+  ['trim', L('Hapus spasi tepi (TRIM)', 'Trim whitespace (TRIM)')],
+  ['null_if_empty', L('Teks kosong → NULL', 'Empty string → NULL')],
+  ['zero_date_null', L('Tanggal 0000-00-00 → NULL', 'Dates 0000-00-00 → NULL')],
+  ['strip_html', L('Hapus tag HTML', 'Strip HTML tags')],
+  ['upper', L('HURUF BESAR', 'UPPERCASE')],
+  ['lower', L('huruf kecil', 'lowercase')],
+  ['digits_only', L('Hapus selain angka (mis. NIK)', 'Digits only (e.g. ID numbers)')],
+  ['bool_to_01', L('Boolean teks (Y/N, Ya/Tidak, true/false → 1/0)', 'Text boolean (Y/N, true/false → 1/0)')],
   ['mmyyyy_to_yyyymm', 'MMYYYY → YYYYMM (032025 → 202503)'],
   ['yyyymm_to_mmyyyy', 'YYYYMM → MMYYYY (202503 → 032025)'],
-  ['truncate_len', 'Potong sesuai panjang kolom (LEFT)'],
+  ['truncate_len', L('Potong sesuai panjang kolom (LEFT)', 'Truncate to column length (LEFT)')],
 ];
 
 function trSyncSideLabels() {
@@ -2826,25 +2865,25 @@ function renderJoins() {
     const leftCols = trLeftColsBefore(idx);
     const rightCols = j.table ? (tr.joinCols[j.table] || []) : [];
     const onPairs = j.on?.length ? j.on : [{ left: '', right: '' }];
-    const tblOpts = '<option value="">— pilih tabel join —</option>' + srcTables.map((t) =>
+    const tblOpts = `<option value="">${esc(L('— pilih tabel join —', '— select join table —'))}</option>` + srcTables.map((t) =>
       `<option value="${esc(t)}" ${t === j.table ? 'selected' : ''}>${esc(t)}</option>`).join('');
-    const leftOpts = (sel) => '<option value="">— kolom kiri (s) —</option>' + leftCols.map((c) =>
+    const leftOpts = (sel) => `<option value="">${esc(L('— kolom kiri (s) —', '— left column (s) —'))}</option>` + leftCols.map((c) =>
       `<option value="${esc(c.name)}" ${c.name === sel ? 'selected' : ''}>${esc(c.name)} (${esc(c.col_type)})</option>`).join('');
-    const rightOpts = (sel) => '<option value="">— kolom kanan —</option>' + rightCols.map((c) =>
+    const rightOpts = (sel) => `<option value="">${esc(L('— kolom kanan —', '— right column —'))}</option>` + rightCols.map((c) =>
       `<option value="${esc(c.name)}" ${c.name === sel ? 'selected' : ''}>${esc(c.name)} (${esc(c.col_type)})</option>`).join('');
     return `<div class="tr-join-row" data-ji="${idx}">
       <div class="tr-join-top">
         <select data-ji="${idx}" data-jk="kind">
-          <option value="LEFT" ${j.kind !== 'INNER' ? 'selected' : ''}>LEFT JOIN (full data utama)</option>
-          <option value="INNER" ${j.kind === 'INNER' ? 'selected' : ''}>INNER JOIN (hanya yang cocok)</option>
+          <option value="LEFT" ${j.kind !== 'INNER' ? 'selected' : ''}>${esc(L('LEFT JOIN (full data utama)', 'LEFT JOIN (preserve all primary rows)'))}</option>
+          <option value="INNER" ${j.kind === 'INNER' ? 'selected' : ''}>${esc(L('INNER JOIN (hanya yang cocok)', 'INNER JOIN (matching only)'))}</option>
         </select>
         <select data-ji="${idx}" data-jk="table">${tblOpts}</select>
         <span class="hint">AS</span>
-        <input class="tr-join-alias" data-ji="${idx}" data-jk="alias" value="${esc(j.alias)}" placeholder="j1" maxlength="32" title="Alias tabel join (contoh: j1, j2)">
-        <label class="check small" title="Cocokkan kunci tanpa peka spasi tepi dan huruf besar/kecil"><input type="checkbox" data-ji="${idx}" data-jk="loose" ${j.loose ? 'checked' : ''}> Abaikan spasi &amp; huruf</label>
+        <input class="tr-join-alias" data-ji="${idx}" data-jk="alias" value="${esc(j.alias)}" placeholder="j1" maxlength="32" title="${esc(L('Alias tabel join (contoh: j1, j2)', 'Join table alias (e.g. j1, j2)'))}">
+        <label class="check small" title="${esc(L('Cocokkan kunci tanpa peka spasi tepi dan huruf besar/kecil', 'Match keys ignoring leading/trailing whitespace and case'))}"><input type="checkbox" data-ji="${idx}" data-jk="loose" ${j.loose ? 'checked' : ''}> ${esc(L('Abaikan spasi & huruf', 'Ignore case & spaces'))}</label>
         <span class="spacer"></span>
-        <button class="btn small ghost" type="button" data-ji="${idx}" data-jk="add-on">+ kunci ON</button>
-        <button class="btn small danger ghost" type="button" data-ji="${idx}" data-jk="rm-join" title="Hapus JOIN ini">✕</button>
+        <button class="btn small ghost" type="button" data-ji="${idx}" data-jk="add-on">${esc(L('+ kunci ON', '+ ON key'))}</button>
+        <button class="btn small danger ghost" type="button" data-ji="${idx}" data-jk="rm-join" title="${esc(L('Hapus JOIN ini', 'Remove JOIN'))}">✕</button>
       </div>
       <div class="tr-join-on-list">
         ${onPairs.map((p, oi) => `<div class="tr-join-on-row">
@@ -2852,7 +2891,7 @@ function renderJoins() {
           <select data-ji="${idx}" data-oi="${oi}" data-jk="on-left">${leftOpts(p.left)}</select>
           <span class="hint">=</span>
           <select data-ji="${idx}" data-oi="${oi}" data-jk="on-right">${rightOpts(p.right)}</select>
-          ${onPairs.length > 1 ? `<button class="btn small ghost" type="button" data-ji="${idx}" data-oi="${oi}" data-jk="rm-on" title="Hapus kunci">✕</button>` : ''}
+          ${onPairs.length > 1 ? `<button class="btn small ghost" type="button" data-ji="${idx}" data-oi="${oi}" data-jk="rm-on" title="${esc(L('Hapus kunci', 'Remove key'))}">✕</button>` : ''}
         </div>`).join('')}
       </div>
     </div>`;
@@ -2945,7 +2984,7 @@ async function trLoadCols() {
     }
     renderJoins();
     renderMapping();
-    toast('Pemetaan terakhir untuk pasangan tabel ini dipulihkan.');
+    toast(L('Pemetaan terakhir untuk pasangan tabel ini dipulihkan.', 'Restored last mapping for this table pair.'));
   } else if (matchSaved) {
     await trApplySaved(matchSaved, { keepId: true });
   } else {
@@ -2975,7 +3014,7 @@ function autoMap() {
     }
   });
   renderMapping();
-  if (n) toast(`${n} kolom dipetakan otomatis berdasarkan nama.`);
+  if (n) toast(L(`${n} kolom dipetakan otomatis berdasarkan nama.`, `Auto-mapped ${n} column(s) by name.`));
 }
 
 $('tr-automap').onclick = autoMap;
@@ -3008,7 +3047,8 @@ $('tr-map-chips').addEventListener('click', (e) => {
   trApplyMapFilter();
 });
 
-function srcOptions(selected, placeholder = '— pilih kolom —') {
+function srcOptions(selected, placeholder = null) {
+  placeholder = placeholder ?? L('— pilih kolom —', '— select column —');
   return `<option value="">${placeholder}</option>` + tr.srcCols.map((c) =>
     `<option value="${esc(c.name)}" ${c.name === selected ? 'selected' : ''}>${esc(c.name)}  (${esc(c.col_type)})</option>`).join('');
 }
@@ -3049,8 +3089,8 @@ function lkCell(m, idx, t) {
   lkNormalize(m);
   if (m.empty_as_null === undefined) m.empty_as_null = !!t.nullable;
   const a = `data-i="${idx}"`;
-  const chips = `<div class="chips"><span class="hint">Kolom asal</span>${m.sources.map((s, j) => `<span class="chip"><span class="ord">${j + 1}.</span>${esc(s)}<button ${a} data-k="rm" data-j="${j}" title="Hapus">✕</button></span>`).join('')}
-    <select ${a} data-k="add" style="max-width:170px">${srcOptions('', m.sources.length ? '+ kunci gabungan' : '+ pilih kolom asal')}</select></div>`;
+  const chips = `<div class="chips"><span class="hint">${esc(L('Kolom asal', 'Source column(s)'))}</span>${m.sources.map((s, j) => `<span class="chip"><span class="ord">${j + 1}.</span>${esc(s)}<button ${a} data-k="rm" data-j="${j}" title="${esc(tt('common.delete', null, 'Hapus'))}">✕</button></span>`).join('')}
+    <select ${a} data-k="add" style="max-width:170px">${srcOptions('', m.sources.length ? L('+ kunci gabungan', '+ composite key') : L('+ pilih kolom asal', '+ select source column'))}</select></div>`;
   const steps = m.lookup.map((s, j) => {
     const cols = s.table ? tr.lkCols[`${s.side}|${s.table}`] : null;
     if (s.table && !cols) lkLoadCols(s.side, s.table);
@@ -3061,34 +3101,34 @@ function lkCell(m, idx, t) {
     }
     const colOpts = (sel, ph) => `<option value="">${ph}</option>` + (cols || []).map((c) => `<option value="${esc(c.name)}" ${c.name === sel ? 'selected' : ''}>${esc(c.name)}</option>`).join('');
     const tables = tr.lkTables[s.side] || [];
-    const from = j === 0 ? (m.sources.length ? m.sources.join(' + ') : 'kolom asal') : 'hasil langkah 1';
+    const from = j === 0 ? (m.sources.length ? m.sources.join(' + ') : L('kolom asal', 'source column')) : L('hasil langkah 1', 'step 1 output');
     const d = `${a} data-j="${j}"`;
     return `<div class="lk-step">
       <span class="badge">${j + 1}</span>
-      <select ${d} data-k="lk-side" title="Database tempat tabel pencarian berada">
-        <option value="src" ${s.side === 'src' ? 'selected' : ''}>DB asal</option>
-        <option value="tgt" ${s.side === 'tgt' ? 'selected' : ''}>DB tujuan</option></select>
-      <select ${d} data-k="lk-table"><option value="">— tabel —</option>${tables.map((n) => `<option value="${esc(n)}" ${n === s.table ? 'selected' : ''}>${esc(n)}</option>`).join('')}</select>
-      <span class="hint">cocokkan ${esc(from)} dengan</span>
-      ${s.match_cols.map((c, ci) => `<select ${d} data-k="lk-mcol" data-c="${ci}">${colOpts(c, s.table ? '— kolom —' : '(pilih tabel)')}</select>`).join('<span class="hint">+</span>')}
-      <span class="hint">→ ambil</span>
-      <select ${d} data-k="lk-result">${colOpts(s.result_col, '— kolom hasil —')}</select>
-      ${j === 1 ? `<button class="btn small ghost" ${a} data-k="lk-rmstep" title="Hapus langkah 2">✕</button>` : ''}
+      <select ${d} data-k="lk-side" title="${esc(L('Database tempat tabel pencarian berada', 'Database containing lookup table'))}">
+        <option value="src" ${s.side === 'src' ? 'selected' : ''}>${esc(L('DB asal', 'Source DB'))}</option>
+        <option value="tgt" ${s.side === 'tgt' ? 'selected' : ''}>${esc(L('DB tujuan', 'Target DB'))}</option></select>
+      <select ${d} data-k="lk-table"><option value="">${esc(L('— tabel —', '— table —'))}</option>${tables.map((n) => `<option value="${esc(n)}" ${n === s.table ? 'selected' : ''}>${esc(n)}</option>`).join('')}</select>
+      <span class="hint">${esc(L(`cocokkan ${from} dengan`, `match ${from} with`))}</span>
+      ${s.match_cols.map((c, ci) => `<select ${d} data-k="lk-mcol" data-c="${ci}">${colOpts(c, s.table ? L('— kolom —', '— column —') : L('(pilih tabel)', '(pick table)'))}</select>`).join('<span class="hint">+</span>')}
+      <span class="hint">${esc(L('→ ambil', '→ return'))}</span>
+      <select ${d} data-k="lk-result">${colOpts(s.result_col, L('— kolom hasil —', '— result column —'))}</select>
+      ${j === 1 ? `<button class="btn small ghost" ${a} data-k="lk-rmstep" title="${esc(L('Hapus langkah 2', 'Remove step 2'))}">✕</button>` : ''}
     </div>`;
   }).join('');
   const canAdd = m.lookup.length === 1 && m.lookup[0].side === 'src';
   return `<div class="lk">${chips}${steps}
-    ${canAdd ? `<button class="btn small ghost" ${a} data-k="lk-addstep">+ langkah 2 (mis. cari id di DB tujuan)</button>` : ''}
+    ${canAdd ? `<button class="btn small ghost" ${a} data-k="lk-addstep">${esc(L('+ langkah 2 (mis. cari id di DB tujuan)', '+ step 2 (e.g. resolve id in target DB)'))}</button>` : ''}
     <div class="inline lk-opts">
-      <span class="hint">Pencocokan</span>
+      <span class="hint">${esc(L('Pencocokan', 'Matching'))}</span>
       <select ${a} data-k="lk-match">
-        <option value="loose" ${m.match_mode !== 'exact' ? 'selected' : ''}>Abaikan spasi tepi &amp; huruf besar/kecil</option>
-        <option value="exact" ${m.match_mode === 'exact' ? 'selected' : ''}>Persis</option></select>
-      <label class="check small" title="Teks kosong/spasi di kolom asal dianggap NULL (tidak dicari). Nilai lain yang tidak ketemu tetap mengikuti pilihan di sebelahnya."><input type="checkbox" ${a} data-k="lk-empty" ${m.empty_as_null ? 'checked' : ''}> Nilai kosong → NULL</label>
-      <span class="hint">Bila tidak ketemu</span>
+        <option value="loose" ${m.match_mode !== 'exact' ? 'selected' : ''}>${esc(L('Abaikan spasi tepi & huruf besar/kecil', 'Ignore whitespace & case'))}</option>
+        <option value="exact" ${m.match_mode === 'exact' ? 'selected' : ''}>${esc(L('Persis', 'Exact'))}</option></select>
+      <label class="check small" title="${esc(L('Teks kosong/spasi di kolom asal dianggap NULL (tidak dicari). Nilai lain yang tidak ketemu tetap mengikuti pilihan di sebelahnya.', 'Empty/blank source values become NULL (skipped). Unmatched non-empty values follow the fallback rule.'))}"><input type="checkbox" ${a} data-k="lk-empty" ${m.empty_as_null ? 'checked' : ''}> ${esc(L('Nilai kosong → NULL', 'Empty → NULL'))}</label>
+      <span class="hint">${esc(L('Bila tidak ketemu', 'When missing'))}</span>
       <select ${a} data-k="lk-missing">
-        <option value="error" ${m.on_missing !== 'null' ? 'selected' : ''}>Blokir transfer</option>
-        <option value="null" ${m.on_missing === 'null' ? 'selected' : ''} ${t.nullable ? '' : 'disabled title="Kolom tujuan NOT NULL"'}>Isi NULL</option></select>
+        <option value="error" ${m.on_missing !== 'null' ? 'selected' : ''}>${esc(L('Blokir transfer', 'Block transfer'))}</option>
+        <option value="null" ${m.on_missing === 'null' ? 'selected' : ''} ${t.nullable ? '' : `disabled title="${esc(L('Kolom tujuan NOT NULL', 'Target column is NOT NULL'))}"`}>${esc(L('Isi NULL', 'Set NULL'))}</option></select>
     </div></div>`;
 }
 
@@ -3110,36 +3150,36 @@ function vmCell(m, idx, t) {
     const d = `${a} data-j="${j}"`;
     const c = counts[e.from];
     return `<div class="vm-row">
-      <input class="vm-from mono" ${d} data-k="vm-from" value="${esc(e.from)}" placeholder="nilai asal" title="${e.from === '' ? 'Nilai kosong' : ''}">
+      <input class="vm-from mono" ${d} data-k="vm-from" value="${esc(e.from)}" placeholder="${esc(L('nilai asal', 'source value'))}" title="${e.from === '' ? esc(L('Nilai kosong', 'Empty string')) : ''}">
       <span class="hint">→</span>
-      <input class="vm-to mono ${e.to === '' ? 'vm-empty' : ''}" ${d} data-k="vm-to" value="${esc(e.to ?? '')}" ${e.to === null ? 'disabled' : ''} placeholder="${e.to === null ? 'NULL' : 'nilai tujuan'}" ${members ? `list="vm-dl-${idx}"` : ''}>
+      <input class="vm-to mono ${e.to === '' ? 'vm-empty' : ''}" ${d} data-k="vm-to" value="${esc(e.to ?? '')}" ${e.to === null ? 'disabled' : ''} placeholder="${e.to === null ? 'NULL' : esc(L('nilai tujuan', 'target value'))}" ${members ? `list="vm-dl-${idx}"` : ''}>
       <label class="check small"><input type="checkbox" ${d} data-k="vm-null" ${e.to === null ? 'checked' : ''}> NULL</label>
-      <span class="vm-count">${c != null ? fmt(c) + ' baris' : ''}</span>
-      <button class="btn small ghost" ${d} data-k="vm-rm" title="Hapus baris">✕</button></div>`;
+      <span class="vm-count">${c != null ? `${fmt(c)} ${L('baris', 'rows')}` : ''}</span>
+      <button class="btn small ghost" ${d} data-k="vm-rm" title="${esc(L('Hapus baris', 'Remove row'))}">✕</button></div>`;
   }).join('');
   return `<div class="lk">
-    <div class="inline"><span class="hint">Kolom asal</span>
+    <div class="inline"><span class="hint">${esc(L('Kolom asal', 'Source column'))}</span>
       <select ${a} data-k="vm-src">${srcOptions(m.sources[0])}</select>
-      <button class="btn small" ${a} data-k="vm-fetch" title="Daftar nilai yang dipakai di tabel asal beserta jumlah barisnya">Ambil nilai dari data</button></div>
+      <button class="btn small" ${a} data-k="vm-fetch" title="${esc(L('Daftar nilai yang dipakai di tabel asal beserta jumlah barisnya', 'Fetch distinct source values and row counts'))}">${esc(L('Ambil nilai dari data', 'Fetch distinct values'))}</button></div>
     ${members ? `<datalist id="vm-dl-${idx}">${members.map((x) => `<option value="${esc(x)}"></option>`).join('')}</datalist>` : ''}
-    <div class="vm-rows">${rows || '<span class="muted small">Belum ada pasangan nilai. Klik “Ambil nilai dari data” atau “+ baris”.</span>'}</div>
-    <div><button class="btn small ghost" ${a} data-k="vm-add">+ baris</button></div>
+    <div class="vm-rows">${rows || `<span class="muted small">${esc(L('Belum ada pasangan nilai. Klik “Ambil nilai dari data” atau “+ baris”.', 'No value pairs yet. Click “Fetch distinct values” or “+ row”.'))}</span>`}</div>
+    <div><button class="btn small ghost" ${a} data-k="vm-add">${esc(L('+ baris', '+ row'))}</button></div>
     <div class="inline lk-opts">
-      <span class="hint">Pencocokan</span>
+      <span class="hint">${esc(L('Pencocokan', 'Matching'))}</span>
       <select ${a} data-k="vm-match">
-        <option value="loose" ${m.match_mode !== 'exact' ? 'selected' : ''}>Abaikan spasi tepi &amp; huruf besar/kecil</option>
-        <option value="exact" ${m.match_mode === 'exact' ? 'selected' : ''}>Persis</option></select>
-      <label class="check small" title="Teks kosong/spasi di kolom asal menjadi NULL tanpa perlu didaftarkan."><input type="checkbox" ${a} data-k="vm-empty-null" ${m.empty_as_null ? 'checked' : ''} ${t.nullable ? '' : 'disabled title="Kolom tujuan NOT NULL"'}> Nilai kosong → NULL</label>
-      <span class="hint">Nilai tak terdaftar</span>
+        <option value="loose" ${m.match_mode !== 'exact' ? 'selected' : ''}>${esc(L('Abaikan spasi tepi & huruf besar/kecil', 'Ignore whitespace & case'))}</option>
+        <option value="exact" ${m.match_mode === 'exact' ? 'selected' : ''}>${esc(L('Persis', 'Exact'))}</option></select>
+      <label class="check small" title="${esc(L('Teks kosong/spasi di kolom asal menjadi NULL tanpa perlu didaftarkan.', 'Empty/blank text becomes NULL automatically without registering a mapping.'))}"><input type="checkbox" ${a} data-k="vm-empty-null" ${m.empty_as_null ? 'checked' : ''} ${t.nullable ? '' : `disabled title="${esc(L('Kolom tujuan NOT NULL', 'Target column is NOT NULL'))}"`}> ${esc(L('Nilai kosong → NULL', 'Empty → NULL'))}</label>
+      <span class="hint">${esc(L('Nilai tak terdaftar', 'Unmapped values'))}</span>
       <select ${a} data-k="vm-missing">
-        <option value="error" ${m.on_missing === 'error' ? 'selected' : ''}>Blokir transfer</option>
-        <option value="null" ${m.on_missing === 'null' ? 'selected' : ''} ${t.nullable ? '' : 'disabled title="Kolom tujuan NOT NULL"'}>Isi NULL</option>
-        <option value="keep" ${m.on_missing === 'keep' ? 'selected' : ''}>Biarkan apa adanya</option></select>
+        <option value="error" ${m.on_missing === 'error' ? 'selected' : ''}>${esc(L('Blokir transfer', 'Block transfer'))}</option>
+        <option value="null" ${m.on_missing === 'null' ? 'selected' : ''} ${t.nullable ? '' : `disabled title="${esc(L('Kolom tujuan NOT NULL', 'Target column is NOT NULL'))}"`}>${esc(L('Isi NULL', 'Set NULL'))}</option>
+        <option value="keep" ${m.on_missing === 'keep' ? 'selected' : ''}>${esc(L('Biarkan apa adanya', 'Keep as-is'))}</option></select>
     </div></div>`;
 }
 
 async function vmFetch(m, name) {
-  if (!m.sources[0]) throw 'Pilih kolom asal dulu.';
+  if (!m.sources[0]) throw L('Pilih kolom asal dulu.', 'Select a source column first.');
   let table = $('tr-src-table').value, column = m.sources[0];
   if (column.includes('.')) {
     const [alias, bare] = column.split('.', 2);
@@ -3164,24 +3204,27 @@ async function vmFetch(m, name) {
   }
   tr.vmCounts[name] = counts;
   renderMapping();
-  toast(`${fmt(m.value_map.length)} nilai diambil${nulls ? ` (+ ${fmt(nulls)} baris NULL/kosong, tidak perlu dipetakan)` : ''}${merged ? `; ${fmt(merged)} nilai digabung karena hanya beda spasi/huruf` : ''}. Isi nilai tujuan tiap baris.`);
-  if (r.truncated) toast('Ada lebih dari 200 nilai berbeda — hanya 200 teratas yang ditampilkan.', 'err');
+  toast(L(
+    `${fmt(m.value_map.length)} nilai diambil${nulls ? ` (+ ${fmt(nulls)} baris NULL/kosong, tidak perlu dipetakan)` : ''}${merged ? `; ${fmt(merged)} nilai digabung karena hanya beda spasi/huruf` : ''}. Isi nilai tujuan tiap baris.`,
+    `Fetched ${fmt(m.value_map.length)} values${nulls ? ` (+ ${fmt(nulls)} NULL/empty rows, skipped)` : ''}${merged ? `; merged ${fmt(merged)} case/space variants` : ''}. Fill in target values.`
+  ));
+  if (r.truncated) toast(L('Ada lebih dari 200 nilai berbeda — hanya 200 teratas yang ditampilkan.', 'More than 200 distinct values — showing top 200 only.'), 'err');
 }
 
 /** Pemetaan ganti nilai yang masih berisi nilai tujuan kosong (belum diisi) tidak boleh dijalankan diam-diam. */
 function vmCheck() {
   for (const [target, m] of Object.entries(tr.map)) {
     if (m.mode === 'expr') {
-      if (!(m.expr || '').trim()) throw `Kolom ${target}: ekspresi SQL belum diisi.`;
+      if (!(m.expr || '').trim()) throw L(`Kolom ${target}: ekspresi SQL belum diisi.`, `Column ${target}: SQL expression is empty.`);
       continue;
     }
     if (m.mode === 'firstfilled') {
-      if (m.ff_labels && (m.value_map || []).some((x) => x.to === '')) throw `Kolom ${target}: label untuk kolom asal "${m.value_map.find((x) => x.to === '').from}" belum diisi.`;
+      if (m.ff_labels && (m.value_map || []).some((x) => x.to === '')) throw L(`Kolom ${target}: label untuk kolom asal "${m.value_map.find((x) => x.to === '').from}" belum diisi.`, `Column ${target}: label for source column "${m.value_map.find((x) => x.to === '').from}" is empty.`);
       continue;
     }
     if (m.mode !== 'valuemap') continue;
     const e = m.value_map.find((x) => x.to === '');
-    if (e) throw `Kolom ${target}: nilai tujuan untuk "${e.from === '' ? '(kosong)' : e.from}" belum diisi. Isi nilainya, atau centang NULL.`;
+    if (e) throw L(`Kolom ${target}: nilai tujuan untuk "${e.from === '' ? '(kosong)' : e.from}" belum diisi. Isi nilainya, atau centang NULL.`, `Column ${target}: target value for "${e.from === '' ? '(empty)' : e.from}" is empty. Enter a value or check NULL.`);
   }
 }
 
@@ -3204,25 +3247,25 @@ function ffCell(m, idx, t) {
     const lbl = m.ff_labels ? m.value_map[j].to : null;
     return `<div class="vm-row">
       <span class="badge">${j + 1}</span><span class="mono ff-col">${esc(c)}</span>
-      ${m.ff_labels ? `<span class="hint">→ label</span><input class="vm-to mono ${lbl === '' ? 'vm-empty' : ''}" ${d} data-k="ff-label" value="${esc(lbl)}" placeholder="mis. resigned" ${members ? `list="vm-dl-${idx}"` : ''}>` : ''}
-      <button class="btn small ghost" ${d} data-k="ff-up" title="Naikkan prioritas" ${j === 0 ? 'disabled' : ''}>▲</button>
-      <button class="btn small ghost" ${d} data-k="ff-rm" title="Hapus kolom">✕</button></div>`;
+      ${m.ff_labels ? `<span class="hint">→ label</span><input class="vm-to mono ${lbl === '' ? 'vm-empty' : ''}" ${d} data-k="ff-label" value="${esc(lbl)}" placeholder="${esc(L('mis. resigned', 'e.g. resigned'))}" ${members ? `list="vm-dl-${idx}"` : ''}>` : ''}
+      <button class="btn small ghost" ${d} data-k="ff-up" title="${esc(L('Naikkan prioritas', 'Move up'))}" ${j === 0 ? 'disabled' : ''}>▲</button>
+      <button class="btn small ghost" ${d} data-k="ff-rm" title="${esc(L('Hapus kolom', 'Remove column'))}">✕</button></div>`;
   }).join('');
   return `<div class="lk">
-    <div class="inline"><span class="hint">Hasil</span>
+    <div class="inline"><span class="hint">${esc(L('Hasil', 'Output'))}</span>
       <select ${a} data-k="ff-out">
-        <option value="value" ${!m.ff_labels ? 'selected' : ''}>Nilai kolom yang terisi (mis. tanggal)</option>
-        <option value="label" ${m.ff_labels ? 'selected' : ''}>Label kolom yang terisi (mis. jenis keluar)</option></select></div>
+        <option value="value" ${!m.ff_labels ? 'selected' : ''}>${esc(L('Nilai kolom yang terisi (mis. tanggal)', 'Value of filled column (e.g. date)'))}</option>
+        <option value="label" ${m.ff_labels ? 'selected' : ''}>${esc(L('Label kolom yang terisi (mis. jenis keluar)', 'Label of filled column (e.g. exit type)'))}</option></select></div>
     ${members ? `<datalist id="vm-dl-${idx}">${members.map((x) => `<option value="${esc(x)}"></option>`).join('')}</datalist>` : ''}
-    <div class="vm-rows">${rows || '<span class="muted small">Pilih kolom asal berurutan; yang pertama terisi menang.</span>'}</div>
-    <div class="inline"><select ${a} data-k="ff-add" style="max-width:220px">${srcOptions('', '+ tambah kolom asal')}</select>
-      <span class="hint">Urutan = prioritas. Dianggap kosong: NULL, teks kosong/spasi, tanggal 0000-00-00.</span></div>
-    <div class="inline lk-opts"><span class="hint">Bila lebih dari satu terisi</span>
+    <div class="vm-rows">${rows || `<span class="muted small">${esc(L('Pilih kolom asal berurutan; yang pertama terisi menang.', 'Add source columns in priority order; first populated wins.'))}</span>`}</div>
+    <div class="inline"><select ${a} data-k="ff-add" style="max-width:220px">${srcOptions('', L('+ tambah kolom asal', '+ add source column'))}</select>
+      <span class="hint">${esc(L('Urutan = prioritas. Dianggap kosong: NULL, teks kosong/spasi, tanggal 0000-00-00.', 'Order = priority. Considered empty: NULL, blanks, 0000-00-00.'))}</span></div>
+    <div class="inline lk-opts"><span class="hint">${esc(L('Bila lebih dari satu terisi', 'If multiple filled'))}</span>
       <select ${a} data-k="ff-conflict">
-        <option value="error" ${m.on_conflict !== 'first' ? 'selected' : ''}>Blokir transfer</option>
-        <option value="first" ${m.on_conflict === 'first' ? 'selected' : ''}>Pakai yang pertama</option></select></div>
-    ${(m.conflict_rules || []).length ? `<div class="chips"><span class="hint">Diakui saat bentrok</span>${m.conflict_rules.map((r, j) => `<span class="chip">${esc(r.cols.join(' + '))} → <b>${esc(r.pick)}</b><button ${a} data-k="ff-rmrule" data-j="${j}" title="Hapus aturan">✕</button></span>`).join('')}</div>` : ''}
-    <span class="hint">Kombinasi yang bentrok dan pilihan kolom yang diakui muncul di hasil Validasi Penuh.</span></div>`;
+        <option value="error" ${m.on_conflict !== 'first' ? 'selected' : ''}>${esc(L('Blokir transfer', 'Block transfer'))}</option>
+        <option value="first" ${m.on_conflict === 'first' ? 'selected' : ''}>${esc(L('Pakai yang pertama', 'Use first'))}</option></select></div>
+    ${(m.conflict_rules || []).length ? `<div class="chips"><span class="hint">${esc(L('Diakui saat bentrok', 'Conflict overrides'))}</span>${m.conflict_rules.map((r, j) => `<span class="chip">${esc(r.cols.join(' + '))} → <b>${esc(r.pick)}</b><button ${a} data-k="ff-rmrule" data-j="${j}" title="${esc(L('Hapus aturan', 'Remove rule'))}">✕</button></span>`).join('')}</div>` : ''}
+    <span class="hint">${esc(L('Kombinasi yang bentrok dan pilihan kolom yang diakui muncul di hasil Validasi Penuh.', 'Conflicting combinations appear for resolution during Full Validation.'))}</span></div>`;
 }
 
 /** Kolom tujuan lain bermode sama dengan kolom asal yang sama (mis. exit_type & exit_date): pengaturan bentrok disamakan. */
@@ -3253,18 +3296,18 @@ function ffGroups(r) {
 function ffConflictsView(r) {
   const groups = ffGroups(r);
   if (!groups.length) return '';
-  return `<h3>Baris dengan lebih dari satu kolom terisi</h3>
-    <p class="hint">Pilih kolom yang diakui untuk tiap kombinasi. Pilihan berlaku untuk semua kolom tujuan dengan kolom asal yang sama; lalu jalankan Validasi Penuh lagi.</p>
+  return `<h3>${esc(L('Baris dengan lebih dari satu kolom terisi', 'Rows with multiple columns filled'))}</h3>
+    <p class="hint">${esc(L('Pilih kolom yang diakui untuk tiap kombinasi. Pilihan berlaku untuk semua kolom tujuan dengan kolom asal yang sama; lalu jalankan Validasi Penuh lagi.', 'Pick which column takes precedence per combination. Applies across all target columns sharing these sources, then re-run Full Validation.'))}</p>
     <div class="table-wrap"><table>
-      <thead><tr><th>Kolom terisi bersamaan</th><th>Baris</th><th>Kolom tujuan</th><th>Akui kolom</th><th>Contoh baris</th></tr></thead>
+      <thead><tr><th>${esc(L('Kolom terisi bersamaan', 'Conflicting columns'))}</th><th>${esc(L('Baris', 'Rows'))}</th><th>${esc(L('Kolom tujuan', 'Target column(s)'))}</th><th>${esc(L('Akui kolom', 'Pick column'))}</th><th>${esc(L('Contoh baris', 'Sample rows'))}</th></tr></thead>
       <tbody>${groups.map((c, j) => `<tr>
         <td class="mono">${esc(c.cols.join(' + '))}</td>
         <td class="num">${fmt(c.rows)}</td>
         <td class="mono small">${esc(c.targets.join(', '))}</td>
         <td><select class="ff-pick" data-c="${j}">
-          <option value="" ${c.pick ? '' : 'selected'}>— belum dipilih —</option>
+          <option value="" ${c.pick ? '' : 'selected'}>${esc(L('— belum dipilih —', '— not chosen —'))}</option>
           ${c.cols.map((x) => `<option value="${esc(x)}" ${c.pick === x ? 'selected' : ''}>${esc(x)}</option>`).join('')}</select></td>
-        <td class="small"><details><summary>${fmt(c.examples.length)} contoh${c.rows > c.examples.length ? ` dari ${fmt(c.rows)}` : ''}</summary>
+        <td class="small"><details><summary>${fmt(c.examples.length)} ${esc(L('contoh', 'samples'))}${c.rows > c.examples.length ? ` ${esc(L('dari', 'of'))} ${fmt(c.rows)}` : ''}</summary>
           <div class="mono">${c.examples.map((x) => esc(x)).join('<br>')}</div></details></td></tr>`).join('')}</tbody>
     </table></div>`;
 }
@@ -3275,7 +3318,7 @@ function ffBindConflicts(r) {
     const c = groups[Number(sel.dataset.c)];
     ffSetRule(c.sources, c.cols, sel.value);
     renderMapping();
-    toast(sel.value ? `${c.cols.join(' + ')} → diakui ${sel.value}. Jalankan Validasi Penuh lagi.` : 'Pilihan dihapus.');
+    toast(sel.value ? L(`${c.cols.join(' + ')} → diakui ${sel.value}. Jalankan Validasi Penuh lagi.`, `${c.cols.join(' + ')} → picked ${sel.value}. Re-run Full Validation.`) : L('Pilihan dihapus.', 'Choice cleared.'));
   }));
 }
 
@@ -3295,10 +3338,10 @@ const sqlLit = (val) => trSrcMysql()
 function exprCell(m, idx) {
   const a = `data-i="${idx}"`;
   return `<div class="expr-box">
-    <textarea class="mono expr-input" ${a} data-k="expr" rows="2" placeholder="COALESCE(NULLIF(tg2, '0000-00-00'), tgl) atau CASE WHEN ckd = 'Y' THEN 1 ELSE 0 END">${esc(m.expr || '')}</textarea>
+    <textarea class="mono expr-input" ${a} data-k="expr" rows="2" placeholder="${esc(L("COALESCE(NULLIF(tg2, '0000-00-00'), tgl) atau CASE WHEN ckd = 'Y' THEN 1 ELSE 0 END", "COALESCE(NULLIF(dt2, '0000-00-00'), dt) or CASE WHEN flag = 'Y' THEN 1 ELSE 0 END"))}">${esc(m.expr || '')}</textarea>
     <div class="inline">
-      <select ${a} data-k="expr-ins" style="max-width:190px">${srcOptions('', '+ sisipkan kolom')}</select>
-      <span class="hint">Boleh memakai kolom sumber lain &amp; fungsi SQL.</span>
+      <select ${a} data-k="expr-ins" style="max-width:190px">${srcOptions('', L('+ sisipkan kolom', '+ insert column'))}</select>
+      <span class="hint">${esc(L('Boleh memakai kolom sumber lain & fungsi SQL.', 'Can reference any source column & SQL functions.'))}</span>
     </div>
   </div>`;
 }
@@ -3318,58 +3361,58 @@ function renderMapping() {
       t.key === 'PRI' ? '<span class="badge acc">PK</span>' : '',
       /auto_increment/i.test(t.extra) ? '<span class="badge">AUTO</span>' : '',
       generated ? '<span class="badge">GENERATED</span>' : '',
-      required ? '<span class="badge err">WAJIB</span>' : !t.nullable ? '<span class="badge">NOT NULL</span>' : '',
+      required ? `<span class="badge err">${esc(L('WAJIB', 'REQUIRED'))}</span>` : !t.nullable ? '<span class="badge">NOT NULL</span>' : '',
     ].join(' ');
     let srcCell;
-    if (generated) srcCell = '<span class="muted small">dihitung otomatis oleh server</span>';
+    if (generated) srcCell = `<span class="muted small">${esc(L('dihitung otomatis oleh server', 'generated automatically by server'))}</span>`;
     else if (m.mode === 'column') srcCell = `<select data-i="${idx}" data-k="src1">${srcOptions(m.sources[0])}</select>`;
     else if (m.mode === 'concat') {
-      srcCell = `<div class="chips">${m.sources.map((s, j) => `<span class="chip"><span class="ord">${j + 1}.</span>${esc(s)}<button data-i="${idx}" data-k="rm" data-j="${j}" title="Hapus">✕</button></span>`).join('')}
-        <select data-i="${idx}" data-k="add" style="max-width:170px">${srcOptions('', '+ tambah kolom')}</select></div>
-        <div class="inline" style="margin-top:4px"><span class="hint">Pemisah</span><input class="sep" data-i="${idx}" data-k="sep" value="${esc(m.separator)}" placeholder="(tanpa)"><span class="hint">mis. spasi, koma, " - "</span></div>`;
-    } else if (m.mode === 'constant') srcCell = `<input data-i="${idx}" data-k="const" value="${esc(m.constant)}" placeholder="nilai yang sama untuk semua baris">`;
+      srcCell = `<div class="chips">${m.sources.map((s, j) => `<span class="chip"><span class="ord">${j + 1}.</span>${esc(s)}<button data-i="${idx}" data-k="rm" data-j="${j}" title="${esc(tt('common.delete', null, 'Hapus'))}">✕</button></span>`).join('')}
+        <select data-i="${idx}" data-k="add" style="max-width:170px">${srcOptions('', L('+ tambah kolom', '+ add column'))}</select></div>
+        <div class="inline" style="margin-top:4px"><span class="hint">${esc(L('Pemisah', 'Separator'))}</span><input class="sep" data-i="${idx}" data-k="sep" value="${esc(m.separator)}" placeholder="${esc(L('(tanpa)', '(none)'))}"><span class="hint">${esc(L('mis. spasi, koma, " - "', 'e.g. space, comma, " - "'))}</span></div>`;
+    } else if (m.mode === 'constant') srcCell = `<input data-i="${idx}" data-k="const" value="${esc(m.constant)}" placeholder="${esc(L('nilai yang sama untuk semua baris', 'same value for all rows'))}">`;
     else if (m.mode === 'null') srcCell = '<span class="muted">NULL</span>';
     else if (m.mode === 'expr') srcCell = exprCell(m, idx);
     else if (m.mode === 'lookup') srcCell = lkCell(m, idx, t);
     else if (m.mode === 'valuemap') srcCell = vmCell(m, idx, t);
     else if (m.mode === 'firstfilled') srcCell = ffCell(m, idx, t);
-    else srcCell = `<span class="muted small">${required ? '⚠ wajib diisi — pilih sumber data' : 'tidak diisi (pakai default kolom)'}</span>`;
+    else srcCell = `<span class="muted small">${esc(required ? L('⚠ wajib diisi — pilih sumber data', '⚠ required — choose a source') : L('tidak diisi (pakai default kolom)', 'skipped (uses column default)'))}</span>`;
     // Nilai yang lebih panjang dari kolom tujuan → NULL / potong sesuai kapasitas kolom.
     const tfList = m.transforms || [];
     const isTrunc = m.on_overflow === 'truncate' || tfList.includes('truncate_len');
     const ovCan = isMapped && m.mode !== 'null' && m.mode !== 'lookup' && ['str', 'bin'].includes(t.class) && t.max_len;
     const ovCell = ovCan
       ? (t.nullable
-        ? `<label class="check small" title="Nilai yang lebih panjang dari ${t.max_len} karakter diisi NULL (tidak dipotong) dan dicatat sebagai peringatan dengan contoh barisnya."><input type="checkbox" data-i="${idx}" data-k="overflow" ${m.on_overflow === 'null' ? 'checked' : ''}> &gt; ${t.max_len} karakter → NULL</label>`
+        ? `<label class="check small" title="${esc(L(`Nilai yang lebih panjang dari ${t.max_len} karakter diisi NULL (tidak dipotong) dan dicatat sebagai peringatan dengan contoh barisnya.`, `Values longer than ${t.max_len} chars become NULL (not truncated) and are logged as warnings.`))}"><input type="checkbox" data-i="${idx}" data-k="overflow" ${m.on_overflow === 'null' ? 'checked' : ''}> ${esc(L(`> ${t.max_len} karakter → NULL`, `> ${t.max_len} chars → NULL`))}</label>`
         : '')
-        + `<label class="check small" title="Nilai yang lebih panjang dari ${t.max_len} karakter dipotong menjadi ${t.max_len} karakter dan dicatat sebagai peringatan dengan contoh barisnya."><input type="checkbox" data-i="${idx}" data-k="overflow-trunc" ${isTrunc ? 'checked' : ''}> &gt; ${t.max_len} karakter → potong (${t.max_len})</label>`
+        + `<label class="check small" title="${esc(L(`Nilai yang lebih panjang dari ${t.max_len} karakter dipotong menjadi ${t.max_len} karakter dan dicatat sebagai peringatan dengan contoh barisnya.`, `Values longer than ${t.max_len} chars are truncated to ${t.max_len} chars and logged as warnings.`))}"><input type="checkbox" data-i="${idx}" data-k="overflow-trunc" ${isTrunc ? 'checked' : ''}> ${esc(L(`> ${t.max_len} karakter → potong (${t.max_len})`, `> ${t.max_len} chars → truncate (${t.max_len})`))}</label>`
       : '';
     const tfCount = tfList.filter((x) => x !== 'truncate_len').length + (isTrunc ? 1 : 0);
-    const tfCell = isMapped && m.mode !== 'null' && m.mode !== 'valuemap' && m.mode !== 'firstfilled' ? `<details class="tf"><summary>${tfCount ? tfCount + ' aktif' : '+ tambah'} ▾</summary>
-      ${TRANSFORMS.filter(([k]) => k !== 'truncate_len' || ovCan).map(([k, l]) => `<label class="check"><input type="checkbox" data-i="${idx}" data-k="tf" value="${k}" ${tfList.includes(k) || (k === 'truncate_len' && isTrunc) ? 'checked' : ''}> ${l}</label>`).join('')}</details>` : '';
+    const tfCell = isMapped && m.mode !== 'null' && m.mode !== 'valuemap' && m.mode !== 'firstfilled' ? `<details class="tf"><summary>${tfCount ? tfCount + L(' aktif', ' active') : L('+ tambah', '+ add')} ▾</summary>
+      ${getTransforms().filter(([k]) => k !== 'truncate_len' || ovCan).map(([k, l]) => `<label class="check"><input type="checkbox" data-i="${idx}" data-k="tf" value="${k}" ${tfList.includes(k) || (k === 'truncate_len' && isTrunc) ? 'checked' : ''}> ${esc(l)}</label>`).join('')}</details>` : '';
     const iss = tr.issueCols[t.name];
     const issCls = iss === 'error' ? 'has-error' : iss === 'warn' ? 'has-issue' : '';
     return `<tr class="${isMapped ? '' : 'unmapped'} ${required ? 'required' : ''} ${issCls}" data-name="${esc(t.name)}">
       <td><div class="colname">${esc(t.name)}</div><div class="coltype">${esc(t.col_type)}</div><div>${badges}</div></td>
       <td>${generated ? '' : `<select data-i="${idx}" data-k="mode">
-        <option value="" ${!m.mode ? 'selected' : ''}>Lewati</option>
-        <option value="column" ${m.mode === 'column' ? 'selected' : ''}>1 kolom</option>
-        <option value="concat" ${m.mode === 'concat' ? 'selected' : ''}>Gabung multi-kolom</option>
-        <option value="constant" ${m.mode === 'constant' ? 'selected' : ''}>Nilai tetap</option>
+        <option value="" ${!m.mode ? 'selected' : ''}>${esc(L('Lewati', 'Skip'))}</option>
+        <option value="column" ${m.mode === 'column' ? 'selected' : ''}>${esc(L('1 kolom', '1 column'))}</option>
+        <option value="concat" ${m.mode === 'concat' ? 'selected' : ''}>${esc(L('Gabung multi-kolom', 'Concat columns'))}</option>
+        <option value="constant" ${m.mode === 'constant' ? 'selected' : ''}>${esc(L('Nilai tetap', 'Constant'))}</option>
         <option value="null" ${m.mode === 'null' ? 'selected' : ''}>NULL</option>
-        <option value="expr" ${m.mode === 'expr' ? 'selected' : ''}>Ekspresi SQL</option>
-        <option value="lookup" ${m.mode === 'lookup' ? 'selected' : ''}>Lookup (cari id/nilai)</option>
-        <option value="valuemap" ${m.mode === 'valuemap' ? 'selected' : ''}>Ganti nilai (kode → nilai)</option>
-        <option value="firstfilled" ${m.mode === 'firstfilled' ? 'selected' : ''}>Pilih kolom terisi pertama</option>
+        <option value="expr" ${m.mode === 'expr' ? 'selected' : ''}>${esc(L('Ekspresi SQL', 'SQL expression'))}</option>
+        <option value="lookup" ${m.mode === 'lookup' ? 'selected' : ''}>${esc(L('Lookup (cari id/nilai)', 'Lookup (resolve ID/value)'))}</option>
+        <option value="valuemap" ${m.mode === 'valuemap' ? 'selected' : ''}>${esc(L('Ganti nilai (kode → nilai)', 'Value map (code → value)'))}</option>
+        <option value="firstfilled" ${m.mode === 'firstfilled' ? 'selected' : ''}>${esc(L('Pilih kolom terisi pertama', 'First non-empty column'))}</option>
       </select>`}</td>
       <td>${srcCell}</td>
-      <td>${tfCell}${ovCell}${m.if_null != null ? `<span class="chip" title="Nilai pengganti bila hasil pemetaan NULL (atau kosong/0000-00-00 pada kolom tanggal)">∅ bila kosong → <span class="mono">${esc(m.if_null === '' ? "''" : m.if_null)}</span><button data-i="${idx}" data-k="ifnull-off" title="Hapus nilai pengganti">✕</button></span>` : ''}${m.skip_bad ? `<span class="chip skip-chip" title="Baris yang akan gagal di kolom ini tidak dimigrasikan">↷ lewati baris bermasalah<button data-i="${idx}" data-k="skip-off" title="Matikan">✕</button></span>` : ''}</td></tr>`;
+      <td>${tfCell}${ovCell}${m.if_null != null ? `<span class="chip" title="${esc(L('Nilai pengganti bila hasil pemetaan NULL (atau kosong/0000-00-00 pada kolom tanggal)', 'Fallback value when mapped output is NULL (or empty/0000-00-00 for dates)'))}">${esc(L('∅ bila kosong →', '∅ if empty →'))} <span class="mono">${esc(m.if_null === '' ? "''" : m.if_null)}</span><button data-i="${idx}" data-k="ifnull-off" title="${esc(L('Hapus nilai pengganti', 'Remove fallback'))}">✕</button></span>` : ''}${m.skip_bad ? `<span class="chip skip-chip" title="${esc(L('Baris yang akan gagal di kolom ini tidak dimigrasikan', 'Rows failing on this column are skipped'))}">${esc(L('↷ lewati baris bermasalah', '↷ skip failing rows'))}<button data-i="${idx}" data-k="skip-off" title="${esc(L('Matikan', 'Disable'))}">✕</button></span>` : ''}</td></tr>`;
   }).join('');
   enhanceNames(body, 'select[data-k="src1"]');
   enhanceNames(body, 'select[data-k="add"], select[data-k="ff-add"], select[data-k="vm-src"], select[data-k="expr-ins"]', 190);
   enhanceNames(body, 'select[data-k="lk-table"]', 170);
   enhanceNames(body, 'select[data-k="lk-mcol"], select[data-k="lk-result"]', 150);
-  $('tr-map-summary').innerHTML = `<span class="badge ${missing ? 'err' : 'ok'}">${mapped} dari ${tr.tgtCols.length} kolom dipetakan</span> ${missing ? `<span class="danger-text">${missing} kolom wajib belum diisi</span>` : ''}`;
+  $('tr-map-summary').innerHTML = `<span class="badge ${missing ? 'err' : 'ok'}">${esc(L(`${mapped} dari ${tr.tgtCols.length} kolom dipetakan`, `${mapped} of ${tr.tgtCols.length} columns mapped`))}</span> ${missing ? `<span class="danger-text">${esc(L(`${missing} kolom wajib belum diisi`, `${missing} required column(s) unmapped`))}</span>` : ''}`;
   trUpdateChips(mapped, missing);
   trApplyMapFilter();
   trRenderSticky();
@@ -3490,7 +3533,7 @@ $('tr-mapping').addEventListener('change', (e) => {
     saveMap();
     invalidatePreflight();
     const sum = (m.transforms.filter((x) => x !== 'truncate_len').length) + (m.on_overflow === 'truncate' ? 1 : 0);
-    el.closest('details').querySelector('summary').textContent = (sum ? sum + ' aktif' : '+ tambah') + ' ▾';
+    el.closest('details').querySelector('summary').textContent = (sum ? sum + L(' aktif', ' active') : L('+ tambah', '+ add')) + ' ▾';
     return;
   }
   renderMapping();
@@ -3665,11 +3708,11 @@ function trRenderSticky(summary = null) {
   const missing = tr.tgtCols.filter((t) => isRequired(t) && !tr.map[t.name]?.mode).length;
   const mapped = tr.tgtCols.filter((t) => tr.map[t.name]?.mode).length;
   if (lastPreflight) {
-    st.innerHTML = `<span class="badge ok">✓ Siap transfer (${fmt(lastPreflight.rows)} baris)</span>`;
+    st.innerHTML = `<span class="badge ok">${esc(L(`✓ Siap transfer (${fmt(lastPreflight.rows)} baris)`, `✓ Ready to transfer (${fmt(lastPreflight.rows)} rows)`))}</span>`;
   } else if (missing) {
-    st.innerHTML = `<span class="danger-text"><b>${missing}</b> kolom wajib belum diisi</span> · ${mapped}/${tr.tgtCols.length} dipetakan`;
+    st.innerHTML = `<span class="danger-text"><b>${missing}</b> ${esc(L('kolom wajib belum diisi', 'required column(s) unmapped'))}</span> · ${mapped}/${tr.tgtCols.length} ${esc(L('dipetakan', 'mapped'))}`;
   } else {
-    st.innerHTML = `<span class="muted">${mapped}/${tr.tgtCols.length} kolom dipetakan · klik Validasi Penuh untuk menjalankan</span>`;
+    st.innerHTML = `<span class="muted">${mapped}/${tr.tgtCols.length} ${esc(L('kolom dipetakan · klik Validasi Penuh untuk menjalankan', 'columns mapped · click Full Validation to proceed'))}</span>`;
   }
 }
 
@@ -3678,11 +3721,11 @@ async function trLoadSavedList() {
   const sel = $('tr-saved');
   const keep = tr.savedId && tr.saved.some((x) => x.id === tr.savedId) ? tr.savedId : '';
   if (!keep) { tr.savedId = null; tr.savedBase = ''; }
-  sel.innerHTML = `<option value="">— Pilih pemetaan tersimpan (${tr.saved.length}) —</option>` +
+  sel.innerHTML = `<option value="">${esc(L(`— Pilih pemetaan tersimpan (${tr.saved.length}) —`, `— Select saved mapping (${tr.saved.length}) —`))}</option>` +
     tr.saved.map((x) => {
       const pair = [x.src_table, x.tgt_table].filter(Boolean).join(' → ');
       const cnt = (x.mappings || []).length;
-      return `<option value="${esc(x.id)}">${esc(x.name)}${pair ? ` (${esc(pair)} · ${cnt} kol)` : ''}</option>`;
+      return `<option value="${esc(x.id)}">${esc(x.name)}${pair ? ` (${esc(pair)} · ${cnt} ${L('kol', 'cols')})` : ''}</option>`;
     }).join('');
   sel.value = keep;
   syncCombo(sel);
@@ -3755,9 +3798,12 @@ async function trApplySaved(x, { keepId = true } = {}) {
   renderMapping();
   invalidatePreflight();
   const notes = [];
-  if (skippedTgt) notes.push(`${skippedTgt} kolom tujuan tidak ada di tabel ini`);
-  if (skippedSrc) notes.push(`${skippedSrc} kolom sumber tidak ditemukan`);
-  toast(`Pemetaan "${x.name}" dimuat (${applied} kolom dipetakan${notes.length ? ' · ' + notes.join(', ') : ''}).`, notes.length ? 'info' : 'ok');
+  if (skippedTgt) notes.push(L(`${skippedTgt} kolom tujuan tidak ada di tabel ini`, `${skippedTgt} target column(s) missing in this table`));
+  if (skippedSrc) notes.push(L(`${skippedSrc} kolom sumber tidak ditemukan`, `${skippedSrc} source column(s) not found`));
+  toast(L(
+    `Pemetaan "${x.name}" dimuat (${applied} kolom dipetakan${notes.length ? ' · ' + notes.join(', ') : ''}).`,
+    `Mapping "${x.name}" loaded (${applied} column(s) mapped${notes.length ? ' · ' + notes.join(', ') : ''}).`
+  ), notes.length ? 'info' : 'ok');
 }
 
 async function trOpenSaved(id) {
@@ -3783,7 +3829,10 @@ async function trOpenSaved(id) {
       tr.savedId = x.id;
       tr.savedBase = trSnap(x);
       trRenderSavedBar();
-      toast(`Tabel "${x.src_table} → ${x.tgt_table}" belum ditemukan pada koneksi aktif. Pilih tabel lalu klik "Terapkan ke Tabel Ini".`, 'err');
+      toast(L(
+        `Tabel "${x.src_table} → ${x.tgt_table}" belum ditemukan pada koneksi aktif. Pilih tabel lalu klik "Terapkan ke Tabel Ini".`,
+        `Tables "${x.src_table} → ${x.tgt_table}" were not found on active connections. Select tables then click "Apply to selected tables".`
+      ), 'err');
       return;
     }
     await trFetchCols();
@@ -3794,28 +3843,31 @@ async function trOpenSaved(id) {
 }
 
 async function trSave(asNew = false) {
-  if (!$('tr-src-table').value || !$('tr-tgt-table').value) throw 'Pilih tabel sumber dan tabel tujuan terlebih dahulu.';
+  if (!$('tr-src-table').value || !$('tr-tgt-table').value) throw L('Pilih tabel sumber dan tabel tujuan terlebih dahulu.', 'Select source and target tables first.');
   const spec = buildSpec();
-  if (!spec.mappings.length) throw 'Belum ada kolom yang dipetakan untuk disimpan.';
+  if (!spec.mappings.length) throw L('Belum ada kolom yang dipetakan untuk disimpan.', 'No mapped columns to save.');
   const existing = !asNew && tr.savedId ? tr.saved.find((x) => x.id === tr.savedId) : null;
   const defName = existing
     ? existing.name
-    : (asNew && tr.savedId ? (tr.saved.find((x) => x.id === tr.savedId)?.name || `${spec.src_table} → ${spec.tgt_table}`) + ' (salinan)' : `${spec.src_table} → ${spec.tgt_table}`);
+    : (asNew && tr.savedId ? (tr.saved.find((x) => x.id === tr.savedId)?.name || `${spec.src_table} → ${spec.tgt_table}`) + L(' (salinan)', ' (copy)') : `${spec.src_table} → ${spec.tgt_table}`);
   const ok = await dialog({
-    title: existing ? 'Simpan Pemetaan Kolom' : 'Simpan Pemetaan Kolom Baru',
-    body: `<label>Nama pemetaan<input id="trs-name" value="${esc(defName)}" placeholder="mis. peg_keluar → pegawai_keluar"></label>
-      <p class="hint">Menyimpan konfigurasi ${fmt(spec.mappings.length)} kolom (${esc(spec.src_db)}.${esc(spec.src_table)} → ${esc(spec.tgt_db)}.${esc(spec.tgt_table)}) beserta opsi transfer di Mac ini.</p>`,
-    yes: 'Simpan',
+    title: existing ? L('Simpan Pemetaan Kolom', 'Save Column Mapping') : L('Simpan Pemetaan Kolom Baru', 'Save New Column Mapping'),
+    body: `<label>${esc(L('Nama pemetaan', 'Mapping name'))}<input id="trs-name" value="${esc(defName)}" placeholder="${esc(L('mis. peg_keluar → pegawai_keluar', 'e.g. old_staff → employees'))}"></label>
+      <p class="hint">${esc(L(
+        `Menyimpan konfigurasi ${fmt(spec.mappings.length)} kolom (${spec.src_db}.${spec.src_table} → ${spec.tgt_db}.${spec.tgt_table}) beserta opsi transfer di Mac ini.`,
+        `Saves configuration for ${fmt(spec.mappings.length)} column(s) (${spec.src_db}.${spec.src_table} → ${spec.tgt_db}.${spec.tgt_table}) and transfer options on this Mac.`
+      ))}</p>`,
+    yes: tt('common.save', null, 'Simpan'),
   });
   if (!ok) return;
   const name = $('trs-name').value.trim();
-  if (!name) throw 'Nama pemetaan wajib diisi.';
+  if (!name) throw L('Nama pemetaan wajib diisi.', 'Mapping name is required.');
   const payload = trSavedPayload(existing ? existing.id : '', name);
   const saved = await api('transfer_saved_save', { mapping: payload });
   tr.savedId = saved.id;
   tr.savedBase = trSnap(saved);
   await trLoadSavedList();
-  toast(`Pemetaan "${saved.name}" disimpan (${saved.mappings.length} kolom).`, 'ok');
+  toast(L(`Pemetaan "${saved.name}" disimpan (${saved.mappings.length} kolom).`, `Mapping "${saved.name}" saved (${saved.mappings.length} column(s)).`), 'ok');
 }
 
 async function trDeleteSaved() {
@@ -3823,16 +3875,16 @@ async function trDeleteSaved() {
   const x = tr.saved.find((item) => item.id === id);
   if (!x) return;
   const ok = await dialog({
-    title: 'Hapus pemetaan tersimpan?',
-    body: `<p>Pemetaan <b>${esc(x.name)}</b> (${esc(x.src_table)} → ${esc(x.tgt_table)}) dihapus dari daftar. Database tidak terpengaruh.</p>`,
-    yes: 'Hapus',
+    title: L('Hapus pemetaan tersimpan?', 'Delete saved mapping?'),
+    body: `<p>${L(`Pemetaan <b>${esc(x.name)}</b> (${esc(x.src_table)} → ${esc(x.tgt_table)}) dihapus dari daftar. Database tidak terpengaruh.`, `Mapping <b>${esc(x.name)}</b> (${esc(x.src_table)} → ${esc(x.tgt_table)}) will be removed. Databases are unaffected.`)}</p>`,
+    yes: tt('common.delete', null, 'Hapus'),
     danger: true,
   });
   if (!ok) return;
   await api('transfer_saved_delete', { id: x.id });
   if (tr.savedId === x.id) { tr.savedId = null; tr.savedBase = ''; }
   await trLoadSavedList();
-  toast(`Pemetaan "${x.name}" dihapus.`, 'info');
+  toast(L(`Pemetaan "${x.name}" dihapus.`, `Mapping "${x.name}" deleted.`), 'info');
 }
 
 /* ------------------------------------------------------------- Bantuan perbaikan error (Validasi Penuh) */
@@ -3843,7 +3895,7 @@ function trGoto(target) {
   $('tr-map-filter').value = '';
   trApplyMapFilter();
   const row = document.querySelector(`#tr-mapping tr[data-name="${CSS.escape(target)}"]`);
-  if (!row) return toast(`Kolom ${target} tidak ditemukan di pemetaan.`, 'err');
+  if (!row) return toast(L(`Kolom ${target} tidak ditemukan di pemetaan.`, `Column ${target} not found in mapping.`), 'err');
   row.scrollIntoView({ behavior: 'smooth', block: 'center' });
   row.classList.remove('flash');
   void row.offsetWidth;
@@ -3864,17 +3916,17 @@ async function trApplyFix(issue, id) {
   if (id === 'export_skipped') return trExportSkipped(buildSpec());
   const name = issue.target;
   const m = tr.map[name];
-  if (!m) throw `Kolom ${name} belum dipetakan.`;
+  if (!m) throw L(`Kolom ${name} belum dipetakan.`, `Column ${name} is not mapped.`);
   switch (id) {
     case 'skip_rows': {
       const ok = await dialog({
-        title: 'Lewati baris yang bermasalah?',
-        body: `<p>Baris sumber yang akan gagal di kolom <b class="mono">${esc(name)}</b>${issue.rows ? ` (${fmt(issue.rows)} baris untuk temuan ini)` : ''} <b>tidak dimigrasikan</b>. Baris lain tetap ditransfer dan diverifikasi seperti biasa.</p>
+        title: L('Lewati baris yang bermasalah?', 'Skip failing rows?'),
+        body: `<p>${L(`Baris sumber yang akan gagal di kolom <b class="mono">${esc(name)}</b>${issue.rows ? ` (${fmt(issue.rows)} baris untuk temuan ini)` : ''} <b>tidak dimigrasikan</b>. Baris lain tetap ditransfer dan diverifikasi seperti biasa.`, `Source rows that fail on <b class="mono">${esc(name)}</b>${issue.rows ? ` (${fmt(issue.rows)} rows for this issue)` : ''} <b>will not be migrated</b>. All other rows continue normally.`)}</p>
           <p class="hint">${esc(issue.message)}</p>
-          <ul><li>Semua masalah di kolom ini ikut dilewati: nilai tak ketemu/tak terdaftar, terlalu panjang, NULL di kolom NOT NULL, tanggal 0000, bukan angka.</li>
-          <li>Database asal tidak berubah. Jumlah dan contoh baris tampil di Validasi Penuh; daftarnya bisa disimpan sebagai CSV.</li>
-          <li>Saat menjalankan transfer Anda diminta mengonfirmasi jumlah baris yang dilewati.</li></ul>`,
-        yes: 'Lewati baris',
+          <ul><li>${esc(L('Semua masalah di kolom ini ikut dilewati: nilai tak ketemu/tak terdaftar, terlalu panjang, NULL di kolom NOT NULL, tanggal 0000, bukan angka.', 'All issues on this column will be skipped: lookup misses, unmapped values, overflow, NULLs on NOT NULL, 0000 dates, non-numeric text.'))}</li>
+          <li>${esc(L('Database asal tidak berubah. Jumlah dan contoh baris tampil di Validasi Penuh; daftarnya bisa disimpan sebagai CSV.', 'Source database is untouched. Counts and examples appear in Full Validation and can be exported as CSV.'))}</li>
+          <li>${esc(L('Saat menjalankan transfer Anda diminta mengonfirmasi jumlah baris yang dilewati.', 'You will confirm the skipped row count before running transfer.'))}</li></ul>`,
+        yes: L('Lewati baris', 'Skip rows'),
         danger: true,
       });
       if (!ok) return;
@@ -3901,16 +3953,16 @@ async function trApplyFix(issue, id) {
         .filter((c) => c.name !== name && c.class === tc?.class && !c.nullable && tr.map[c.name]?.mode && tr.map[c.name].mode !== 'lookup' && tr.map[c.name].if_null == null)
         .map((c) => c.name);
       const ok = await dialog({
-        title: `Isi nilai pengganti untuk ${name}`,
-        body: `<p>Baris yang hasil pemetaannya <b>NULL</b>${isDate ? ', kosong, atau <code>0000-00-00</code>' : ''} pada kolom <b class="mono">${esc(name)}</b> (${esc(tc?.col_type || '')}) akan diisi dengan nilai berikut agar seluruh baris tetap dapat ditransfer:</p>
-          <label>Nilai pengganti<input id="trf-val" class="mono" value="${esc(def)}" placeholder="${isDate ? '1970-01-01' : ''}"></label>
-          ${isDate ? '<p class="hint">MariaDB versi baru (strict mode) menolak tanggal <code>0000-00-00</code>. Gunakan tanggal valid seperti <code>1970-01-01</code> atau <code>1900-01-01</code>.</p>' : ''}
-          ${others.length ? `<label class="check"><input type="checkbox" id="trf-all" checked> Terapkan juga ke kolom ${esc(tc?.class === 'date' ? 'tanggal' : 'NOT NULL')} lain (${others.map((x) => `<span class="mono">${esc(x)}</span>`).join(', ')})</label>` : ''}`,
-        yes: 'Terapkan',
+        title: L(`Isi nilai pengganti untuk ${name}`, `Set fallback value for ${name}`),
+        body: `<p>${L(`Baris yang hasil pemetaannya <b>NULL</b>${isDate ? ', kosong, atau <code>0000-00-00</code>' : ''} pada kolom <b class="mono">${esc(name)}</b> (${esc(tc?.col_type || '')}) akan diisi dengan nilai berikut agar seluruh baris tetap dapat ditransfer:`, `Rows whose mapped value is <b>NULL</b>${isDate ? ', empty, or <code>0000-00-00</code>' : ''} on <b class="mono">${esc(name)}</b> (${esc(tc?.col_type || '')}) will receive this fallback value:`)}</p>
+          <label>${esc(L('Nilai pengganti', 'Fallback value'))}<input id="trf-val" class="mono" value="${esc(def)}" placeholder="${isDate ? '1970-01-01' : ''}"></label>
+          ${isDate ? `<p class="hint">${L('MariaDB versi baru (strict mode) menolak tanggal <code>0000-00-00</code>. Gunakan tanggal valid seperti <code>1970-01-01</code> atau <code>1900-01-01</code>.', 'Modern MariaDB/MySQL (strict mode) rejects <code>0000-00-00</code> dates. Use a valid date such as <code>1970-01-01</code> or <code>1900-01-01</code>.')}</p>` : ''}
+          ${others.length ? `<label class="check"><input type="checkbox" id="trf-all" checked> ${L(`Terapkan juga ke kolom ${esc(tc?.class === 'date' ? 'tanggal' : 'NOT NULL')} lain (${others.map((x) => `<span class="mono">${esc(x)}</span>`).join(', ')})`, `Also apply to other ${esc(tc?.class === 'date' ? 'date' : 'NOT NULL')} columns (${others.map((x) => `<span class="mono">${esc(x)}</span>`).join(', ')})`)}</label>` : ''}`,
+        yes: L('Terapkan', 'Apply'),
       });
       if (!ok) return;
       const val = $('trf-val').value;
-      if (isDate && val.trim().startsWith('0000-00-00')) throw "Tanggal '0000-00-00' ditolak MariaDB versi baru (strict mode). Gunakan tanggal valid seperti '1970-01-01' atau '1900-01-01'.";
+      if (isDate && val.trim().startsWith('0000-00-00')) throw L("Tanggal '0000-00-00' ditolak MariaDB versi baru (strict mode). Gunakan tanggal valid seperti '1970-01-01' atau '1900-01-01'.", "Date '0000-00-00' is rejected in strict mode. Use a valid date such as '1970-01-01' or '1900-01-01'.");
       m.if_null = val;
       if (others.length && $('trf-all')?.checked) {
         for (const o of others) tr.map[o].if_null = val;
@@ -3924,7 +3976,7 @@ async function trApplyFix(issue, id) {
       const src0 = m.sources?.[0] || '';
       const sorted = [...tr.srcCols].sort((a, b) => Number(b.class === tc?.class) - Number(a.class === tc?.class));
       const suggested = sorted.find((c) => c.name !== src0 && c.class === tc?.class)?.name || '';
-      const opts = '<option value="">— tidak ada (pakai nilai default saja) —</option>' +
+      const opts = `<option value="">${esc(L('— tidak ada (pakai nilai default saja) —', '— none (use default value only) —'))}</option>` +
         sorted.map((c) => `<option value="${esc(c.name)}" ${c.name === suggested ? 'selected' : ''}>${esc(c.name)}  (${esc(c.col_type)})</option>`).join('');
       const compose = (fbCol, defVal, cleanEmpty) => {
         const clean = (e) => {
@@ -3944,14 +3996,14 @@ async function trApplyFix(issue, id) {
         return parts.length === 1 ? parts[0] : `COALESCE(${parts.join(', ')})`;
       };
       const ok = await dialog({
-        title: `Fallback ke kolom lain untuk ${name}`,
+        title: L(`Fallback ke kolom lain untuk ${name}`, `Fallback to another column for ${name}`),
         wide: true,
-        body: `<p>Jika sumber utama (<span class="mono">${esc(curExpr)}</span>) bernilai kosong/NULL${isDate ? '/<code>0000-00-00</code>' : ''}, ambil nilainya dari kolom sumber lain atau nilai default:</p>
-          <label>Kolom sumber pengganti (fallback)<select id="trfb-col">${opts}</select></label>
-          <label class="check"><input type="checkbox" id="trfb-clean" checked> ${isDate ? 'Anggap tanggal <code>0000-00-00</code> dan teks kosong sebagai NULL' : 'Anggap teks kosong/spasi sebagai NULL'}</label>
-          <label>Nilai default terakhir (opsional)<input id="trfb-def" class="mono" value="${esc(m.if_null ?? '')}" placeholder="${isDate ? 'mis. 1970-01-01' : tc?.class === 'num' ? 'mis. 0' : 'kosongkan bila tidak perlu'}"></label>
-          <p class="hint">Pratinjau ekspresi SQL:</p><pre id="trfb-preview" class="mono small"></pre>`,
-        yes: 'Terapkan',
+        body: `<p>${L(`Jika sumber utama (<span class="mono">${esc(curExpr)}</span>) bernilai kosong/NULL${isDate ? '/<code>0000-00-00</code>' : ''}, ambil nilainya dari kolom sumber lain atau nilai default:`, `If primary source (<span class="mono">${esc(curExpr)}</span>) is empty/NULL${isDate ? '/<code>0000-00-00</code>' : ''}, fall back to another column or default value:`)}</p>
+          <label>${esc(L('Kolom sumber pengganti (fallback)', 'Fallback source column'))}<select id="trfb-col">${opts}</select></label>
+          <label class="check"><input type="checkbox" id="trfb-clean" checked> ${isDate ? L('Anggap tanggal <code>0000-00-00</code> dan teks kosong sebagai NULL', 'Treat <code>0000-00-00</code> dates and blanks as NULL') : esc(L('Anggap teks kosong/spasi sebagai NULL', 'Treat empty/blank text as NULL'))}</label>
+          <label>${esc(L('Nilai default terakhir (opsional)', 'Final default value (optional)'))}<input id="trfb-def" class="mono" value="${esc(m.if_null ?? '')}" placeholder="${esc(isDate ? L('mis. 1970-01-01', 'e.g. 1970-01-01') : tc?.class === 'num' ? L('mis. 0', 'e.g. 0') : L('kosongkan bila tidak perlu', 'leave blank if unused'))}"></label>
+          <p class="hint">${esc(L('Pratinjau ekspresi SQL:', 'SQL expression preview:'))}</p><pre id="trfb-preview" class="mono small"></pre>`,
+        yes: L('Terapkan', 'Apply'),
         onOpen: () => {
           const update = () => {
             $('trfb-preview').textContent = compose($('trfb-col').value, $('trfb-def').value, $('trfb-clean').checked);
@@ -3965,8 +4017,8 @@ async function trApplyFix(issue, id) {
       if (!ok) return;
       const fbCol = $('trfb-col').value;
       const defVal = $('trfb-def').value;
-      if (!fbCol && defVal === '') throw 'Pilih kolom fallback atau isi nilai default terakhir.';
-      if (isDate && defVal.trim().startsWith('0000-00-00')) throw "Tanggal '0000-00-00' ditolak MariaDB versi baru (strict mode). Gunakan tanggal valid seperti '1970-01-01' atau '1900-01-01'.";
+      if (!fbCol && defVal === '') throw L('Pilih kolom fallback atau isi nilai default terakhir.', 'Pick a fallback column or provide a default value.');
+      if (isDate && defVal.trim().startsWith('0000-00-00')) throw L("Tanggal '0000-00-00' ditolak MariaDB versi baru (strict mode). Gunakan tanggal valid seperti '1970-01-01' atau '1900-01-01'.", "Date '0000-00-00' is rejected in strict mode. Use a valid date such as '1970-01-01' or '1900-01-01'.");
       m.mode = 'expr';
       m.expr = compose(fbCol, defVal, $('trfb-clean').checked);
       m.sources = [];
@@ -3991,15 +4043,15 @@ async function trApplyFix(issue, id) {
         tpl = `COALESCE(${base}, ${alt ? sqlCol(alt) : sqlLit(tc?.class === 'num' ? '0' : '')})`;
       }
       const ok = await dialog({
-        title: `Ekspresi SQL kustom untuk ${name}`,
+        title: L(`Ekspresi SQL kustom untuk ${name}`, `Custom SQL expression for ${name}`),
         wide: true,
-        body: `<p>Tulis ekspresi SQL untuk kolom <b class="mono">${esc(name)}</b> (${esc(tc?.col_type || '')}). Boleh merujuk kolom sumber lain dan fungsi MariaDB.</p>
+        body: `<p>${L(`Tulis ekspresi SQL untuk kolom <b class="mono">${esc(name)}</b> (${esc(tc?.col_type || '')}). Boleh merujuk kolom sumber lain dan fungsi MariaDB.`, `Write a SQL expression for <b class="mono">${esc(name)}</b> (${esc(tc?.col_type || '')}). You may reference other source columns and SQL functions.`)}</p>
           <textarea id="trex-sql" class="mono expr-input" rows="4">${esc(tpl)}</textarea>
           <div class="inline" style="margin-top:6px">
-            <select id="trex-ins" style="max-width:240px">${srcOptions('', '+ sisipkan kolom sumber')}</select>
-            <span class="hint">Contoh: <code>COALESCE(NULLIF(tg2, '0000-00-00'), tgl)</code> · <code>CASE WHEN ckd = 'Y' THEN 1 ELSE 0 END</code></span>
+            <select id="trex-ins" style="max-width:240px">${srcOptions('', L('+ sisipkan kolom sumber', '+ insert source column'))}</select>
+            <span class="hint">${L('Contoh:', 'Examples:')} <code>COALESCE(NULLIF(tg2, '0000-00-00'), tgl)</code> · <code>CASE WHEN ckd = 'Y' THEN 1 ELSE 0 END</code></span>
           </div>`,
-        yes: 'Terapkan',
+        yes: L('Terapkan', 'Apply'),
         onOpen: () => {
           $('trex-ins').onchange = () => {
             const sel = $('trex-ins');
@@ -4019,7 +4071,7 @@ async function trApplyFix(issue, id) {
       });
       if (!ok) return;
       const val = $('trex-sql').value.trim();
-      if (!val) throw 'Ekspresi SQL belum diisi.';
+      if (!val) throw L('Ekspresi SQL belum diisi.', 'SQL expression is empty.');
       m.mode = 'expr';
       m.expr = val;
       m.sources = [];
@@ -4030,12 +4082,12 @@ async function trApplyFix(issue, id) {
     case 'add_to_map':
       await vmFetch(m, name);
       trGoto(name);
-      toast('Nilai baru ditambahkan ke daftar. Isi nilai tujuannya, lalu jalankan Validasi Penuh lagi.', 'info');
+      toast(L('Nilai baru ditambahkan ke daftar. Isi nilai tujuannya, lalu jalankan Validasi Penuh lagi.', 'Added values to list. Fill in targets, then re-run Full Validation.'), 'info');
       return;
-    default: throw `Aksi ${id} tidak dikenal.`;
+    default: throw L(`Aksi ${id} tidak dikenal.`, `Unknown action: ${id}.`);
   }
   renderMapping();
-  toast(`Perbaikan diterapkan pada ${name}. Validasi Penuh dijalankan ulang…`, 'ok');
+  toast(L(`Perbaikan diterapkan pada ${name}. Validasi Penuh dijalankan ulang…`, `Applied fix on ${name}. Re-running Full Validation…`), 'ok');
   await preflight(true, $('tr-preview'));
 }
 
@@ -4043,50 +4095,50 @@ async function trApplyFix(issue, id) {
 async function trExportSkipped(spec) {
   const dir = await api('default_export_dir').catch(() => '');
   const stamp = new Date().toISOString().slice(0, 16).replace(/[-:]/g, '').replace('T', '_');
-  const def = `${dir ? dir.replace(/\/$/, '') + '/' : ''}baris-dilewati_${spec.tgt_table}_${stamp}.csv`;
+  const def = joinPath(dir, `baris-dilewati_${spec.tgt_table}_${stamp}.csv`);
   const ok = await dialog({
-    title: 'Simpan daftar baris yang dilewati',
-    body: `<p class="hint">File CSV berisi kunci primer, kolom tujuan, alasan, dan nilai asal setiap baris yang tidak dimigrasikan (maks 100.000 baris). Berkas berisi data: simpan di tempat yang aman.</p>${trPathField('trk-path', def)}`,
-    yes: 'Simpan',
+    title: L('Simpan daftar baris yang dilewati', 'Save skipped rows list'),
+    body: `<p class="hint">${esc(L('File CSV berisi kunci primer, kolom tujuan, alasan, dan nilai asal setiap baris yang tidak dimigrasikan (maks 100.000 baris). Berkas berisi data: simpan di tempat yang aman.', 'CSV file containing primary key, target column, reason, and source values for skipped rows (max 100,000 rows). Store safely as it contains row data.'))}</p>${trPathField('trk-path', def)}`,
+    yes: tt('common.save', null, 'Simpan'),
     onOpen: () => {
       $('trk-path-browse').onclick = safe(async () => {
-        const p = await nativeFileDialog('save', { title: 'Simpan daftar baris yang dilewati', defaultPath: $('trk-path').value, filters: [{ name: 'CSV', extensions: ['csv'] }] });
+        const p = await nativeFileDialog('save', { title: L('Simpan daftar baris yang dilewati', 'Save skipped rows list'), defaultPath: $('trk-path').value, filters: [{ name: 'CSV', extensions: ['csv'] }] });
         if (p) $('trk-path').value = p;
       });
     },
   });
   if (!ok) return;
   const path = $('trk-path').value.trim();
-  if (!path) throw 'Pilih lokasi file CSV.';
+  if (!path) throw L('Pilih lokasi file CSV.', 'Select CSV file path.');
   let r;
   try {
     r = await api('transfer_export_skipped', { spec, path });
   } catch (e) {
     if (!/sudah ada/.test(String(e))) throw e;
-    if (!(await dialog({ title: 'Timpa file?', body: `<p>${esc(String(e))} Timpa file tersebut?</p>`, yes: 'Timpa', danger: true }))) return;
+    if (!(await dialog({ title: L('Timpa file?', 'Overwrite file?'), body: `<p>${esc(String(e))} ${esc(L('Timpa file tersebut?', 'Overwrite that file?'))}</p>`, yes: L('Timpa', 'Overwrite'), danger: true }))) return;
     r = await api('transfer_export_skipped', { spec, path, overwrite: true });
   }
-  toast(`${fmt(r.rows)} baris disimpan ke ${r.path}${r.truncated ? ' (dipotong: lebih dari 100.000 baris)' : ''}.`, 'ok');
+  toast(L(`${fmt(r.rows)} baris disimpan ke ${r.path}${r.truncated ? ' (dipotong: lebih dari 100.000 baris)' : ''}.`, `${fmt(r.rows)} rows saved to ${r.path}${r.truncated ? ' (truncated at 100,000 rows)' : ''}.`), 'ok');
 }
 
 /** Field path + tombol "Pilih…" (dialog file macOS) di dalam dialog ekspor/impor pemetaan. */
 function trPathField(id, value) {
-  return `<label>File<div class="q-row" style="margin:0"><input id="${id}" class="mono" style="flex:1" value="${esc(value)}" placeholder="/Users/…/pemetaan.json"><button type="button" class="btn ghost" id="${id}-browse">Pilih…</button></div></label>`;
+  return `<label>${esc(L('File', 'File'))}<div class="q-row" style="margin:0"><input id="${id}" class="mono" style="flex:1" value="${esc(value)}" placeholder="/Users/…/pemetaan.json"><button type="button" class="btn ghost" id="${id}-browse">${esc(tt('common.browse', null, 'Pilih…'))}</button></div></label>`;
 }
 
 async function trExportSaved(preselectId) {
-  if (!tr.saved.length) throw 'Belum ada pemetaan tersimpan untuk diekspor.';
+  if (!tr.saved.length) throw L('Belum ada pemetaan tersimpan untuk diekspor.', 'No saved mappings to export.');
   const sel = preselectId ?? ($('tr-saved').value || tr.savedId);
   const dir = await api('default_export_dir').catch(() => '');
   const stamp = new Date().toISOString().slice(0, 10).replace(/-/g, '');
-  const def = `${dir ? dir.replace(/\/$/, '') + '/' : ''}pemetaan-transfer_${stamp}.json`;
+  const def = joinPath(dir, `pemetaan-transfer_${stamp}.json`);
   const items = tr.saved.map((x) => `<label class="check" title="${esc(x.name)}"><input type="checkbox" class="trx-item" value="${esc(x.id)}" ${!sel || x.id === sel ? 'checked' : ''}> ${esc(x.name)} <span class="hint">${esc([x.src_table, x.tgt_table].filter(Boolean).join(' → '))}</span></label>`).join('');
   const ok = await dialog({
-    title: 'Ekspor Pemetaan Tersimpan',
-    body: `<p class="hint">Pilih pemetaan yang diekspor ke file JSON. File bisa diimpor kembali di Mac lain melalui tombol <b>Impor…</b>.</p>
-      <div style="max-height:240px;overflow:auto;margin:8px 0"><label class="check"><input type="checkbox" id="trx-all"> <b>Pilih semua</b></label>${items}</div>
+    title: L('Ekspor Pemetaan Tersimpan', 'Export Saved Mappings'),
+    body: `<p class="hint">${L('Pilih pemetaan yang diekspor ke file JSON. File bisa diimpor kembali di Mac lain melalui tombol <b>Impor…</b>.', 'Select mappings to export as JSON. You can import them on another Mac via <b>Import…</b>.')}</p>
+      <div style="max-height:240px;overflow:auto;margin:8px 0"><label class="check"><input type="checkbox" id="trx-all"> <b>${esc(L('Pilih semua', 'Select all'))}</b></label>${items}</div>
       ${trPathField('trx-path', def)}`,
-    yes: 'Ekspor',
+    yes: L('Ekspor', 'Export'),
     onOpen: () => {
       const all = $('trx-all'), boxes = $$('#dialog-body .trx-item');
       const sync = () => { all.checked = boxes.every((b) => b.checked); };
@@ -4094,7 +4146,7 @@ async function trExportSaved(preselectId) {
       all.onchange = () => boxes.forEach((b) => { b.checked = all.checked; });
       boxes.forEach((b) => { b.onchange = sync; });
       $('trx-path-browse').onclick = safe(async () => {
-        const p = await nativeFileDialog('save', { title: 'Simpan file pemetaan', defaultPath: $('trx-path').value, filters: [{ name: 'Pemetaan (JSON)', extensions: ['json'] }] });
+        const p = await nativeFileDialog('save', { title: L('Simpan file pemetaan', 'Save mapping file'), defaultPath: $('trx-path').value, filters: [{ name: L('Pemetaan (JSON)', 'Mappings (JSON)'), extensions: ['json'] }] });
         if (p) $('trx-path').value = p;
       });
     },
@@ -4102,34 +4154,37 @@ async function trExportSaved(preselectId) {
   if (!ok) return;
   const ids = $$('#dialog-body .trx-item').filter((b) => b.checked).map((b) => b.value);
   const path = $('trx-path').value.trim();
-  if (!ids.length) throw 'Pilih minimal satu pemetaan untuk diekspor.';
-  if (!path) throw 'Path file ekspor wajib diisi.';
+  if (!ids.length) throw L('Pilih minimal satu pemetaan untuk diekspor.', 'Select at least one mapping to export.');
+  if (!path) throw L('Path file ekspor wajib diisi.', 'Export file path is required.');
   const r = await api('transfer_saved_export', { ids, path });
-  toast(`${fmt(r.count)} pemetaan diekspor ke ${r.path}.`, 'ok');
+  toast(L(`${fmt(r.count)} pemetaan diekspor ke ${r.path}.`, `Exported ${fmt(r.count)} mapping(s) to ${r.path}.`), 'ok');
 }
 
 async function trImportSaved() {
   const ok = await dialog({
-    title: 'Impor Pemetaan',
-    body: `<p class="hint">Pilih file <code>.json</code> hasil <b>Ekspor…</b>. Pemetaan ditambahkan ke daftar; yang namanya sudah ada diberi akhiran <i>(impor)</i>, tidak ada yang ditimpa.</p>
+    title: L('Impor Pemetaan', 'Import Mappings'),
+    body: `<p class="hint">${L('Pilih file <code>.json</code> hasil <b>Ekspor…</b>. Pemetaan ditambahkan ke daftar; yang namanya sudah ada diberi akhiran <i>(impor)</i>, tidak ada yang ditimpa.', 'Pick an exported <code>.json</code> file. Existing names receive an <i>(impor)</i> suffix so nothing is overwritten.')}</p>
       ${trPathField('tri-path', '')}`,
-    yes: 'Impor',
+    yes: L('Impor', 'Import'),
     onOpen: () => {
       $('tri-path-browse').onclick = safe(async () => {
-        const p = await nativeFileDialog('open', { title: 'Pilih file pemetaan', multiple: false, directory: false, filters: [{ name: 'Pemetaan (JSON)', extensions: ['json'] }] });
+        const p = await nativeFileDialog('open', { title: L('Pilih file pemetaan', 'Select mapping file'), multiple: false, directory: false, filters: [{ name: L('Pemetaan (JSON)', 'Mappings (JSON)'), extensions: ['json'] }] });
         if (p) $('tri-path').value = p;
       });
     },
   });
   if (!ok) return;
   const path = $('tri-path').value.trim();
-  if (!path) throw 'Pilih file pemetaan yang akan diimpor.';
+  if (!path) throw L('Pilih file pemetaan yang akan diimpor.', 'Select a mapping file to import.');
   const r = await api('transfer_saved_import', { path });
   await trLoadSavedList();
   const notes = [];
-  if (r.renamed) notes.push(`${r.renamed} diganti nama karena sudah ada`);
-  if (r.skipped) notes.push(`${r.skipped} dilewati (tidak valid)`);
-  toast(`${fmt(r.added.length)} pemetaan diimpor: ${r.added.join(', ')}${notes.length ? ' · ' + notes.join(', ') : ''}. Pilih dari daftar untuk memuatnya.`, notes.length ? 'info' : 'ok');
+  if (r.renamed) notes.push(L(`${r.renamed} diganti nama karena sudah ada`, `${r.renamed} renamed due to duplicate names`));
+  if (r.skipped) notes.push(L(`${r.skipped} dilewati (tidak valid)`, `${r.skipped} skipped (invalid)`));
+  toast(L(
+    `${fmt(r.added.length)} pemetaan diimpor: ${r.added.join(', ')}${notes.length ? ' · ' + notes.join(', ') : ''}. Pilih dari daftar untuk memuatnya.`,
+    `Imported ${fmt(r.added.length)} mapping(s): ${r.added.join(', ')}${notes.length ? ' · ' + notes.join(', ') : ''}.`
+  ), notes.length ? 'info' : 'ok');
 }
 
 $('tr-saved').addEventListener('change', safe(async (e) => {
@@ -4140,8 +4195,8 @@ $('tr-saved').addEventListener('change', safe(async (e) => {
 $('tr-apply-here').onclick = safe(async () => {
   const id = $('tr-saved').value || tr.savedId;
   const x = tr.saved.find((item) => item.id === id);
-  if (!x) throw 'Pilih pemetaan tersimpan terlebih dahulu.';
-  if (!$('tr-src-table').value || !$('tr-tgt-table').value) throw 'Pilih tabel sumber dan tujuan terlebih dahulu.';
+  if (!x) throw L('Pilih pemetaan tersimpan terlebih dahulu.', 'Select a saved mapping first.');
+  if (!$('tr-src-table').value || !$('tr-tgt-table').value) throw L('Pilih tabel sumber dan tujuan terlebih dahulu.', 'Select source and target tables first.');
   await trApplySaved(x, { keepId: false });
 });
 
@@ -4230,51 +4285,60 @@ $('tr-saved-import').onclick = safe(() => trImportSaved());
 
 /* ------------------------------------------------------------- Halaman Pemetaan Tersimpan */
 const mp = { list: [], id: null };
-const MODE_LABEL = { column: '1 kolom', concat: 'Gabung kolom', constant: 'Nilai tetap', null: 'NULL', expr: 'Ekspresi SQL', lookup: 'Lookup', valuemap: 'Ganti nilai', firstfilled: 'Kolom terisi pertama' };
-const TF_LABEL = Object.fromEntries(TRANSFORMS);
+const getModeLabels = () => ({
+  column: L('1 kolom', '1 column'),
+  concat: L('Gabung kolom', 'Concat columns'),
+  constant: L('Nilai tetap', 'Constant'),
+  null: 'NULL',
+  expr: L('Ekspresi SQL', 'SQL expression'),
+  lookup: 'Lookup',
+  valuemap: L('Ganti nilai', 'Value map'),
+  firstfilled: L('Kolom terisi pertama', 'First filled column'),
+});
 const connName = (id) => conns.find((c) => c.id === id)?.name;
 
 /** Ringkasan sumber satu kolom tujuan (HTML aman). */
 function mapSource(m) {
+  const tfLabels = Object.fromEntries(getTransforms());
   const code = (t) => `<span class="mono">${esc(t)}</span>`;
   const src = (m.sources || []).map(code).join(' + ') || '<span class="muted">—</span>';
   const bits = [];
   switch (m.mode) {
     case 'column': bits.push(`← ${src}`); break;
-    case 'concat': bits.push(`← ${src}`, `<span class="hint">pemisah ${code(JSON.stringify(m.separator ?? ''))}</span>`); break;
+    case 'concat': bits.push(`← ${src}`, `<span class="hint">${esc(L('pemisah', 'separator'))} ${code(JSON.stringify(m.separator ?? ''))}</span>`); break;
     case 'constant': bits.push(`= ${code(JSON.stringify(m.constant ?? ''))}`); break;
     case 'null': bits.push('<span class="muted">NULL</span>'); break;
     case 'expr': bits.push(`= ${code(m.expr || '—')}`); break;
     case 'lookup': {
-      const steps = (m.lookup || []).map((s) => `${s.side === 'tgt' ? 'DB tujuan' : 'DB asal'} ${code(`${s.table}.${(s.match_cols || []).join('+')}`)} → ${code(s.result_col)}`);
+      const steps = (m.lookup || []).map((s) => `${s.side === 'tgt' ? L('DB tujuan', 'Target DB') : L('DB asal', 'Source DB')} ${code(`${s.table}.${(s.match_cols || []).join('+')}`)} → ${code(s.result_col)}`);
       bits.push(`${src} ⇒ ${steps.join(' ⇒ ') || '—'}`);
       break;
     }
     case 'valuemap': {
       const vm = m.value_map || [];
-      const shown = vm.slice(0, 4).map((e) => `${code(e.from === '' ? '(kosong)' : e.from)}→${e.to == null ? 'NULL' : code(e.to)}`).join(', ');
-      bits.push(`← ${src}`, `<span class="hint">${fmt(vm.length)} pasangan: ${shown}${vm.length > 4 ? ', …' : ''}</span>`);
+      const shown = vm.slice(0, 4).map((e) => `${code(e.from === '' ? L('(kosong)', '(empty)') : e.from)}→${e.to == null ? 'NULL' : code(e.to)}`).join(', ');
+      bits.push(`← ${src}`, `<span class="hint">${fmt(vm.length)} ${esc(L('pasangan:', 'pairs:'))} ${shown}${vm.length > 4 ? ', …' : ''}</span>`);
       break;
     }
     case 'firstfilled': {
       const vm = m.value_map || [];
-      bits.push(`kolom terisi pertama: ${(m.sources || []).map(code).join(' › ')}`);
+      bits.push(`${esc(L('kolom terisi pertama:', 'first filled column:'))} ${(m.sources || []).map(code).join(' › ')}`);
       if (vm.length) bits.push(`<span class="hint">label: ${vm.map((e) => `${code(e.from)}→${code(e.to)}`).join(', ')}</span>`);
-      if ((m.conflict_rules || []).length) bits.push(`<span class="hint">bila bentrok: ${m.conflict_rules.map((r) => `${r.cols.join('+')}→${code(r.pick)}`).join(', ')}</span>`);
-      bits.push(`<span class="hint">${m.on_conflict === 'first' ? 'pakai yang pertama' : 'blokir bila bentrok'}</span>`);
+      if ((m.conflict_rules || []).length) bits.push(`<span class="hint">${esc(L('bila bentrok:', 'on conflict:'))} ${m.conflict_rules.map((r) => `${r.cols.join('+')}→${code(r.pick)}`).join(', ')}</span>`);
+      bits.push(`<span class="hint">${esc(m.on_conflict === 'first' ? L('pakai yang pertama', 'use first') : L('blokir bila bentrok', 'block on conflict'))}</span>`);
       break;
     }
     default: bits.push(`<span class="muted">${esc(m.mode || '—')}</span>`);
   }
   const tags = [];
-  if (m.match_mode === 'exact') tags.push('persis');
-  if (['lookup', 'valuemap'].includes(m.mode) && m.empty_as_null) tags.push('kosong → NULL');
-  if (m.mode === 'lookup' || m.mode === 'valuemap') tags.push({ error: 'blokir bila tak ketemu', null: 'tak ketemu → NULL', keep: 'tak terdaftar dibiarkan' }[m.on_missing || 'error'] || '');
-  if (m.on_overflow === 'null') tags.push('terlalu panjang → NULL');
-  if (m.on_overflow === 'truncate' || (m.transforms || []).includes('truncate_len')) tags.push('terlalu panjang → potong');
-  if (m.if_null != null) tags.push(`bila kosong → ${JSON.stringify(m.if_null)}`);
-  if (m.skip_bad) tags.push('lewati baris bermasalah');
-  for (const t of (m.transforms || []).filter((x) => x !== 'truncate_len')) tags.push(TF_LABEL[t] || t);
+  if (m.match_mode === 'exact') tags.push(L('persis', 'exact'));
+  if (['lookup', 'valuemap'].includes(m.mode) && m.empty_as_null) tags.push(L('kosong → NULL', 'empty → NULL'));
+  if (m.mode === 'lookup' || m.mode === 'valuemap') tags.push({ error: L('blokir bila tak ketemu', 'block when missing'), null: L('tak ketemu → NULL', 'missing → NULL'), keep: L('tak terdaftar dibiarkan', 'keep unmapped') }[m.on_missing || 'error'] || '');
+  if (m.on_overflow === 'null') tags.push(L('terlalu panjang → NULL', 'overflow → NULL'));
+  if (m.on_overflow === 'truncate' || (m.transforms || []).includes('truncate_len')) tags.push(L('terlalu panjang → potong', 'overflow → truncate'));
+  if (m.if_null != null) tags.push(`${L('bila kosong →', 'if empty →')} ${JSON.stringify(m.if_null)}`);
+  if (m.skip_bad) tags.push(L('lewati baris bermasalah', 'skip failing rows'));
+  for (const t of (m.transforms || []).filter((x) => x !== 'truncate_len')) tags.push(tfLabels[t] || t);
   return `<div class="mp-src">${bits.join(' ')} ${tags.filter(Boolean).map((t) => `<span class="badge">${esc(t)}</span>`).join('')}</div>`;
 }
 
@@ -4290,43 +4354,44 @@ function renderMapList() {
   $('maps-list').innerHTML = list.length ? list.map((x) => `
     <div class="item ${x.id === mp.id ? 'active' : ''}" data-id="${esc(x.id)}"><div class="grow">
       <div class="t">${esc(x.name)}</div>
-      <div class="s">${esc([x.src_table, x.tgt_table].filter(Boolean).join(' → '))} · ${fmt((x.mappings || []).length)} kolom</div>
+      <div class="s">${esc([x.src_table, x.tgt_table].filter(Boolean).join(' → '))} · ${fmt((x.mappings || []).length)} ${esc(L('kolom', 'columns'))}</div>
       <div class="s">${esc(x.updated || '')}</div>
-    </div></div>`).join('') : `<div class="empty">${mp.list.length ? 'Tidak ada yang cocok.' : 'Belum ada pemetaan tersimpan. Simpan dari Transfer Kustom.'}</div>`;
+    </div></div>`).join('') : `<div class="empty">${mp.list.length ? esc(tt('common.no_match', null, 'Tidak ada yang cocok.')) : esc(L('Belum ada pemetaan tersimpan. Simpan dari Transfer Kustom.', 'No saved mappings yet. Save one from Custom Transfer.'))}</div>`;
 }
 
 function renderMapView() {
   const x = mp.list.find((i) => i.id === mp.id);
   const box = $('maps-view');
-  if (!x) { box.innerHTML = '<div class="card muted">Pilih pemetaan di sebelah kiri.</div>'; return; }
+  if (!x) { box.innerHTML = `<div class="card muted">${esc(tt('maps.empty', null, 'Pilih pemetaan di sebelah kiri.'))}</div>`; return; }
+  const modeLabels = getModeLabels();
   const side = (conn, db, table) => {
     const n = connName(conn);
-    return `${n ? esc(n) : `<span class="badge warn">koneksi tidak ditemukan</span>`} · <span class="mono">${esc(db || '—')}.${esc(table || '—')}</span>`;
+    return `${n ? esc(n) : `<span class="badge warn">${esc(L('koneksi tidak ditemukan', 'connection not found'))}</span>`} · <span class="mono">${esc(db || '—')}.${esc(table || '—')}</span>`;
   };
   const rows = (x.mappings || []).map((m) => `<tr>
       <td class="mono">${esc(m.target)}</td>
-      <td><span class="badge">${esc(MODE_LABEL[m.mode] || m.mode)}</span></td>
+      <td><span class="badge">${esc(modeLabels[m.mode] || m.mode)}</span></td>
       <td>${mapSource(m)}</td></tr>`).join('');
   box.innerHTML = `<div class="card">
     <div class="mp-head">
-      <div><h2>${esc(x.name)}</h2><div class="muted small">Diperbarui ${esc(x.updated || '—')}</div></div>
+      <div><h2>${esc(x.name)}</h2><div class="muted small">${esc(L('Diperbarui', 'Updated'))} ${esc(x.updated || '—')}</div></div>
       <div class="actions tight">
-        <button class="btn primary" data-a="open">Buka di Transfer Kustom</button>
-        <button class="btn" data-a="rename">Ganti nama</button>
-        <button class="btn ghost" data-a="export">Ekspor…</button>
-        <button class="btn danger ghost" data-a="delete">Hapus</button>
+        <button class="btn primary" data-a="open">${esc(L('Buka di Transfer Kustom', 'Open in Custom Transfer'))}</button>
+        <button class="btn" data-a="rename">${esc(L('Ganti nama', 'Rename'))}</button>
+        <button class="btn ghost" data-a="export">${esc(tt('common.export', null, 'Ekspor…'))}</button>
+        <button class="btn danger ghost" data-a="delete">${esc(tt('common.delete', null, 'Hapus'))}</button>
       </div>
     </div>
     <dl class="mp-meta">
-      <dt>Asal</dt><dd>${side(x.src_conn, x.src_db, x.src_table)}${(x.joins || []).map((j) => ` <span class="badge acc">${esc(j.kind || 'LEFT')} JOIN ${esc(j.table)} AS ${esc(j.alias)}</span>`).join('')}</dd>
-      <dt>Tujuan</dt><dd>${side(x.tgt_conn, x.tgt_db, x.tgt_table)}</dd>
-      <dt>Mode tulis</dt><dd>${esc(x.write_mode || 'INSERT')}${x.truncate_first ? ' · kosongkan tujuan dulu' : ''}${x.atomic === false ? ' · non-atomik' : ' · atomik'} · batch ${fmt(x.batch_size || 1000)}${x.limit ? ` · batas ${fmt(x.limit)} baris` : ''}</dd>
-      <dt>Filter baris</dt><dd>${x.where_clause ? `<span class="mono">${esc(x.where_clause)}</span>` : '<span class="muted">tanpa filter</span>'}</dd>
+      <dt>${esc(L('Asal', 'Source'))}</dt><dd>${side(x.src_conn, x.src_db, x.src_table)}${(x.joins || []).map((j) => ` <span class="badge acc">${esc(j.kind || 'LEFT')} JOIN ${esc(j.table)} AS ${esc(j.alias)}</span>`).join('')}</dd>
+      <dt>${esc(L('Tujuan', 'Target'))}</dt><dd>${side(x.tgt_conn, x.tgt_db, x.tgt_table)}</dd>
+      <dt>${esc(tt('tr.mode_lbl', null, 'Mode tulis'))}</dt><dd>${esc(x.write_mode || 'INSERT')}${x.truncate_first ? L(' · kosongkan tujuan dulu', ' · truncate target first') : ''}${x.atomic === false ? L(' · non-atomik', ' · non-atomic') : L(' · atomik', ' · atomic')} · batch ${fmt(x.batch_size || 1000)}${x.limit ? ` · ${L('batas', 'limit')} ${fmt(x.limit)} ${L('baris', 'rows')}` : ''}</dd>
+      <dt>${esc(tt('tr.where_lbl', null, 'Filter baris'))}</dt><dd>${x.where_clause ? `<span class="mono">${esc(x.where_clause)}</span>` : `<span class="muted">${esc(L('tanpa filter', 'no filter'))}</span>`}</dd>
     </dl>
-    <h3>${fmt((x.mappings || []).length)} kolom tujuan</h3>
+    <h3>${fmt((x.mappings || []).length)} ${esc(L('kolom tujuan', 'target columns'))}</h3>
     <div class="table-wrap" style="max-height:480px"><table>
-      <thead><tr><th>Kolom tujuan</th><th>Cara mengisi</th><th>Sumber &amp; opsi</th></tr></thead>
-      <tbody>${rows || '<tr><td colspan="3" class="muted">Tidak ada kolom.</td></tr>'}</tbody>
+      <thead><tr><th>${esc(tt('tr.col_tgt', null, 'Kolom tujuan'))}</th><th>${esc(L('Cara mengisi', 'Mode'))}</th><th>${esc(L('Sumber & opsi', 'Source & options'))}</th></tr></thead>
+      <tbody>${rows || `<tr><td colspan="3" class="muted">${esc(L('Tidak ada kolom.', 'No columns.'))}</td></tr>`}</tbody>
     </table></div></div>`;
 }
 
@@ -4344,32 +4409,32 @@ async function mapsAfterChange() {
 
 async function mapRename(x) {
   const ok = await dialog({
-    title: 'Ganti nama pemetaan',
-    body: `<label>Nama baru<input id="mpr-name" value="${esc(x.name)}" maxlength="120"></label>
-      <p class="hint">Hanya namanya yang berubah; isi pemetaan tetap.</p>`,
-    yes: 'Simpan',
+    title: L('Ganti nama pemetaan', 'Rename mapping'),
+    body: `<label>${esc(L('Nama baru', 'New name'))}<input id="mpr-name" value="${esc(x.name)}" maxlength="120"></label>
+      <p class="hint">${esc(L('Hanya namanya yang berubah; isi pemetaan tetap.', 'Only the display name changes; mapping contents stay intact.'))}</p>`,
+    yes: tt('common.save', null, 'Simpan'),
   });
   if (!ok) return;
   const name = $('mpr-name').value.trim();
-  if (!name) throw 'Nama pemetaan wajib diisi.';
+  if (!name) throw L('Nama pemetaan wajib diisi.', 'Mapping name is required.');
   if (name === x.name) return;
   const r = await api('transfer_saved_rename', { id: x.id, name });
   await mapsAfterChange();
-  toast(`Diganti nama menjadi "${r.name}".`, 'ok');
+  toast(L(`Diganti nama menjadi "${r.name}".`, `Renamed to "${r.name}".`), 'ok');
 }
 
 async function mapDelete(x) {
   const ok = await dialog({
-    title: 'Hapus pemetaan tersimpan?',
-    body: `<p>Pemetaan <b>${esc(x.name)}</b> (${esc(x.src_table)} → ${esc(x.tgt_table)}, ${fmt((x.mappings || []).length)} kolom) dihapus dari daftar. Database tidak terpengaruh. Pemetaan yang sudah diekspor ke file tidak ikut terhapus.</p>`,
-    yes: 'Hapus',
+    title: L('Hapus pemetaan tersimpan?', 'Delete saved mapping?'),
+    body: `<p>${L(`Pemetaan <b>${esc(x.name)}</b> (${esc(x.src_table)} → ${esc(x.tgt_table)}, ${fmt((x.mappings || []).length)} kolom) dihapus dari daftar. Database tidak terpengaruh. Pemetaan yang sudah diekspor ke file tidak ikut terhapus.`, `Mapping <b>${esc(x.name)}</b> (${esc(x.src_table)} → ${esc(x.tgt_table)}, ${fmt((x.mappings || []).length)} columns) will be removed. Exported files and databases are untouched.`)}</p>`,
+    yes: tt('common.delete', null, 'Hapus'),
     danger: true,
   });
   if (!ok) return;
   await api('transfer_saved_delete', { id: x.id });
   if (mp.id === x.id) mp.id = null;
   await mapsAfterChange();
-  toast(`Pemetaan "${x.name}" dihapus.`, 'info');
+  toast(L(`Pemetaan "${x.name}" dihapus.`, `Mapping "${x.name}" deleted.`), 'info');
 }
 
 $('maps-list').addEventListener('click', (e) => {
@@ -4409,8 +4474,8 @@ function plInvalidatePreflight() {
   if ($('pl-run-hint')) {
     const act = (pl.draft?.steps || []).filter((s) => s.enabled).length;
     $('pl-run-hint').textContent = act
-      ? `${act} langkah aktif siap divalidasi. Klik Validasi Semua Langkah sebelum menjalankan.`
-      : 'Tambahkan minimal satu pemetaan lalu klik Validasi Semua Langkah.';
+      ? L(`${act} langkah aktif siap divalidasi. Klik Validasi Semua Langkah sebelum menjalankan.`, `${act} active step(s) ready to validate. Click Validate All Steps before running.`)
+      : L('Tambahkan minimal satu pemetaan lalu klik Validasi Semua Langkah.', 'Add at least one saved mapping then click Validate All Steps.');
   }
 }
 
@@ -4418,10 +4483,10 @@ function plFillAddSelect() {
   const sel = $('pl-add-sel');
   if (!sel) return;
   const prev = sel.value;
-  sel.innerHTML = `<option value="">— Pilih pemetaan tersimpan (${tr.saved.length}) —</option>` +
+  sel.innerHTML = `<option value="">${esc(L(`— Pilih pemetaan tersimpan (${tr.saved.length}) —`, `— Select saved mapping (${tr.saved.length}) —`))}</option>` +
     tr.saved.map((x) => {
       const pair = [x.src_table, x.tgt_table].filter(Boolean).join(' → ');
-      return `<option value="${esc(x.id)}">${esc(x.name)}${pair ? ` (${esc(pair)} · ${fmt((x.mappings || []).length)} kol)` : ''}</option>`;
+      return `<option value="${esc(x.id)}">${esc(x.name)}${pair ? ` (${esc(pair)} · ${fmt((x.mappings || []).length)} ${L('kol', 'cols')})` : ''}</option>`;
     }).join('');
   if (prev && [...sel.options].some((o) => o.value === prev)) sel.value = prev;
   syncCombo(sel);
@@ -4433,9 +4498,9 @@ function plRenderList() {
   $('pl-list').innerHTML = list.length ? list.map((x) => `
     <div class="item ${x.id === pl.id ? 'active' : ''}" data-pl-id="${esc(x.id)}"><div class="grow">
       <div class="t">${esc(x.name)}</div>
-      <div class="s">${fmt((x.steps || []).filter((s) => s.enabled).length)}/${fmt((x.steps || []).length)} langkah aktif · ${x.stop_on_error ? 'berhenti bila error' : 'lanjut bila error'}</div>
+      <div class="s">${fmt((x.steps || []).filter((s) => s.enabled).length)}/${fmt((x.steps || []).length)} ${esc(L('langkah aktif', 'active steps'))} · ${esc(x.stop_on_error ? L('berhenti bila error', 'stop on error') : L('lanjut bila error', 'continue on error'))}</div>
       <div class="s">${esc(x.updated || '')}</div>
-    </div></div>`).join('') : `<div class="empty">${pl.list.length ? 'Tidak ada yang cocok.' : 'Belum ada pipeline.<br>Isi di kanan lalu klik <b>Simpan</b>.'}</div>`;
+    </div></div>`).join('') : `<div class="empty">${pl.list.length ? esc(tt('common.no_match', null, 'Tidak ada yang cocok.')) : L('Belum ada pipeline.<br>Isi di kanan lalu klik <b>Simpan</b>.', 'No pipelines yet.<br>Configure on the right and click <b>Save</b>.')}</div>`;
 }
 
 function plRenderSteps(pf = pl.preflight) {
@@ -4444,41 +4509,41 @@ function plRenderSteps(pf = pl.preflight) {
   const pfSteps = pf?.steps || [];
   const list = $('pl-steps');
   if (!pl.draft.steps.length) {
-    list.innerHTML = '<div class="empty" style="border:1px dashed var(--line);border-radius:8px">Belum ada langkah.<br>Pilih pemetaan di atas lalu klik <b>+ Tambah</b> atau <b>＋ Tambah semua</b>.</div>';
+    list.innerHTML = `<div class="empty" style="border:1px dashed var(--line);border-radius:8px">${L('Belum ada langkah.<br>Pilih pemetaan di atas lalu klik <b>+ Tambah</b> atau <b>＋ Tambah semua</b>.', 'No steps yet.<br>Select a mapping above and click <b>+ Add</b> or <b>＋ Add all</b>.')}</div>`;
     return;
   }
   const stBadge = {
-    siap: '<span class="badge ok">SIAP</span>',
-    peringatan: '<span class="badge warn">PERINGATAN</span>',
+    siap: `<span class="badge ok">${esc(L('SIAP', 'READY'))}</span>`,
+    peringatan: `<span class="badge warn">${esc(L('PERINGATAN', 'WARNING'))}</span>`,
     error: '<span class="badge err">ERROR</span>',
-    hilang: '<span class="badge err">HILANG</span>',
-    nonaktif: '<span class="badge">NONAKTIF</span>',
-    dibatalkan: '<span class="badge warn">DIBATALKAN</span>',
+    hilang: `<span class="badge err">${esc(L('HILANG', 'MISSING'))}</span>`,
+    nonaktif: `<span class="badge">${esc(L('NONAKTIF', 'DISABLED'))}</span>`,
+    dibatalkan: `<span class="badge warn">${esc(L('DIBATALKAN', 'CANCELED'))}</span>`,
   };
   list.innerHTML = pl.draft.steps.map((s, idx) => {
     const m = byId[s.mapping_id];
     const p = pfSteps[idx];
     const cls = [!s.enabled ? 'disabled' : '', p && !p.can_run ? 'st-err' : p && s.enabled ? 'st-ok' : ''].filter(Boolean).join(' ');
-    const pair = m ? `${m.src_db}.${m.src_table} → ${m.tgt_db}.${m.tgt_table}` : 'pemetaan tidak ditemukan';
+    const pair = m ? `${m.src_db}.${m.src_table} → ${m.tgt_db}.${m.tgt_table}` : L('pemetaan tidak ditemukan', 'mapping not found');
     const wm = m?.write_mode || 'INSERT';
     return `<div class="pl-step ${cls}" data-pl-i="${idx}">
       <span class="pl-num">${idx + 1}</span>
-      <input type="checkbox" data-pl-en="${idx}" ${s.enabled ? 'checked' : ''} title="Aktifkan/nonaktifkan langkah ini">
+      <input type="checkbox" data-pl-en="${idx}" ${s.enabled ? 'checked' : ''} title="${esc(L('Aktifkan/nonaktifkan langkah ini', 'Enable/disable this step'))}">
       <div class="grow">
         <div class="t">
           <span>${esc(m?.name || s.mapping_id)}</span>
           <span class="badge">${esc(wm)}</span>
           ${m?.truncate_first ? '<span class="badge err">TRUNCATE</span>' : ''}
-          ${p ? (stBadge[p.status] || '') : (!m ? '<span class="badge err">HILANG</span>' : '')}
+          ${p ? (stBadge[p.status] || '') : (!m ? `<span class="badge err">${esc(L('HILANG', 'MISSING'))}</span>` : '')}
         </div>
-        <div class="s">${esc(pair)}${m ? ` · ${fmt((m.mappings || []).length)} kolom` : ''}</div>
+        <div class="s">${esc(pair)}${m ? ` · ${fmt((m.mappings || []).length)} ${esc(L('kolom', 'columns'))}` : ''}</div>
         ${p?.message ? `<div class="pl-msg ${p.can_run ? 'muted' : 'danger-text'}">${esc(p.message)}</div>` : ''}
       </div>
       <div class="actions tight">
-        <button class="btn icon ghost" type="button" data-pl-up="${idx}" ${idx === 0 ? 'disabled' : ''} title="Naikkan urutan">↑</button>
-        <button class="btn icon ghost" type="button" data-pl-dn="${idx}" ${idx === pl.draft.steps.length - 1 ? 'disabled' : ''} title="Turunkan urutan">↓</button>
-        <button class="btn small ghost" type="button" data-pl-open="${esc(s.mapping_id)}" ${m ? '' : 'disabled'} title="Buka di Transfer Kustom">Buka</button>
-        <button class="btn icon danger ghost" type="button" data-pl-rm="${idx}" title="Hapus dari pipeline">✕</button>
+        <button class="btn icon ghost" type="button" data-pl-up="${idx}" ${idx === 0 ? 'disabled' : ''} title="${esc(L('Naikkan urutan', 'Move up'))}">↑</button>
+        <button class="btn icon ghost" type="button" data-pl-dn="${idx}" ${idx === pl.draft.steps.length - 1 ? 'disabled' : ''} title="${esc(L('Turunkan urutan', 'Move down'))}">↓</button>
+        <button class="btn small ghost" type="button" data-pl-open="${esc(s.mapping_id)}" ${m ? '' : 'disabled'} title="${esc(L('Buka di Transfer Kustom', 'Open in Custom Transfer'))}">${esc(L('Buka', 'Open'))}</button>
+        <button class="btn icon danger ghost" type="button" data-pl-rm="${idx}" title="${esc(L('Hapus dari pipeline', 'Remove from pipeline'))}">✕</button>
       </div>
     </div>`;
   }).join('');
@@ -4487,7 +4552,7 @@ function plRenderSteps(pf = pl.preflight) {
 function plRenderEditor() {
   if (!pl.draft) pl.draft = plNewDraft();
   const isNew = !pl.draft.id;
-  $('pl-form-title').textContent = isNew ? 'Pipeline Baru' : `Edit: ${pl.draft.name}`;
+  $('pl-form-title').textContent = isNew ? tt('pipeline.form_new', null, 'Pipeline Baru') : tt('conn.form_edit', { name: pl.draft.name }, `Edit: ${pl.draft.name}`);
   $('pl-name').value = pl.draft.name || '';
   $('pl-desc').value = pl.draft.description || '';
   $('pl-stop-err').checked = pl.draft.stop_on_error !== false;
@@ -4529,9 +4594,9 @@ async function plSave() {
   pl.draft = clone(saved);
   pl.list = await api('pipeline_list');
   plRenderList();
-  $('pl-form-title').textContent = `Edit: ${saved.name}`;
+  $('pl-form-title').textContent = tt('conn.form_edit', { name: saved.name }, `Edit: ${saved.name}`);
   $('pl-dup').hidden = $('pl-del').hidden = false;
-  toast(`Pipeline "${saved.name}" disimpan (${saved.steps.length} langkah).`, 'ok');
+  toast(L(`Pipeline "${saved.name}" disimpan (${saved.steps.length} langkah).`, `Pipeline "${saved.name}" saved (${saved.steps.length} steps).`), 'ok');
 }
 
 function plRenderPreflightResult(r) {
@@ -4539,7 +4604,7 @@ function plRenderPreflightResult(r) {
   const rows = r.steps.map((s) => {
     const sc = s.status === 'siap' ? 'ok' : s.status === 'peringatan' || s.status === 'dibatalkan' ? 'warn' : s.status === 'nonaktif' ? '' : 'err';
     const fixBtn = !s.can_run && s.status !== 'hilang'
-      ? ` <button class="btn small" type="button" data-pl-open="${esc(s.mapping_id)}">Perbaiki →</button>`
+      ? ` <button class="btn small" type="button" data-pl-open="${esc(s.mapping_id)}">${esc(L('Perbaiki →', 'Fix →'))}</button>`
       : '';
     return `<tr>
       <td class="num">${s.index}</td>
@@ -4552,11 +4617,11 @@ function plRenderPreflightResult(r) {
   $('pl-result').innerHTML = `
     <div class="card">
       <div class="verdict ${cls}">
-        <div class="big">${r.can_run ? `✓ ${r.ready_steps} langkah siap dijalankan` : `✕ ${r.failed_steps} langkah bermasalah`}</div>
-        <div class="detail">${fmt(r.total_source_rows)} total baris sumber${r.disabled_steps ? ` · ${r.disabled_steps} nonaktif` : ''}${r.total_excluded ? ` · ${fmt(r.total_excluded)} baris dilewati (opsi lewati)` : ''}</div>
+        <div class="big">${esc(r.can_run ? L(`✓ ${r.ready_steps} langkah siap dijalankan`, `✓ ${r.ready_steps} step(s) ready to run`) : L(`✕ ${r.failed_steps} langkah bermasalah`, `✕ ${r.failed_steps} step(s) have errors`))}</div>
+        <div class="detail">${fmt(r.total_source_rows)} ${esc(L('total baris sumber', 'total source rows'))}${r.disabled_steps ? ` · ${r.disabled_steps} ${esc(L('nonaktif', 'disabled'))}` : ''}${r.total_excluded ? ` · ${fmt(r.total_excluded)} ${esc(L('baris dilewati (opsi lewati)', 'rows skipped (skip policy)'))}` : ''}</div>
       </div>
       <div class="table-wrap" style="max-height:380px"><table>
-        <thead><tr><th>#</th><th>Langkah &amp; Tabel</th><th>Status</th><th>Baris Sumber</th><th>Keterangan</th></tr></thead>
+        <thead><tr><th>#</th><th>${esc(L('Langkah & Tabel', 'Step & Tables'))}</th><th>Status</th><th>${esc(L('Baris Sumber', 'Source Rows'))}</th><th>${esc(L('Keterangan', 'Details'))}</th></tr></thead>
         <tbody>${rows}</tbody>
       </table></div>
     </div>`;
@@ -4567,7 +4632,7 @@ function renderPipelineReport(r, target) {
   const rows = (r.steps || []).map((s) => `<tr>
     <td class="num">${s.index}</td>
     <td><b>${esc(s.mapping_name)}</b><div class="small muted mono">${esc(s.source || '—')} → ${esc(s.target || '—')}</div></td>
-    <td><span class="badge ${s.verdict === 'NONAKTIF' ? '' : verdictClass(s.verdict)}">${esc(verdictLabel[s.verdict] || s.verdict)}</span></td>
+    <td><span class="badge ${s.verdict === 'NONAKTIF' ? '' : verdictClass(s.verdict)}">${esc(getVerdictLabel(s.verdict))}</span></td>
     <td class="num">${fmt(s.rows_written)}</td>
     <td class="num">${s.duration_ms ? dur(s.duration_ms) : '—'}</td>
     <td class="small">${esc(s.message)}${s.rolled_back ? ' <span class="badge warn">ROLLBACK</span>' : ''}</td>
@@ -4579,17 +4644,17 @@ function renderPipelineReport(r, target) {
         <div class="detail">${esc(r.summary)} · ${dur(r.duration_ms)}</div>
       </div>
       <div class="stats">
-        <div class="stat"><div class="k">Berhasil</div><div class="v">${fmt(r.succeeded)} / ${fmt(r.active_steps)}</div></div>
-        <div class="stat ${r.failed ? 'warn' : ''}"><div class="k">Gagal</div><div class="v">${fmt(r.failed)}</div></div>
-        <div class="stat"><div class="k">Dilewati</div><div class="v">${fmt(r.skipped)}</div></div>
-        <div class="stat"><div class="k">Total ditulis</div><div class="v">${fmt(r.total_rows_written)}</div></div>
-        <div class="stat"><div class="k">Durasi</div><div class="v">${dur(r.duration_ms)}</div></div>
+        <div class="stat"><div class="k">${esc(L('Berhasil', 'Succeeded'))}</div><div class="v">${fmt(r.succeeded)} / ${fmt(r.active_steps)}</div></div>
+        <div class="stat ${r.failed ? 'warn' : ''}"><div class="k">${esc(L('Gagal', 'Failed'))}</div><div class="v">${fmt(r.failed)}</div></div>
+        <div class="stat"><div class="k">${esc(L('Dilewati', 'Skipped'))}</div><div class="v">${fmt(r.skipped)}</div></div>
+        <div class="stat"><div class="k">${esc(L('Total ditulis', 'Total written'))}</div><div class="v">${fmt(r.total_rows_written)}</div></div>
+        <div class="stat"><div class="k">${esc(L('Durasi', 'Duration'))}</div><div class="v">${dur(r.duration_ms)}</div></div>
       </div>
       <div class="table-wrap" style="max-height:420px"><table>
-        <thead><tr><th>#</th><th>Langkah &amp; Tabel</th><th>Hasil</th><th>Ditulis</th><th>Durasi</th><th>Keterangan</th></tr></thead>
+        <thead><tr><th>#</th><th>${esc(L('Langkah & Tabel', 'Step & Tables'))}</th><th>${esc(L('Hasil', 'Result'))}</th><th>${esc(L('Ditulis', 'Written'))}</th><th>${esc(L('Durasi', 'Duration'))}</th><th>${esc(L('Keterangan', 'Details'))}</th></tr></thead>
         <tbody>${rows}</tbody>
       </table></div>
-      <p class="hint" style="margin-top:10px">Laporan gabungan: <span class="mono">${esc(r.report_path || '-')}</span></p>
+      <p class="hint" style="margin-top:10px">${esc(L('Laporan gabungan:', 'Combined report:'))} <span class="mono">${esc(r.report_path || '-')}</span></p>
     </div>`;
 }
 
@@ -4614,24 +4679,24 @@ $('pl-stop-err').addEventListener('change', () => {
 });
 $('pl-add-btn').onclick = () => {
   const id = $('pl-add-sel').value;
-  if (!id) return fail('Pilih pemetaan tersimpan terlebih dahulu.');
+  if (!id) return fail(L('Pilih pemetaan tersimpan terlebih dahulu.', 'Select a saved mapping first.'));
   if (!pl.draft) pl.draft = plNewDraft();
   pl.draft.steps.push({ mapping_id: id, enabled: true });
   plInvalidatePreflight();
   plRenderSteps();
 };
 $('pl-add-all').onclick = () => {
-  if (!tr.saved.length) return fail('Belum ada pemetaan tersimpan.');
+  if (!tr.saved.length) return fail(L('Belum ada pemetaan tersimpan.', 'No saved mappings yet.'));
   if (!pl.draft) pl.draft = plNewDraft();
   const have = new Set(pl.draft.steps.map((s) => s.mapping_id));
   let added = 0;
   for (const m of tr.saved) {
     if (!have.has(m.id)) { pl.draft.steps.push({ mapping_id: m.id, enabled: true }); added++; }
   }
-  if (!added) return toast('Semua pemetaan tersimpan sudah ada di pipeline ini.');
+  if (!added) return toast(L('Semua pemetaan tersimpan sudah ada di pipeline ini.', 'All saved mappings are already in this pipeline.'));
   plInvalidatePreflight();
   plRenderSteps();
-  toast(`${added} pemetaan ditambahkan ke pipeline.`, 'ok');
+  toast(L(`${added} pemetaan ditambahkan ke pipeline.`, `Added ${added} mapping(s) to pipeline.`), 'ok');
 };
 $('pl-steps').addEventListener('change', (e) => {
   const en = e.target.closest('[data-pl-en]');
@@ -4678,18 +4743,18 @@ $('pl-dup').onclick = () => {
   if (!pl.draft) return;
   pl.id = null;
   pl.draft.id = '';
-  pl.draft.name = ($('pl-name').value.trim() || 'Pipeline') + ' (salinan)';
+  pl.draft.name = ($('pl-name').value.trim() || 'Pipeline') + L(' (salinan)', ' (copy)');
   plRenderList();
   plRenderEditor();
-  toast('Salinan pipeline dibuat. Klik Simpan untuk menyimpannya.');
+  toast(L('Salinan pipeline dibuat. Klik Simpan untuk menyimpannya.', 'Pipeline duplicated. Click Save to store it.'));
 };
 $('pl-del').onclick = () => busy($('pl-del'), async () => {
   if (!pl.draft?.id) return;
   const name = pl.draft.name;
   const ok = await dialog({
-    title: 'Hapus pipeline?',
-    body: `<p>Pipeline <b>${esc(name)}</b> dihapus dari daftar. Pemetaan tersimpan &amp; database tidak terpengaruh.</p>`,
-    yes: 'Hapus',
+    title: L('Hapus pipeline?', 'Delete pipeline?'),
+    body: `<p>${L(`Pipeline <b>${esc(name)}</b> dihapus dari daftar. Pemetaan tersimpan &amp; database tidak terpengaruh.`, `Pipeline <b>${esc(name)}</b> will be removed. Saved mappings &amp; databases are untouched.`)}</p>`,
+    yes: tt('common.delete', null, 'Hapus'),
     danger: true,
   });
   if (!ok) return;
@@ -4698,12 +4763,12 @@ $('pl-del').onclick = () => busy($('pl-del'), async () => {
   pl.draft = plNewDraft();
   $('pl-result').innerHTML = '';
   await loadPipelines();
-  toast(`Pipeline "${name}" dihapus.`, 'info');
+  toast(L(`Pipeline "${name}" dihapus.`, `Pipeline "${name}" deleted.`), 'info');
 });
 $('pl-preflight').onclick = (e) => busy(e.currentTarget, async () => {
-  if (!pl.draft?.steps.length) throw 'Tambahkan minimal satu pemetaan.';
-  if (!pl.draft.steps.some((s) => s.enabled)) throw 'Aktifkan minimal satu langkah.';
-  showProgress('Validasi pipeline…', 'Memeriksa seluruh langkah aktif…');
+  if (!pl.draft?.steps.length) throw L('Tambahkan minimal satu pemetaan.', 'Add at least one mapping.');
+  if (!pl.draft.steps.some((s) => s.enabled)) throw L('Aktifkan minimal satu langkah.', 'Enable at least one step.');
+  showProgress(L('Validasi pipeline…', 'Validating pipeline…'), L('Memeriksa seluruh langkah aktif…', 'Checking all active steps…'));
   let r;
   try { r = await api('preflight_pipeline', { req: { steps: pl.draft.steps, deep: true } }); }
   finally { hideProgress(); }
@@ -4713,38 +4778,38 @@ $('pl-preflight').onclick = (e) => busy(e.currentTarget, async () => {
     pl.preflight = r;
     pl.preflightSnap = plSnapDraft();
     $('pl-run').disabled = false;
-    $('pl-run-hint').textContent = `Semua ${r.ready_steps} langkah aktif lolos validasi (${fmt(r.total_source_rows)} baris). Siap dijalankan.`;
+    $('pl-run-hint').textContent = L(`Semua ${r.ready_steps} langkah aktif lolos validasi (${fmt(r.total_source_rows)} baris). Siap dijalankan.`, `All ${r.ready_steps} active steps passed validation (${fmt(r.total_source_rows)} rows). Ready to run.`);
   } else {
     plInvalidatePreflight();
-    $('pl-run-hint').textContent = `${r.failed_steps} langkah bermasalah — perbaiki pemetaannya lalu validasi ulang.`;
+    $('pl-run-hint').textContent = L(`${r.failed_steps} langkah bermasalah — perbaiki pemetaannya lalu validasi ulang.`, `${r.failed_steps} step(s) have errors — fix mappings then re-validate.`);
   }
   $('pl-result').scrollIntoView({ behavior: 'smooth', block: 'start' });
 });
 $('pl-run').onclick = async () => {
   if (!pl.preflight || pl.preflightSnap !== plSnapDraft()) {
     plInvalidatePreflight();
-    return fail('Urutan/opsi pipeline berubah sejak validasi — validasi ulang dulu.');
+    return fail(L('Urutan/opsi pipeline berubah sejak validasi — validasi ulang dulu.', 'Pipeline order or options changed since validation — re-validate first.'));
   }
   const pf = pl.preflight;
   const name = $('pl-name').value.trim() || pl.draft?.name || 'Batch Pipeline';
   const stopErr = $('pl-stop-err').checked;
   const ackParts = [];
-  if (pf.has_truncate) ackParts.push('tabel tujuan pada langkah bertanda TRUNCATE akan dikosongkan');
-  if (pf.total_excluded) ackParts.push(`${fmt(pf.total_excluded)} baris bermasalah akan dilewati`);
+  if (pf.has_truncate) ackParts.push(L('tabel tujuan pada langkah bertanda TRUNCATE akan dikosongkan', 'target tables in TRUNCATE steps will be emptied'));
+  if (pf.total_excluded) ackParts.push(L(`${fmt(pf.total_excluded)} baris bermasalah akan dilewati`, `${fmt(pf.total_excluded)} failing rows will be skipped`));
   const ok = await dialog({
-    title: `Jalankan pipeline "${name}"?`,
+    title: L(`Jalankan pipeline "${name}"?`, `Run pipeline "${name}"?`),
     body: `<ul>
-      <li><b>${fmt(pf.active_steps)}</b> langkah aktif · total <b>${fmt(pf.total_source_rows)}</b> baris sumber</li>
-      <li>Penanganan error: <b>${stopErr ? 'Berhenti di error pertama' : 'Catat error &amp; lanjut langkah berikutnya'}</b></li>
-      ${pf.has_truncate ? '<li class="danger-text"><b>Ada langkah dengan opsi Kosongkan tabel tujuan (TRUNCATE).</b></li>' : ''}
-      ${pf.total_excluded ? `<li class="danger-text"><b>Total ${fmt(pf.total_excluded)} baris dilewati</b> karena opsi lewati baris bermasalah.</li>` : ''}
+      <li><b>${fmt(pf.active_steps)}</b> ${esc(L('langkah aktif', 'active steps'))} · ${esc(L('total', 'total'))} <b>${fmt(pf.total_source_rows)}</b> ${esc(L('baris sumber', 'source rows'))}</li>
+      <li>${esc(L('Penanganan error:', 'Error handling:'))} <b>${esc(stopErr ? L('Berhenti di error pertama', 'Stop on first error') : L('Catat error & lanjut langkah berikutnya', 'Log error & continue next step'))}</b></li>
+      ${pf.has_truncate ? `<li class="danger-text"><b>${esc(L('Ada langkah dengan opsi Kosongkan tabel tujuan (TRUNCATE).', 'One or more steps will TRUNCATE the target table.'))}</b></li>` : ''}
+      ${pf.total_excluded ? `<li class="danger-text"><b>${esc(L(`Total ${fmt(pf.total_excluded)} baris dilewati`, `Total ${fmt(pf.total_excluded)} rows skipped`))}</b> ${esc(L('karena opsi lewati baris bermasalah.', 'due to skip-failing-rows option.'))}</li>` : ''}
     </ul>`,
-    ack: ackParts.length ? `Saya paham ${ackParts.join(' dan ')}` : null,
-    yes: 'Jalankan Pipeline',
+    ack: ackParts.length ? L(`Saya paham ${ackParts.join(' dan ')}`, `I understand ${ackParts.join(' and ')}`) : null,
+    yes: L('Jalankan Pipeline', 'Run Pipeline'),
     danger: pf.has_truncate,
   });
   if (!ok) return;
-  showProgress('Menjalankan Batch Pipeline…', `${pf.active_steps} langkah…`);
+  showProgress(L('Menjalankan Batch Pipeline…', 'Running Batch Pipeline…'), L(`${pf.active_steps} langkah…`, `${pf.active_steps} steps…`));
   try {
     const r = await api('run_pipeline', {
       spec: {
@@ -4758,7 +4823,7 @@ $('pl-run').onclick = async () => {
     });
     renderPipelineReport(r, $('pl-result'));
     plInvalidatePreflight();
-    toast(r.ok ? `Pipeline "${r.pipeline_name}" selesai.` : `Pipeline selesai: ${r.verdict}.`, r.ok ? 'ok' : 'err');
+    toast(r.ok ? L(`Pipeline "${r.pipeline_name}" selesai.`, `Pipeline "${r.pipeline_name}" completed.`) : L(`Pipeline selesai: ${r.verdict}.`, `Pipeline finished: ${r.verdict}.`), r.ok ? 'ok' : 'err');
   } catch (e) { fail(e); }
   finally { hideProgress(); }
 };
@@ -4768,16 +4833,16 @@ function invalidatePreflight() {
   lastPreflight = null;
   $('tr-run').disabled = true;
   if ($('tr-st-run')) $('tr-st-run').disabled = true;
-  $('tr-run-hint').textContent = 'Jalankan Validasi Penuh dulu. Tombol transfer aktif bila tidak ada error.';
+  $('tr-run-hint').textContent = L('Jalankan Validasi Penuh dulu. Tombol transfer aktif bila tidak ada error.', 'Run Full Validation first. Transfer unlocks once zero errors remain.');
   trRenderSticky();
 }
 
 async function preflight(deep, btn) {
   await busy(btn, async () => {
     const spec = buildSpec();
-    if (!spec.mappings.length) throw 'Belum ada kolom yang dipetakan.';
+    if (!spec.mappings.length) throw L('Belum ada kolom yang dipetakan.', 'No columns mapped yet.');
     vmCheck();
-    if (deep) showProgress('Validasi penuh…', 'Menganalisis seluruh data sumber (NULL, panjang, tanggal 0000, angka)…');
+    if (deep) showProgress(L('Validasi penuh…', 'Full validation…'), L('Menganalisis seluruh data sumber (NULL, panjang, tanggal 0000, angka)…', 'Analyzing all source rows (NULLs, lengths, 0000 dates, numeric)…'));
     let r;
     try { r = await api('preflight_transfer', { spec: { ...spec, confirm_overwrite: spec.truncate_first }, deep }); }
     finally { if (deep) hideProgress(); }
@@ -4803,31 +4868,31 @@ async function preflight(deep, btn) {
     $('tr-result').innerHTML = `
       <div class="card">
         <div class="verdict ${ne ? 'err' : nw ? 'warn' : 'ok'}">
-          <div class="big">${ne ? `✕ ${ne} error — transfer diblokir` : deep ? '✓ Lolos validasi' : 'Pratinjau (isi data belum dianalisis)'}</div>
-          <div class="detail">${r.source_rows != null ? fmt(r.source_rows) + ' baris akan ditransfer · ' : ''}tujuan saat ini ${fmt(r.target_rows)} baris · engine ${esc(r.src_engine)} → ${esc(r.tgt_engine)}</div>
+          <div class="big">${esc(ne ? L(`✕ ${ne} error — transfer diblokir`, `✕ ${ne} error(s) — transfer blocked`) : deep ? L('✓ Lolos validasi', '✓ Passed validation') : L('Pratinjau (isi data belum dianalisis)', 'Preview (row data not yet analyzed)'))}</div>
+          <div class="detail">${r.source_rows != null ? `${fmt(r.source_rows)} ${esc(L('baris akan ditransfer · ', 'rows to transfer · '))}` : ''}${esc(L('tujuan saat ini', 'current target'))} ${fmt(r.target_rows)} ${esc(L('baris', 'rows'))} · engine ${esc(r.src_engine)} → ${esc(r.tgt_engine)}</div>
         </div>
         ${issuesView(r.issues, { onFix: (i, id) => safe(() => trApplyFix(i, id))(), onGoto: trGoto })}
-        ${r.rows_excluded ? `<div class="callout warn">↷ <b>${fmt(r.rows_excluded)} baris akan dilewati</b> karena bermasalah dan tidak dimigrasikan. Database asal tidak berubah. <button class="btn small ghost" type="button" id="tr-skip-csv">Simpan daftar (CSV)…</button></div>` : ''}
+        ${r.rows_excluded ? `<div class="callout warn">${L(`↷ <b>${fmt(r.rows_excluded)} baris akan dilewati</b> karena bermasalah dan tidak dimigrasikan. Database asal tidak berubah.`, `↷ <b>${fmt(r.rows_excluded)} rows will be skipped</b> due to issues. Source database is untouched.`)} <button class="btn small ghost" type="button" id="tr-skip-csv">${esc(L('Simpan daftar (CSV)…', 'Save list (CSV)…'))}</button></div>` : ''}
         ${ffConflictsView(r)}
-        <h3>Contoh hasil (10 baris pertama)</h3>
+        <h3>${esc(L('Contoh hasil (10 baris pertama)', 'Sample output (first 10 rows)'))}</h3>
         <div class="table-wrap" style="max-height:300px"><table>
           <thead><tr>${r.sample_columns.map((c) => `<th>${esc(c)}</th>`).join('')}</tr></thead>
-          <tbody>${r.sample_rows.map((row) => `<tr>${row.map((v) => v == null ? '<td class="null">NULL</td>' : `<td class="mono">${esc(v.length > 120 ? v.slice(0, 120) + '…' : v)}</td>`).join('')}</tr>`).join('') || `<tr><td colspan="${r.sample_columns.length}" class="muted">Tidak ada baris yang cocok dengan filter.</td></tr>`}</tbody>
+          <tbody>${r.sample_rows.map((row) => `<tr>${row.map((v) => v == null ? '<td class="null">NULL</td>' : `<td class="mono">${esc(v.length > 120 ? v.slice(0, 120) + '…' : v)}</td>`).join('')}</tr>`).join('') || `<tr><td colspan="${r.sample_columns.length}" class="muted">${esc(L('Tidak ada baris yang cocok dengan filter.', 'No rows match the filter.'))}</td></tr>`}</tbody>
         </table></div>
-        <h3>SQL baca sumber</h3><div class="pre-wrap"><pre>${esc(r.select_sql)}</pre></div>
+        <h3>${esc(L('SQL baca sumber', 'Source read SQL'))}</h3><div class="pre-wrap"><pre>${esc(r.select_sql)}</pre></div>
       </div>`;
     ffBindConflicts(r);
     if ($('tr-skip-csv')) $('tr-skip-csv').onclick = safe(() => trExportSkipped(buildSpec()));
     if (deep && r.can_run) {
       lastPreflight = { spec: JSON.stringify(spec), rows: r.source_rows, target: r.target_rows, excluded: r.rows_excluded || 0 };
       $('tr-run').disabled = false;
-      $('tr-run-hint').textContent = `Validasi lolos (${fmt(r.source_rows)} baris). Transfer siap dijalankan.`;
-      trRenderSticky(`<span class="badge ok">✓ Lolos validasi (${fmt(r.source_rows)} baris)</span>${nw ? ` <span class="badge warn">${nw} peringatan</span>` : ''}`);
+      $('tr-run-hint').textContent = L(`Validasi lolos (${fmt(r.source_rows)} baris). Transfer siap dijalankan.`, `Validation passed (${fmt(r.source_rows)} rows). Ready to run transfer.`);
+      trRenderSticky(`<span class="badge ok">${esc(L(`✓ Lolos validasi (${fmt(r.source_rows)} baris)`, `✓ Validated (${fmt(r.source_rows)} rows)`))}</span>${nw ? ` <span class="badge warn">${nw} ${esc(L('peringatan', 'warnings'))}</span>` : ''}`);
     } else {
       invalidatePreflight();
       if (deep) {
-        $('tr-run-hint').textContent = 'Perbaiki error di atas lalu validasi ulang.';
-        trRenderSticky(`<span class="badge err">✕ ${ne} error</span>${nw ? ` <span class="badge warn">${nw} peringatan</span>` : ''} · klik item di panel hasil untuk langsung melompat`);
+        $('tr-run-hint').textContent = L('Perbaiki error di atas lalu validasi ulang.', 'Fix the errors above then re-validate.');
+        trRenderSticky(`<span class="badge err">✕ ${ne} error</span>${nw ? ` <span class="badge warn">${nw} ${esc(L('peringatan', 'warnings'))}</span>` : ''} · ${esc(L('klik item di panel hasil untuk langsung melompat', 'click an issue below to jump to the column'))}`);
       }
     }
     $('tr-result').scrollIntoView({ behavior: 'smooth', block: 'start' });
@@ -4846,31 +4911,31 @@ $('tr-preview').onclick = (e) => preflight(true, e.currentTarget);
 $('tr-run').onclick = async () => {
   try { vmCheck(); } catch (e) { return fail(e); }
   const spec = buildSpec();
-  if (!lastPreflight || lastPreflight.spec !== JSON.stringify(spec)) { invalidatePreflight(); return fail('Pengaturan berubah sejak validasi — validasi ulang dulu.'); }
-  const modeText = { INSERT: 'INSERT (gagal bila duplikat)', INSERT_IGNORE: 'INSERT IGNORE (duplikat dilewati)', UPSERT: 'UPSERT (perbarui bila kunci sama)' }[spec.write_mode];
+  if (!lastPreflight || lastPreflight.spec !== JSON.stringify(spec)) { invalidatePreflight(); return fail(L('Pengaturan berubah sejak validasi — validasi ulang dulu.', 'Settings changed since validation — re-validate first.')); }
+  const modeText = { INSERT: L('INSERT (gagal bila duplikat)', 'INSERT (fail on duplicate)'), INSERT_IGNORE: L('INSERT IGNORE (duplikat dilewati)', 'INSERT IGNORE (skip duplicates)'), UPSERT: L('UPSERT (perbarui bila kunci sama)', 'UPSERT (update on matching key)') }[spec.write_mode];
   const ok = await dialog({
-    title: 'Jalankan transfer?',
+    title: L('Jalankan transfer?', 'Run transfer?'),
     body: `<ul>
       <li><span class="mono">${esc(spec.src_db)}.${esc(spec.src_table)}</span> → <span class="mono">${esc(spec.tgt_db)}.${esc(spec.tgt_table)}</span></li>
-      <li>${fmt(lastPreflight.rows)} baris · ${spec.mappings.length} kolom · ${modeText}</li>
-      <li>${spec.atomic ? 'Atomik: bila gagal, semua perubahan di-ROLLBACK.' : '<b>Non-atomik:</b> batch yang sudah masuk tetap tersimpan bila gagal di tengah.'}</li>
-      ${spec.truncate_first ? `<li class="danger-text"><b>${fmt(lastPreflight.target)} baris yang ada di tabel tujuan akan DIHAPUS lebih dulu.</b></li>` : ''}
-      ${lastPreflight.excluded ? `<li class="danger-text"><b>${fmt(lastPreflight.excluded)} baris dilewati</b> karena bermasalah (tidak dimigrasikan; database asal tidak berubah).</li>` : ''}
+      <li>${fmt(lastPreflight.rows)} ${esc(L('baris', 'rows'))} · ${spec.mappings.length} ${esc(L('kolom', 'columns'))} · ${modeText}</li>
+      <li>${spec.atomic ? esc(L('Atomik: bila gagal, semua perubahan di-ROLLBACK.', 'Atomic: on failure, all changes are ROLLED BACK.')) : L('<b>Non-atomik:</b> batch yang sudah masuk tetap tersimpan bila gagal di tengah.', '<b>Non-atomic:</b> committed batches stay if an error occurs mid-run.')}</li>
+      ${spec.truncate_first ? `<li class="danger-text"><b>${esc(L(`${fmt(lastPreflight.target)} baris yang ada di tabel tujuan akan DIHAPUS lebih dulu.`, `${fmt(lastPreflight.target)} existing rows in target table will be DELETED first.`))}</b></li>` : ''}
+      ${lastPreflight.excluded ? `<li class="danger-text"><b>${esc(L(`${fmt(lastPreflight.excluded)} baris dilewati`, `${fmt(lastPreflight.excluded)} rows skipped`))}</b> ${esc(L('karena bermasalah (tidak dimigrasikan; database asal tidak berubah).', 'due to issues (not migrated; source database untouched).'))}</li>` : ''}
     </ul>`,
-    ack: [spec.truncate_first ? `isi ${spec.tgt_table} akan dihapus` : '', lastPreflight.excluded ? `${fmt(lastPreflight.excluded)} baris tidak dimigrasikan` : '']
-      .filter(Boolean).join(' dan ').replace(/^./, (c) => `Saya paham ${c}`) || null,
-    yes: 'Jalankan', danger: spec.truncate_first,
+    ack: [spec.truncate_first ? L(`isi ${spec.tgt_table} akan dihapus`, `${spec.tgt_table} contents will be wiped`) : '', lastPreflight.excluded ? L(`${fmt(lastPreflight.excluded)} baris tidak dimigrasikan`, `${fmt(lastPreflight.excluded)} rows will be skipped`) : '']
+      .filter(Boolean).join(L(' dan ', ' and ')).replace(/^./, (c) => L(`Saya paham ${c}`, `I understand ${c}`)) || null,
+    yes: L('Jalankan', 'Run'), danger: spec.truncate_first,
   });
   if (!ok) return;
   spec.confirm_overwrite = spec.truncate_first;
   spec.confirm_skip = lastPreflight.excluded > 0;
   tr.lastRunSpec = spec;
-  showProgress('Transfer data…');
+  showProgress(L('Transfer data…', 'Transferring data…'));
   try {
     const r = await api('run_transfer', { spec });
     renderTransferReport(r, $('tr-result'), { csvSpec: r.rows_excluded ? spec : null });
     invalidatePreflight();
-    toast(r.error ? 'Transfer tidak selesai — lihat detail.' : `Transfer selesai: ${verdictLabel[r.verdict] || r.verdict}.`, r.error || verdictClass(r.verdict) === 'err' ? 'err' : 'ok');
+    toast(r.error ? L('Transfer tidak selesai — lihat detail.', 'Transfer incomplete — see details.') : L(`Transfer selesai: ${getVerdictLabel(r.verdict)}.`, `Transfer completed: ${getVerdictLabel(r.verdict)}.`), r.error || verdictClass(r.verdict) === 'err' ? 'err' : 'ok');
   } catch (e) { fail(e); }
   finally { hideProgress(); }
 };
@@ -4880,28 +4945,28 @@ function renderTransferReport(r, target, { csvSpec = null } = {}) {
   target.innerHTML = `
     <div class="card">
       <div class="verdict ${cls}">
-        <div class="big">${esc(verdictLabel[r.verdict] || r.verdict)}</div>
+        <div class="big">${esc(getVerdictLabel(r.verdict))}</div>
         <div class="detail">${esc(r.error || r.verdict_detail)}</div>
       </div>
       <div class="stats">
-        <div class="stat"><div class="k">Baris sumber</div><div class="v">${fmt(r.rows_source)}</div></div>
-        <div class="stat"><div class="k">Dibaca</div><div class="v">${fmt(r.rows_read)}</div></div>
-        <div class="stat"><div class="k">Ditulis</div><div class="v">${fmt(r.rows_written)}</div></div>
-        <div class="stat"><div class="k">Dilewati</div><div class="v">${fmt(r.rows_skipped)}</div></div>
-        ${r.rows_excluded ? `<div class="stat warn"><div class="k">Dilewati (bermasalah)</div><div class="v">${fmt(r.rows_excluded)}</div></div>` : ''}
-        <div class="stat"><div class="k">Tujuan sebelum → sesudah</div><div class="v">${fmt(r.target_before)} → ${fmt(r.target_after)}</div></div>
-        <div class="stat"><div class="k">Durasi</div><div class="v">${dur(r.duration_ms)}</div></div>
+        <div class="stat"><div class="k">${esc(L('Baris sumber', 'Source rows'))}</div><div class="v">${fmt(r.rows_source)}</div></div>
+        <div class="stat"><div class="k">${esc(L('Dibaca', 'Read'))}</div><div class="v">${fmt(r.rows_read)}</div></div>
+        <div class="stat"><div class="k">${esc(L('Ditulis', 'Written'))}</div><div class="v">${fmt(r.rows_written)}</div></div>
+        <div class="stat"><div class="k">${esc(L('Dilewati', 'Skipped'))}</div><div class="v">${fmt(r.rows_skipped)}</div></div>
+        ${r.rows_excluded ? `<div class="stat warn"><div class="k">${esc(L('Dilewati (bermasalah)', 'Skipped (invalid)'))}</div><div class="v">${fmt(r.rows_excluded)}</div></div>` : ''}
+        <div class="stat"><div class="k">${esc(L('Tujuan sebelum → sesudah', 'Target before → after'))}</div><div class="v">${fmt(r.target_before)} → ${fmt(r.target_after)}</div></div>
+        <div class="stat"><div class="k">${esc(L('Durasi', 'Duration'))}</div><div class="v">${dur(r.duration_ms)}</div></div>
       </div>
-      ${r.rolled_back ? '<div class="callout warn">↩ <b>ROLLBACK</b> — tabel tujuan dikembalikan ke kondisi sebelum transfer. Tidak ada data yang berubah.</div>' : ''}
-      ${r.columns?.length ? `<h3>Verifikasi checksum per kolom ${r.row_checksum_match != null ? `· checksum per baris <span class="badge ${r.row_checksum_match ? 'ok' : 'err'}">${r.row_checksum_match ? 'COCOK' : 'BEDA'}</span>` : ''} <a class="small" data-goto-help="verifikasi">apa artinya?</a></h3>
+      ${r.rolled_back ? `<div class="callout warn">${L('↩ <b>ROLLBACK</b> — tabel tujuan dikembalikan ke kondisi sebelum transfer. Tidak ada data yang berubah.', '↩ <b>ROLLBACK</b> — target table restored to pre-transfer state. No data was modified.')}</div>` : ''}
+      ${r.columns?.length ? `<h3>${esc(L('Verifikasi checksum per kolom', 'Per-column checksum verification'))} ${r.row_checksum_match != null ? `· ${esc(L('checksum per baris', 'row checksum'))} <span class="badge ${r.row_checksum_match ? 'ok' : 'err'}">${esc(r.row_checksum_match ? L('COCOK', 'MATCH') : L('BEDA', 'DIFF'))}</span>` : ''} <a class="small" data-goto-help="verifikasi">${esc(L('apa artinya?', 'what is this?'))}</a></h3>
       <div class="table-wrap" style="max-height:320px"><table>
-        <thead><tr><th>Kolom</th><th>Checksum sumber</th><th>Checksum tujuan</th><th>Hasil</th></tr></thead>
+        <thead><tr><th>${esc(L('Kolom', 'Column'))}</th><th>${esc(L('Checksum sumber', 'Source checksum'))}</th><th>${esc(L('Checksum tujuan', 'Target checksum'))}</th><th>${esc(L('Hasil', 'Result'))}</th></tr></thead>
         <tbody>${r.columns.map((c) => `<tr><td class="mono">${esc(c.column)}</td><td class="mono">${esc(c.source)}</td><td class="mono">${esc(c.target)}</td>
-          <td><span class="badge ${c.match ? 'ok' : c.type_converted ? 'warn' : 'err'}">${c.match ? 'COCOK' : c.type_converted ? 'KONVERSI TIPE' : 'BEDA'}</span></td></tr>`).join('')}</tbody>
+          <td><span class="badge ${c.match ? 'ok' : c.type_converted ? 'warn' : 'err'}">${esc(c.match ? L('COCOK', 'MATCH') : c.type_converted ? L('KONVERSI TIPE', 'TYPE CONVERTED') : L('BEDA', 'DIFF'))}</span></td></tr>`).join('')}</tbody>
       </table></div>` : ''}
-      ${r.rows_excluded && csvSpec ? `<div class="callout warn">↷ ${fmt(r.rows_excluded)} baris tidak dimigrasikan karena bermasalah. <button class="btn small ghost" type="button" data-skip-csv>Simpan daftar (CSV)…</button></div>` : ''}
-      ${r.issues?.length ? `<h3>Temuan validasi</h3>${issuesView(r.issues)}` : ''}
-      <p class="hint" style="margin-top:10px">Laporan: <span class="mono">${esc(r.report_path || '-')}</span></p>
+      ${r.rows_excluded && csvSpec ? `<div class="callout warn">↷ ${fmt(r.rows_excluded)} ${esc(L('baris tidak dimigrasikan karena bermasalah.', 'rows skipped due to issues.'))} <button class="btn small ghost" type="button" data-skip-csv>${esc(L('Simpan daftar (CSV)…', 'Save list (CSV)…'))}</button></div>` : ''}
+      ${r.issues?.length ? `<h3>${esc(L('Temuan validasi', 'Validation issues'))}</h3>${issuesView(r.issues)}` : ''}
+      <p class="hint" style="margin-top:10px">${esc(L('Laporan:', 'Report:'))} <span class="mono">${esc(r.report_path || '-')}</span></p>
     </div>`;
 }
 
@@ -4914,7 +4979,7 @@ async function nativeFileDialog(kind, options) {
     const r = await T.core.invoke('plugin:dialog|' + kind, { options });
     return Array.isArray(r) ? r[0] || null : r || null;
   } catch {
-    toast('Dialog file tidak tersedia — ketik path file secara manual.', 'err');
+    toast(L('Dialog file tidak tersedia — ketik path file secara manual.', 'File dialog is unavailable — type the file path manually.'), 'err');
     return null;
   }
 }
@@ -4940,7 +5005,7 @@ async function dumpSuggestPath() {
   if (!db || (cur && cur !== dumpState.autoPath)) return;   // path yang diketik/dipilih pengguna tidak ditimpa
   if (!dumpState.dir) dumpState.dir = await api('default_export_dir');
   if (!dumpState.dir) return;
-  dumpState.autoPath = `${dumpState.dir.replace(/\/$/, '')}/${db.replace(/[^\w.-]/g, '_')}_${dumpStamp()}${dumpExt()}`;
+  dumpState.autoPath = joinPath(dumpState.dir, `${db.replace(/[^\w.-]/g, '_')}_${dumpStamp()}${dumpExt()}`);
   $('dump-ex-path').value = dumpState.autoPath;
 }
 
@@ -4948,10 +5013,10 @@ $('dump-ex-conn').addEventListener('change', safe(async () => { await fillDbSele
 $('dump-ex-db').addEventListener('change', safe(dumpExDbChanged));
 async function dumpExDbChanged({ selected = [] } = {}) {
   const el = $('dump-ex-tables');
-  if (!$('dump-ex-db').value) { el.innerHTML = '<div class="muted small pad">Pilih database dulu.</div>'; return; }
-  el.innerHTML = '<div class="muted small pad">Memuat tabel…</div>';
+  if (!$('dump-ex-db').value) { el.innerHTML = `<div class="muted small pad">${esc(tt('dump.pick_db_first', null, 'Pilih database dulu.'))}</div>`; return; }
+  el.innerHTML = `<div class="muted small pad">${esc(L('Memuat tabel…', 'Loading tables…'))}</div>`;
   const base = (await getTables($('dump-ex-conn').value, $('dump-ex-db').value)).filter((t) => t.table_type === 'BASE TABLE');
-  checklist(el, base.map((t) => ({ value: t.name, label: t.name, hint: `${t.engine} · ~${fmt(t.rows_estimate)} · ${bytes(t.size_bytes)}` })), { placeholder: 'Cari tabel…', selected });
+  checklist(el, base.map((t) => ({ value: t.name, label: t.name, hint: `${t.engine} · ~${fmt(t.rows_estimate)} · ${bytes(t.size_bytes)}` })), { placeholder: L('Cari tabel…', 'Search tables…'), selected });
   await dumpSuggestPath();
 }
 onConnRefresh(async (connId) => {
@@ -4974,9 +5039,9 @@ $('dump-ex-browse').onclick = safe(async () => {
   const db = $('dump-ex-db').value || 'database';
   const cur = $('dump-ex-path').value.trim();
   const p = await nativeFileDialog('save', {
-    title: 'Simpan export database',
+    title: L('Simpan export database', 'Save database export'),
     defaultPath: cur || `${db}_${dumpStamp()}${dumpExt()}`,
-    filters: [{ name: 'File SQL', extensions: ['sql', 'gz'] }],
+    filters: [{ name: L('File SQL', 'SQL File'), extensions: ['sql', 'gz'] }],
   });
   if (!p) return;
   $('dump-ex-gz').checked = /\.gz$/i.test(p);
@@ -4990,23 +5055,23 @@ $('dump-ex-run').onclick = safe(async () => {
     structure: $('dump-ex-structure').checked, data: $('dump-ex-data').checked, objects: $('dump-ex-objects').checked,
     verify: $('dump-ex-verify').checked, drop_tables: $('dump-ex-drop').checked, overwrite: false,
   };
-  if (!spec.conn || !spec.db) return fail('Pilih koneksi & database sumber.');
-  if (!spec.path) return fail('Isi lokasi file export (klik Pilih…).');
-  if (!spec.structure && !spec.data && !spec.objects) return fail('Pilih minimal satu isi file: struktur, data, atau objek program.');
+  if (!spec.conn || !spec.db) return fail(L('Pilih koneksi & database sumber.', 'Select source connection & database.'));
+  if (!spec.path) return fail(L('Isi lokasi file export (klik Pilih…).', 'Enter export file path (click Browse…).'));
+  if (!spec.structure && !spec.data && !spec.objects) return fail(L('Pilih minimal satu isi file: struktur, data, atau objek program.', 'Select at least one content option: structure, data, or routines.'));
   for (;;) {
-    showProgress('Export database…');
+    showProgress(L('Export database…', 'Exporting database…'));
     try {
       const r = await api('export_db', { spec });
       renderDump(r, $('dump-ex-result'));
-      toast(r.ok ? 'Export selesai.' : 'Export selesai dengan masalah — lihat hasil.', r.ok ? 'ok' : 'err');
+      toast(r.ok ? L('Export selesai.', 'Export completed.') : L('Export selesai dengan masalah — lihat hasil.', 'Export finished with issues — see results.'), r.ok ? 'ok' : 'err');
       return;
     } catch (e) {
       hideProgress();
       if (!String(e).startsWith('FILE_EXISTS')) throw e;
       const ok = await dialog({
-        title: 'Timpa file yang sudah ada?',
-        body: `<p>File <span class="mono">${esc(spec.path)}</span> sudah ada. Isinya akan diganti setelah export berhasil.</p>`,
-        yes: 'Timpa', danger: true,
+        title: L('Timpa file yang sudah ada?', 'Overwrite existing file?'),
+        body: `<p>${L(`File <span class="mono">${esc(spec.path)}</span> sudah ada. Isinya akan diganti setelah export berhasil.`, `File <span class="mono">${esc(spec.path)}</span> already exists. Contents will be replaced after export succeeds.`)}</p>`,
+        yes: L('Timpa', 'Overwrite'), danger: true,
       });
       if (!ok) return;
       spec.overwrite = true;
@@ -5025,8 +5090,8 @@ $('dump-im-conn').addEventListener('change', safe(async () => {
 }));
 $('dump-im-browse').onclick = safe(async () => {
   const p = await nativeFileDialog('open', {
-    title: 'Pilih file SQL', multiple: false, directory: false,
-    filters: [{ name: 'File SQL', extensions: ['sql', 'gz'] }],
+    title: L('Pilih file SQL', 'Choose SQL file'), multiple: false, directory: false,
+    filters: [{ name: L('File SQL', 'SQL File'), extensions: ['sql', 'gz'] }],
   });
   if (!p) return;
   $('dump-im-path').value = p;
@@ -5039,14 +5104,14 @@ function dumpImSpec() {
     conn: $('dump-im-conn').value, db: $('dump-im-db').value.trim(), path: $('dump-im-path').value.trim(),
     create_db: $('dump-im-create').checked, stop_on_error: $('dump-im-stop').checked, confirm_destructive: false,
   };
-  if (!spec.path) throw 'Pilih file SQL dulu.';
-  if (!spec.conn) throw 'Pilih koneksi tujuan.';
-  if (!spec.db) throw 'Isi nama database tujuan.';
+  if (!spec.path) throw L('Pilih file SQL dulu.', 'Select a SQL file first.');
+  if (!spec.conn) throw L('Pilih koneksi tujuan.', 'Select a target connection.');
+  if (!spec.db) throw L('Isi nama database tujuan.', 'Enter target database name.');
   return spec;
 }
 
 async function dumpPreview(spec) {
-  $('dump-im-plan').innerHTML = '<div class="card muted">Membaca file…</div>';
+  $('dump-im-plan').innerHTML = `<div class="card muted">${esc(L('Membaca file…', 'Reading file…'))}</div>`;
   try {
     const p = await api('import_preview', { spec });
     renderImportPlan(p, spec);
@@ -5057,27 +5122,27 @@ async function dumpPreview(spec) {
 function renderImportPlan(p, spec) {
   const h = p.header;
   const stmts = (list) => `<div class="table-wrap" style="max-height:220px"><table>
-    <thead><tr><th>Baris</th><th>Statement</th><th>Keterangan</th></tr></thead>
+    <thead><tr><th>${esc(L('Baris', 'Line'))}</th><th>Statement</th><th>${esc(L('Keterangan', 'Details'))}</th></tr></thead>
     <tbody>${list.map((s) => `<tr><td class="num">${fmt(s.line)}</td><td class="mono small" style="white-space:pre-wrap">${esc(s.sql)}</td><td class="small">${esc(s.message)}</td></tr>`).join('')}</tbody>
   </table></div>`;
   $('dump-im-plan').innerHTML = `
     <div class="card">
-      <h3 style="margin-top:0">Pratinjau file</h3>
+      <h3 style="margin-top:0">${esc(tt('dump.import_preview', null, 'Pratinjau file'))}</h3>
       <div class="stats">
-        <div class="stat"><div class="k">Ukuran</div><div class="v">${bytes(p.bytes)}</div><div class="small muted">${p.compressed ? 'gzip' : 'teks'}</div></div>
+        <div class="stat"><div class="k">${esc(L('Ukuran', 'Size'))}</div><div class="v">${bytes(p.bytes)}</div><div class="small muted">${esc(p.compressed ? 'gzip' : L('teks', 'plain'))}</div></div>
         <div class="stat"><div class="k">Statement</div><div class="v">${fmt(p.statements)}</div></div>
         <div class="stat"><div class="k">CREATE TABLE</div><div class="v">${fmt(p.creates)}</div></div>
-        <div class="stat"><div class="k">Statement data</div><div class="v">${fmt(p.inserts)}</div></div>
-        <div class="stat"><div class="k">Verifikasi</div><div class="v">${p.verify_tables ? fmt(p.verify_tables) + ' tabel' : '—'}</div><div class="small muted">${p.verify_tables ? 'checksum tersedia' : 'tidak ada checksum'}</div></div>
+        <div class="stat"><div class="k">${esc(L('Statement data', 'Data statements'))}</div><div class="v">${fmt(p.inserts)}</div></div>
+        <div class="stat"><div class="k">${esc(L('Verifikasi', 'Verification'))}</div><div class="v">${p.verify_tables ? `${fmt(p.verify_tables)} ${esc(L('tabel', 'tables'))}` : '—'}</div><div class="small muted">${esc(p.verify_tables ? L('checksum tersedia', 'checksums present') : L('tidak ada checksum', 'no checksums'))}</div></div>
       </div>
-      ${h ? `<p class="small">Export TautDB dari database <span class="mono">${esc(h.db)}</span> · server ${esc(h.server)} · ${esc(h.created)}</p>`
-    : '<p class="small muted">File dari alat lain: data tetap dimuat dengan strict mode, tetapi tidak bisa diverifikasi checksum.</p>'}
+      ${h ? `<p class="small">${esc(L('Export TautDB dari database', 'TautDB export from database'))} <span class="mono">${esc(h.db)}</span> · server ${esc(h.server)} · ${esc(h.created)}</p>`
+    : `<p class="small muted">${esc(L('File dari alat lain: data tetap dimuat dengan strict mode, tetapi tidak bisa diverifikasi checksum.', 'External dump file: loaded with strict mode, but checksum verification is unavailable.'))}</p>`}
       <ul class="small">
-        <li>Tujuan <span class="mono">${esc(spec.db)}</span>: ${p.target_exists ? (p.target_tables ? `<b class="danger-text">sudah ada, berisi ${fmt(p.target_tables)} tabel</b>` : 'sudah ada, kosong') : spec.create_db ? 'belum ada — akan dibuat' : '<b class="danger-text">belum ada</b> (centang "buat database")'}</li>
-        ${p.conflicts.length ? `<li class="danger-text">${fmt(p.conflicts.length)} tabel di file sudah ada di tujuan: <span class="mono">${esc(p.conflicts.slice(0, 15).join(', '))}${p.conflicts.length > 15 ? ', …' : ''}</span> — CREATE TABLE akan gagal kecuali file memuat DROP TABLE.</li>` : ''}
+        <li>${esc(L('Tujuan', 'Target'))} <span class="mono">${esc(spec.db)}</span>: ${p.target_exists ? (p.target_tables ? `<b class="danger-text">${esc(L(`sudah ada, berisi ${fmt(p.target_tables)} tabel`, `already exists with ${fmt(p.target_tables)} table(s)`))}</b>` : esc(L('sudah ada, kosong', 'already exists, empty'))) : spec.create_db ? esc(L('belum ada — akan dibuat', 'missing — will be created')) : `<b class="danger-text">${esc(L('belum ada', 'does not exist'))}</b> (${esc(L('centang "buat database"', 'check "Create database"'))})`}</li>
+        ${p.conflicts.length ? `<li class="danger-text">${fmt(p.conflicts.length)} ${esc(L('tabel di file sudah ada di tujuan:', 'table(s) in file already exist in target:'))} <span class="mono">${esc(p.conflicts.slice(0, 15).join(', '))}${p.conflicts.length > 15 ? ', …' : ''}</span> — ${esc(L('CREATE TABLE akan gagal kecuali file memuat DROP TABLE.', 'CREATE TABLE will fail unless the dump includes DROP TABLE.'))}</li>` : ''}
       </ul>
-      ${p.destructive_count ? `<h3><span class="badge err">BERISIKO</span> ${fmt(p.destructive_count)} statement butuh konfirmasi</h3>${stmts(p.destructive)}` : ''}
-      ${p.skipped_count ? `<h3><span class="badge info">DILEWATI</span> ${fmt(p.skipped_count)} statement</h3>${stmts(p.skipped)}` : ''}
+      ${p.destructive_count ? `<h3><span class="badge err">${esc(L('BERISIKO', 'RISKY'))}</span> ${fmt(p.destructive_count)} ${esc(L('statement butuh konfirmasi', 'statement(s) require confirmation'))}</h3>${stmts(p.destructive)}` : ''}
+      ${p.skipped_count ? `<h3><span class="badge info">${esc(L('DILEWATI', 'SKIPPED'))}</span> ${fmt(p.skipped_count)} ${esc(L('statement', 'statement(s)'))}</h3>${stmts(p.skipped)}` : ''}
     </div>`;
 }
 
@@ -5086,46 +5151,46 @@ $('dump-im-preview').onclick = (e) => busy(e.currentTarget, async () => { await 
 $('dump-im-run').onclick = (e) => busy(e.currentTarget, async () => {
   const spec = dumpImSpec();
   const p = await dumpPreview(spec);
-  if (!p.target_exists && !spec.create_db) throw `Database ${spec.db} belum ada. Centang "Buat database bila belum ada".`;
+  if (!p.target_exists && !spec.create_db) throw L(`Database ${spec.db} belum ada. Centang "Buat database bila belum ada".`, `Database ${spec.db} does not exist. Check "Create database if missing".`);
   const tgt = conns.find((c) => c.id === spec.conn);
   const risky = p.destructive_count > 0, notEmpty = p.target_tables > 0;
   const ok = await dialog({
-    title: 'Mulai import?',
+    title: L('Mulai import?', 'Start import?'),
     body: `<ul>
-      <li>File <span class="mono">${esc(spec.path)}</span> (${bytes(p.bytes)}, ${fmt(p.statements)} statement)</li>
-      <li>Ke <b>${esc(tgt?.name || spec.conn)}</b> · <span class="mono">${esc(spec.db)}</span>${p.target_exists ? '' : ' (dibuat baru)'}</li>
-      <li>${spec.stop_on_error ? 'Berhenti di error pertama' : 'Lanjut meski ada error (semua dicatat)'}${p.verify_tables ? ` · ${fmt(p.verify_tables)} tabel diverifikasi checksum` : ''}</li>
-      ${risky ? `<li class="danger-text"><b>${fmt(p.destructive_count)} statement berisiko</b> (DROP/TRUNCATE/…) akan dijalankan.</li>` : ''}
-      <li class="${notEmpty ? 'danger-text' : ''}">Import tidak atomik: statement yang sudah berjalan tidak dibatalkan bila gagal di tengah.</li>
+      <li>${esc(L('File', 'File'))} <span class="mono">${esc(spec.path)}</span> (${bytes(p.bytes)}, ${fmt(p.statements)} statement)</li>
+      <li>${esc(L('Ke', 'To'))} <b>${esc(tgt?.name || spec.conn)}</b> · <span class="mono">${esc(spec.db)}</span>${p.target_exists ? '' : esc(L(' (dibuat baru)', ' (created new)'))}</li>
+      <li>${esc(spec.stop_on_error ? L('Berhenti di error pertama', 'Stop on first error') : L('Lanjut meski ada error (semua dicatat)', 'Continue on errors (all logged)'))}${p.verify_tables ? ` · ${fmt(p.verify_tables)} ${esc(L('tabel diverifikasi checksum', 'tables checksum verified'))}` : ''}</li>
+      ${risky ? `<li class="danger-text"><b>${fmt(p.destructive_count)} ${esc(L('statement berisiko', 'risky statement(s)'))}</b> (DROP/TRUNCATE/…) ${esc(L('akan dijalankan.', 'will run.'))}</li>` : ''}
+      <li class="${notEmpty ? 'danger-text' : ''}">${esc(L('Import tidak atomik: statement yang sudah berjalan tidak dibatalkan bila gagal di tengah.', 'Import is non-atomic: committed statements are not rolled back if a later one fails.'))}</li>
     </ul>`,
-    ack: risky ? `Saya paham ${p.destructive_count} statement berisiko akan dijalankan di ${spec.db}.`
-      : notEmpty ? `Saya paham ${spec.db} sudah berisi ${p.target_tables} tabel.` : null,
-    yes: 'Mulai Import', danger: risky || notEmpty,
+    ack: risky ? L(`Saya paham ${p.destructive_count} statement berisiko akan dijalankan di ${spec.db}.`, `I understand ${p.destructive_count} risky statement(s) will run on ${spec.db}.`)
+      : notEmpty ? L(`Saya paham ${spec.db} sudah berisi ${p.target_tables} tabel.`, `I understand ${spec.db} already contains ${p.target_tables} table(s).`) : null,
+    yes: tt('dump.import_run', null, 'Mulai Import'), danger: risky || notEmpty,
   });
   if (!ok) return;
   spec.confirm_destructive = risky;
-  showProgress('Import database…');
+  showProgress(L('Import database…', 'Importing database…'));
   try {
     const r = await api('import_db', { spec });
     renderDump(r, $('dump-im-result'));
     delete cache.dbs[spec.conn];
     dropTableCache(spec.conn, spec.db);
-    toast(r.ok ? 'Import selesai.' : 'Import selesai dengan masalah — lihat hasil.', r.ok ? 'ok' : 'err');
+    toast(r.ok ? L('Import selesai.', 'Import completed.') : L('Import selesai dengan masalah — lihat hasil.', 'Import finished with issues — see results.'), r.ok ? 'ok' : 'err');
   } finally { hideProgress(); }
 });
 
 function renderDump(r, target) {
   const st = (s) => s === 'ok' ? 'ok' : s === 'dilewati' ? 'info' : s === 'peringatan' ? 'warn' : 'err';
   const isExport = r.kind === 'export';
-  const title = isExport ? (r.ok ? '✓ Export selesai' : 'Export selesai dengan masalah')
-    : r.ok ? '✓ Import selesai' + (r.verified ? ' & terverifikasi' : '') : 'Import selesai dengan masalah';
+  const title = isExport ? (r.ok ? L('✓ Export selesai', '✓ Export completed') : L('Export selesai dengan masalah', 'Export finished with issues'))
+    : r.ok ? L('✓ Import selesai', '✓ Import completed') + (r.verified ? L(' & terverifikasi', ' & verified') : '') : L('Import selesai dengan masalah', 'Import finished with issues');
   const tables = isExport
-    ? `<thead><tr><th>Tabel</th><th>Status</th><th>Baris</th><th>Keterangan</th></tr></thead>
+    ? `<thead><tr><th>${esc(L('Tabel', 'Table'))}</th><th>Status</th><th>${esc(L('Baris', 'Rows'))}</th><th>${esc(L('Keterangan', 'Details'))}</th></tr></thead>
        <tbody>${r.tables.map((t) => `<tr><td class="mono">${esc(t.table)}</td><td><span class="badge ${st(t.status)}">${esc(t.status.toUpperCase())}</span></td>
          <td class="num">${fmt(t.rows)}</td><td class="small">${esc(t.message)}</td></tr>`).join('')}</tbody>`
-    : `<thead><tr><th>Tabel</th><th>Verifikasi</th><th>Baris</th><th>Keterangan</th></tr></thead>
+    : `<thead><tr><th>${esc(L('Tabel', 'Table'))}</th><th>${esc(L('Verifikasi', 'Verification'))}</th><th>${esc(L('Baris', 'Rows'))}</th><th>${esc(L('Keterangan', 'Details'))}</th></tr></thead>
        <tbody>${r.tables.map((t) => `<tr><td class="mono">${esc(t.table)}</td>
-         <td><span class="badge ${verdictClass(t.verdict)}">${esc(verdictLabel[t.verdict] || t.verdict)}</span></td>
+         <td><span class="badge ${verdictClass(t.verdict)}">${esc(getVerdictLabel(t.verdict))}</span></td>
          <td class="num">${fmt(t.rows)}</td><td class="small">${esc(t.message)}</td></tr>`).join('')}</tbody>`;
   target.innerHTML = `
     <div class="card">
@@ -5133,29 +5198,29 @@ function renderDump(r, target) {
         <div class="big">${title}</div>
         <div class="detail">${esc(r.summary)} · ${dur(r.duration_ms)}</div>
       </div>
-      <p class="small">${isExport ? 'File' : 'Dari file'}: <span class="mono">${esc(r.path)}</span>${r.bytes ? ` · ${bytes(r.bytes)}${r.compressed ? ' (gzip)' : ''}` : ''}
-        · ${isExport ? 'database' : 'ke'} <span class="mono">${esc(r.db)}</span> (${esc(r.conn)})</p>
+      <p class="small">${esc(isExport ? L('File', 'File') : L('Dari file', 'From file'))}: <span class="mono">${esc(r.path)}</span>${r.bytes ? ` · ${bytes(r.bytes)}${r.compressed ? ' (gzip)' : ''}` : ''}
+        · ${esc(isExport ? 'database' : L('ke', 'to'))} <span class="mono">${esc(r.db)}</span> (${esc(r.conn)})</p>
       ${r.issues.length ? issuesView(r.issues) : ''}
-      ${r.errors?.length ? `<h3>Statement gagal (${fmt(r.failed)})</h3>
+      ${r.errors?.length ? `<h3>${esc(L('Statement gagal', 'Failed statements'))} (${fmt(r.failed)})</h3>
       <div class="table-wrap" style="max-height:320px"><table>
-        <thead><tr><th>Baris</th><th>Statement</th><th>Error</th></tr></thead>
+        <thead><tr><th>${esc(L('Baris', 'Line'))}</th><th>Statement</th><th>Error</th></tr></thead>
         <tbody>${r.errors.map((x) => `<tr><td class="num">${fmt(x.line)}</td><td class="mono small" style="white-space:pre-wrap">${esc(x.sql)}</td><td class="small">${esc(x.message)}</td></tr>`).join('')}</tbody>
       </table></div>` : ''}
-      ${r.tables.length ? `<h3>${isExport ? 'Tabel' : 'Verifikasi tabel'}</h3><div class="table-wrap"><table>${tables}</table></div>` : ''}
-      ${r.objects?.length ? `<h3>View, routine, trigger &amp; event</h3>
+      ${r.tables.length ? `<h3>${esc(isExport ? L('Tabel', 'Tables') : L('Verifikasi tabel', 'Table verification'))}</h3><div class="table-wrap"><table>${tables}</table></div>` : ''}
+      ${r.objects?.length ? `<h3>${esc(L('View, routine, trigger & event', 'Views, routines, triggers & events'))}</h3>
       <div class="table-wrap"><table>
-        <thead><tr><th>Jenis</th><th>Nama</th><th>Status</th><th>Keterangan</th></tr></thead>
+        <thead><tr><th>${esc(L('Jenis', 'Type'))}</th><th>${esc(L('Nama', 'Name'))}</th><th>Status</th><th>${esc(L('Keterangan', 'Details'))}</th></tr></thead>
         <tbody>${r.objects.map((t) => `<tr><td><span class="badge">${esc(t.verdict)}</span></td><td class="mono">${esc(t.table)}</td>
           <td><span class="badge ${st(t.status)}">${esc(t.status.toUpperCase())}</span></td><td class="small">${esc(t.message)}</td></tr>`).join('')}</tbody>
       </table></div>` : ''}
-      <p class="hint" style="margin-top:10px">Laporan: <span class="mono">${esc(r.report_path || '-')}</span></p>
+      <p class="hint" style="margin-top:10px">${esc(L('Laporan:', 'Report:'))} <span class="mono">${esc(r.report_path || '-')}</span></p>
     </div>`;
 }
 
 /* ------------------------------------------------------------- Laporan */
 const reportKind = (f) => {
   const k = f.startsWith('transfer_') ? ['TRANSFER', 'acc'] : f.startsWith('pipeline_') ? ['PIPELINE', 'acc']
-    : f.startsWith('clone_') ? ['CLONE', 'ok'] : f.startsWith('merge_') ? ['GABUNG', 'ok']
+    : f.startsWith('clone_') ? ['CLONE', 'ok'] : f.startsWith('merge_') ? [L('GABUNG', 'MERGE'), 'ok']
     : f.startsWith('audit_') ? ['AUDIT', 'info'] : f.startsWith('export_') ? ['EXPORT', 'info']
     : f.startsWith('import_') ? ['IMPORT', 'acc'] : ['', ''];
   return `<span class="badge ${k[1]}">${k[0]}</span>`;
@@ -5175,7 +5240,7 @@ function renderReportList() {
     <div class="item" data-f="${esc(r.file)}"><div class="grow">
       <div class="t">${reportKind(r.file)} ${esc(reportName(r.file))}</div>
       <div class="s">${esc(r.modified)} · ${bytes(r.size)}</div>
-    </div></div>`).join('') : '<div class="empty">Belum ada laporan.</div>';
+    </div></div>`).join('') : `<div class="empty">${esc(L('Belum ada laporan.', 'No reports yet.'))}</div>`;
   $$('.item', $('reports-list')).forEach((el) => el.onclick = () => openReport(el.dataset.f).catch(fail));
 }
 $('reports-filter').addEventListener('input', renderReportList);
@@ -5203,12 +5268,12 @@ const ds = {
 };
 const NUMERIC = ['TINYINT', 'SMALLINT', 'MEDIUMINT', 'INT', 'INTEGER', 'BIGINT', 'DECIMAL', 'NUMERIC', 'FLOAT', 'DOUBLE', 'REAL'];
 const DATETIME = ['TIMESTAMP', 'DATETIME'];
-const TYPE_GROUPS = [
-  ['Angka', ['INT', 'BIGINT', 'TINYINT', 'SMALLINT', 'MEDIUMINT', 'DECIMAL', 'FLOAT', 'DOUBLE', 'BIT', 'BOOLEAN']],
-  ['Teks', ['VARCHAR', 'CHAR', 'TEXT', 'TINYTEXT', 'MEDIUMTEXT', 'LONGTEXT', 'ENUM', 'SET', 'JSON', 'UUID']],
-  ['Tanggal & waktu', ['DATE', 'DATETIME', 'TIMESTAMP', 'TIME', 'YEAR']],
-  ['Biner', ['BLOB', 'TINYBLOB', 'MEDIUMBLOB', 'LONGBLOB', 'BINARY', 'VARBINARY']],
-  ['Lainnya', ['INTEGER', 'NUMERIC', 'REAL', 'BOOL', 'SERIAL', 'INET4', 'INET6', 'GEOMETRY', 'POINT', 'LINESTRING', 'POLYGON', 'MULTIPOINT', 'MULTILINESTRING', 'MULTIPOLYGON', 'GEOMETRYCOLLECTION']],
+const getTypeGroups = () => [
+  [L('Angka', 'Numeric'), ['INT', 'BIGINT', 'TINYINT', 'SMALLINT', 'MEDIUMINT', 'DECIMAL', 'FLOAT', 'DOUBLE', 'BIT', 'BOOLEAN']],
+  [L('Teks', 'Text / String'), ['VARCHAR', 'CHAR', 'TEXT', 'TINYTEXT', 'MEDIUMTEXT', 'LONGTEXT', 'ENUM', 'SET', 'JSON', 'UUID']],
+  [L('Tanggal & waktu', 'Date & Time'), ['DATE', 'DATETIME', 'TIMESTAMP', 'TIME', 'YEAR']],
+  [L('Biner', 'Binary'), ['BLOB', 'TINYBLOB', 'MEDIUMBLOB', 'LONGBLOB', 'BINARY', 'VARBINARY']],
+  [L('Lainnya', 'Other'), ['INTEGER', 'NUMERIC', 'REAL', 'BOOL', 'SERIAL', 'INET4', 'INET6', 'GEOMETRY', 'POINT', 'LINESTRING', 'POLYGON', 'MULTIPOINT', 'MULTILINESTRING', 'MULTIPOLYGON', 'GEOMETRYCOLLECTION']],
 ];
 const LEN_DEFAULT = { VARCHAR: '255', CHAR: '10', VARBINARY: '255', BINARY: '16', DECIMAL: '12,2', NUMERIC: '12,2', ENUM: "'a','b'", SET: "'a','b'" };
 const LEN_HINT = { VARCHAR: '255', CHAR: '10', DECIMAL: '12,2', ENUM: "'a','b'", SET: "'a','b'", DATETIME: '0–6', TIMESTAMP: '0–6', TIME: '0–6' };
@@ -5218,14 +5283,18 @@ const isDirty = () => ds.obj ? (!ds.obj.ro && ds.obj.sql !== ds.obj.base) : (!!d
 
 async function dsConfirmDiscard() {
   if (!isDirty()) return true;
-  return dialog({ title: 'Buang perubahan?', body: `<p>Perubahan pada <b>${esc(ds.obj ? (ds.obj.original || 'objek baru') : ds.design.name)}</b> belum disimpan.</p>`, yes: 'Buang perubahan', no: 'Tetap di sini', danger: true });
+  return dialog({
+    title: L('Buang perubahan?', 'Discard changes?'),
+    body: `<p>${L(`Perubahan pada <b>${esc(ds.obj ? (ds.obj.original || 'objek baru') : ds.design.name)}</b> belum disimpan.`, `Unsaved changes to <b>${esc(ds.obj ? (ds.obj.original || 'new object') : ds.design.name)}</b> will be lost.`)}</p>`,
+    yes: L('Buang perubahan', 'Discard'), no: L('Tetap di sini', 'Stay here'), danger: true,
+  });
 }
 
 async function dsEnter() {
   const sel = $('ds-conn');
   if (!sel.value && conns.length === 1) { sel.value = conns[0].id; syncCombo(sel); }
   if (sel.value && sel.value !== ds.conn) await dsConnChanged();
-  else if (!sel.value) $('ds-dbs').innerHTML = `<div class="empty">${conns.length ? 'Pilih koneksi di atas.' : 'Belum ada koneksi. <a data-view-link="conn">Tambah →</a>'}</div>`;
+  else if (!sel.value) $('ds-dbs').innerHTML = `<div class="empty">${conns.length ? esc(L('Pilih koneksi di atas.', 'Select a connection above.')) : L('Belum ada koneksi. <a data-view-link="conn">Tambah →</a>', 'No connections yet. <a data-view-link="conn">Add →</a>')}</div>`;
 }
 
 $('ds-conn').addEventListener('change', async () => {
@@ -5238,7 +5307,7 @@ onConnRefresh(async (connId, dbName) => {
   dsRenderDbs();
   if (!ds.db || (dbName && dbName !== ds.db)) return;
   if (!(cache.dbs[connId] || []).includes(ds.db)) {
-    toast(`Database ${ds.db} sudah tidak ada di server.`, 'err');
+    toast(L(`Database ${ds.db} sudah tidak ada di server.`, `Database ${ds.db} no longer exists on the server.`), 'err');
     await dsConnChanged();
     return;
   }
@@ -5256,7 +5325,7 @@ async function dsConnChanged() {
   const mysql = !c || isMysqlFamily(c);
   const eng = connEngine(c);
   ds.tab = mysql ? 'cols' : 'data';
-  if ($('ds-ns-title')) $('ds-ns-title').textContent = eng === 'postgres' ? 'Schema' : 'Database';
+  if ($('ds-ns-title')) $('ds-ns-title').textContent = eng === 'postgres' ? tt('exp.schema', null, 'Schema') : tt('exp.db', null, 'Database');
   $('ds-new-db').hidden = !mysql;
   $$('#ds-kind [data-kind="FUNCTION"], #ds-kind [data-kind="PROCEDURE"]').forEach((b) => { b.hidden = !mysql; });
   if (!mysql && (ds.kind === 'FUNCTION' || ds.kind === 'PROCEDURE')) ds.kind = 'TABLE';
@@ -5264,7 +5333,7 @@ async function dsConnChanged() {
   dsEmptyEditor();
   renderEnvIndicators();
   if (!ds.conn) return;
-  $('ds-dbs').innerHTML = '<div class="empty">Memuat…</div>';
+  $('ds-dbs').innerHTML = `<div class="empty">${esc(L('Memuat…', 'Loading…'))}</div>`;
   try {
     [ds.meta] = await Promise.all([ds.metaCache[ds.conn] || api('designer_meta', { connId: ds.conn }), getDbs(ds.conn, true)]);
     ds.metaCache[ds.conn] = ds.meta;
@@ -5283,8 +5352,8 @@ function dsRenderDbs() {
   $('ds-dbs').innerHTML = dbs.length ? dbs.map((d) => `
     <div class="item ${d === ds.db ? 'active' : ''}" data-db="${esc(d)}">
       <span>🗄</span><div class="grow"><div class="t">${esc(d)}</div></div>
-      ${mysql ? `<button class="btn icon ghost act" data-drop-db="${esc(d)}" title="Hapus database">🗑</button>` : ''}
-    </div>`).join('') : '<div class="empty">Tidak ada database.</div>';
+      ${mysql ? `<button class="btn icon ghost act" data-drop-db="${esc(d)}" title="${esc(L('Hapus database', 'Drop database'))}">🗑</button>` : ''}
+    </div>`).join('') : `<div class="empty">${esc(L('Tidak ada database.', 'No databases.'))}</div>`;
 }
 $('ds-db-filter').addEventListener('input', dsRenderDbs);
 $('ds-db-filter').addEventListener('keydown', (e) => {
@@ -5331,7 +5400,7 @@ async function dsSelectDb(dbName, force = false) {
   dsRenderDbs();
   dsDbPane(false);
   $('ds-tables-head').hidden = false;
-  $('ds-tables').innerHTML = '<div class="empty">Memuat…</div>';
+  $('ds-tables').innerHTML = `<div class="empty">${esc(L('Memuat…', 'Loading…'))}</div>`;
   await Promise.all([getTables(ds.conn, dbName, force), getObjs(ds.conn, dbName, force)]);
   dsRenderTables();
 }
@@ -5345,10 +5414,10 @@ function dsRenderTables() {
   const all = (cache.tables[ds.conn + '|' + ds.db] || []).filter((t) => !qv || t.name.toLowerCase().includes(qv));
   const base = all.filter((t) => t.table_type === 'BASE TABLE'), views = all.filter((t) => t.table_type !== 'BASE TABLE');
   $('ds-tables').innerHTML = (base.length ? base.map((t) => `
-    <div class="item ${t.name === ds.table ? 'active' : ''}" data-table="${esc(t.name)}" title="${esc(t.engine)} · ~${fmt(t.rows_estimate)} baris · ${bytes(t.size_bytes)}">
+    <div class="item ${t.name === ds.table ? 'active' : ''}" data-table="${esc(t.name)}" title="${esc(t.engine)} · ~${fmt(t.rows_estimate)} ${esc(L('baris', 'rows'))} · ${bytes(t.size_bytes)}">
       <span>▦</span><div class="grow"><div class="t">${esc(t.name)}</div></div><span class="hint">${fmt(t.rows_estimate)}</span>
-    </div>`).join('') : `<div class="empty">Belum ada tabel.${mysql ? '<br>Klik <b>+ Tabel</b>.' : ''}</div>`) +
-    (views.length ? `<div class="hint pad">${views.length} view — lihat tab <a data-ds-kind="VIEW">View</a>.</div>` : '');
+    </div>`).join('') : `<div class="empty">${esc(L('Belum ada tabel.', 'No tables yet.'))}${mysql ? L('<br>Klik <b>+ Tabel</b>.', '<br>Click <b>+ Table</b>.') : ''}</div>`) +
+    (views.length ? `<div class="hint pad">${views.length} ${L('view — lihat tab', 'view(s) — see')} <a data-ds-kind="VIEW">View</a>.</div>` : '');
 }
 $('ds-table-filter').addEventListener('input', dsRenderTables);
 $('ds-tables').addEventListener('click', (e) => {
@@ -5374,7 +5443,7 @@ async function dsOpenTable(name, opts = {}) {
   if (!isMysqlFamily(c)) {
     if (name === ds.table && ds.roTable && !ds.obj && !opts.keepFilter) return;
     if (name !== ds.table && !(await dsConfirmDiscard())) return;
-    $('ds-editor').innerHTML = '<div class="card muted">Memuat struktur tabel…</div>';
+    $('ds-editor').innerHTML = `<div class="card muted">${esc(L('Memuat struktur tabel…', 'Loading table schema…'))}</div>`;
     const cols = await api('list_columns', { connId: ds.conn, dbName: ds.db, table: name });
     ds.obj = null; ds.design = null; ds.base = null;
     ds.table = name;
@@ -5390,7 +5459,7 @@ async function dsOpenTable(name, opts = {}) {
   }
   if (name === ds.table && ds.design && !ds.obj && !opts.keepFilter) return;
   if (name !== ds.table && !(await dsConfirmDiscard())) return;
-  $('ds-editor').innerHTML = '<div class="card muted">Memuat struktur tabel…</div>';
+  $('ds-editor').innerHTML = `<div class="card muted">${esc(L('Memuat struktur tabel…', 'Loading table schema…'))}</div>`;
   const design = await api('designer_load', { connId: ds.conn, dbName: ds.db, table: name });
   ds.obj = null; ds.roTable = null;
   ds.table = name; ds.design = design; ds.base = JSON.stringify(design); ds.dataOffset = 0;
@@ -5411,12 +5480,12 @@ async function dsRenderRoTable() {
       <div class="ds-toolbar">
         <b class="mono">${esc(t.name)}</b>
         ${engineBadge(c)}
-        <span class="badge" title="Edit struktur tabel via DB Designer saat ini khusus MariaDB/MySQL; edit data baris tersedia lewat SQL Query">STRUKTUR HANYA BACA</span>
+        <span class="badge" title="${esc(L('Edit struktur tabel via DB Designer saat ini khusus MariaDB/MySQL; edit data baris tersedia lewat SQL Query', 'Schema editing in DB Designer is currently for MariaDB/MySQL; edit rows via SQL Query'))}">${esc(L('STRUKTUR HANYA BACA', 'READ-ONLY SCHEMA'))}</span>
         <span class="spacer"></span>
-        <button class="btn ghost" id="ds-query" title="Buka SELECT tabel ini di SQL Query (bisa edit grid langsung)">⌨ Buka di SQL Query</button>
+        <button class="btn ghost" id="ds-query" title="${esc(L('Buka SELECT tabel ini di SQL Query (bisa edit grid langsung)', 'Open SELECT in SQL Query (live grid editing supported)'))}">${esc(L('⌨ Buka di SQL Query', '⌨ Open in SQL Query'))}</button>
       </div>
       <div class="tabs">
-        ${[['data', 'Data'], ['cols', 'Kolom', t.cols.length], ['ddl', 'DDL']]
+        ${[['data', 'Data'], ['cols', L('Kolom', 'Columns'), t.cols.length], ['ddl', 'DDL']]
           .map(([k, l, n]) => `<button class="tab ${ds.tab === k ? 'active' : ''}" data-tab="${k}">${l}${n != null ? `<span class="cnt">${n}</span>` : ''}</button>`).join('')}
       </div>
       <div id="ds-tab"></div>
@@ -5425,7 +5494,7 @@ async function dsRenderRoTable() {
   $$('.tab', $('ds-editor')).forEach((b) => b.onclick = () => { ds.tab = b.dataset.tab; dsRenderRoTable(); });
   if (ds.tab === 'cols') {
     $('ds-tab').innerHTML = `<div class="table-wrap"><table>
-      <thead><tr><th>#</th><th>Kolom</th><th>Tipe</th><th>Null</th><th>Kunci</th><th>Default</th><th>Keterangan</th></tr></thead>
+      <thead><tr><th>#</th><th>${esc(L('Kolom', 'Column'))}</th><th>${esc(L('Tipe', 'Type'))}</th><th>Null</th><th>${esc(L('Kunci', 'Key'))}</th><th>Default</th><th>${esc(L('Keterangan', 'Extra'))}</th></tr></thead>
       <tbody>${t.cols.map((col, idx) => `<tr>
         <td class="rn">${idx + 1}</td>
         <td class="mono"><b>${esc(col.name)}</b></td>
@@ -5437,12 +5506,12 @@ async function dsRenderRoTable() {
       </tr>`).join('')}</tbody>
     </table></div>`;
   } else if (ds.tab === 'ddl') {
-    $('ds-tab').innerHTML = '<div class="muted">Memuat…</div>';
+    $('ds-tab').innerHTML = `<div class="muted">${esc(L('Memuat…', 'Loading…'))}</div>`;
     try {
       const sql = await api('show_create', { connId: ds.conn, dbName: ds.db, table: t.name });
       if (ds.tab === 'ddl' && ds.roTable === t) {
-        $('ds-tab').innerHTML = `<div class="pre-wrap"><pre id="ds-ddl">${esc(sql)}</pre><button class="btn small copy" id="ds-copy">Salin</button></div>`;
-        $('ds-copy')?.addEventListener('click', () => copyText($('ds-ddl').textContent, 'SQL disalin.'));
+        $('ds-tab').innerHTML = `<div class="pre-wrap"><pre id="ds-ddl">${esc(sql)}</pre><button class="btn small copy" id="ds-copy">${esc(tt('common.copy', null, 'Salin'))}</button></div>`;
+        $('ds-copy')?.addEventListener('click', () => copyText($('ds-ddl').textContent, L('SQL disalin.', 'SQL copied.')));
       }
     } catch (e) { $('ds-tab').innerHTML = `<div class="callout err">${esc(e)}</div>`; }
   } else {
@@ -5453,8 +5522,8 @@ async function dsRenderRoTable() {
 function dsEmptyEditor() {
   const mysql = !ds.conn || isMysqlFamily(connById(ds.conn));
   $('ds-editor').innerHTML = `<div class="card empty-state"><div class="big-ico">▦</div>
-    <h2>${ds.db ? (mysql ? 'Pilih tabel di kiri, atau buat tabel baru' : 'Pilih tabel atau view di kiri') : 'Pilih database/schema di kiri'}</h2>
-    <p class="muted">${ds.db ? (mysql ? 'Klik <b>+ Tabel</b> untuk membuat tabel baru.' : 'Klik nama tabel untuk melihat data, kolom, dan DDL.') : (mysql ? 'Atau klik <b>+ Database</b> untuk membuat database baru.' : '')}</p></div>`;
+    <h2>${esc(ds.db ? (mysql ? L('Pilih tabel di kiri, atau buat tabel baru', 'Select a table on the left, or create a new table') : L('Pilih tabel atau view di kiri', 'Select a table or view on the left')) : L('Pilih database/schema di kiri', 'Select a database/schema on the left'))}</h2>
+    <p class="muted">${ds.db ? (mysql ? L('Klik <b>+ Tabel</b> untuk membuat tabel baru.', 'Click <b>+ Table</b> to create a new table.') : esc(L('Klik nama tabel untuk melihat data, kolom, dan DDL.', 'Click a table to inspect data, columns, and DDL.'))) : (mysql ? L('Atau klik <b>+ Database</b> untuk membuat database baru.', 'Or click <b>+ Database</b> to create a new database.') : '')}</p></div>`;
 }
 
 $('ds-new-table').onclick = async () => {
@@ -5477,23 +5546,23 @@ $('ds-new-table').onclick = async () => {
 };
 
 $('ds-new-db').onclick = async () => {
-  if (!ds.conn) return fail('Pilih koneksi dulu.');
+  if (!ds.conn) return fail(L('Pilih koneksi dulu.', 'Select a connection first.'));
   const colls = ds.meta?.collations || [];
   const pref = ['utf8mb4_unicode_ci', 'utf8mb4_general_ci'].find((c) => colls.some(([n]) => n === c)) || '';
   const ok = await dialog({
-    title: 'Database baru',
-    body: `<label>Nama database<input id="nd-name" placeholder="mis. my_database" autocomplete="off"></label>
-      <label>Collation <span class="hint">(utf8mb4_unicode_ci disarankan untuk Laravel)</span>
-        <select id="nd-coll" class="combo"><option value="">(default server)</option>${colls.map(([n, cs]) => `<option value="${esc(n)}" ${n === pref ? 'selected' : ''}>${esc(n)} — ${esc(cs)}</option>`).join('')}</select></label>`,
-    yes: 'Buat Database',
+    title: L('Database baru', 'New database'),
+    body: `<label>${esc(L('Nama database', 'Database name'))}<input id="nd-name" placeholder="${esc(tt('conn.default_db_ph', null, 'mis. my_database'))}" autocomplete="off"></label>
+      <label>Collation <span class="hint">${esc(L('(utf8mb4_unicode_ci disarankan untuk Laravel)', '(utf8mb4_unicode_ci recommended for Laravel)'))}</span>
+        <select id="nd-coll" class="combo"><option value="">${esc(L('(default server)', '(server default)'))}</option>${colls.map(([n, cs]) => `<option value="${esc(n)}" ${n === pref ? 'selected' : ''}>${esc(n)} — ${esc(cs)}</option>`).join('')}</select></label>`,
+    yes: L('Buat Database', 'Create Database'),
     onOpen: () => enhanceCombo($('nd-coll')),
   });
   if (!ok) return;
   const name = $('nd-name').value.trim();
-  if (!name) return fail('Nama database wajib diisi.');
+  if (!name) return fail(L('Nama database wajib diisi.', 'Database name is required.'));
   try {
     await api('create_database', { connId: ds.conn, name, collation: $('nd-coll').value });
-    toast(`Database ${name} dibuat.`, 'ok');
+    toast(L(`Database ${name} dibuat.`, `Database ${name} created.`), 'ok');
     await getDbs(ds.conn, true);
     delete cache.dbs[ds.conn];
     await getDbs(ds.conn, true);
@@ -5505,13 +5574,13 @@ $('ds-new-db').onclick = async () => {
 async function dsDropDb(name) {
   const tables = await getTables(ds.conn, name).catch(() => []);
   const ok = await dialog({
-    title: `Hapus database ${name}?`,
-    body: `<div class="callout err">⚠ Database <b>${esc(name)}</b> beserta <b>${fmt(tables.length)} tabel/view dan SELURUH datanya</b> akan dihapus permanen. Tidak bisa dibatalkan.</div>`,
-    typeWord: name, yes: 'Hapus Database', danger: true,
+    title: L(`Hapus database ${name}?`, `Drop database ${name}?`),
+    body: `<div class="callout err">${L(`⚠ Database <b>${esc(name)}</b> beserta <b>${fmt(tables.length)} tabel/view dan SELURUH datanya</b> akan dihapus permanen. Tidak bisa dibatalkan.`, `⚠ Database <b>${esc(name)}</b> along with <b>${fmt(tables.length)} tables/views and ALL its data</b> will be permanently deleted. This cannot be undone.`)}</div>`,
+    typeWord: name, yes: L('Hapus Database', 'Drop Database'), danger: true,
   });
   if (!ok) return;
   await api('drop_database', { connId: ds.conn, name, confirm: name });
-  toast(`Database ${name} dihapus.`, 'ok');
+  toast(L(`Database ${name} dihapus.`, `Database ${name} dropped.`), 'ok');
   if (ds.db === name) { ds.db = ''; ds.table = null; ds.design = null; ds.base = null; ds.obj = null; $('ds-tables').innerHTML = ''; $('ds-tables-head').hidden = true; dsDbPane(false); dsEmptyEditor(); }
   dropTableCache(ds.conn, name);
   await getDbs(ds.conn, true);
@@ -5527,24 +5596,24 @@ function dsRender() {
   $('ds-editor').innerHTML = `
     <div class="card">
       <div class="ds-toolbar">
-        <input class="name" id="ds-name" value="${esc(d.name)}" title="Nama tabel">
-        ${isNew ? '<span class="badge ok">BARU</span>' : `<span class="badge">${esc(d.engine)}</span>`}
+        <input class="name" id="ds-name" value="${esc(d.name)}" title="${esc(L('Nama tabel', 'Table name'))}">
+        ${isNew ? `<span class="badge ok">${esc(L('BARU', 'NEW'))}</span>` : `<span class="badge">${esc(d.engine)}</span>`}
         <span class="dirty-dot" id="ds-dirty"></span>
         <span class="spacer"></span>
-        <button class="btn" id="ds-revert" title="Kembalikan ke struktur di server">↺ Batalkan perubahan</button>
-        ${isNew ? '' : '<button class="btn ghost" id="ds-query" title="Buka SELECT tabel ini di SQL Query">⌨ Query</button><button class="btn danger ghost" id="ds-drop">Hapus tabel</button>'}
-        <button class="btn primary" id="ds-save">Simpan <kbd>⌘S</kbd></button>
+        <button class="btn" id="ds-revert" title="${esc(L('Kembalikan ke struktur di server', 'Revert to server schema'))}">${esc(L('↺ Batalkan perubahan', '↺ Discard changes'))}</button>
+        ${isNew ? '' : `<button class="btn ghost" id="ds-query" title="${esc(L('Buka SELECT tabel ini di SQL Query', 'Open SELECT in SQL Query'))}">⌨ Query</button><button class="btn danger ghost" id="ds-drop">${esc(L('Hapus tabel', 'Drop table'))}</button>`}
+        <button class="btn primary" id="ds-save">${esc(tt('common.save', null, 'Simpan'))} <kbd>⌘S</kbd></button>
       </div>
       <div class="tabs">
-        ${[['cols', 'Kolom', d.columns.length], ['idx', 'Index', nIdx], ['fk', 'Foreign Key', nFk], ['opt', 'Opsi'], ['ddl', 'DDL'], ['data', 'Data']]
+        ${[['cols', L('Kolom', 'Columns'), d.columns.length], ['idx', L('Index', 'Indexes'), nIdx], ['fk', 'Foreign Key', nFk], ['opt', L('Opsi', 'Options')], ['ddl', 'DDL'], ['data', 'Data']]
           .map(([k, l, n]) => `<button class="tab ${ds.tab === k ? 'active' : ''}" data-tab="${k}" ${isNew && k === 'data' ? 'disabled' : ''}>${l}${n != null ? `<span class="cnt">${n}</span>` : ''}</button>`).join('')}
       </div>
       <div id="ds-tab"></div>
     </div>`;
   $('ds-name').addEventListener('input', (e) => { d.name = e.target.value; dsDirty(); });
   $('ds-revert').onclick = async () => {
-    if (!isDirty()) return toast('Tidak ada perubahan.');
-    if (!(await dialog({ title: 'Batalkan semua perubahan?', body: '<p>Desain dikembalikan seperti di server (atau draf dihapus bila tabel baru).</p>', yes: 'Batalkan perubahan', danger: true }))) return;
+    if (!isDirty()) return toast(L('Tidak ada perubahan.', 'No changes.'));
+    if (!(await dialog({ title: L('Batalkan semua perubahan?', 'Discard all changes?'), body: `<p>${esc(L('Desain dikembalikan seperti di server (atau draf dihapus bila tabel baru).', 'Design reverts to server state (or draft discarded for new table).'))}</p>`, yes: L('Batalkan perubahan', 'Discard changes'), danger: true }))) return;
     if (isNew) { ds.design = null; ds.base = null; dsEmptyEditor(); return; }
     ds.design = JSON.parse(ds.base); dsRender();
   };
@@ -5562,14 +5631,15 @@ function dsDirty() {
   const el = $('ds-dirty');
   if (!el) return;
   const cur = ds.obj || ds.design;
-  el.textContent = cur && isDirty() ? (cur.original ? '● belum disimpan' : '● draf belum dibuat') : '';
+  el.textContent = cur && isDirty() ? (cur.original ? L('● belum disimpan', '● unsaved') : L('● draf belum dibuat', '● new draft')) : '';
 }
 
 /* ---------- Tab Kolom ---------- */
 function typeOptions(cur) {
-  const known = new Set(TYPE_GROUPS.flatMap(([, t]) => t));
+  const groups = getTypeGroups();
+  const known = new Set(groups.flatMap(([, t]) => t));
   const extra = cur && !known.has(cur) ? `<option selected>${esc(cur)}</option>` : '';
-  return extra + TYPE_GROUPS.map(([g, ts]) => `<optgroup label="${g}">${ts.map((t) => `<option ${t === cur ? 'selected' : ''}>${t}</option>`).join('')}</optgroup>`).join('');
+  return extra + groups.map(([g, ts]) => `<optgroup label="${esc(g)}">${ts.map((t) => `<option ${t === cur ? 'selected' : ''}>${t}</option>`).join('')}</optgroup>`).join('');
 }
 const pkCols = () => ds.design.indexes.find((i) => i.kind === 'PRIMARY')?.columns.map((c) => c.replace(/\(\d+\)$/, '')) || [];
 function baseCol(c) {
@@ -5582,43 +5652,43 @@ function dsRenderCols() {
   const pk = pkCols();
   $('ds-tab').innerHTML = `
     <div class="actions tight" style="margin-bottom:10px">
-      <button class="btn small primary" id="ds-add-col">+ Kolom</button>
+      <button class="btn small primary" id="ds-add-col">${esc(L('+ Kolom', '+ Column'))}</button>
       <button class="btn small" id="ds-add-ts" title="created_at & updated_at (TIMESTAMP NULL)">+ timestamps (Laravel)</button>
       <button class="btn small" id="ds-add-sd" title="deleted_at (TIMESTAMP NULL)">+ soft delete</button>
     </div>
     <div class="table-wrap">
     <table class="grid-edit">
-      <thead><tr><th></th><th>Nama</th><th>Tipe</th><th>Panjang / Nilai</th><th title="Unsigned (angka tanpa minus)">Unsigned</th><th title="Boleh NULL (kosong)">Null</th><th>Default</th><th title="Auto increment">AI</th><th title="Primary key">PK</th><th>Komentar</th><th></th></tr></thead>
+      <thead><tr><th></th><th>${esc(L('Nama', 'Name'))}</th><th>${esc(L('Tipe', 'Type'))}</th><th>${esc(L('Panjang / Nilai', 'Length / Values'))}</th><th title="${esc(L('Unsigned (angka tanpa minus)', 'Unsigned (non-negative integers)'))}">Unsigned</th><th title="${esc(L('Boleh NULL (kosong)', 'Allow NULL'))}">Null</th><th>Default</th><th title="Auto increment">AI</th><th title="Primary key">PK</th><th>${esc(L('Komentar', 'Comment'))}</th><th></th></tr></thead>
       <tbody id="ds-cols">${d.columns.map((c, i) => {
         const b = baseCol(c);
         const cls = c.generated ? 'locked' : !c.original ? 'new' : b && JSON.stringify(b) !== JSON.stringify(c) ? 'changed' : '';
         const t = (c.data_type || '').toUpperCase();
         const dis = c.generated ? 'disabled' : '';
         return `<tr data-i="${i}" class="${cls}">
-          <td><div class="move"><button data-a="up" title="Naik" ${dis}>▲</button><button data-a="down" title="Turun" ${dis}>▼</button></div></td>
-          <td><input class="nm" data-f="name" value="${esc(c.name)}" placeholder="nama_kolom" ${dis}>${c.generated ? '<div><span class="badge">GENERATED</span></div>' : ''}</td>
+          <td><div class="move"><button data-a="up" title="${esc(L('Naik', 'Move up'))}" ${dis}>▲</button><button data-a="down" title="${esc(L('Turun', 'Move down'))}" ${dis}>▼</button></div></td>
+          <td><input class="nm" data-f="name" value="${esc(c.name)}" placeholder="${esc(L('nama_kolom', 'column_name'))}" ${dis}>${c.generated ? '<div><span class="badge">GENERATED</span></div>' : ''}</td>
           <td><select data-f="data_type" ${dis}>${typeOptions(t)}</select></td>
           <td><input class="len" data-f="length" value="${esc(c.length)}" placeholder="${esc(LEN_HINT[t] || '')}" ${dis}></td>
           <td class="c"><input type="checkbox" data-f="unsigned" ${c.unsigned ? 'checked' : ''} ${NUMERIC.includes(t) ? dis : 'disabled'}></td>
-          <td class="c"><input type="checkbox" data-f="nullable" ${c.nullable ? 'checked' : ''} ${pk.includes(c.name) ? 'disabled title="Kolom primary key tidak boleh NULL"' : dis}></td>
+          <td class="c"><input type="checkbox" data-f="nullable" ${c.nullable ? 'checked' : ''} ${pk.includes(c.name) ? `disabled title="${esc(L('Kolom primary key tidak boleh NULL', 'Primary key columns cannot be NULL'))}"` : dis}></td>
           <td><div class="def-cell">
             <select data-f="default_kind" ${dis}>
-              <option value="none" ${c.default_kind === 'none' ? 'selected' : ''}>Tidak ada</option>
+              <option value="none" ${c.default_kind === 'none' ? 'selected' : ''}>${esc(L('Tidak ada', 'None'))}</option>
               <option value="null" ${c.default_kind === 'null' ? 'selected' : ''} ${c.nullable ? '' : 'disabled'}>NULL</option>
-              <option value="value" ${c.default_kind === 'value' ? 'selected' : ''}>Nilai</option>
-              <option value="expr" ${c.default_kind === 'expr' ? 'selected' : ''}>Ekspresi</option>
+              <option value="value" ${c.default_kind === 'value' ? 'selected' : ''}>${esc(L('Nilai', 'Value'))}</option>
+              <option value="expr" ${c.default_kind === 'expr' ? 'selected' : ''}>${esc(L('Ekspresi', 'Expression'))}</option>
             </select>
-            ${c.default_kind === 'value' || c.default_kind === 'expr' ? `<input data-f="default_value" value="${esc(c.default_value)}" placeholder="${c.default_kind === 'expr' ? 'CURRENT_TIMESTAMP' : 'nilai'}" ${dis}>` : ''}
+            ${c.default_kind === 'value' || c.default_kind === 'expr' ? `<input data-f="default_value" value="${esc(c.default_value)}" placeholder="${c.default_kind === 'expr' ? 'CURRENT_TIMESTAMP' : esc(L('nilai', 'value'))}" ${dis}>` : ''}
             ${DATETIME.includes(t) ? `<label class="check small" title="ON UPDATE CURRENT_TIMESTAMP"><input type="checkbox" data-f="on_update" ${c.on_update ? 'checked' : ''} ${dis}>on update</label>` : ''}
           </div></td>
           <td class="c"><input type="checkbox" data-f="auto_increment" ${c.auto_increment ? 'checked' : ''} ${NUMERIC.includes(t) && !['DECIMAL', 'NUMERIC', 'FLOAT', 'DOUBLE', 'REAL'].includes(t) ? dis : 'disabled'}></td>
           <td class="c"><input type="checkbox" data-f="pk" ${pk.includes(c.name) ? 'checked' : ''} ${dis}></td>
           <td><input data-f="comment" value="${esc(c.comment)}" placeholder="—" ${dis}></td>
-          <td><button class="btn icon ghost danger" data-a="del" title="Hapus kolom">✕</button></td>
+          <td><button class="btn icon ghost danger" data-a="del" title="${esc(L('Hapus kolom', 'Delete column'))}">✕</button></td>
         </tr>`;
       }).join('')}</tbody>
     </table></div>
-    <div class="legend"><span class="l-new">kolom baru</span><span class="l-chg">kolom diubah</span><span>Perubahan baru berlaku setelah <b>Simpan</b>.</span></div>`;
+    <div class="legend"><span class="l-new">${esc(L('kolom baru', 'new column'))}</span><span class="l-chg">${esc(L('kolom diubah', 'modified column'))}</span><span>${L('Perubahan baru berlaku setelah <b>Simpan</b>.', 'Changes apply only after clicking <b>Save</b>.')}</span></div>`;
   $('ds-add-col').onclick = () => {
     const n = d.columns.length + 1;
     let name = `kolom_${n}`;
@@ -5630,10 +5700,10 @@ function dsRenderCols() {
   $('ds-add-ts').onclick = () => {
     let added = 0;
     for (const nm of ['created_at', 'updated_at']) if (!d.columns.some((c) => c.name === nm)) { d.columns.push(newCol({ name: nm, data_type: 'TIMESTAMP', length: '' })); added++; }
-    added ? dsRender() : toast('created_at & updated_at sudah ada.');
+    added ? dsRender() : toast(L('created_at & updated_at sudah ada.', 'created_at & updated_at already exist.'));
   };
   $('ds-add-sd').onclick = () => {
-    if (d.columns.some((c) => c.name === 'deleted_at')) return toast('deleted_at sudah ada.');
+    if (d.columns.some((c) => c.name === 'deleted_at')) return toast(L('deleted_at sudah ada.', 'deleted_at already exists.'));
     d.columns.push(newCol({ name: 'deleted_at', data_type: 'TIMESTAMP', length: '' }));
     dsRender();
   };
@@ -5683,13 +5753,13 @@ function dsRenderCols() {
     else if (a === 'down' && i < d.columns.length - 1) [d.columns[i + 1], d.columns[i]] = [d.columns[i], d.columns[i + 1]];
     else if (a === 'del') {
       const c = d.columns[i];
-      if (d.columns.length === 1) return toast('Tabel butuh minimal 1 kolom.', 'err');
+      if (d.columns.length === 1) return toast(L('Tabel butuh minimal 1 kolom.', 'Table requires at least 1 column.'), 'err');
       d.columns.splice(i, 1);
       const before = d.indexes.length + d.fks.length;
       d.indexes.forEach((x) => (x.columns = x.columns.filter((n) => n.replace(/\(\d+\)$/, '') !== c.name)));
       d.indexes = d.indexes.filter((x) => x.columns.length);
       d.fks = d.fks.filter((fk) => !fk.columns.includes(c.name));
-      if (c.original) toast(`Kolom ${c.name} akan dihapus saat disimpan${before !== d.indexes.length + d.fks.length ? ' (index/FK terkait ikut dilepas)' : ''}.`);
+      if (c.original) toast(L(`Kolom ${c.name} akan dihapus saat disimpan${before !== d.indexes.length + d.fks.length ? ' (index/FK terkait ikut dilepas)' : ''}.`, `Column ${c.name} will be dropped on save${before !== d.indexes.length + d.fks.length ? ' (related index/FK removed)' : ''}.`));
     } else return;
     dsRender();
   });
@@ -5716,23 +5786,23 @@ function dsSetPk(col, on) {
 
 /* ---------- Tab Index ---------- */
 function colChips(list, owner, key) {
-  return `<div class="chips">${list.map((c, j) => `<span class="chip"><span class="ord">${j + 1}.</span>${esc(c)}<button data-rm="${key}" data-o="${owner}" data-j="${j}" title="Hapus">✕</button></span>`).join('')}
-    <select data-add="${key}" data-o="${owner}" style="max-width:150px"><option value="">+ kolom</option>${ds.design.columns.filter((c) => !list.some((x) => x.replace(/\(\d+\)$/, '') === c.name)).map((c) => `<option>${esc(c.name)}</option>`).join('')}</select></div>`;
+  return `<div class="chips">${list.map((c, j) => `<span class="chip"><span class="ord">${j + 1}.</span>${esc(c)}<button data-rm="${key}" data-o="${owner}" data-j="${j}" title="${esc(tt('common.delete', null, 'Hapus'))}">✕</button></span>`).join('')}
+    <select data-add="${key}" data-o="${owner}" style="max-width:150px"><option value="">${esc(L('+ kolom', '+ column'))}</option>${ds.design.columns.filter((c) => !list.some((x) => x.replace(/\(\d+\)$/, '') === c.name)).map((c) => `<option>${esc(c.name)}</option>`).join('')}</select></div>`;
 }
 
 function dsRenderIdx() {
   const d = ds.design;
   $('ds-tab').innerHTML = `
     <div class="actions tight" style="margin-bottom:10px"><button class="btn small primary" id="ds-add-idx">+ Index</button>
-      <span class="hint">Index mempercepat pencarian. UNIQUE menolak nilai kembar. Prefix panjang (mis. <code>nama(20)</code>) dipertahankan dari server.</span></div>
+      <span class="hint">${L('Index mempercepat pencarian. UNIQUE menolak nilai kembar. Prefix panjang (mis. <code>nama(20)</code>) dipertahankan dari server.', 'Indexes speed up lookups. UNIQUE rejects duplicates. Prefix lengths (e.g. <code>name(20)</code>) from server are preserved.')}</span></div>
     <div class="table-wrap"><table class="grid-edit">
-      <thead><tr><th>Nama</th><th>Jenis</th><th>Kolom (berurutan)</th><th></th></tr></thead>
+      <thead><tr><th>${esc(L('Nama', 'Name'))}</th><th>${esc(L('Jenis', 'Type'))}</th><th>${esc(L('Kolom (berurutan)', 'Columns (ordered)'))}</th><th></th></tr></thead>
       <tbody id="ds-idx">${d.indexes.map((x, i) => `<tr data-i="${i}" class="${x.original ? '' : 'new'}">
         <td><input class="nm" data-f="name" value="${esc(x.name)}" ${x.kind === 'PRIMARY' ? 'disabled' : ''}></td>
         <td><select data-f="kind">${['PRIMARY', 'UNIQUE', 'INDEX', 'FULLTEXT', 'SPATIAL'].map((k) => `<option ${k === x.kind ? 'selected' : ''} ${k === 'PRIMARY' && x.kind !== 'PRIMARY' && d.indexes.some((y) => y.kind === 'PRIMARY') ? 'disabled' : ''}>${k}</option>`).join('')}</select></td>
         <td>${colChips(x.columns, i, 'idx')}</td>
-        <td><button class="btn icon ghost danger" data-del="${i}" title="Hapus index">✕</button></td>
-      </tr>`).join('') || '<tr><td colspan="4" class="muted">Belum ada index.</td></tr>'}</tbody>
+        <td><button class="btn icon ghost danger" data-del="${i}" title="${esc(L('Hapus index', 'Delete index'))}">✕</button></td>
+      </tr>`).join('') || `<tr><td colspan="4" class="muted">${esc(L('Belum ada index.', 'No indexes yet.'))}</td></tr>`}</tbody>
     </table></div>`;
   enhanceNames($('ds-idx'), 'select[data-add]', 150);
   $('ds-add-idx').onclick = () => {
@@ -5776,19 +5846,19 @@ async function dsRenderFk() {
   if (ds.tab !== 'fk') return;
   $('ds-tab').innerHTML = `
     <div class="actions tight" style="margin-bottom:10px"><button class="btn small primary" id="ds-add-fk">+ Foreign Key</button>
-      <span class="hint">Menjaga relasi antar tabel. Saat disimpan, server memeriksa seluruh data; gagal bila ada baris yatim (data tidak diubah).</span></div>
+      <span class="hint">${esc(L('Menjaga relasi antar tabel. Saat disimpan, server memeriksa seluruh data; gagal bila ada baris yatim (data tidak diubah).', 'Enforces table relationships. Server validates existing rows on save; fails cleanly if orphan rows exist.'))}</span></div>
     <div class="table-wrap"><table class="grid-edit">
-      <thead><tr><th>Nama</th><th>Kolom</th><th>Tabel referensi</th><th>Kolom referensi</th><th>ON DELETE</th><th>ON UPDATE</th><th></th></tr></thead>
+      <thead><tr><th>${esc(L('Nama', 'Name'))}</th><th>${esc(L('Kolom', 'Columns'))}</th><th>${esc(L('Tabel referensi', 'Reference table'))}</th><th>${esc(L('Kolom referensi', 'Reference columns'))}</th><th>ON DELETE</th><th>ON UPDATE</th><th></th></tr></thead>
       <tbody id="ds-fk">${d.fks.map((f, i) => `<tr data-i="${i}" class="${f.original ? '' : 'new'}">
         <td><input class="nm" data-f="name" value="${esc(f.name)}"></td>
         <td>${colChips(f.columns, i, 'fkc')}</td>
-        <td><select data-f="ref_table"><option value="">— pilih —</option>${[...new Set([...tables, f.ref_table].filter(Boolean))].map((t) => `<option ${t === f.ref_table ? 'selected' : ''}>${esc(t)}</option>`).join('')}</select></td>
+        <td><select data-f="ref_table"><option value="">${esc(L('— pilih —', '— choose —'))}</option>${[...new Set([...tables, f.ref_table].filter(Boolean))].map((t) => `<option ${t === f.ref_table ? 'selected' : ''}>${esc(t)}</option>`).join('')}</select></td>
         <td><div class="chips">${f.ref_columns.map((c, j) => `<span class="chip"><span class="ord">${j + 1}.</span>${esc(c)}<button data-rmref="${i}" data-j="${j}">✕</button></span>`).join('')}
-          <select data-addref="${i}" style="max-width:150px"><option value="">+ kolom</option>${refs[i].map((c) => `<option>${esc(c)}</option>`).join('')}</select></div></td>
+          <select data-addref="${i}" style="max-width:150px"><option value="">${esc(L('+ kolom', '+ column'))}</option>${refs[i].map((c) => `<option>${esc(c)}</option>`).join('')}</select></div></td>
         <td><select data-f="on_delete">${rules.map((r) => `<option ${r === (f.on_delete || 'RESTRICT') ? 'selected' : ''}>${r}</option>`).join('')}</select></td>
         <td><select data-f="on_update">${rules.map((r) => `<option ${r === (f.on_update || 'RESTRICT') ? 'selected' : ''}>${r}</option>`).join('')}</select></td>
         <td><button class="btn icon ghost danger" data-del="${i}">✕</button></td>
-      </tr>`).join('') || '<tr><td colspan="7" class="muted">Belum ada foreign key.</td></tr>'}</tbody>
+      </tr>`).join('') || `<tr><td colspan="7" class="muted">${esc(L('Belum ada foreign key.', 'No foreign keys yet.'))}</td></tr>`}</tbody>
     </table></div>`;
   enhanceNames($('ds-fk'), 'select[data-add], select[data-addref]', 150);
   enhanceNames($('ds-fk'), 'select[data-f="ref_table"]');
@@ -5825,9 +5895,9 @@ function dsRenderOpt() {
   const engines = [...new Set([...m.engines.map(([e]) => e), d.engine].filter(Boolean))];
   $('ds-tab').innerHTML = `
     <div class="grid3">
-      <label>Engine <span class="hint">InnoDB disarankan</span><select id="ds-engine">${engines.map((e) => `<option ${e === d.engine ? 'selected' : ''}>${esc(e)}</option>`).join('')}</select></label>
-      <label>Collation default <span class="hint">untuk kolom teks baru</span><select id="ds-coll" class="combo"><option value="">(ikut default database)</option>${m.collations.map(([n, cs]) => `<option value="${esc(n)}" ${n === d.collation ? 'selected' : ''}>${esc(n)} — ${esc(cs)}</option>`).join('')}</select></label>
-      <label>Komentar tabel<input id="ds-comment" value="${esc(d.comment)}" placeholder="keterangan tabel"></label>
+      <label>Engine <span class="hint">${esc(L('InnoDB disarankan', 'InnoDB recommended'))}</span><select id="ds-engine">${engines.map((e) => `<option ${e === d.engine ? 'selected' : ''}>${esc(e)}</option>`).join('')}</select></label>
+      <label>${esc(L('Collation default', 'Default collation'))} <span class="hint">${esc(L('untuk kolom teks baru', 'for new text columns'))}</span><select id="ds-coll" class="combo"><option value="">${esc(L('(ikut default database)', '(database default)'))}</option>${m.collations.map(([n, cs]) => `<option value="${esc(n)}" ${n === d.collation ? 'selected' : ''}>${esc(n)} — ${esc(cs)}</option>`).join('')}</select></label>
+      <label>${esc(L('Komentar tabel', 'Table comment'))}<input id="ds-comment" value="${esc(d.comment)}" placeholder="${esc(L('keterangan tabel', 'table notes'))}"></label>
     </div>
     ${ds.meta ? `<p class="hint">Server: ${esc(ds.meta.server.version)}</p>` : ''}`;
   enhanceCombo($('ds-coll'));
@@ -5839,26 +5909,26 @@ function dsRenderOpt() {
 /* ---------- Tab DDL & Data ---------- */
 async function dsRenderDdl() {
   const d = ds.design;
-  $('ds-tab').innerHTML = '<div class="muted">Memuat…</div>';
+  $('ds-tab').innerHTML = `<div class="muted">${esc(L('Memuat…', 'Loading…'))}</div>`;
   let html;
   try {
     if (d.original && !isDirty()) {
       const sql = await api('show_create', { connId: ds.conn, dbName: ds.db, table: d.original });
-      html = `<p class="hint">Struktur saat ini di server (<code>SHOW CREATE TABLE</code>):</p><div class="pre-wrap"><pre id="ds-ddl">${esc(sql)}</pre><button class="btn small copy" id="ds-copy">Salin</button></div>`;
+      html = `<p class="hint">${L('Struktur saat ini di server (<code>SHOW CREATE TABLE</code>):', 'Current schema on server (<code>SHOW CREATE TABLE</code>):')}</p><div class="pre-wrap"><pre id="ds-ddl">${esc(sql)}</pre><button class="btn small copy" id="ds-copy">${esc(tt('common.copy', null, 'Salin'))}</button></div>`;
     } else {
       const p = await api('designer_plan', { connId: ds.conn, dbName: ds.db, design: d });
-      html = `<p class="hint">${d.original ? 'SQL yang akan dijalankan untuk perubahan saat ini:' : 'SQL untuk membuat tabel ini:'}</p>
-        <div class="pre-wrap"><pre id="ds-ddl">${esc(p.statements.join(';\n\n') + (p.statements.length ? ';' : '-- tidak ada perubahan'))}</pre><button class="btn small copy" id="ds-copy">Salin</button></div>`;
+      html = `<p class="hint">${esc(d.original ? L('SQL yang akan dijalankan untuk perubahan saat ini:', 'SQL to execute for current changes:') : L('SQL untuk membuat tabel ini:', 'SQL to create this table:'))}</p>
+        <div class="pre-wrap"><pre id="ds-ddl">${esc(p.statements.join(';\n\n') + (p.statements.length ? ';' : L('-- tidak ada perubahan', '-- no changes')))}</pre><button class="btn small copy" id="ds-copy">${esc(tt('common.copy', null, 'Salin'))}</button></div>`;
     }
   } catch (e) { html = `<div class="callout err">${esc(e)}</div>`; }
   if (ds.tab !== 'ddl') return;
   $('ds-tab').innerHTML = html;
-  $('ds-copy')?.addEventListener('click', () => navigator.clipboard.writeText($('ds-ddl').textContent).then(() => toast('SQL disalin.'), () => fail('Gagal menyalin.')));
+  $('ds-copy')?.addEventListener('click', () => navigator.clipboard.writeText($('ds-ddl').textContent).then(() => toast(L('SQL disalin.', 'SQL copied.')), () => fail(L('Gagal menyalin.', 'Copy failed.'))));
 }
 
 async function dsRenderData() {
   const d = ds.design;
-  if (!d.original) { $('ds-tab').innerHTML = '<div class="muted">Simpan tabel dulu untuk melihat data.</div>'; return; }
+  if (!d.original) { $('ds-tab').innerHTML = `<div class="muted">${esc(L('Simpan tabel dulu untuk melihat data.', 'Save the table first to view rows.'))}</div>`; return; }
   return dataView('ds-tab', d.original, () => ds.tab === 'data', dsRenderData);
 }
 
@@ -5892,7 +5962,7 @@ function attachColResize(tableEl) {
     if (th.querySelector('.col-resizer')) return;
     const h = document.createElement('span');
     h.className = 'col-resizer';
-    h.title = 'Seret untuk mengubah lebar kolom';
+    h.title = L('Seret untuk mengubah lebar kolom', 'Drag to resize column width');
     th.appendChild(h);
     h.addEventListener('mousedown', (e) => {
       e.preventDefault();
@@ -5922,18 +5992,18 @@ function attachColResize(tableEl) {
 async function pickSaveTabularPath(fileFmt, baseName) {
   const dir = await api('default_export_dir').catch(() => '');
   const clean = (baseName || 'data').replace(/[^\w.-]/g, '_');
-  const def = `${dir ? dir.replace(/\/$/, '') + '/' : ''}${clean}_${dumpStamp()}.${fileFmt}`;
+  const def = joinPath(dir, `${clean}_${dumpStamp()}.${fileFmt}`);
   const filters = fileFmt === 'xlsx' ? [{ name: 'Excel (.xlsx)', extensions: ['xlsx'] }] : [{ name: 'CSV (.csv)', extensions: ['csv'] }];
-  const picked = await nativeFileDialog('save', { title: `Simpan sebagai ${fileFmt.toUpperCase()}`, defaultPath: def, filters });
+  const picked = await nativeFileDialog('save', { title: L(`Simpan sebagai ${fileFmt.toUpperCase()}`, `Save as ${fileFmt.toUpperCase()}`), defaultPath: def, filters });
   if (picked) return picked;
   const ok = await dialog({
-    title: `Simpan sebagai ${fileFmt.toUpperCase()}`,
+    title: L(`Simpan sebagai ${fileFmt.toUpperCase()}`, `Save as ${fileFmt.toUpperCase()}`),
     body: trPathField('txp-path', def),
-    yes: 'Simpan',
+    yes: tt('common.save', null, 'Simpan'),
   });
   if (!ok) return null;
   const p = $('txp-path').value.trim();
-  if (!p) throw 'Path file wajib diisi.';
+  if (!p) throw L('Path file wajib diisi.', 'File path is required.');
   return p;
 }
 
@@ -5942,13 +6012,13 @@ async function exportRowsViaDialog(fileFmt, columns, rows, baseName) {
   if (!path) return;
   let r;
   try {
-    r = await api('export_rows_tabular', { spec: { path, format: fileFmt, sheet_name: baseName || 'Hasil', delimiter: ',', bom: true, columns, rows, overwrite: false } });
+    r = await api('export_rows_tabular', { spec: { path, format: fileFmt, sheet_name: baseName || L('Hasil', 'Results'), delimiter: ',', bom: true, columns, rows, overwrite: false } });
   } catch (e) {
     if (!/sudah ada/.test(String(e))) throw e;
-    if (!(await dialog({ title: 'Timpa file?', body: `<p>${esc(String(e))} Timpa file tersebut?</p>`, yes: 'Timpa', danger: true }))) return;
-    r = await api('export_rows_tabular', { spec: { path, format: fileFmt, sheet_name: baseName || 'Hasil', delimiter: ',', bom: true, columns, rows, overwrite: true } });
+    if (!(await dialog({ title: L('Timpa file?', 'Overwrite file?'), body: `<p>${esc(String(e))} ${esc(L('Timpa file tersebut?', 'Overwrite that file?'))}</p>`, yes: L('Timpa', 'Overwrite'), danger: true }))) return;
+    r = await api('export_rows_tabular', { spec: { path, format: fileFmt, sheet_name: baseName || L('Hasil', 'Results'), delimiter: ',', bom: true, columns, rows, overwrite: true } });
   }
-  toast(`${fmt(r.rows)} baris diekspor ke ${r.path} (${bytes(r.bytes)}).`, 'ok');
+  toast(L(`${fmt(r.rows)} baris diekspor ke ${r.path} (${bytes(r.bytes)}).`, `Exported ${fmt(r.rows)} row(s) to ${r.path} (${bytes(r.bytes)}).`), 'ok');
 }
 
 async function exportTableViaDialog(fileFmt, connId, dbName, table, opts = {}) {
@@ -5969,13 +6039,13 @@ async function exportTableViaDialog(fileFmt, connId, dbName, table, opts = {}) {
   } catch (e) {
     if (!/sudah ada/.test(String(e))) throw e;
     hideProgress();
-    if (!(await dialog({ title: 'Timpa file?', body: `<p>${esc(String(e))} Timpa file tersebut?</p>`, yes: 'Timpa', danger: true }))) return;
+    if (!(await dialog({ title: L('Timpa file?', 'Overwrite file?'), body: `<p>${esc(String(e))} ${esc(L('Timpa file tersebut?', 'Overwrite that file?'))}</p>`, yes: L('Timpa', 'Overwrite'), danger: true }))) return;
     showProgress(`Export ${fileFmt.toUpperCase()}…`, `${dbName}.${table}`);
     r = await api('export_table_tabular', { spec: { ...spec, overwrite: true } });
   } finally {
     hideProgress();
   }
-  toast(`${fmt(r.rows)} baris (${fmt(r.columns)} kolom) diekspor ke ${r.path} (${bytes(r.bytes)}).`, 'ok');
+  toast(L(`${fmt(r.rows)} baris (${fmt(r.columns)} kolom) diekspor ke ${r.path} (${bytes(r.bytes)}).`, `Exported ${fmt(r.rows)} row(s) (${fmt(r.columns)} columns) to ${r.path} (${bytes(r.bytes)}).`), 'ok');
 }
 
 /* ------------------------------------------------------------- Value Viewer / JSON Inspector */
@@ -6128,7 +6198,7 @@ $('val-apply')?.addEventListener('click', () => {
 
 async function dataView(targetId, table, stillHere, rerender) {
   const limit = ls.get('data.limit', 100);
-  $(targetId).innerHTML = '<div class="muted">Memuat data…</div>';
+  $(targetId).innerHTML = `<div class="muted">${esc(L('Memuat data…', 'Loading rows…'))}</div>`;
   let page;
   try {
     page = await api('table_data', {
@@ -6144,50 +6214,50 @@ async function dataView(targetId, table, stillHere, rerender) {
   const from = page.rows.length ? page.offset + 1 : 0, to = page.offset + page.rows.length;
   const hasFilter = !!(ds.dataFilterVal || ds.dataFilterOp === 'is_null' || ds.dataFilterOp === 'not_null');
   const fops = [
-    ['contains', 'mengandung'],
-    ['starts', 'diawali'],
-    ['eq', 'sama dengan (=)'],
-    ['neq', 'tidak sama (!=)'],
-    ['gt', 'lebih dari (>)'],
-    ['lt', 'kurang dari (<)'],
+    ['contains', L('mengandung', 'contains')],
+    ['starts', L('diawali', 'starts with')],
+    ['eq', L('sama dengan (=)', 'equals (=)')],
+    ['neq', L('tidak sama (!=)', 'not equal (!=)')],
+    ['gt', L('lebih dari (>)', 'greater than (>)')],
+    ['lt', L('kurang dari (<)', 'less than (<)')],
     ['is_null', 'IS NULL'],
     ['not_null', 'IS NOT NULL'],
   ];
   const needVal = ds.dataFilterOp !== 'is_null' && ds.dataFilterOp !== 'not_null';
   $(targetId).innerHTML = `
     <div class="data-filter-bar">
-      <select id="ds-fcol" title="Kolom filter">
-        <option value="">Semua kolom</option>
+      <select id="ds-fcol" title="${esc(L('Kolom filter', 'Filter column'))}">
+        <option value="">${esc(L('Semua kolom', 'All columns'))}</option>
         ${page.columns.map((c) => `<option value="${esc(c)}" ${c === ds.dataFilterCol ? 'selected' : ''}>${esc(c)}</option>`).join('')}
       </select>
-      <select id="ds-fop" title="Operator filter">
+      <select id="ds-fop" title="${esc(L('Operator filter', 'Filter operator'))}">
         ${fops.map(([k, l]) => `<option value="${k}" ${k === ds.dataFilterOp ? 'selected' : ''}>${l}</option>`).join('')}
       </select>
-      <input id="ds-fval" value="${esc(ds.dataFilterVal)}" placeholder="Nilai filter…" ${needVal ? '' : 'hidden'}>
-      <button class="btn small primary" type="button" id="ds-fapply">Terapkan</button>
+      <input id="ds-fval" value="${esc(ds.dataFilterVal)}" placeholder="${esc(L('Nilai filter…', 'Filter value…'))}" ${needVal ? '' : 'hidden'}>
+      <button class="btn small primary" type="button" id="ds-fapply">${esc(L('Terapkan', 'Apply'))}</button>
       <button class="btn small ghost" type="button" id="ds-freset" ${hasFilter || ds.dataSortCol ? '' : 'disabled'}>Reset</button>
-      ${page.total_filtered != null ? `<span class="badge info">${fmt(page.total_filtered)} cocok</span>` : ''}
+      ${page.total_filtered != null ? `<span class="badge info">${fmt(page.total_filtered)} ${esc(L('cocok', 'matches'))}</span>` : ''}
     </div>
     <div class="data-bar">
-      <button class="btn small" id="ds-prev" ${ds.dataOffset ? '' : 'disabled'} title="Halaman sebelumnya">←</button>
-      <span class="small"><b>${fmt(from)}–${fmt(to)}</b>${page.total_filtered != null ? ` <span class="muted">dari ${fmt(page.total_filtered)} cocok</span>` : est ? ` <span class="muted">dari ±${fmt(Math.max(est, to))} baris</span>` : ''}</span>
-      <button class="btn small" id="ds-next" ${page.has_more ? '' : 'disabled'} title="Halaman berikutnya">→</button>
-      <label class="inline-label small muted">per halaman
+      <button class="btn small" id="ds-prev" ${ds.dataOffset ? '' : 'disabled'} title="${esc(L('Halaman sebelumnya', 'Previous page'))}">←</button>
+      <span class="small"><b>${fmt(from)}–${fmt(to)}</b>${page.total_filtered != null ? ` <span class="muted">${esc(L('dari', 'of'))} ${fmt(page.total_filtered)} ${esc(L('cocok', 'matches'))}</span>` : est ? ` <span class="muted">${esc(L('dari ±', 'of ~'))}${fmt(Math.max(est, to))} ${esc(L('baris', 'rows'))}</span>` : ''}</span>
+      <button class="btn small" id="ds-next" ${page.has_more ? '' : 'disabled'} title="${esc(L('Halaman berikutnya', 'Next page'))}">→</button>
+      <label class="inline-label small muted">${esc(L('per halaman', 'per page'))}
         <select id="ds-limit" class="slim-select">${[50, 100, 250, 500, 1000].map((n) => `<option ${n === limit ? 'selected' : ''}>${n}</option>`).join('')}</select>
       </label>
       <span class="spacer"></span>
-      <span class="badge" title="Tab ini hanya membaca data">HANYA BACA</span>
-      <button class="btn small" id="ds-copy-page" ${page.rows.length ? '' : 'disabled'}>Salin halaman</button>
-      <button class="btn small" id="ds-exp-csv" title="Ekspor seluruh hasil tabel/filter ini ke CSV">CSV</button>
-      <button class="btn small" id="ds-exp-xlsx" title="Ekspor seluruh hasil tabel/filter ini ke Excel (.xlsx)">Excel</button>
-      <button class="btn small" id="ds-open-query" title="Buka di SQL Query — data bisa diedit langsung di grid">⌨ Buka di SQL Query</button>
+      <span class="badge" title="${esc(L('Tab ini hanya membaca data', 'This tab is read-only'))}">${esc(tt('conn.ro_badge', null, 'HANYA BACA'))}</span>
+      <button class="btn small" id="ds-copy-page" ${page.rows.length ? '' : 'disabled'}>${esc(L('Salin halaman', 'Copy page'))}</button>
+      <button class="btn small" id="ds-exp-csv" title="${esc(L('Ekspor seluruh hasil tabel/filter ini ke CSV', 'Export all matching rows to CSV'))}">CSV</button>
+      <button class="btn small" id="ds-exp-xlsx" title="${esc(L('Ekspor seluruh hasil tabel/filter ini ke Excel (.xlsx)', 'Export all matching rows to Excel (.xlsx)'))}">Excel</button>
+      <button class="btn small" id="ds-open-query" title="${esc(L('Buka di SQL Query — data bisa diedit langsung di grid', 'Open in SQL Query — live grid editing supported'))}">${esc(L('⌨ Buka di SQL Query', '⌨ Open in SQL Query'))}</button>
     </div>
     <div class="table-wrap data"><table class="data-table">
       <thead><tr><th class="rn">#</th>${page.columns.map((c, i) => {
         const ind = page.sort_col === c ? `<span class="sort-ind">${page.sort_dir === 'DESC' ? '▼' : '▲'}</span>` : '';
-        return `<th class="sortable ${num[i] ? 'num' : ''}" data-sort="${esc(c)}" title="${esc((types[c] ? types[c] + ' · ' : '') + 'Klik untuk urutkan')}">${esc(c)}${ind}${types[c] ? `<span class="ty">${esc(types[c].toLowerCase())}</span>` : ''}</th>`;
+        return `<th class="sortable ${num[i] ? 'num' : ''}" data-sort="${esc(c)}" title="${esc((types[c] ? types[c] + ' · ' : '') + L('Klik untuk urutkan', 'Click to sort'))}">${esc(c)}${ind}${types[c] ? `<span class="ty">${esc(types[c].toLowerCase())}</span>` : ''}</th>`;
       }).join('')}</tr></thead>
-      <tbody>${page.rows.map((r, i) => `<tr><td class="rn">${fmt(page.offset + i + 1)}</td>${r.map((v, c) => dataCell(v, num[c], '', `data-dr="${i}" data-dc="${c}"`)).join('')}</tr>`).join('') || `<tr><td colspan="${page.columns.length + 1}" class="muted">Tidak ada data.</td></tr>`}</tbody>
+      <tbody>${page.rows.map((r, i) => `<tr><td class="rn">${fmt(page.offset + i + 1)}</td>${r.map((v, c) => dataCell(v, num[c], '', `data-dr="${i}" data-dc="${c}"`)).join('')}</tr>`).join('') || `<tr><td colspan="${page.columns.length + 1}" class="muted">${esc(L('Tidak ada data.', 'No data.'))}</td></tr>`}</tbody>
     </table></div>
     <div class="hint small" style="margin-top:6px" data-i18n="val.inspect_hint">${esc(tt('val.inspect_hint', null, 'Klik sel untuk inspeksi JSON/teks lengkap'))}</div>`;
 
@@ -6243,7 +6313,7 @@ async function dataView(targetId, table, stillHere, rerender) {
   $('ds-copy-page').onclick = () => {
     const clean = (v) => (v == null ? 'NULL' : String(v).replace(/[\t\n\r]/g, ' '));
     const tsv = [page.columns.join('\t'), ...page.rows.map((r) => r.map(clean).join('\t'))].join('\n');
-    navigator.clipboard.writeText(tsv).then(() => toast(`${fmt(page.rows.length)} baris disalin — bisa ditempel ke Excel/Numbers.`), () => fail('Gagal menyalin.'));
+    navigator.clipboard.writeText(tsv).then(() => toast(L(`${fmt(page.rows.length)} baris disalin — bisa ditempel ke Excel/Numbers.`, `Copied ${fmt(page.rows.length)} row(s) — ready to paste into Excel/Numbers.`)), () => fail(L('Gagal menyalin.', 'Copy failed.')));
   };
   const expOpts = { sort_col: ds.dataSortCol, sort_dir: ds.dataSortDir, filter_col: ds.dataFilterCol, filter_op: ds.dataFilterOp, filter_val: ds.dataFilterVal };
   $('ds-exp-csv').onclick = () => safe(() => exportTableViaDialog('csv', ds.conn, ds.db, table, expOpts))();
@@ -6259,16 +6329,16 @@ async function dsSave() {
   const btn = $('ds-save');
   await busy(btn, async () => {
     const p = await api('designer_plan', { connId: ds.conn, dbName: ds.db, design: d });
-    if (!p.statements.length) { toast('Tidak ada perubahan untuk disimpan.'); return; }
+    if (!p.statements.length) { toast(L('Tidak ada perubahan untuk disimpan.', 'No changes to save.')); return; }
     const icon = { danger: '⛔', warn: '⚠', info: 'ℹ' };
     const ok = await dialog({
-      title: d.original ? `Simpan perubahan ${d.name}?` : `Buat tabel ${d.name}?`,
+      title: d.original ? L(`Simpan perubahan ${d.name}?`, `Save changes to ${d.name}?`) : L(`Buat tabel ${d.name}?`, `Create table ${d.name}?`),
       wide: true,
       body: `${p.warnings.length ? `<div class="issues" style="margin-bottom:10px">${p.warnings.map((w) => `<div class="issue ${w.level === 'danger' ? 'error' : w.level}" style="grid-template-columns:24px 1fr"><span>${icon[w.level]}</span><span>${esc(w.message)}</span></div>`).join('')}</div>` : ''}
-        <p class="small muted">SQL yang akan dijalankan di <b>${esc(ds.db)}</b> (strict mode):</p>
+        <p class="small muted">${L(`SQL yang akan dijalankan di <b>${esc(ds.db)}</b> (strict mode):`, `SQL to run on <b>${esc(ds.db)}</b> (strict mode):`)}</p>
         <pre>${esc(p.statements.join(';\n\n') + ';')}</pre>`,
-      ack: p.needs_confirm ? 'Saya paham perubahan ini bisa menghapus/mengubah data dan sudah memiliki backup.' : null,
-      yes: d.original ? 'Jalankan perubahan' : 'Buat tabel',
+      ack: p.needs_confirm ? L('Saya paham perubahan ini bisa menghapus/mengubah data dan sudah memiliki backup.', 'I understand these changes may drop or alter data and I have a backup.') : null,
+      yes: d.original ? L('Jalankan perubahan', 'Apply changes') : L('Buat tabel', 'Create table'),
       danger: p.needs_confirm,
     });
     if (!ok) return;
@@ -6276,16 +6346,16 @@ async function dsSave() {
     dropTableCache(ds.conn, ds.db);
     if (r.error) {
       await dialog({
-        title: 'Perubahan gagal', wide: true, hideNo: true, yes: 'Tutup',
-        body: `<div class="callout err"><b>Error dari server:</b> ${esc(r.error)}</div>
-          ${r.executed.length ? `<p class="small"><b>${r.executed.length} perintah sebelumnya SUDAH berlaku</b> (DDL tidak bisa di-rollback):</p><pre>${esc(r.executed.join(';\n\n'))}</pre>` : '<p class="small">Tidak ada perubahan yang berlaku — struktur & data tetap seperti semula.</p>'}
-          <p class="small"><b>Perintah yang gagal:</b></p><pre>${esc(r.failed_statement || '')}</pre>`,
+        title: L('Perubahan gagal', 'Changes failed'), wide: true, hideNo: true, yes: tt('common.close', null, 'Tutup'),
+        body: `<div class="callout err"><b>${esc(L('Error dari server:', 'Server error:'))}</b> ${esc(r.error)}</div>
+          ${r.executed.length ? `<p class="small">${L(`<b>${r.executed.length} perintah sebelumnya SUDAH berlaku</b> (DDL tidak bisa di-rollback):`, `<b>${r.executed.length} preceding statement(s) already committed</b> (DDL cannot be rolled back):`)}</p><pre>${esc(r.executed.join(';\n\n'))}</pre>` : `<p class="small">${esc(L('Tidak ada perubahan yang berlaku — struktur & data tetap seperti semula.', 'No changes were applied — table schema and data remain unchanged.'))}</p>`}
+          <p class="small"><b>${esc(L('Perintah yang gagal:', 'Failed statement:'))}</b></p><pre>${esc(r.failed_statement || '')}</pre>`,
       });
       if (r.executed.length && d.original) { await getTables(ds.conn, ds.db, true); dsRenderTables(); }
       if (r.executed.length) { const name = r.executed.some((s) => s.startsWith('RENAME TABLE')) ? d.name : d.original; if (name) { ds.design = null; await dsOpenTable(name); } }
       return;
     }
-    toast(d.original ? `Perubahan ${d.name} tersimpan.` : `Tabel ${d.name} dibuat.`, 'ok');
+    toast(d.original ? L(`Perubahan ${d.name} tersimpan.`, `Saved changes to ${d.name}.`) : L(`Tabel ${d.name} dibuat.`, `Created table ${d.name}.`), 'ok');
     await getTables(ds.conn, ds.db, true);
     ds.design = null; ds.base = null; ds.table = null;
     await dsOpenTable(d.name);
@@ -6297,13 +6367,13 @@ async function dsDropTableNamed(tableName) {
   if (ds.table === tableName && isDirty() && !(await dsConfirmDiscard())) return;
   const t = (cache.tables[ds.conn + '|' + ds.db] || []).find((x) => x.name === tableName);
   const ok = await dialog({
-    title: `Hapus tabel ${tableName}?`,
-    body: `<div class="callout err">⚠ Tabel <b>${esc(ds.db)}.${esc(tableName)}</b>${t ? ` (~${fmt(t.rows_estimate)} baris)` : ''} beserta seluruh datanya akan dihapus permanen.</div>`,
-    typeWord: tableName, yes: 'Hapus Tabel', danger: true,
+    title: L(`Hapus tabel ${tableName}?`, `Drop table ${tableName}?`),
+    body: `<div class="callout err">${L(`⚠ Tabel <b>${esc(ds.db)}.${esc(tableName)}</b>${t ? ` (~${fmt(t.rows_estimate)} baris)` : ''} beserta seluruh datanya akan dihapus permanen.`, `⚠ Table <b>${esc(ds.db)}.${esc(tableName)}</b>${t ? ` (~${fmt(t.rows_estimate)} rows)` : ''} and all its rows will be permanently dropped.`)}</div>`,
+    typeWord: tableName, yes: L('Hapus Tabel', 'Drop Table'), danger: true,
   });
   if (!ok) return;
   await api('drop_table', { connId: ds.conn, dbName: ds.db, table: tableName, confirm: tableName });
-  toast(`Tabel ${tableName} dihapus.`, 'ok');
+  toast(L(`Tabel ${tableName} dihapus.`, `Dropped table ${tableName}.`), 'ok');
   if (ds.table === tableName || ds.design?.original === tableName) {
     ds.design = null; ds.base = null; ds.table = null;
     dsEmptyEditor();
@@ -6389,8 +6459,9 @@ function sqlEditor(host, { value = '', onChange = () => {}, onRun = null, onRunA
       document.body.appendChild(pop);
       pop.addEventListener('mousedown', (e) => { e.preventDefault(); const it = e.target.closest('[data-i]'); if (it && ac) acAccept(ac.items[Number(it.dataset.i)]); });
     }
-    pop.innerHTML = ac.items.map((it, i) => `<div class="ac-item ${i === ac.sel ? 'active' : ''}" data-i="${i}" role="option"><span class="ac-k ac-${it.kind}">${AC_ICON[it.kind]}</span><span class="ac-l">${acMark(it.label, ac.prefix)}</span><span class="ac-d">${esc(it.detail || AC_KIND[it.kind])}</span></div>`).join('')
-      + '<div class="ac-foot">↵ / Tab pilih · ↑↓ pindah · Esc tutup</div>';
+    const acKindMap = getAcKind();
+    pop.innerHTML = ac.items.map((it, i) => `<div class="ac-item ${i === ac.sel ? 'active' : ''}" data-i="${i}" role="option"><span class="ac-k ac-${it.kind}">${AC_ICON[it.kind]}</span><span class="ac-l">${acMark(it.label, ac.prefix)}</span><span class="ac-d">${esc(it.detail || acKindMap[it.kind])}</span></div>`).join('')
+      + `<div class="ac-foot">${esc(L('↵ / Tab pilih · ↑↓ pindah · Esc tutup', '↵ / Tab pick · ↑↓ move · Esc close'))}</div>`;
     pop.hidden = false;
     const { x, y, lh } = caretXY(ac.start);
     const ph = pop.offsetHeight, below = y + lh + 2;
@@ -6438,7 +6509,7 @@ function sqlEditor(host, { value = '', onChange = () => {}, onRun = null, onRunA
       return true;
     }
     if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); acClose(); return true; }
-    if (e.metaKey || ['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(e.key)) acClose();
+    if (isMod(e) || ['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(e.key)) acClose();
     return false;
   };
   ta.addEventListener('blur', acClose);
@@ -6479,16 +6550,16 @@ function sqlEditor(host, { value = '', onChange = () => {}, onRun = null, onRunA
   ta.addEventListener('scroll', sync);
   ta.addEventListener('keydown', (e) => {
     if (acKey(e)) return;
-    if (e.metaKey && e.key === 'Enter') { e.preventDefault(); e.stopPropagation(); (e.shiftKey ? onRunAll : onRun)?.(); return; }
-    if (e.metaKey && e.key.toLowerCase() === 's' && onSave) { e.preventDefault(); e.stopPropagation(); onSave(); return; }
-    if (e.metaKey && e.shiftKey && !e.altKey && e.key.toLowerCase() === 'f') {
+    if (isMod(e) && e.key === 'Enter') { e.preventDefault(); e.stopPropagation(); (e.shiftKey ? onRunAll : onRun)?.(); return; }
+    if (isMod(e) && e.key.toLowerCase() === 's' && onSave) { e.preventDefault(); e.stopPropagation(); onSave(); return; }
+    if (isMod(e) && e.shiftKey && !e.altKey && e.key.toLowerCase() === 'f') {
       e.preventDefault();
       e.stopPropagation();
       const did = formatSqlInEditor();
       toast(tt(did ? 'q.formatted' : 'q.format_noop', null, did ? 'SQL dirapikan.' : 'SQL sudah rapi.'), did ? 'ok' : '');
       return;
     }
-    if (e.metaKey && e.key === '/') {
+    if (isMod(e) && e.key === '/') {
       e.preventDefault();
       mapLines((ls) => { const all = ls.filter((l) => l.trim()).every((l) => /^\s*-- ?/.test(l)); return ls.map((l) => (all ? l.replace(/^(\s*)-- ?/, '$1') : l.trim() ? '-- ' + l : l)); });
       return;
@@ -6500,7 +6571,7 @@ function sqlEditor(host, { value = '', onChange = () => {}, onRun = null, onRunA
       else insert('  ');
       return;
     }
-    if (e.key === 'Enter' && !e.metaKey && !e.shiftKey && !e.altKey) {
+    if (e.key === 'Enter' && !isMod(e) && !e.shiftKey && !e.altKey) {
       const v = ta.value, a = v.lastIndexOf('\n', ta.selectionStart - 1) + 1;
       const indent = v.slice(a).match(/^[ \t]*/)[0];
       if (indent) { e.preventDefault(); insert('\n' + indent); }
@@ -6522,7 +6593,7 @@ function sqlEditor(host, { value = '', onChange = () => {}, onRun = null, onRunA
 /* ---------- Saran SQL (autocomplete) ---------- */
 const SQL_FUNCS = `ABS AVG CAST CEIL CHAR_LENGTH COALESCE CONCAT CONCAT_WS CONVERT COUNT CURDATE CURRENT_TIMESTAMP CURTIME DATE DATEDIFF DATE_ADD DATE_FORMAT DATE_SUB DAY DAYNAME DENSE_RANK FIELD FIND_IN_SET FLOOR FORMAT FROM_UNIXTIME GREATEST GROUP_CONCAT HEX HOUR IF IFNULL INSTR JSON_ARRAY JSON_CONTAINS JSON_EXTRACT JSON_OBJECT JSON_UNQUOTE LAG LAST_DAY LAST_INSERT_ID LEAD LEAST LEFT LENGTH LOCATE LOWER LPAD LTRIM MAX MD5 MIN MINUTE MOD MONTH MONTHNAME NOW NULLIF RAND RANK REGEXP_REPLACE REPLACE REVERSE RIGHT ROUND ROW_NUMBER RPAD RTRIM SHA2 SIGN SUBSTRING SUBSTRING_INDEX SUM STR_TO_DATE TIMESTAMPDIFF TIME_FORMAT TRIM TRUNCATE UNIX_TIMESTAMP UPPER UUID WEEK YEAR`.split(/\s+/);
 const SQL_PHRASES = ['ORDER BY', 'GROUP BY', 'LEFT JOIN', 'INNER JOIN', 'RIGHT JOIN', 'CROSS JOIN', 'INSERT INTO', 'DELETE FROM', 'IS NULL', 'IS NOT NULL', 'NOT NULL', 'NOT IN', 'NOT EXISTS', 'UNION ALL', 'PRIMARY KEY', 'FOREIGN KEY', 'ON DUPLICATE KEY UPDATE', 'CREATE TABLE', 'ALTER TABLE', 'DROP TABLE', 'SHOW TABLES', 'SHOW CREATE TABLE', 'SHOW COLUMNS FROM', 'SELECT * FROM', 'SELECT COUNT(*) FROM'];
-const AC_KIND = { kw: 'kata kunci', fn: 'fungsi', db: 'database', tbl: 'tabel', view: 'view', col: 'kolom', alias: 'alias' };
+const getAcKind = () => ({ kw: L('kata kunci', 'keyword'), fn: L('fungsi', 'function'), db: 'database', tbl: L('tabel', 'table'), view: 'view', col: L('kolom', 'column'), alias: 'alias' });
 const AC_ICON = { kw: 'K', fn: 'ƒ', db: 'D', tbl: 'T', view: 'V', col: 'C', alias: 'A' };
 const AC_NOT_ALIAS = new Set('WHERE ON USING JOIN LEFT RIGHT INNER OUTER CROSS NATURAL STRAIGHT_JOIN SET VALUES VALUE SELECT GROUP ORDER LIMIT HAVING UNION FOR LOCK PARTITION USE FORCE IGNORE WINDOW RETURNING INTO FROM'.split(' '));
 const AC_ID = '(`(?:[^`]|``)+`|[A-Za-z_][A-Za-z0-9_$]*)';
@@ -6621,7 +6692,7 @@ async function sqlComplete(connId, db, { text, pos, start, prefix, qual }) {
     const d = ref.db || db, t = (await tablesOf(d)).find((x) => L(x.name) === L(ref.table));
     return t ? (await getCols(connId, d, t.name)).map((c) => ({ ...c, tbl: t.name })) : [];
   };
-  const pushTables = (list, rank) => list.forEach((t) => push(t.name, t.table_type === 'VIEW' ? 'view' : 'tbl', rank, { insert: sqlIdent(t.name), detail: t.table_type === 'VIEW' ? 'view' : `tabel · ~${fmt(t.rows_estimate)} baris` }));
+  const pushTables = (list, rank) => list.forEach((t) => push(t.name, t.table_type === 'VIEW' ? 'view' : 'tbl', rank, { insert: sqlIdent(t.name), detail: t.table_type === 'VIEW' ? 'view' : L(`tabel · ~${fmt(t.rows_estimate)} baris`, `table · ~${fmt(t.rows_estimate)} rows`) }));
   // Kata yang sedang diketik jangan dibaca sebagai nama tabel/alias.
   const a = start - cx.start, b = pos - cx.start;
   const refs = sqlRefs(cx.clean.slice(0, a) + ' '.repeat(b - a) + cx.clean.slice(b));
@@ -6671,8 +6742,8 @@ async function sqlComplete(connId, db, { text, pos, start, prefix, qual }) {
    Designer: View, Fungsi, Prosedur
    ===================================================================== */
 cache.objs = {};
-const KIND_LABEL = { TABLE: 'Tabel', VIEW: 'View', FUNCTION: 'Fungsi', PROCEDURE: 'Prosedur' };
-const KIND_SHORT = { ...KIND_LABEL, PROCEDURE: 'Proc' };   /* segmen explorer: muat dalam satu baris */
+const getKindLabel = (k) => ({ TABLE: L('Tabel', 'Table'), VIEW: 'View', FUNCTION: L('Fungsi', 'Function'), PROCEDURE: L('Prosedur', 'Procedure') }[k] || k);
+const KIND_SHORT = { TABLE: 'Tabel', VIEW: 'View', FUNCTION: 'Fungsi', PROCEDURE: 'Proc' };   /* segmen explorer: muat dalam satu baris */
 const OBJ_TEMPLATE = {
   VIEW: (t) => `CREATE VIEW \`v_baru\` AS\nSELECT\n  *\nFROM ${qid(t || 'nama_tabel')}`,
   FUNCTION: () => 'CREATE FUNCTION `fn_baru`(p_nilai INT)\nRETURNS INT\nDETERMINISTIC\nBEGIN\n  -- tulis logika di sini\n  RETURN p_nilai * 2;\nEND',
@@ -6721,14 +6792,14 @@ function dsRenderObjects() {
   $('ds-tables').innerHTML = list.length ? list.map((o) => `
     <div class="item ${o.name === cur ? 'active' : ''}" data-obj="${esc(o.name)}" data-kind="${o.kind}" title="${esc([o.detail, o.definer && 'DEFINER ' + o.definer, o.comment].filter(Boolean).join(' · '))}">
       <span>${icon}</span><div class="grow"><div class="t">${esc(o.name)}</div></div>
-    </div>`).join('') : `<div class="empty">Belum ada ${KIND_LABEL[ds.kind].toLowerCase()}.${mysql ? `<br>Klik <b>+ ${KIND_LABEL[ds.kind]}</b>.` : ''}</div>`;
+    </div>`).join('') : `<div class="empty">${esc(L(`Belum ada ${getKindLabel(ds.kind).toLowerCase()}.`, `No ${getKindLabel(ds.kind).toLowerCase()}s yet.`))}${mysql ? `<br>${esc(L('Klik', 'Click'))} <b>+ ${esc(getKindLabel(ds.kind))}</b>.` : ''}</div>`;
 }
 
 async function dsOpenObject(kind, name) {
   if (!(await dsShow())) return;
   if (ds.obj && ds.obj.original === name && ds.obj.kind === kind) return;
   if (!(await dsConfirmDiscard())) return;
-  $('ds-editor').innerHTML = '<div class="card muted">Memuat definisi…</div>';
+  $('ds-editor').innerHTML = `<div class="card muted">${esc(L('Memuat definisi…', 'Loading definition…'))}</div>`;
   const sql = await api('object_ddl', { connId: ds.conn, dbName: ds.db, kind, name });
   const info = (cache.objs[ds.conn + '|' + ds.db] || []).find((o) => o.kind === kind && o.name === name);
   const ro = !isMysqlFamily(connById(ds.conn));
@@ -6755,23 +6826,23 @@ function dsRenderObj() {
   $('ds-editor').innerHTML = `
     <div class="card">
       <div class="ds-toolbar">
-        <span class="badge acc">${KIND_LABEL[o.kind].toUpperCase()}</span>
-        <b class="mono">${esc(o.original || 'baru')}</b>
-        ${isNew ? '<span class="badge ok">BARU</span>' : ''}
-        ${ro ? '<span class="badge">HANYA BACA</span>' : ''}
+        <span class="badge acc">${esc(getKindLabel(o.kind).toUpperCase())}</span>
+        <b class="mono">${esc(o.original || L('baru', 'new'))}</b>
+        ${isNew ? `<span class="badge ok">${esc(L('BARU', 'NEW'))}</span>` : ''}
+        ${ro ? `<span class="badge">${esc(tt('conn.ro_badge', null, 'HANYA BACA'))}</span>` : ''}
         <span class="dirty-dot" id="ds-dirty"></span>
         <span class="spacer"></span>
-        ${ro ? '' : `<label class="check small" title="Hapus klausa DEFINER=… sehingga objek dimiliki user koneksi Anda. Centang bila muncul error hak akses (SUPER/SET USER)."><input type="checkbox" id="obj-strip" ${o.strip ? 'checked' : ''}> Hapus DEFINER</label>`}
-        ${isNew ? '' : `<button class="btn ghost" id="obj-query" title="Buka pemanggilan objek ini di SQL Query">⌨ Query</button>${ro ? '' : '<button class="btn danger ghost" id="obj-drop">Hapus</button>'}`}
-        ${ro ? '' : `<button class="btn primary" id="obj-save">${isNew ? 'Buat' : 'Simpan'} <kbd>⌘S</kbd></button>`}
+        ${ro ? '' : `<label class="check small" title="${esc(L('Hapus klausa DEFINER=… sehingga objek dimiliki user koneksi Anda. Centang bila muncul error hak akses (SUPER/SET USER).', 'Strip DEFINER=… clause so the current user owns the object. Check this if you get privilege errors (SUPER/SET USER).'))}"><input type="checkbox" id="obj-strip" ${o.strip ? 'checked' : ''}> ${esc(L('Hapus DEFINER', 'Strip DEFINER'))}</label>`}
+        ${isNew ? '' : `<button class="btn ghost" id="obj-query" title="${esc(L('Buka pemanggilan objek ini di SQL Query', 'Open call statement in SQL Query'))}">⌨ Query</button>${ro ? '' : `<button class="btn danger ghost" id="obj-drop">${esc(tt('common.delete', null, 'Hapus'))}</button>`}`}
+        ${ro ? '' : `<button class="btn primary" id="obj-save">${esc(isNew ? L('Buat', 'Create') : tt('common.save', null, 'Simpan'))} <kbd>⌘S</kbd></button>`}
       </div>
-      ${i ? `<div class="obj-meta">${i.detail ? `<span>${esc(i.detail)}</span>` : ''}${i.definer ? `<span>DEFINER ${esc(i.definer)}</span>` : ''}${i.modified ? `<span>Diubah ${esc(i.modified)}</span>` : ''}${i.comment ? `<span>${esc(i.comment)}</span>` : ''}</div>` : ''}
-      ${!isNew ? `<div class="tabs"><button class="tab ${o.tab === 'def' ? 'active' : ''}" data-otab="def">Definisi</button>${o.kind === 'VIEW'
+      ${i ? `<div class="obj-meta">${i.detail ? `<span>${esc(i.detail)}</span>` : ''}${i.definer ? `<span>DEFINER ${esc(i.definer)}</span>` : ''}${i.modified ? `<span>${esc(L('Diubah', 'Modified'))} ${esc(i.modified)}</span>` : ''}${i.comment ? `<span>${esc(i.comment)}</span>` : ''}</div>` : ''}
+      ${!isNew ? `<div class="tabs"><button class="tab ${o.tab === 'def' ? 'active' : ''}" data-otab="def">${esc(L('Definisi', 'Definition'))}</button>${o.kind === 'VIEW'
         ? `<button class="tab ${o.tab === 'data' ? 'active' : ''}" data-otab="data">Data</button>`
-        : `<button class="tab ${o.tab === 'run' ? 'active' : ''}" data-otab="run" id="obj-tab-run">▶ Jalankan</button>`}</div>` : ''}
+        : `<button class="tab ${o.tab === 'run' ? 'active' : ''}" data-otab="run" id="obj-tab-run">${esc(L('▶ Jalankan', '▶ Run'))}</button>`}</div>` : ''}
       <div id="obj-body"></div>
       <div id="obj-msg"></div>
-      ${o.tab === 'def' && !ro ? `<p class="hint" style="margin-top:8px">Tulis definisi lengkap <code>CREATE ${o.kind} …</code> — tanpa DELIMITER. Disimpan dengan <code>CREATE OR REPLACE</code>: bila definisi salah, objek lama tetap utuh.</p>` : ''}
+      ${o.tab === 'def' && !ro ? `<p class="hint" style="margin-top:8px">${L(`Tulis definisi lengkap <code>CREATE ${o.kind} …</code> — tanpa DELIMITER. Disimpan dengan <code>CREATE OR REPLACE</code>: bila definisi salah, objek lama tetap utuh.`, `Write the full <code>CREATE ${o.kind} …</code> statement — without DELIMITER. Saved via <code>CREATE OR REPLACE</code> so existing objects stay safe on syntax errors.`)}</p>` : ''}
     </div>`;
   $$('[data-otab]', $('ds-editor')).forEach((b) => b.onclick = () => { o.tab = b.dataset.otab; dsRenderObj(); });
   if (!ro) {
@@ -6782,15 +6853,15 @@ function dsRenderObj() {
     if (!ro) $('obj-drop').onclick = () => dsObjDrop().catch(fail);
     $('obj-query').onclick = () => {
       const qn = qidFor(o.original, ds.conn);
-      const call = { VIEW: `SELECT *\nFROM ${qn}\nLIMIT 100;`, FUNCTION: `SELECT ${qn}(/* argumen */);`, PROCEDURE: `CALL ${qn}(/* argumen */);` }[o.kind];
+      const call = { VIEW: `SELECT *\nFROM ${qn}\nLIMIT 100;`, FUNCTION: `SELECT ${qn}(/* ${L('argumen', 'args')} */);`, PROCEDURE: `CALL ${qn}(/* ${L('argumen', 'args')} */);` }[o.kind];
       qOpenWith(ds.conn, ds.db, call).catch(fail);
     };
   }
   if (o.tab === 'data') { dataView('obj-body', o.original, () => ds.obj === o && o.tab === 'data', () => dsRenderObj()); }
   else if (o.tab === 'run') { rtRender(o).catch((e) => { if ($('obj-body')) $('obj-body').innerHTML = `<div class="callout err">${esc(e)}</div>`; }); }
   else if (ro) {
-    $('obj-body').innerHTML = `<div class="pre-wrap"><pre id="obj-ro-ddl">${esc(o.sql)}</pre><button class="btn small copy" id="obj-ro-copy">Salin</button></div>`;
-    $('obj-ro-copy')?.addEventListener('click', () => copyText($('obj-ro-ddl').textContent, 'SQL disalin.'));
+    $('obj-body').innerHTML = `<div class="pre-wrap"><pre id="obj-ro-ddl">${esc(o.sql)}</pre><button class="btn small copy" id="obj-ro-copy">${esc(tt('common.copy', null, 'Salin'))}</button></div>`;
+    $('obj-ro-copy')?.addEventListener('click', () => copyText($('obj-ro-ddl').textContent, L('SQL disalin.', 'SQL copied.')));
   } else {
     const ed = sqlEditor($('obj-body'), { value: o.sql, height: 420, onChange: (v) => { o.sql = v; dsDirty(); }, onSave: () => dsObjSave(), complete: (cx) => sqlComplete(ds.conn, ds.db, cx) });
     if (isNew) setTimeout(() => ed.focus(), 30);
@@ -6801,7 +6872,7 @@ function dsRenderObj() {
 async function dsObjSave() {
   const o = ds.obj;
   if (!o) return;
-  if (o.original && !isDirty() && !o.strip) return toast('Tidak ada perubahan untuk disimpan.');
+  if (o.original && !isDirty() && !o.strip) return toast(L('Tidak ada perubahan untuk disimpan.', 'No changes to save.'));
   const btn = $('obj-save');
   btn.disabled = true; btn.classList.add('busy');
   $('obj-msg').innerHTML = '';
@@ -6813,7 +6884,7 @@ async function dsObjSave() {
     ds.obj = null;
     await dsOpenObject(o.kind, r.name);
   } catch (e) {
-    $('obj-msg').innerHTML = `<div class="callout err" style="white-space:pre-wrap"><b>Tidak disimpan.</b> ${esc(e)}${/DEFINER|SUPER|SET USER|denied/i.test(String(e)) ? '\n\nTips: centang "Hapus DEFINER" lalu simpan lagi.' : ''}</div>`;
+    $('obj-msg').innerHTML = `<div class="callout err" style="white-space:pre-wrap"><b>${esc(L('Tidak disimpan.', 'Not saved.'))}</b> ${esc(e)}${/DEFINER|SUPER|SET USER|denied/i.test(String(e)) ? L('\n\nTips: centang "Hapus DEFINER" lalu simpan lagi.', '\n\nTip: check "Strip DEFINER" and save again.') : ''}</div>`;
   } finally { if (btn.isConnected) { btn.disabled = false; btn.classList.remove('busy'); } }
 }
 
@@ -6825,14 +6896,14 @@ function roTable(columns, rows) {
   const num = numericCols(columns, rows);
   return `<div class="table-wrap data"><table class="data-table">
     <thead><tr><th class="rn">#</th>${columns.map((c, i) => `<th class="${num[i] ? 'num' : ''}">${esc(c)}</th>`).join('')}</tr></thead>
-    <tbody>${rows.map((r, i) => `<tr><td class="rn">${i + 1}</td>${r.map((v, c) => dataCell(v, num[c])).join('')}</tr>`).join('') || `<tr><td colspan="${columns.length + 1}" class="muted">0 baris.</td></tr>`}</tbody>
+    <tbody>${rows.map((r, i) => `<tr><td class="rn">${i + 1}</td>${r.map((v, c) => dataCell(v, num[c])).join('')}</tr>`).join('') || `<tr><td colspan="${columns.length + 1}" class="muted">${esc(L('0 baris.', '0 rows.'))}</td></tr>`}</tbody>
   </table></div>`;
 }
 
 async function rtRender(o) {
   const body = $('obj-body');
   if (!o.params) {
-    body.innerHTML = '<div class="muted">Memuat parameter…</div>';
+    body.innerHTML = `<div class="muted">${esc(L('Memuat parameter…', 'Loading parameters…'))}</div>`;
     o.params = await api('routine_params', { connId: ds.conn, dbName: ds.db, kind: o.kind, name: o.original });
     o.args = o.params.map(() => ({ v: '', isNull: false }));
     o.rtMode = o.rtMode || 'read';
@@ -6844,29 +6915,29 @@ async function rtRender(o) {
       <td><span class="badge ${p.mode === 'IN' ? '' : 'info'}">${p.mode}</span></td>
       <td class="mono">${esc(p.name)}</td>
       <td class="mono muted small">${esc(p.dtype)}</td>
-      <td>${out ? '<span class="muted small">(keluaran — ditampilkan setelah dijalankan)</span>'
-        : `<input type="text" class="mono" data-rt-arg="${i}" value="${esc(a.v)}" ${a.isNull ? 'disabled' : ''} placeholder="nilai" style="width:100%">`}</td>
+      <td>${out ? `<span class="muted small">${esc(L('(keluaran — ditampilkan setelah dijalankan)', '(output — shown after running)'))}</span>`
+        : `<input type="text" class="mono" data-rt-arg="${i}" value="${esc(a.v)}" ${a.isNull ? 'disabled' : ''} placeholder="${esc(L('nilai', 'value'))}" style="width:100%">`}</td>
       <td>${out ? '' : `<label class="check small"><input type="checkbox" data-rt-null="${i}" ${a.isNull ? 'checked' : ''}> NULL</label>`}</td>
     </tr>`;
   }).join('');
   body.innerHTML = `
-    ${isDirty() ? '<div class="callout warn">Definisi diubah tetapi belum disimpan — yang dijalankan adalah versi yang tersimpan di server.</div>' : ''}
+    ${isDirty() ? `<div class="callout warn">${esc(L('Definisi diubah tetapi belum disimpan — yang dijalankan adalah versi yang tersimpan di server.', 'Definition has unsaved edits — the saved server version will run.'))}</div>` : ''}
     ${o.params.length ? `<div class="table-wrap"><table>
-      <thead><tr><th>Mode</th><th>Parameter</th><th>Tipe</th><th>Nilai</th><th></th></tr></thead>
+      <thead><tr><th>Mode</th><th>Parameter</th><th>${esc(L('Tipe', 'Type'))}</th><th>${esc(L('Nilai', 'Value'))}</th><th></th></tr></thead>
       <tbody>${inputs}</tbody></table></div>
-      <p class="hint">Nilai dikirim sebagai literal (teks/angka/tanggal seperti <code>2024-01-31</code>), bukan ekspresi SQL.</p>`
-      : `<p class="muted">${esc(KIND_LABEL[o.kind])} ini tidak memiliki parameter.</p>`}
+      <p class="hint">${L('Nilai dikirim sebagai literal (teks/angka/tanggal seperti <code>2024-01-31</code>), bukan ekspresi SQL.', 'Values are passed as literals (text/numbers/dates like <code>2024-01-31</code>), not SQL expressions.')}</p>`
+      : `<p class="muted">${esc(L(`${getKindLabel(o.kind)} ini tidak memiliki parameter.`, `This ${getKindLabel(o.kind).toLowerCase()} takes no parameters.`))}</p>`}
     <div class="data-bar">
       <label class="inline-label small">Mode
         <select id="rt-mode" class="slim-select">
-          <option value="read" ${o.rtMode === 'read' ? 'selected' : ''}>🔒 Baca saja (aman, di-ROLLBACK)</option>
-          <option value="auto" ${o.rtMode === 'auto' ? 'selected' : ''}>⚡ Auto-commit (perubahan permanen)</option>
+          <option value="read" ${o.rtMode === 'read' ? 'selected' : ''}>${esc(L('🔒 Baca saja (aman, di-ROLLBACK)', '🔒 Read-only (safe, ROLLED BACK)'))}</option>
+          <option value="auto" ${o.rtMode === 'auto' ? 'selected' : ''}>${esc(L('⚡ Auto-commit (perubahan permanen)', '⚡ Auto-commit (permanent changes)'))}</option>
         </select></label>
-      <label class="inline-label small muted">maks baris
+      <label class="inline-label small muted">${esc(L('maks baris', 'max rows'))}
         <select id="rt-max" class="slim-select">${[100, 1000, 5000].map((n) => `<option ${n === (o.rtMax || 1000) ? 'selected' : ''}>${n}</option>`).join('')}</select></label>
       <span class="spacer"></span>
-      <button class="btn small ghost" id="rt-cancel" hidden>■ Hentikan</button>
-      <button class="btn primary" id="rt-run">▶ Jalankan <kbd>⌘↵</kbd></button>
+      <button class="btn small ghost" id="rt-cancel" hidden>■ ${esc(L('Hentikan', 'Stop'))}</button>
+      <button class="btn primary" id="rt-run">${esc(tt('q.run', null, '▶ Jalankan'))} <kbd>⌘↵</kbd></button>
     </div>
     <div id="rt-out"></div>`;
   $$('[data-rt-arg]', body).forEach((el) => el.oninput = () => { o.args[el.dataset.rtArg].v = el.value; });
@@ -6874,7 +6945,7 @@ async function rtRender(o) {
   $('rt-mode').onchange = (e) => { o.rtMode = e.target.value; };
   $('rt-max').onchange = (e) => { o.rtMax = Number(e.target.value); };
   $('rt-run').onclick = () => rtRun(o);
-  $('rt-cancel').onclick = () => { T.core.invoke('query_cancel', { session: RT_SESSION }); toast('Menghentikan di server…'); };
+  $('rt-cancel').onclick = () => { T.core.invoke('query_cancel', { session: RT_SESSION }); toast(L('Menghentikan di server…', 'Canceling on server…')); };
   if (o.rtOut) rtPaintOut(o);
 }
 
@@ -6895,9 +6966,9 @@ async function rtRun(o) {
     if (r.needs_confirm) {
       setBusy(false);
       const ok = await dialog({
-        title: `Jalankan ${KIND_LABEL[o.kind].toLowerCase()} ${o.original} dengan auto-commit?`, wide: true,
-        body: `<div class="callout err">⚡ Mode <b>Auto-commit</b>: semua perubahan yang dilakukan routine ini <b>langsung permanen</b> dan tidak bisa dibatalkan.</div><pre>${esc(r.sql)}</pre>`,
-        ack: 'Saya sudah memeriksa routine ini dan memahami akibatnya.', yes: 'Jalankan', danger: true,
+        title: L(`Jalankan ${getKindLabel(o.kind).toLowerCase()} ${o.original} dengan auto-commit?`, `Run ${getKindLabel(o.kind).toLowerCase()} ${o.original} with auto-commit?`), wide: true,
+        body: `<div class="callout err">${L('⚡ Mode <b>Auto-commit</b>: semua perubahan yang dilakukan routine ini <b>langsung permanen</b> dan tidak bisa dibatalkan.', '⚡ <b>Auto-commit</b> mode: any data modified by this routine is <b>committed immediately</b> and cannot be rolled back.')}</div><pre>${esc(r.sql)}</pre>`,
+        ack: L('Saya sudah memeriksa routine ini dan memahami akibatnya.', 'I have reviewed this routine and understand its effects.'), yes: L('Jalankan', 'Run'), danger: true,
       });
       if (!ok) return;
       spec.confirmed = true;
@@ -6926,41 +6997,41 @@ function rtPaintOut(o) {
   const sets = x.columns.length ? [{ columns: x.columns, rows: x.rows, total_rows: x.total_rows, truncated: x.truncated }, ...x.extra_sets] : x.extra_sets;
   const cur = sets[out.set] || sets[0];
   const meta = [`<span>${dur(r.ms)}</span>`];
-  if (!x.error && !sets.length) meta.push(`<span><b>${fmt(x.affected)}</b> baris terpengaruh</span>`);
+  if (!x.error && !sets.length) meta.push(`<span><b>${fmt(x.affected)}</b> ${esc(L('baris terpengaruh', 'row(s) affected'))}</span>`);
   if (x.warnings) meta.push(`<span class="badge warn">${x.warnings} warning</span>`);
-  if (x.sets_omitted) meta.push(`<span class="badge warn">${x.sets_omitted} result set lain tidak ditampilkan</span>`);
+  if (x.sets_omitted) meta.push(`<span class="badge warn">${x.sets_omitted} ${esc(L('result set lain tidak ditampilkan', 'additional result set(s) omitted'))}</span>`);
   box.innerHTML = `
     <div class="res-sql" title="${esc(r.sql)}">${esc(r.sql)}</div>
-    <div class="res-meta">${x.error ? '<span class="badge err">error</span>' : '<span class="badge ok">berhasil</span>'} ${meta.join(' · ')}
+    <div class="res-meta">${x.error ? '<span class="badge err">error</span>' : `<span class="badge ok">${esc(L('berhasil', 'ok'))}</span>`} ${meta.join(' · ')}
       <span class="spacer"></span>
-      <button class="btn small" id="rt-copy-sql">Salin SQL</button>
-      <button class="btn small" id="rt-open-query" title="Buka pemanggilan ini di SQL Query">⌨ Buka di SQL Query</button>
-      ${cur ? '<button class="btn small" id="rt-copy">Salin hasil</button>' : ''}</div>
+      <button class="btn small" id="rt-copy-sql">${esc(L('Salin SQL', 'Copy SQL'))}</button>
+      <button class="btn small" id="rt-open-query" title="${esc(L('Buka pemanggilan ini di SQL Query', 'Open this call in SQL Query'))}">${esc(L('⌨ Buka di SQL Query', '⌨ Open in SQL Query'))}</button>
+      ${cur ? `<button class="btn small" id="rt-copy">${esc(L('Salin hasil', 'Copy result'))}</button>` : ''}</div>
     ${x.error ? `<div class="callout err" style="white-space:pre-wrap">${esc(x.error)}</div>` : ''}
-    ${r.outs.length ? `<div class="small" style="margin:10px 0 4px"><b>Parameter keluaran</b></div>${roTable(r.outs.map(([n]) => n), [r.outs.map(([, v]) => v)])}` : ''}
+    ${r.outs.length ? `<div class="small" style="margin:10px 0 4px"><b>${esc(L('Parameter keluaran', 'Output parameters'))}</b></div>${roTable(r.outs.map(([n]) => n), [r.outs.map(([, v]) => v)])}` : ''}
     ${sets.length > 1 ? `<div class="tabs res-tabs">${sets.map((s, i) => `<button class="tab ${i === out.set ? 'active' : ''}" data-rtset="${i}">Result ${i + 1}<span class="cnt">${fmt(s.total_rows)}</span></button>`).join('')}</div>` : ''}
-    ${cur ? `<div class="res-meta small"><span><b>${fmt(cur.total_rows)}</b> baris${cur.truncated ? ` <span class="badge warn">ditampilkan ${fmt(cur.rows.length)} pertama</span>` : ''}</span></div>${roTable(cur.columns, cur.rows)}` : ''}
-    ${!x.error && !sets.length && !r.outs.length ? '<div class="muted">Selesai — routine tidak mengembalikan data.</div>' : ''}`;
+    ${cur ? `<div class="res-meta small"><span><b>${fmt(cur.total_rows)}</b> ${esc(L('baris', 'rows'))}${cur.truncated ? ` <span class="badge warn">${esc(L(`ditampilkan ${fmt(cur.rows.length)} pertama`, `showing first ${fmt(cur.rows.length)}`))}</span>` : ''}</span></div>${roTable(cur.columns, cur.rows)}` : ''}
+    ${!x.error && !sets.length && !r.outs.length ? `<div class="muted">${esc(L('Selesai — routine tidak mengembalikan data.', 'Done — routine returned no rows.'))}</div>` : ''}`;
   $$('[data-rtset]', box).forEach((b) => b.onclick = () => { out.set = Number(b.dataset.rtset); rtPaintOut(o); });
-  $('rt-copy-sql').onclick = () => navigator.clipboard.writeText(r.sql).then(() => toast('SQL disalin.'), () => fail('Gagal menyalin.'));
+  $('rt-copy-sql').onclick = () => navigator.clipboard.writeText(r.sql).then(() => toast(L('SQL disalin.', 'SQL copied.')), () => fail(L('Gagal menyalin.', 'Copy failed.')));
   $('rt-open-query').onclick = () => qOpenWith(ds.conn, ds.db, r.sql).catch(fail);
   $('rt-copy')?.addEventListener('click', () => {
     const clean = (v) => (v == null ? 'NULL' : String(v).replace(/[\t\n\r]/g, ' '));
     const tsv = [cur.columns.join('\t'), ...cur.rows.map((row) => row.map(clean).join('\t'))].join('\n');
-    navigator.clipboard.writeText(tsv).then(() => toast(`${fmt(cur.rows.length)} baris disalin.`), () => fail('Gagal menyalin.'));
+    navigator.clipboard.writeText(tsv).then(() => toast(L(`${fmt(cur.rows.length)} baris disalin.`, `Copied ${fmt(cur.rows.length)} row(s).`)), () => fail(L('Gagal menyalin.', 'Copy failed.')));
   });
 }
 
 async function dsObjDrop() {
   const o = ds.obj;
   const ok = await dialog({
-    title: `Hapus ${KIND_LABEL[o.kind].toLowerCase()} ${o.original}?`,
-    body: `<div class="callout err">⚠ ${KIND_LABEL[o.kind]} <b>${esc(ds.db)}.${esc(o.original)}</b> akan dihapus permanen. Aplikasi/view/routine lain yang memakainya akan error.</div>`,
-    typeWord: o.original, yes: 'Hapus', danger: true,
+    title: L(`Hapus ${getKindLabel(o.kind).toLowerCase()} ${o.original}?`, `Drop ${getKindLabel(o.kind).toLowerCase()} ${o.original}?`),
+    body: `<div class="callout err">${L(`⚠ ${esc(getKindLabel(o.kind))} <b>${esc(ds.db)}.${esc(o.original)}</b> akan dihapus permanen. Aplikasi/view/routine lain yang memakainya akan error.`, `⚠ ${esc(getKindLabel(o.kind))} <b>${esc(ds.db)}.${esc(o.original)}</b> will be permanently dropped. Apps/views/routines referencing it will fail.`)}</div>`,
+    typeWord: o.original, yes: tt('common.delete', null, 'Hapus'), danger: true,
   });
   if (!ok) return;
   await api('object_drop', { connId: ds.conn, dbName: ds.db, kind: o.kind, name: o.original, confirm: o.original });
-  toast(`${KIND_LABEL[o.kind]} ${o.original} dihapus.`, 'ok');
+  toast(L(`${getKindLabel(o.kind)} ${o.original} dihapus.`, `Dropped ${getKindLabel(o.kind).toLowerCase()} ${o.original}.`), 'ok');
   ds.obj = null;
   await getObjs(ds.conn, ds.db, true);
   if (o.kind === 'VIEW') await getTables(ds.conn, ds.db, true);
@@ -7065,12 +7136,12 @@ const qPristine = (t) => !t.id && !t.running && !t.inTx && !t.out && !gridPendin
 const qTarget = () => (qPristine(qs) ? qs : qNewTab());
 
 async function qCloseTab(t) {
-  if (t.running) return fail(`Query di tab "${qTabLabel(t)}" masih berjalan — klik Batalkan dulu.`);
+  if (t.running) return fail(L(`Query di tab "${qTabLabel(t)}" masih berjalan — klik Batalkan dulu.`, `Query in tab "${qTabLabel(t)}" is still running — cancel it first.`));
   const msgs = [];
-  if (t.inTx) msgs.push('⚠ <b>Transaksi terbuka</b> akan di-<b>ROLLBACK</b> — perubahan yang belum di-commit dibatalkan.');
-  if (qDirty(t) && t.editor.value.trim()) msgs.push(t.id ? `Perubahan pada <b>${esc(t.name)}</b> belum disimpan.` : 'Query di tab ini belum disimpan.');
-  if (gridPending(t)) msgs.push(`${gridRowsChanged(t)} baris yang diubah di grid belum disimpan.`);
-  if (msgs.length && !(await dialog({ title: `Tutup tab "${qTabLabel(t)}"?`, body: msgs.map((m) => `<p>${m}</p>`).join(''), yes: 'Tutup tab', no: 'Batal', danger: true }))) return;
+  if (t.inTx) msgs.push(L('⚠ <b>Transaksi terbuka</b> akan di-<b>ROLLBACK</b> — perubahan yang belum di-commit dibatalkan.', '⚠ <b>Open transaction</b> will be <b>ROLLED BACK</b> — uncommitted changes will be lost.'));
+  if (qDirty(t) && t.editor.value.trim()) msgs.push(t.id ? L(`Perubahan pada <b>${esc(t.name)}</b> belum disimpan.`, `Unsaved changes to <b>${esc(t.name)}</b> will be lost.`) : L('Query di tab ini belum disimpan.', 'Query in this tab is unsaved.'));
+  if (gridPending(t)) msgs.push(L(`${gridRowsChanged(t)} baris yang diubah di grid belum disimpan.`, `${gridRowsChanged(t)} edited row(s) in the grid are unsaved.`));
+  if (msgs.length && !(await dialog({ title: L(`Tutup tab "${qTabLabel(t)}"?`, `Close tab "${qTabLabel(t)}"?`), body: msgs.map((m) => `<p>${m}</p>`).join(''), yes: L('Tutup tab', 'Close tab'), no: tt('common.cancel', null, 'Batal'), danger: true }))) return;
   if (t.running || !qg.tabs.includes(t)) return;
   api('query_close', { session: t.session }).catch(() => {});   // lepas koneksi sesi (ROLLBACK bila transaksi masih terbuka)
   const i = qg.tabs.indexOf(t);
@@ -7085,11 +7156,11 @@ function qRenderTabs() {
   const connName = (id) => conns.find((c) => c.id === id)?.name || '';
   $('q-tabs').innerHTML = qg.tabs.map((t) => {
     const where = [connName(t.conn), t.db].filter(Boolean).join(' · ');
-    const st = t.running ? '<span class="dot run" title="Sedang berjalan"></span>' : t.inTx ? '<span class="dot warn" title="Transaksi terbuka"></span>' : '';
+    const st = t.running ? `<span class="dot run" title="${esc(L('Sedang berjalan', 'Running'))}"></span>` : t.inTx ? `<span class="dot warn" title="${esc(L('Transaksi terbuka', 'Open transaction'))}"></span>` : '';
     return `<div class="q-tab ${t === qs ? 'active' : ''}" role="tab" data-qtab="${t.key}" title="${esc(qTabLabel(t) + (where ? '\n' + where : ''))}">
       ${st}<span class="lbl">${esc(qTabLabel(t))}</span>${t.id && qDirty(t) ? '<span class="q-tab-dirty">●</span>' : ''}
-      <button class="q-tab-x" data-qclose="${t.key}" title="Tutup tab">×</button></div>`;
-  }).join('') + '<button class="q-tab-add" id="q-tab-add" title="Tab baru (⌘T)">＋</button>';
+      <button class="q-tab-x" data-qclose="${t.key}" title="${esc(L('Tutup tab', 'Close tab'))}">×</button></div>`;
+  }).join('') + `<button class="q-tab-add" id="q-tab-add" title="${esc(tt('q.new_tab_title', null, 'Tab baru (⌘T)'))}">＋</button>`;
   $('q-tabs').querySelector('.q-tab.active')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
 }
 const qTabByKey = (k) => qg.tabs.find((t) => t.key === Number(k));
@@ -7113,17 +7184,17 @@ $('q-tabs').addEventListener('dblclick', (e) => {
 /* Ganti nama tab. Tab yang sudah tersimpan ikut mengganti nama query tersimpannya (isi tersimpan tidak disentuh). */
 async function qRename(t) {
   const ok = await dialog({
-    title: 'Ganti nama tab',
-    body: `<label>Nama tab<input id="qr-name" value="${esc(t.name || t.label)}" placeholder="Query ${t.num}" maxlength="80"></label>
-      <p class="hint">${t.id ? 'Query ini sudah tersimpan — nama di daftar "Tersimpan" ikut berubah.' : 'Kosongkan untuk kembali ke nama otomatis. Klik Simpan agar query bisa dimuat lagi nanti.'}</p>`,
-    yes: 'Simpan nama',
+    title: L('Ganti nama tab', 'Rename tab'),
+    body: `<label>${esc(L('Nama tab', 'Tab name'))}<input id="qr-name" value="${esc(t.name || t.label)}" placeholder="Query ${t.num}" maxlength="80"></label>
+      <p class="hint">${esc(t.id ? L('Query ini sudah tersimpan — nama di daftar "Tersimpan" ikut berubah.', 'This query is saved — renaming updates it in the "Saved" list too.') : L('Kosongkan untuk kembali ke nama otomatis. Klik Simpan agar query bisa dimuat lagi nanti.', 'Leave blank for default numbering. Save the query to keep it across sessions.'))}</p>`,
+    yes: L('Simpan nama', 'Save name'),
   });
   if (!ok || !qg.tabs.includes(t)) return;
   const name = $('qr-name').value.trim();
   if (t.id) {
-    if (!name) return fail('Nama query tersimpan tidak boleh kosong.');
+    if (!name) return fail(L('Nama query tersimpan tidak boleh kosong.', 'Saved query name cannot be empty.'));
     const cur = (await api('query_saved_list')).find((q) => q.id === t.id);
-    if (!cur) return fail('Query tersimpan tidak ditemukan.');
+    if (!cur) return fail(L('Query tersimpan tidak ditemukan.', 'Saved query not found.'));
     const saved = await api('query_saved_save', { query: { id: cur.id, name, sql: cur.sql, conn_id: cur.conn_id, db: cur.db } });
     t.name = saved.name;
     if (qg.side === 'saved') await qLoadSide();
@@ -7141,8 +7212,8 @@ function qOnChange(t) {
 }
 const qDirty = (t = qs) => !!t && t.editor.value !== t.base && !(t.id === null && !t.editor.value.trim());
 function qTitle() {
-  $('q-title').textContent = qs.name || (qs.label ? `${qs.label} (belum disimpan)` : 'Query baru (belum disimpan)');
-  $('q-dirty').textContent = qs.id && qDirty() ? '● belum disimpan' : '';
+  $('q-title').textContent = qs.name || (qs.label ? L(`${qs.label} (belum disimpan)`, `${qs.label} (unsaved)`) : L('Query baru (belum disimpan)', 'New query (unsaved)'));
+  $('q-dirty').textContent = qs.id && qDirty() ? L('● belum disimpan', '● unsaved') : '';
 }
 function qModeClass() {
   const m = $('q-mode').value;
@@ -7173,7 +7244,7 @@ async function qApplyConn(t) {
   const cc = conns.find((x) => x.id === t.conn);
   const eng = connEngine(cc);
   const fallbackDb = eng === 'sqlite' ? (dbs[0] || '') : eng === 'postgres' ? (dbs.includes('public') ? 'public' : (dbs[0] || '')) : cc?.default_db;
-  setOptions(d, `<option value="">${eng === 'postgres' ? 'Pilih schema…' : 'Pilih database…'}</option>` + dbs.map((x) => `<option>${esc(x)}</option>`).join(''), t.db || fallbackDb);
+  setOptions(d, `<option value="">${esc(eng === 'postgres' ? L('Pilih schema…', 'Select schema…') : L('Pilih database…', 'Select database…'))}</option>` + dbs.map((x) => `<option>${esc(x)}</option>`).join(''), t.db || fallbackDb);
   t.db = d.value;
   qRenderTabs();
   qPersist();
@@ -7220,35 +7291,37 @@ async function qRefreshTx(t = qs) { try { qSetTx(t, await api('query_status', { 
 
 $('q-run').onclick = () => qRun(false);
 $('q-run-all').onclick = () => qRun(true);
-$('q-cancel').onclick = () => { T.core.invoke('query_cancel', { session: qs.session }); toast('Menghentikan query di server…'); };
-$('q-commit').onclick = (e) => { const t = qs; busy(e.currentTarget, async () => { await api('query_finish', { session: t.session, commit: true }); qSetTx(t, false); toast('Transaksi di-COMMIT — perubahan permanen.', 'ok'); }); };
+$('q-cancel').onclick = () => { T.core.invoke('query_cancel', { session: qs.session }); toast(L('Menghentikan query di server…', 'Canceling query on server…')); };
+$('q-commit').onclick = (e) => { const t = qs; busy(e.currentTarget, async () => { await api('query_finish', { session: t.session, commit: true }); qSetTx(t, false); toast(L('Transaksi di-COMMIT — perubahan permanen.', 'Transaction COMMITTED — changes are permanent.'), 'ok'); }); };
 $('q-rollback').onclick = (e) => { const t = qs; busy(e.currentTarget, async () => {
   const warn = await api('query_finish', { session: t.session, commit: false });
   qSetTx(t, false);
-  if (warn) { await dialog({ title: 'Rollback tidak sepenuhnya berhasil', body: `<div class="callout err">⚠ ${esc(warn)}</div>`, yes: 'Mengerti', hideNo: true }); }
-  else toast('Transaksi di-ROLLBACK — semua perubahan dibatalkan.', 'ok');
+  if (warn) { await dialog({ title: L('Rollback tidak sepenuhnya berhasil', 'Rollback incomplete'), body: `<div class="callout err">⚠ ${esc(warn)}</div>`, yes: L('Mengerti', 'Got it'), hideNo: true }); }
+  else toast(L('Transaksi di-ROLLBACK — semua perubahan dibatalkan.', 'Transaction ROLLED BACK — all changes discarded.'), 'ok');
 }); };
 
-const KIND_BADGE = { read: ['BACA', 'ok'], use: ['USE', ''], write: ['UBAH DATA', 'warn'], ddl: ['STRUKTUR', 'err'], tx: ['TRANSAKSI', 'info'], other: ['LAINNYA', 'warn'] };
-const kindBadge = (k) => { const [l, c] = KIND_BADGE[k] || [k, '']; return `<span class="badge ${c}">${l}</span>`; };
+const getKindBadgeMap = () => ({ read: [L('BACA', 'READ'), 'ok'], use: ['USE', ''], write: [L('UBAH DATA', 'WRITE'), 'warn'], ddl: [L('STRUKTUR', 'DDL'), 'err'], tx: [L('TRANSAKSI', 'TX'), 'info'], other: [L('LAINNYA', 'OTHER'), 'warn'] });
+const kindBadge = (k) => { const [l, c] = getKindBadgeMap()[k] || [k, '']; return `<span class="badge ${c}">${esc(l)}</span>`; };
 
 async function qConfirm(r, mode) {
   const risky = r.plan.some(([, c]) => c.risk);
   const ddlInTx = mode === 'tx' && r.plan.some(([, c]) => c.kind === 'ddl');
   const writes = r.plan.filter(([, c]) => c.kind !== 'read' && c.kind !== 'use').length;
   return dialog({
-    title: `Jalankan ${r.plan.length} statement?`,
+    title: L(`Jalankan ${r.plan.length} statement?`, `Run ${r.plan.length} statement(s)?`),
     wide: true,
     body: `
       <div class="callout ${mode === 'auto' ? 'err' : 'warn'}">${mode === 'tx'
-        ? `↩ Mode <b>Transaksi</b>: ${writes} perubahan ditahan sampai Anda klik <b>Commit</b>; bisa dibatalkan dengan <b>Rollback</b>.${ddlInTx ? '<br><b>Perhatian:</b> statement STRUKTUR (CREATE/ALTER/DROP) otomatis meng-commit transaksi dan tidak bisa di-rollback.' : ''}`
-        : `⚡ Mode <b>Auto-commit</b>: ${writes} perubahan <b>langsung permanen</b> dan tidak bisa dibatalkan.`}</div>
+        ? L(`↩ Mode <b>Transaksi</b>: ${writes} perubahan ditahan sampai Anda klik <b>Commit</b>; bisa dibatalkan dengan <b>Rollback</b>.${ddlInTx ? '<br><b>Perhatian:</b> statement STRUKTUR (CREATE/ALTER/DROP) otomatis meng-commit transaksi dan tidak bisa di-rollback.' : ''}`,
+          `↩ <b>Transaction</b> mode: ${writes} change(s) held until you click <b>Commit</b>; reversible with <b>Rollback</b>.${ddlInTx ? '<br><b>Note:</b> DDL statements (CREATE/ALTER/DROP) auto-commit the transaction and cannot be rolled back.' : ''}`)
+        : L(`⚡ Mode <b>Auto-commit</b>: ${writes} perubahan <b>langsung permanen</b> dan tidak bisa dibatalkan.`,
+          `⚡ <b>Auto-commit</b> mode: ${writes} change(s) are <b>immediately permanent</b> and cannot be undone.`)}</div>
       <div class="table-wrap" style="max-height:340px"><table>
-        <thead><tr><th>#</th><th>Jenis</th><th>Statement</th></tr></thead>
+        <thead><tr><th>#</th><th>${esc(L('Jenis', 'Kind'))}</th><th>Statement</th></tr></thead>
         <tbody>${r.plan.map(([sql, c], i) => `<tr><td class="rn">${i + 1}</td><td>${kindBadge(c.kind)}</td><td><div class="mono">${esc(sql)}</div>${c.risk ? `<div class="danger-text small">⛔ ${esc(c.risk)}</div>` : ''}</td></tr>`).join('')}</tbody>
       </table></div>`,
-    ack: risky || ddlInTx || mode === 'auto' ? 'Saya sudah memeriksa statement di atas dan memahami akibatnya.' : null,
-    yes: mode === 'tx' ? 'Jalankan dalam transaksi' : 'Jalankan',
+    ack: risky || ddlInTx || mode === 'auto' ? L('Saya sudah memeriksa statement di atas dan memahami akibatnya.', 'I have reviewed these statements and understand their effects.') : null,
+    yes: mode === 'tx' ? L('Jalankan dalam transaksi', 'Run in transaction') : L('Jalankan', 'Run'),
     danger: risky || mode === 'auto',
   });
 }
@@ -7258,19 +7331,19 @@ async function qRun(all) {
   if (!t || t.running) return;
   if (!(await gridConfirmDiscard(t))) return;
   if (t === qs) { t.conn = $('q-conn').value; t.db = $('q-db').value; t.mode = $('q-mode').value; t.max = $('q-max').value; }
-  if (!t.conn) return fail('Pilih koneksi dulu.');
+  if (!t.conn) return fail(L('Pilih koneksi dulu.', 'Select a connection first.'));
   const sel = all ? '' : t.editor.selection();
   const sql = (sel.trim() ? sel : t.editor.value).trim();
-  if (!sql) return fail('Editor masih kosong.');
+  if (!sql) return fail(L('Editor masih kosong.', 'Editor is empty.'));
   const spec = { session: t.session, conn_id: t.conn, db: t.db || '', sql, mode: t.mode, max_rows: Number(t.max) || 1000, confirmed: false };
   qSetRunning(t, true);
-  qSetOut(t, { html: '<div class="card muted">Menjalankan…</div>' });
+  qSetOut(t, { html: `<div class="card muted">${esc(L('Menjalankan…', 'Running…'))}</div>` });
   try {
     let r = await api('query_run', { spec });
     if (r.needs_confirm) {
       qSetRunning(t, false);
       if (t !== qs) qActivate(t);   // konfirmasi selalu ditampilkan bersama tab-nya
-      if (!(await qConfirm(r, spec.mode))) { qSetOut(t, { html: '<div class="card muted">Dibatalkan — tidak ada yang dijalankan.</div>' }); return; }
+      if (!(await qConfirm(r, spec.mode))) { qSetOut(t, { html: `<div class="card muted">${esc(L('Dibatalkan — tidak ada yang dijalankan.', 'Canceled — nothing executed.'))}</div>` }); return; }
       spec.confirmed = true;
       qSetRunning(t, true);
       r = await api('query_run', { spec });
@@ -7294,8 +7367,8 @@ function qPaintOut() {
   else if (o.html != null) box.innerHTML = o.html;
   else if (o.blocked != null) {
     box.innerHTML = `<div class="card"><div class="callout warn" style="white-space:pre-wrap">🔒 ${esc(o.blocked)}</div>
-      ${qs.mode === 'read' ? '<button class="btn small" id="q-to-tx">Ganti ke mode Transaksi</button>' : ''}</div>`;
-    $('q-to-tx')?.addEventListener('click', () => { $('q-mode').value = 'tx'; $('q-mode').dispatchEvent(new Event('change')); toast('Mode Transaksi aktif — jalankan lagi.'); });
+      ${qs.mode === 'read' ? `<button class="btn small" id="q-to-tx">${esc(L('Ganti ke mode Transaksi', 'Switch to Transaction mode'))}</button>` : ''}</div>`;
+    $('q-to-tx')?.addEventListener('click', () => { $('q-mode').value = 'tx'; $('q-mode').dispatchEvent(new Event('change')); toast(L('Mode Transaksi aktif — jalankan lagi.', 'Transaction mode enabled — run again.')); });
   } else qPaintResults(o.r, o.selection);
 }
 
@@ -7307,7 +7380,7 @@ function qRenderResults(t, r, selection) {
     flat.push(x.extra_sets?.length ? { ...x, set_no: 1 } : x);
     (x.extra_sets || []).forEach((s, k) => flat.push({
       ...x, ...s, set_no: k + 2, extra_sets: [], edit: null, locked_cells: [], affected: 0, last_insert_id: null, warnings: 0, info: '',
-      edit_reason: 'Hanya baca: result set tambahan dari CALL',
+      edit_reason: L('Hanya baca: result set tambahan dari CALL', 'Read-only: extra result set from CALL'),
     }));
   }
   r = { ...r, results: flat };
@@ -7324,10 +7397,10 @@ function qPaintResults(r, selection) {
   $('q-results').innerHTML = `
     <div class="card">
       <div class="res-meta">
-        <b>${r.results.filter((x) => (x.set_no || 1) === 1).length} statement ${selection ? '(teks terpilih)' : ''}</b> · ${dur(r.total_ms)}
-        ${errs ? `<span class="badge err">${errs} error</span>` : '<span class="badge ok">berhasil</span>'}
-        ${r.not_run ? `<span class="badge warn">${r.not_run} statement berikutnya tidak dijalankan</span>` : ''}
-        ${r.in_tx ? '<span class="badge warn">transaksi terbuka</span>' : ''}
+        <b>${r.results.filter((x) => (x.set_no || 1) === 1).length} statement ${selection ? esc(L('(teks terpilih)', '(selection)')) : ''}</b> · ${dur(r.total_ms)}
+        ${errs ? `<span class="badge err">${errs} error</span>` : `<span class="badge ok">${esc(L('berhasil', 'ok'))}</span>`}
+        ${r.not_run ? `<span class="badge warn">${r.not_run} ${esc(L('statement berikutnya tidak dijalankan', 'subsequent statement(s) not executed'))}</span>` : ''}
+        ${r.in_tx ? `<span class="badge warn">${esc(L('transaksi terbuka', 'open transaction'))}</span>` : ''}
       </div>
       <div class="tabs res-tabs">${r.results.map((x, i) => `<button class="tab ${i === qs.resTab ? 'active' : ''}" data-res="${i}" title="${esc(x.sql)}"><span class="dot ${x.error ? 'err' : 'ok'}"></span>${x.index + 1}. ${esc(x.sql.split(' ')[0].toUpperCase())}${x.set_no ? ` · set ${x.set_no}` : ''}${x.columns.length ? `<span class="cnt">${fmt(x.total_rows)}</span>` : ''}</button>`).join('')}</div>
       <div id="q-res-panel"></div>
@@ -7347,7 +7420,7 @@ const gridRowsChanged = (t = qs) => {
 async function gridConfirmDiscard(t = qs) {
   if (!gridPending(t)) return true;
   if (t !== qs) qActivate(t);
-  return dialog({ title: 'Buang perubahan data?', body: `<p>Ada ${gridRowsChanged(t)} baris yang diubah di grid dan belum disimpan.</p>`, yes: 'Buang perubahan', no: 'Kembali', danger: true });
+  return dialog({ title: L('Buang perubahan data?', 'Discard grid edits?'), body: `<p>${esc(L(`Ada ${gridRowsChanged(t)} baris yang diubah di grid dan belum disimpan.`, `${gridRowsChanged(t)} edited row(s) in the grid have not been saved.`))}</p>`, yes: L('Buang perubahan', 'Discard'), no: L('Kembali', 'Go back'), danger: true });
 }
 const newGrid = (idx) => ({ idx, editing: false, edits: {}, del: new Set(), added: [] });
 
@@ -7359,34 +7432,34 @@ function qRenderPanel() {
   const locked = new Set((x.locked_cells || []).map(([r, c]) => r + ':' + c));
   const meta = [kindBadge(x.kind), `<span>${dur(x.ms)}</span>`];
   const off = x.offset || 0, pageable = x.kind === 'read' && !x.set_no && !x.error && (off > 0 || x.truncated);
-  if (x.columns.length) meta.push(`<span><b>${fmt(x.total_rows)}</b> baris${off || x.truncated ? ` <span class="badge warn">ditampilkan ${fmt(off + (x.rows.length ? 1 : 0))}–${fmt(off + x.rows.length)}</span>` : ''}</span>`);
-  else if (!x.error) meta.push(`<span><b>${fmt(x.affected)}</b> baris terpengaruh</span>`);
-  if (x.last_insert_id) meta.push(`<span>ID terakhir: <b>${x.last_insert_id}</b></span>`);
+  if (x.columns.length) meta.push(`<span><b>${fmt(x.total_rows)}</b> ${esc(L('baris', 'rows'))}${off || x.truncated ? ` <span class="badge warn">${esc(L(`ditampilkan ${fmt(off + (x.rows.length ? 1 : 0))}–${fmt(off + x.rows.length)}`, `showing ${fmt(off + (x.rows.length ? 1 : 0))}–${fmt(off + x.rows.length)}`))}</span>` : ''}</span>`);
+  else if (!x.error) meta.push(`<span><b>${fmt(x.affected)}</b> ${esc(L('baris terpengaruh', 'row(s) affected'))}</span>`);
+  if (x.last_insert_id) meta.push(`<span>${esc(L('ID terakhir:', 'Last insert ID:'))} <b>${x.last_insert_id}</b></span>`);
   if (x.warnings) meta.push(`<span class="badge warn">${x.warnings} warning</span>`);
   if (x.info) meta.push(`<span class="muted">${esc(x.info)}</span>`);
-  if (x.sets_omitted) meta.push(`<span class="badge warn">${x.sets_omitted} result set lain tidak ditampilkan</span>`);
+  if (x.sets_omitted) meta.push(`<span class="badge warn">${x.sets_omitted} ${esc(L('result set lain tidak ditampilkan', 'other result set(s) omitted'))}</span>`);
 
   let bar = '';
   if (x.columns.length) {
-    if (pageable) bar += `<button class="btn small" id="q-prev" ${off > 0 ? '' : 'disabled'} title="Halaman sebelumnya">‹ Sebelumnya</button><button class="btn small" id="q-next" ${x.truncated ? '' : 'disabled'} title="Halaman berikutnya">Berikutnya ›</button><span class="hint">${fmt(x.rows.length)} baris per halaman (atur lewat "Maks. baris tampil")</span>`;
-    if (!e) bar += `<span class="hint" title="${esc(x.edit_reason || '')}">🔒 ${esc((x.edit_reason || 'Hanya baca').replace(/^Hanya baca: /, 'Hanya baca — '))}</span>`;
-    else if (!editing) bar += `<button class="btn small" id="g-edit">✎ Edit data</button><span class="hint">tabel <code>${esc(e.schema)}.${esc(e.table)}</code> · kunci <code>${esc(e.key.join(', '))}</code>${e.engine && !['InnoDB', 'PostgreSQL', 'SQLite'].includes(e.engine) ? ` · <span class="danger-text">${esc(e.engine)} non-transaksional</span>` : ''}</span>`;
+    if (pageable) bar += `<button class="btn small" id="q-prev" ${off > 0 ? '' : 'disabled'} title="${esc(L('Halaman sebelumnya', 'Previous page'))}">${esc(L('‹ Sebelumnya', '‹ Previous'))}</button><button class="btn small" id="q-next" ${x.truncated ? '' : 'disabled'} title="${esc(L('Halaman berikutnya', 'Next page'))}">${esc(L('Berikutnya ›', 'Next ›'))}</button><span class="hint">${fmt(x.rows.length)} ${esc(L('baris per halaman (atur lewat "Maks. baris tampil")', 'rows per page (change via "Max displayed rows")'))}</span>`;
+    if (!e) bar += `<span class="hint" title="${esc(x.edit_reason || '')}">🔒 ${esc((x.edit_reason || L('Hanya baca', 'Read-only')).replace(/^Hanya baca: /, L('Hanya baca — ', 'Read-only — ')))}</span>`;
+    else if (!editing) bar += `<button class="btn small" id="g-edit">${esc(L('✎ Edit data', '✎ Edit rows'))}</button><span class="hint">${esc(L('tabel', 'table'))} <code>${esc(e.schema)}.${esc(e.table)}</code> · ${esc(L('kunci', 'key'))} <code>${esc(e.key.join(', '))}</code>${e.engine && !['InnoDB', 'PostgreSQL', 'SQLite'].includes(e.engine) ? ` · <span class="danger-text">${esc(e.engine)} ${esc(L('non-transaksional', 'non-transactional'))}</span>` : ''}</span>`;
     else {
       const n = gridRowsChanged();
-      bar += `<span class="badge acc">✎ MODE EDIT · ${esc(e.table)}</span>
-        <button class="btn small" id="g-add">+ Baris</button>
+      bar += `<span class="badge acc">${esc(L('✎ MODE EDIT ·', '✎ EDIT MODE ·'))} ${esc(e.table)}</span>
+        <button class="btn small" id="g-add">${esc(L('+ Baris', '+ Row'))}</button>
         <span class="spacer"></span>
-        <span class="small ${n ? '' : 'muted'}">${n ? `${n} baris berubah` : 'Klik dua kali sel untuk mengedit'}</span>
-        <button class="btn small ghost" id="g-revert" ${n ? '' : 'disabled'}>Batalkan perubahan</button>
-        <button class="btn small go" id="g-save" ${n ? '' : 'disabled'}>Simpan perubahan</button>
-        <button class="btn small" id="g-done">Selesai</button>`;
+        <span class="small ${n ? '' : 'muted'}">${esc(n ? L(`${n} baris berubah`, `${n} row(s) changed`) : L('Klik dua kali sel untuk mengedit', 'Double-click a cell to edit'))}</span>
+        <button class="btn small ghost" id="g-revert" ${n ? '' : 'disabled'}>${esc(L('Batalkan perubahan', 'Discard changes'))}</button>
+        <button class="btn small go" id="g-save" ${n ? '' : 'disabled'}>${esc(L('Simpan perubahan', 'Save changes'))}</button>
+        <button class="btn small" id="g-done">${esc(L('Selesai', 'Done'))}</button>`;
     }
   }
   const num = numericCols(x.columns, x.rows);
   const cellHtml = (v, cls, attrs, c) => dataCell(v, c != null && num[c], cls, attrs);
   const colEditable = (c) => editing && e.columns[c]?.editable;
   const head = x.columns.map((c, i) => {
-    const ki = e ? (e.key_idx.includes(i) ? '<span class="ki" title="Kolom kunci">🔑</span>' : !e.columns[i]?.editable ? `<span class="ki" title="${esc(e.columns[i]?.reason || '')}">🔒</span>` : '') : '';
+    const ki = e ? (e.key_idx.includes(i) ? `<span class="ki" title="${esc(L('Kolom kunci', 'Key column'))}">🔑</span>` : !e.columns[i]?.editable ? `<span class="ki" title="${esc(e.columns[i]?.reason || '')}">🔒</span>` : '') : '';
     return `<th class="${num[i] ? 'num' : ''}">${esc(c)}${editing ? ki : ''}</th>`;
   }).join('');
   const body = x.rows.map((row, r) => {
@@ -7397,24 +7470,24 @@ function qRenderPanel() {
       const can = colEditable(c) && !locked.has(r + ':' + c) && !del;
       return cellHtml(val, `${can ? 'ce' : editing ? 'lk' : ''} ${ed ? 'chg' : ''}`, `data-qr="${r}" data-qc="${c}"${can ? ` tabindex="0" data-r="${r}" data-c="${c}"` : ''}`, c);
     }).join('');
-    const act = editing ? `<td class="act"><button class="btn icon ghost" data-gdel="${r}" title="${del ? 'Batal hapus' : 'Tandai hapus'}">${del ? '↺' : '🗑'}</button></td>` : '';
+    const act = editing ? `<td class="act"><button class="btn icon ghost" data-gdel="${r}" title="${esc(del ? L('Batal hapus', 'Undo delete') : L('Tandai hapus', 'Mark for delete'))}">${del ? '↺' : '🗑'}</button></td>` : '';
     return `<tr class="${del ? 'rdel' : ''}">${act}<td class="rn">${off + r + 1}</td>${tds}</tr>`;
   }).join('');
-  const added = editing ? g.added.map((nr, i) => `<tr class="radd"><td class="act"><button class="btn icon ghost" data-gaddrm="${i}" title="Hapus baris baru">✕</button></td><td class="rn">+</td>${x.columns.map((_, c) => {
+  const added = editing ? g.added.map((nr, i) => `<tr class="radd"><td class="act"><button class="btn icon ghost" data-gaddrm="${i}" title="${esc(L('Hapus baris baru', 'Remove new row'))}">✕</button></td><td class="rn">+</td>${x.columns.map((_, c) => {
     const can = e.columns[c]?.editable;
     const has = Object.prototype.hasOwnProperty.call(nr, c);
-    if (!can) return `<td class="lk muted small" data-qn="${i}" data-qc="${c}">${e.columns[c]?.auto_increment ? 'otomatis' : '—'}</td>`;
-    return has ? cellHtml(nr[c], 'ce chg', `tabindex="0" data-qn="${i}" data-qc="${c}" data-n="${i}" data-c="${c}"`, c) : `<td class="ce muted small" tabindex="0" data-qn="${i}" data-qc="${c}" data-n="${i}" data-c="${c}">${e.columns[c].auto_increment ? 'otomatis' : e.columns[c].has_default ? 'DEFAULT' : '⚠ wajib'}</td>`;
+    if (!can) return `<td class="lk muted small" data-qn="${i}" data-qc="${c}">${esc(e.columns[c]?.auto_increment ? L('otomatis', 'auto') : '—')}</td>`;
+    return has ? cellHtml(nr[c], 'ce chg', `tabindex="0" data-qn="${i}" data-qc="${c}" data-n="${i}" data-c="${c}"`, c) : `<td class="ce muted small" tabindex="0" data-qn="${i}" data-qc="${c}" data-n="${i}" data-c="${c}">${esc(e.columns[c].auto_increment ? L('otomatis', 'auto') : e.columns[c].has_default ? 'DEFAULT' : L('⚠ wajib', '⚠ required'))}</td>`;
   }).join('')}</tr>`).join('') : '';
 
   $('q-res-panel').innerHTML = `
     <div class="res-sql" title="${esc(x.sql)}">${esc(x.sql)}</div>
-    <div class="res-meta">${meta.join(' · ')}${x.columns.length ? `<span class="spacer"></span><span class="hint small">${esc(tt(editing ? 'val.inspect_edit_hint' : 'val.inspect_hint', null, ''))}</span><button class="btn small" id="q-copy">Salin hasil</button><button class="btn small" id="q-exp-csv">CSV</button><button class="btn small" id="q-exp-xlsx">Excel</button>` : ''}</div>
+    <div class="res-meta">${meta.join(' · ')}${x.columns.length ? `<span class="spacer"></span><span class="hint small">${esc(tt(editing ? 'val.inspect_edit_hint' : 'val.inspect_hint', null, ''))}</span><button class="btn small" id="q-copy">${esc(L('Salin hasil', 'Copy result'))}</button><button class="btn small" id="q-exp-csv">CSV</button><button class="btn small" id="q-exp-xlsx">Excel</button>` : ''}</div>
     ${x.error ? `<div class="callout err" style="white-space:pre-wrap">${esc(x.error)}</div>` : ''}
     ${bar ? `<div class="grid-bar">${bar}</div>` : ''}
     ${x.columns.length ? `<div class="table-wrap data"><table class="datagrid data-table ${editing ? 'editing-grid' : ''}">
       <thead><tr>${editing ? '<th></th>' : ''}<th class="rn">#</th>${head}</tr></thead>
-      <tbody id="g-body">${body}${added}${!x.rows.length && !g.added.length ? `<tr><td colspan="${x.columns.length + 2}" class="muted">0 baris.</td></tr>` : ''}</tbody>
+      <tbody id="g-body">${body}${added}${!x.rows.length && !g.added.length ? `<tr><td colspan="${x.columns.length + 2}" class="muted">${esc(L('0 baris.', '0 rows.'))}</td></tr>` : ''}</tbody>
     </table></div>` : ''}`;
 
   attachColResize($('q-res-panel').querySelector('table.data-table'));
@@ -7423,14 +7496,14 @@ function qRenderPanel() {
   $('q-copy')?.addEventListener('click', () => {
     const clean = (v) => (v == null ? 'NULL' : String(v).replace(/[\t\n\r]/g, ' '));
     const tsv = [x.columns.join('\t'), ...x.rows.map((r) => r.map(clean).join('\t'))].join('\n');
-    navigator.clipboard.writeText(tsv).then(() => toast(`${fmt(x.rows.length)} baris disalin — bisa ditempel ke Excel/Numbers.`), () => fail('Gagal menyalin.'));
+    navigator.clipboard.writeText(tsv).then(() => toast(L(`${fmt(x.rows.length)} baris disalin — bisa ditempel ke Excel/Numbers.`, `Copied ${fmt(x.rows.length)} row(s) — ready to paste into Excel/Numbers.`)), () => fail(L('Gagal menyalin.', 'Copy failed.')));
   });
   $('q-exp-csv')?.addEventListener('click', () => safe(() => exportRowsViaDialog('csv', x.columns, x.rows, 'hasil_query'))());
   $('q-exp-xlsx')?.addEventListener('click', () => safe(() => exportRowsViaDialog('xlsx', x.columns, x.rows, 'hasil_query'))());
   $('g-edit')?.addEventListener('click', () => {
-    if (qs.inTx) return fail('Selesaikan transaksi terbuka (Commit/Rollback) dulu sebelum mengedit data di grid.');
+    if (qs.inTx) return fail(L('Selesaikan transaksi terbuka (Commit/Rollback) dulu sebelum mengedit data di grid.', 'Finish the open transaction (Commit/Rollback) before editing rows in the grid.'));
     g.editing = true; qRenderPanel();
-    toast('Mode edit aktif. Klik dua kali sel untuk mengubah; perubahan baru tersimpan setelah "Simpan perubahan".');
+    toast(L('Mode edit aktif. Klik dua kali sel untuk mengubah; perubahan baru tersimpan setelah "Simpan perubahan".', 'Edit mode active. Double-click cells to edit; commit with "Save changes".'));
   });
   $('g-done')?.addEventListener('click', async () => { if (await gridConfirmDiscard()) { qs.grid = newGrid(qs.resTab); qRenderPanel(); } });
   $('g-revert')?.addEventListener('click', () => { qs.grid = { ...newGrid(qs.resTab), editing: true }; qRenderPanel(); });
@@ -7500,7 +7573,7 @@ async function qPage(dir) {
   const spec = { session: t.inTx ? t.session : 'grid-' + Q_SESSION, conn_id: t.conn, db: t.db || '', sql: x.full_sql, mode: t.inTx ? 'tx' : 'read', max_rows: Number(t.max) || 1000, offset, confirmed: false };
   const r = await api('query_run', { spec });
   const n = r.results?.[0];
-  if (!n || n.error) return fail(n?.error || r.blocked || 'Gagal memuat halaman.');
+  if (!n || n.error) return fail(n?.error || r.blocked || L('Gagal memuat halaman.', 'Failed to load page.'));
   t.results[idx] = { ...n, index: x.index };
   t.grid = newGrid(idx);
   if (t === qs && t.resTab === idx) qRenderPanel();
@@ -7516,7 +7589,7 @@ function gridCellValue(td) {
 function gridSet(td, val, focusNext) {
   const x = qs.results[qs.resTab], g = qs.grid, c = Number(td.dataset.c);
   const col = x.edit.columns[c];
-  if (val === null && !col.nullable) { fail(`Kolom ${col.name} tidak boleh NULL.`); return false; }
+  if (val === null && !col.nullable) { fail(L(`Kolom ${col.name} tidak boleh NULL.`, `Column ${col.name} cannot be NULL.`)); return false; }
   let key;
   if (td.dataset.n != null) { const n = Number(td.dataset.n); g.added[n][c] = val; key = `[data-n="${n}"][data-c="${c}"]`; }
   else {
@@ -7546,7 +7619,7 @@ function openCellEditor(td) {
   const inp = td.querySelector('input,textarea');
   inp.value = text;
   inp.placeholder = cur == null ? 'NULL' : '';
-  inp.title = `${col.name} · ${col.data_type}${col.nullable ? '' : ' · NOT NULL'}${multi ? ' · ⌘↵ simpan' : ''}`;
+  inp.title = `${col.name} · ${col.data_type}${col.nullable ? '' : ' · NOT NULL'}${multi ? L(' · ⌘↵ simpan', ' · ⌘↵ commit') : ''}`;
   inp.focus();
   inp.select();
   let done = false;
@@ -7556,7 +7629,7 @@ function openCellEditor(td) {
     ev.stopPropagation();
     if (ev.key === 'Escape') { ev.preventDefault(); cancel(); }
     else if (ev.key === 'Tab') { ev.preventDefault(); commit(true); }
-    else if (ev.key === 'Enter' && (!multi || ev.metaKey)) { ev.preventDefault(); commit(false); }
+    else if (ev.key === 'Enter' && (!multi || isMod(ev))) { ev.preventDefault(); commit(false); }
   });
   inp.addEventListener('blur', () => setTimeout(() => { if (!done && !td.contains(document.activeElement)) commit(false); }, 120));
   td.querySelector('[data-null]')?.addEventListener('mousedown', (ev) => { ev.preventDefault(); done = true; gridSet(td, null); });
@@ -7564,7 +7637,7 @@ function openCellEditor(td) {
 
 async function gridSave() {
   const t = qs, idx = t.resTab, x = t.results[idx], g = t.grid, e = x.edit;
-  if (t.inTx) return fail('Selesaikan transaksi terbuka (Commit/Rollback) dulu.');
+  if (t.inTx) return fail(L('Selesaikan transaksi terbuka (Commit/Rollback) dulu.', 'Finish the open transaction (Commit/Rollback) first.'));
   const name = (c) => e.columns[c].name;
   const keyOf = (r) => e.key_idx.map((i) => x.rows[r][i]);
   const changes = [];
@@ -7575,22 +7648,22 @@ async function gridSave() {
   }
   for (const nr of g.added) {
     const missing = e.columns.filter((c, i) => c.editable && !c.has_default && !Object.prototype.hasOwnProperty.call(nr, i)).map((c) => c.name);
-    if (missing.length) return fail(`Baris baru: kolom wajib belum diisi — ${missing.join(', ')}.`);
+    if (missing.length) return fail(L(`Baris baru: kolom wajib belum diisi — ${missing.join(', ')}.`, `New row: required columns missing — ${missing.join(', ')}.`));
     changes.push({ op: 'insert', set: Object.entries(nr).map(([c, v]) => [name(c), v]) });
   }
   for (const r of g.del) changes.push({ op: 'delete', key: keyOf(r) });
-  if (!changes.length) return toast('Tidak ada perubahan.');
+  if (!changes.length) return toast(L('Tidak ada perubahan.', 'No changes.'));
   const spec = { conn_id: t.conn, schema: e.schema, table: e.table, key: e.key, changes, confirmed: false };
   const plan = await api('grid_apply', { spec });
   const risky = g.del.size > 0 || (e.engine && !['InnoDB', 'PostgreSQL', 'SQLite'].includes(e.engine));
   const ok = await dialog({
-    title: `Simpan ${changes.length} perubahan ke ${e.table}?`,
+    title: L(`Simpan ${changes.length} perubahan ke ${e.table}?`, `Save ${changes.length} change(s) to ${e.table}?`),
     wide: true,
     body: `<div class="issues" style="margin-bottom:10px">${plan.warnings.map((w) => `<div class="issue ${/DIHAPUS|non-transaksional/.test(w) ? 'error' : 'info'}" style="grid-template-columns:1fr"><span>${esc(w)}</span></div>`).join('')}</div>
-      <p class="small muted">Dijalankan dalam satu transaksi (strict mode). Bila ada baris yang sudah diubah orang lain sejak dimuat, semua dibatalkan.</p>
+      <p class="small muted">${esc(L('Dijalankan dalam satu transaksi (strict mode). Bila ada baris yang sudah diubah orang lain sejak dimuat, semua dibatalkan.', 'Executed in a single strict-mode transaction. If a row was concurrently modified, the entire batch rolls back.'))}</p>
       <pre>${esc(plan.statements.join(';\n') + ';')}</pre>`,
-    ack: risky ? 'Saya sudah memeriksa perubahan di atas.' : null,
-    yes: 'Simpan', danger: risky,
+    ack: risky ? L('Saya sudah memeriksa perubahan di atas.', 'I have reviewed the changes above.') : null,
+    yes: tt('common.save', null, 'Simpan'), danger: risky,
   });
   if (!ok) return;
   spec.confirmed = true;
@@ -7599,16 +7672,16 @@ async function gridSave() {
   let res;
   try { res = await api('grid_apply', { spec }); }
   catch (err) {
-    await dialog({ title: 'Perubahan tidak disimpan', wide: true, hideNo: true, yes: 'Tutup', body: `<div class="callout err" style="white-space:pre-wrap">${esc(err)}</div>` });
+    await dialog({ title: L('Perubahan tidak disimpan', 'Changes not saved'), wide: true, hideNo: true, yes: tt('common.close', null, 'Tutup'), body: `<div class="callout err" style="white-space:pre-wrap">${esc(err)}</div>` });
     if (btn?.isConnected) { btn.disabled = false; btn.classList.remove('busy'); }
     return;
   }
-  toast(`${res.applied} perubahan tersimpan ke ${e.table}.`, 'ok');
+  toast(L(`${res.applied} perubahan tersimpan ke ${e.table}.`, `${res.applied} change(s) saved to ${e.table}.`), 'ok');
   // Muat ulang hasil dari server (sesi baca terpisah) agar grid menampilkan data terbaru.
   try {
     const r = await api('query_run', { spec: { session: 'grid-' + Q_SESSION, conn_id: t.conn, db: t.db || '', sql: x.full_sql, mode: 'read', max_rows: Number(t.max) || 1000, offset: x.offset || 0, confirmed: false } });
     if (r.results?.[0]) { t.results[idx] = { ...r.results[0], index: x.index }; }
-  } catch (err) { fail('Data tersimpan, tetapi gagal memuat ulang: ' + err); }
+  } catch (err) { fail(L('Data tersimpan, tetapi gagal memuat ulang: ', 'Changes saved, but reload failed: ') + err); }
   t.grid = { ...newGrid(idx), editing: true };
   if (t === qs && t.resTab === idx) qRenderPanel();
 }
@@ -7620,7 +7693,7 @@ $('q-side-tabs').addEventListener('click', (e) => {
   qg.side = b.dataset.qside;
   $$('#q-side-tabs .seg-btn').forEach((x) => x.classList.toggle('active', x === b));
   $('q-history-clear').hidden = qg.side !== 'history';
-  $('q-filter').placeholder = qg.side === 'saved' ? 'Cari query tersimpan…' : 'Cari di riwayat…';
+  $('q-filter').placeholder = qg.side === 'saved' ? L('Cari query tersimpan…', 'Search saved queries…') : L('Cari di riwayat…', 'Search history…');
   qLoadSide().catch(fail);
 });
 $('q-filter').addEventListener('input', () => qRenderSide());
@@ -7639,15 +7712,15 @@ function qRenderSide() {
     $('q-list').innerHTML = list.length ? list.map((x) => `
       <div class="item ${x.id === qs?.id ? 'active' : ''}" data-qid="${esc(x.id)}" title="${esc(x.sql.slice(0, 400))}">
         <span>★</span><div class="grow"><div class="t">${esc(x.name)}</div><div class="s">${esc([connName(x.conn_id), x.db].filter(Boolean).join(' · ') || x.updated)}</div></div>
-        <button class="btn icon ghost act" data-qdel="${esc(x.id)}" title="Hapus">🗑</button>
-      </div>`).join('') : `<div class="empty">${qg.saved.length ? 'Tidak ada yang cocok.' : 'Belum ada query tersimpan.<br>Tulis query lalu tekan <b>⌘S</b>.'}</div>`;
+        <button class="btn icon ghost act" data-qdel="${esc(x.id)}" title="${esc(tt('common.delete', null, 'Hapus'))}">🗑</button>
+      </div>`).join('') : `<div class="empty">${qg.saved.length ? esc(tt('common.no_match', null, 'Tidak ada yang cocok.')) : L('Belum ada query tersimpan.<br>Tulis query lalu tekan <b>⌘S</b>.', 'No saved queries yet.<br>Write SQL and press <b>⌘S</b>.')}</div>`;
   } else {
     const list = qg.history.filter((x) => !qv || x.sql.toLowerCase().includes(qv));
     $('q-list').innerHTML = list.length ? list.map((x, i) => `
       <div class="item" data-hist="${qg.history.indexOf(x)}" title="${esc(x.sql.slice(0, 400))}">
         <span class="${x.ok ? 'hist-ok' : 'hist-err'}">${x.ok ? '✓' : '✕'}</span>
         <div class="grow"><div class="s sql">${esc(x.sql.replace(/\s+/g, ' ').slice(0, 70))}</div><div class="s">${esc(x.at.slice(5, 16))} · ${esc(x.mode)} · ${esc(x.summary)}</div></div>
-      </div>`).join('') : '<div class="empty">Riwayat kosong.</div>';
+      </div>`).join('') : `<div class="empty">${esc(L('Riwayat kosong.', 'History is empty.'))}</div>`;
   }
 }
 
@@ -7689,18 +7762,18 @@ async function qLoadHistory(i) {
 async function qSave(asNew) {
   const t = qs;
   if (!t) return;
-  if (!t.editor.value.trim()) return fail('Editor kosong — tidak ada yang disimpan.');
+  if (!t.editor.value.trim()) return fail(L('Editor kosong — tidak ada yang disimpan.', 'Editor is empty — nothing to save.'));
   let id = asNew ? '' : t.id || '', name = t.name;
   if (!id) {
     const ok = await dialog({
-      title: asNew ? 'Simpan sebagai query baru' : 'Simpan query',
-      body: `<label>Nama query<input id="qs-name" value="${esc(asNew && t.name ? t.name + ' (salinan)' : t.label)}" placeholder="mis. Cek stok minus per gudang"></label>
-        <p class="hint">Disimpan di Mac ini beserta koneksi &amp; database yang sedang dipilih.</p>`,
-      yes: 'Simpan',
+      title: asNew ? L('Simpan sebagai query baru', 'Save as new query') : L('Simpan query', 'Save query'),
+      body: `<label>${esc(L('Nama query', 'Query name'))}<input id="qs-name" value="${esc(asNew && t.name ? t.name + L(' (salinan)', ' (copy)') : t.label)}" placeholder="${esc(L('mis. Cek stok minus per gudang', 'e.g. Check negative stock by warehouse'))}"></label>
+        <p class="hint">${esc(L('Disimpan di Mac ini beserta koneksi & database yang sedang dipilih.', 'Saved locally on this Mac along with the selected connection & database.'))}</p>`,
+      yes: tt('common.save', null, 'Simpan'),
     });
     if (!ok) return;
     name = $('qs-name').value.trim();
-    if (!name) return fail('Nama query wajib diisi.');
+    if (!name) return fail(L('Nama query wajib diisi.', 'Query name is required.'));
   }
   if (t === qs) { t.conn = $('q-conn').value; t.db = $('q-db').value; }
   const saved = await api('query_saved_save', { query: { id, name, sql: t.editor.value, conn_id: t.conn, db: t.db } });
@@ -7708,7 +7781,7 @@ async function qSave(asNew) {
   qOnChange(t);
   qRenderTabs();
   if (t === qs) qTitle();
-  toast(`Query "${saved.name}" tersimpan.`, 'ok');
+  toast(L(`Query "${saved.name}" tersimpan.`, `Query "${saved.name}" saved.`), 'ok');
   if (qg.side === 'saved') await qLoadSide();
 }
 function qFormatActive() {
@@ -7724,7 +7797,7 @@ $('q-new').onclick = () => qNewTab();
 
 async function qDelete(id) {
   const x = qg.saved.find((q) => q.id === id);
-  if (!x || !(await dialog({ title: 'Hapus query tersimpan?', body: `<p>Query <b>${esc(x.name)}</b> dihapus dari daftar. Database tidak terpengaruh.</p>`, yes: 'Hapus', danger: true }))) return;
+  if (!x || !(await dialog({ title: L('Hapus query tersimpan?', 'Delete saved query?'), body: `<p>${L(`Query <b>${esc(x.name)}</b> dihapus dari daftar. Database tidak terpengaruh.`, `Query <b>${esc(x.name)}</b> will be removed. Databases are untouched.`)}</p>`, yes: tt('common.delete', null, 'Hapus'), danger: true }))) return;
   await api('query_saved_delete', { id });
   for (const t of qg.tabs.filter((t) => t.id === id)) { t.id = null; t.name = ''; t.base = ''; qOnChange(t); }
   qRenderTabs();
@@ -7732,7 +7805,7 @@ async function qDelete(id) {
   await qLoadSide();
 }
 $('q-history-clear').onclick = async () => {
-  if (!(await dialog({ title: 'Hapus semua riwayat?', body: '<p>Riwayat query yang pernah dijalankan dihapus. Query tersimpan tidak terpengaruh.</p>', yes: 'Hapus riwayat', danger: true }))) return;
+  if (!(await dialog({ title: L('Hapus semua riwayat?', 'Clear all history?'), body: `<p>${esc(L('Riwayat query yang pernah dijalankan dihapus. Query tersimpan tidak terpengaruh.', 'All executed query history will be cleared. Saved queries remain intact.'))}</p>`, yes: L('Hapus riwayat', 'Clear history'), danger: true }))) return;
   await api('query_history_clear').catch(fail);
   await qLoadSide();
 };
@@ -7753,7 +7826,7 @@ function paintLock() {
   const st = lockState || { system: 'none', has_password: false };
   const sys = $('lock-system');
   sys.hidden = st.system === 'none';
-  sys.textContent = st.system === 'touchid' ? '👆 Buka dengan Touch ID' : '🔑 Buka dengan password Mac';
+  sys.textContent = st.system === 'touchid' ? tt('lock.touchid', null, '👆 Buka dengan Touch ID') : L('🔑 Buka dengan password Mac', '🔑 Unlock with Mac password');
   $('lock-pw-wrap').hidden = !st.has_password;
   $('lock-pw-wrap').querySelector('.lock-or').hidden = st.system === 'none';
   $('lock-msg').textContent = '';
@@ -7769,7 +7842,7 @@ function hideLock() {
 const waitUnlock = () => new Promise((res) => ($('lock').hidden ? res() : unlockWaiters.push(res)));
 
 async function tryUnlock(password) {
-  $('lock-msg').textContent = password ? '' : 'Menunggu verifikasi macOS…';
+  $('lock-msg').textContent = password ? '' : L('Menunggu verifikasi macOS…', 'Waiting for macOS verification…');
   try { lockState = await T.core.invoke('call', { cmd: 'unlock', args: { password } }); hideLock(); }
   catch (e) { $('lock-msg').textContent = String(e); $('lock-pw').select(); }
 }
@@ -7777,7 +7850,7 @@ $('lock-system').onclick = (e) => busy(e.currentTarget, () => tryUnlock(null));
 $('lock-pw-form').addEventListener('submit', (e) => { e.preventDefault(); if ($('lock-pw').value) busy(e.submitter, () => tryUnlock($('lock-pw').value)); });
 
 async function lockNow() {
-  if (!lockState?.enabled) return toast('Aktifkan kunci aplikasi di Pengaturan dulu.');
+  if (!lockState?.enabled) return toast(L('Aktifkan kunci aplikasi di Pengaturan dulu.', 'Enable app lock in Settings first.'));
   try { lockState = await api('lock_now'); showLock(); } catch (e) { fail(e); }
 }
 $('lock-now').onclick = lockNow;
@@ -7790,18 +7863,20 @@ setInterval(() => {
   if (Date.now() - lastActive > st.idle_minutes * 60000) lockNow();
 }, 15000);
 
-const methodText = (st) => st.system === 'touchid' ? '👆 Touch ID tersedia — buka kunci dengan sidik jari (atau password Mac).'
-  : st.system === 'password' ? '🔑 Touch ID belum diatur di Mac ini — buka kunci memakai password login Mac.'
-  : '⚠ Autentikasi sistem tidak tersedia — atur password aplikasi untuk memakai kunci.';
+const methodText = (st) => st.system === 'touchid'
+  ? L('👆 Touch ID tersedia — buka kunci dengan sidik jari (atau password Mac).', '👆 Touch ID available — unlock with your fingerprint (or Mac password).')
+  : st.system === 'password'
+    ? L('🔑 Touch ID belum diatur di Mac ini — buka kunci memakai password login Mac.', '🔑 Touch ID is not set up on this Mac — unlock using your Mac login password.')
+    : L('⚠ Autentikasi sistem tidak tersedia — atur password aplikasi untuk memakai kunci.', '⚠ System authentication is unavailable — set an application password to use app lock.');
 
 function renderLtsBanner(st) {
   const srcBadge = st.source === 'bawaan'
-    ? '<span class="badge">Bawaan Offline</span>'
+    ? `<span class="badge">${L('Bawaan Offline', 'Built-in Offline')}</span>`
     : `<span class="badge ok">${esc(st.source)}</span>`;
-  const fetched = st.fetched_at ? ` · Diunduh ${esc(st.fetched_at.slice(0, 19).replace('T', ' '))}` : '';
+  const fetched = st.fetched_at ? ` · ${L('Diunduh', 'Downloaded')} ${esc(st.fetched_at.slice(0, 19).replace('T', ' '))}` : '';
   $('set-lts-status').innerHTML = `
-    <div style="margin-bottom:6px">${srcBadge} Data per <b>${esc(st.data_as_of)}</b>${fetched}</div>
-    <div class="muted">Rekomendasi LTS saat ini:
+    <div style="margin-bottom:6px">${srcBadge} ${L('Data per', 'Data as of')} <b>${esc(st.data_as_of)}</b>${fetched}</div>
+    <div class="muted">${L('Rekomendasi LTS saat ini:', 'Current LTS recommendations:')}
       <b>MariaDB ${esc(st.recommended_mariadb)}</b>${st.recommended_mariadb_eol ? ` (EOL ${esc(st.recommended_mariadb_eol)})` : ''} ·
       <b>MySQL ${esc(st.recommended_mysql)}</b>${st.recommended_mysql_eol ? ` (EOL ${esc(st.recommended_mysql_eol)})` : ''} ·
       <b>PostgreSQL ${esc(st.recommended_postgres)}</b>${st.recommended_postgres_eol ? ` (EOL ${esc(st.recommended_postgres_eol)})` : ''}
@@ -7825,11 +7900,13 @@ async function renderSettings() {
   $('set-method').textContent = methodText(st);
   $('set-lock-enabled').checked = st.enabled;
   $('set-idle').value = String(st.idle_minutes);
-  $('set-pw-status').innerHTML = st.has_password ? '<span class="badge ok">TERPASANG</span> Password aplikasi sudah diatur.' : '<span class="badge">BELUM DIATUR</span>';
-  $('set-pw').textContent = st.has_password ? 'Ganti password' : 'Atur password';
+  $('set-pw-status').innerHTML = st.has_password
+    ? `<span class="badge ok">${L('TERPASANG', 'CONFIGURED')}</span> ${L('Password aplikasi sudah diatur.', 'Application password is set.')}`
+    : `<span class="badge">${L('BELUM DIATUR', 'NOT SET')}</span>`;
+  $('set-pw').textContent = st.has_password ? L('Ganti password', 'Change password') : L('Atur password', 'Set password');
   $('set-pw-del').hidden = !st.has_password;
   $('lock-now').hidden = !st.enabled;
-  $('set-dir').textContent = (await api('reports_dir')).replace(/\/reports$/, '');
+  $('set-dir').textContent = (await api('reports_dir')).replace(/[\/\\]reports$/, '');
   await renderLtsSettings().catch((e) => {
     if ($('set-lts-status')) $('set-lts-status').textContent = String(e);
   });
@@ -7839,21 +7916,21 @@ if ($('set-lts-refresh')) {
     const url = $('set-lts-url').value.trim() || null;
     const st = await api('lifecycle_refresh', { url });
     renderLtsBanner(st);
-    toast(`Katalog versi LTS diperbarui (${st.source}).`, 'ok');
+    toast(L(`Katalog versi LTS diperbarui (${st.source}).`, `LTS version catalog updated (${st.source}).`), 'ok');
   });
 }
 if ($('set-lts-reset')) {
   $('set-lts-reset').onclick = () => busy($('set-lts-reset'), async () => {
     const st = await api('lifecycle_reset');
     renderLtsBanner(st);
-    toast('Katalog LTS dikembalikan ke data bawaan aplikasi.', 'ok');
+    toast(L('Katalog LTS dikembalikan ke data bawaan aplikasi.', 'LTS catalog restored to built-in data.'), 'ok');
   });
 }
 $('set-suggest').checked = ls.get('ed.suggest', true) !== false;
-$('set-suggest').addEventListener('change', (e) => { ls.set('ed.suggest', e.target.checked); toast(e.target.checked ? 'Saran otomatis aktif.' : 'Saran otomatis nonaktif — buka manual dengan ⌃Space / ⌥Esc.'); });
+$('set-suggest').addEventListener('change', (e) => { ls.set('ed.suggest', e.target.checked); toast(e.target.checked ? L('Saran otomatis aktif.', 'Auto-complete enabled.') : L('Saran otomatis nonaktif — buka manual dengan ⌃Space / ⌥Esc.', 'Auto-complete disabled — trigger manually with ⌃Space / ⌥Esc.')); });
 
 async function askPassword(title, reasonHtml) {
-  const ok = await dialog({ title, body: `${reasonHtml}<label>Password aplikasi<input type="password" id="ap-cur" autocomplete="off"></label>`, yes: 'Lanjutkan' });
+  const ok = await dialog({ title, body: `${reasonHtml}<label>${L('Password aplikasi', 'Application password')}<input type="password" id="ap-cur" autocomplete="off"></label>`, yes: L('Lanjutkan', 'Continue') });
   return ok ? $('ap-cur').value : undefined;
 }
 
@@ -7861,42 +7938,42 @@ $('set-lock-enabled').addEventListener('change', async (e) => {
   const enabled = e.target.checked;
   let password = null;
   if (!enabled && lockState.system === 'none') {
-    password = await askPassword('Nonaktifkan kunci', '<p>Masukkan password aplikasi untuk menonaktifkan kunci.</p>');
+    password = await askPassword(L('Nonaktifkan kunci', 'Disable lock'), L('<p>Masukkan password aplikasi untuk menonaktifkan kunci.</p>', '<p>Enter the application password to disable the lock.</p>'));
     if (password === undefined) { e.target.checked = true; return; }
   }
   try {
     lockState = await api('lock_configure', { enabled, idleMinutes: Number($('set-idle').value), password });
-    toast(enabled ? 'Kunci aplikasi aktif.' : 'Kunci aplikasi dinonaktifkan.', 'ok');
+    toast(enabled ? L('Kunci aplikasi aktif.', 'App lock enabled.') : L('Kunci aplikasi dinonaktifkan.', 'App lock disabled.'), 'ok');
   } catch (err) { fail(err); }
   renderSettings().catch(fail);
 });
 $('set-idle').addEventListener('change', async () => {
-  try { lockState = await api('lock_configure', { enabled: lockState.enabled, idleMinutes: Number($('set-idle').value), password: null }); toast('Waktu kunci otomatis disimpan.'); }
+  try { lockState = await api('lock_configure', { enabled: lockState.enabled, idleMinutes: Number($('set-idle').value), password: null }); toast(L('Waktu kunci otomatis disimpan.', 'Auto-lock timeout saved.')); }
   catch (err) { fail(err); }
   renderSettings().catch(fail);
 });
 $('set-pw').onclick = async () => {
   const has = lockState?.has_password;
   const ok = await dialog({
-    title: has ? 'Ganti password aplikasi' : 'Atur password aplikasi',
-    body: `${has ? `<label>Password saat ini <span class="hint">${lockState.system !== 'none' ? '— kosongkan untuk verifikasi dengan Touch ID / password Mac' : ''}</span><input type="password" id="ap-cur" autocomplete="off"></label>` : ''}
-      <label>Password baru <span class="hint">(min. 8 karakter)</span><input type="password" id="ap-new" autocomplete="new-password"></label>
-      <label>Ulangi password baru<input type="password" id="ap-new2" autocomplete="new-password"></label>`,
-    yes: 'Simpan',
+    title: has ? L('Ganti password aplikasi', 'Change application password') : L('Atur password aplikasi', 'Set application password'),
+    body: `${has ? `<label>${L('Password saat ini', 'Current password')} <span class="hint">${lockState.system !== 'none' ? L('— kosongkan untuk verifikasi dengan Touch ID / password Mac', '— leave blank to verify with Touch ID / Mac password') : ''}</span><input type="password" id="ap-cur" autocomplete="off"></label>` : ''}
+      <label>${L('Password baru', 'New password')} <span class="hint">${L('(min. 8 karakter)', '(min. 8 characters)')}</span><input type="password" id="ap-new" autocomplete="new-password"></label>
+      <label>${L('Ulangi password baru', 'Confirm new password')}<input type="password" id="ap-new2" autocomplete="new-password"></label>`,
+    yes: L('Simpan', 'Save'),
   });
   if (!ok) return;
   const nw = $('ap-new').value, nw2 = $('ap-new2').value, cur = has ? $('ap-cur').value : null;
-  if (nw.length < 8) return fail('Password minimal 8 karakter.');
-  if (nw !== nw2) return fail('Ulangan password tidak sama.');
-  try { lockState = await api('lock_set_password', { newPassword: nw, current: cur || null }); toast('Password aplikasi disimpan.', 'ok'); }
+  if (nw.length < 8) return fail(L('Password minimal 8 karakter.', 'Password must be at least 8 characters.'));
+  if (nw !== nw2) return fail(L('Ulangan password tidak sama.', 'Passwords do not match.'));
+  try { lockState = await api('lock_set_password', { newPassword: nw, current: cur || null }); toast(L('Password aplikasi disimpan.', 'Application password saved.'), 'ok'); }
   catch (err) { fail(err); }
   renderSettings().catch(fail);
 };
 $('set-pw-del').onclick = async () => {
   let cur = null;
-  if (lockState.system === 'none') { cur = await askPassword('Hapus password aplikasi', '<p>Masukkan password aplikasi saat ini.</p>'); if (cur === undefined) return; }
-  else if (!(await dialog({ title: 'Hapus password aplikasi?', body: '<p>Anda akan diminta verifikasi Touch ID / password Mac.</p>', yes: 'Hapus', danger: true }))) return;
-  try { lockState = await api('lock_set_password', { newPassword: null, current: cur }); toast('Password aplikasi dihapus.', 'ok'); }
+  if (lockState.system === 'none') { cur = await askPassword(L('Hapus password aplikasi', 'Remove application password'), L('<p>Masukkan password aplikasi saat ini.</p>', '<p>Enter your current application password.</p>')); if (cur === undefined) return; }
+  else if (!(await dialog({ title: L('Hapus password aplikasi?', 'Remove application password?'), body: L('<p>Anda akan diminta verifikasi Touch ID / password Mac.</p>', '<p>You will be prompted for Touch ID / Mac password verification.</p>'), yes: L('Hapus', 'Remove'), danger: true }))) return;
+  try { lockState = await api('lock_set_password', { newPassword: null, current: cur }); toast(L('Password aplikasi dihapus.', 'Application password removed.'), 'ok'); }
   catch (err) { fail(err); }
   renderSettings().catch(fail);
 };
@@ -7940,7 +8017,7 @@ document.addEventListener('click', (e) => {
   }
 });
 document.addEventListener('keydown', (e) => {
-  if (e.metaKey && e.shiftKey && e.key.toLowerCase() === 't' && $('lock').hidden) {
+  if (isMod(e) && e.shiftKey && e.key.toLowerCase() === 't' && $('lock').hidden) {
     e.preventDefault();
     const next = THEMES[(THEMES.indexOf(currentTheme()) + 1) % THEMES.length];
     applyTheme(next);
@@ -7958,10 +8035,40 @@ window.onLangChange = (lang) => {
   renderConnList();
   fillConnSelects();
   renderEnvIndicators();
+  $$('select.combo').forEach(syncCombo);
+  $$('.cl-head').forEach((h) => h.parentElement?._cl?.refresh?.());
+  dsRenderDbs();
+  dsRenderTables();
   if (ds.db) dsKindCounts();
+  qRenderTabs();
+  qRenderSide();
   if (typeof renderHelpLang === 'function') renderHelpLang(lang);
   if (!$('conn-form')?.id?.value && $('conn-form-title')) $('conn-form-title').textContent = tt('conn.form_new', null, 'Koneksi Baru');
   if (currentView === 'home') renderHome().catch(() => {});
+  else if (currentView === 'designer') {
+    if (ds.obj) dsRenderObj();
+    else if (ds.table && ds.tab !== 'data') dsRender();
+  } else if (currentView === 'transfer') {
+    trRenderSticky();
+    renderMapping();
+  } else if (currentView === 'maps') {
+    renderMapList();
+    renderMapView();
+  } else if (currentView === 'pipeline') {
+    plRenderList();
+    plRenderEditor();
+  } else if (currentView === 'reports') {
+    renderReportList();
+  } else if (currentView === 'settings') {
+    renderSettings().catch(() => {});
+  } else if (currentView === 'diff' && diffState.report) {
+    diffRenderResult();
+  } else if (currentView === 'monitor' && monState.snapshot) {
+    monRender();
+  } else if (currentView === 'tabular' && tabState.preview) {
+    tabularRenderImportMap();
+  }
+  if ($('cmdk') && !$('cmdk').hidden) cmdkRender();
 };
 
 /* ------------------------------------------------------------- Panduan */
@@ -8095,8 +8202,8 @@ window.addEventListener('scroll', closeCtxMenu, true);
 window.addEventListener('resize', closeCtxMenu);
 
 function copyText(text, msg) {
-  if (!navigator.clipboard) return fail('Clipboard tidak tersedia.');
-  navigator.clipboard.writeText(text).then(() => toast(msg, 'ok'), () => fail('Gagal menyalin ke clipboard.'));
+  if (!navigator.clipboard) return fail(L('Clipboard tidak tersedia.', 'Clipboard is unavailable.'));
+  navigator.clipboard.writeText(text).then(() => toast(msg, 'ok'), () => fail(L('Gagal menyalin ke clipboard.', 'Failed to copy to clipboard.')));
 }
 
 async function dumpOpenDb(connId, dbName) {
@@ -8121,16 +8228,16 @@ $('ds-tables').addEventListener('contextmenu', (e) => {
   const t = it.dataset.table;
   const mysql = isMysqlFamily(connById(ds.conn));
   const items = [
-    { label: 'Buka Struktur', run: () => { ds.tab = 'cols'; return dsOpenTable(t); } },
-    { label: 'Lihat Data', run: () => { ds.tab = 'data'; return dsOpenTable(t); } },
-    { label: 'Lihat DDL', run: () => { ds.tab = 'ddl'; return dsOpenTable(t); } },
-    { label: 'Buka di SQL Query (SELECT 100)', run: () => qOpenWith(ds.conn, ds.db, `SELECT * FROM ${qidFor(t, ds.conn)} LIMIT 100;`) },
+    { label: L('Buka Struktur', 'Open Structure'), run: () => { ds.tab = 'cols'; return dsOpenTable(t); } },
+    { label: L('Lihat Data', 'View Data'), run: () => { ds.tab = 'data'; return dsOpenTable(t); } },
+    { label: L('Lihat DDL', 'View DDL'), run: () => { ds.tab = 'ddl'; return dsOpenTable(t); } },
+    { label: L('Buka di SQL Query (SELECT 100)', 'Open in SQL Query (SELECT 100)'), run: () => qOpenWith(ds.conn, ds.db, `SELECT * FROM ${qidFor(t, ds.conn)} LIMIT 100;`) },
     '-',
-    { label: 'Jadikan Sumber Transfer Kustom', run: async () => { await go('transfer'); await trSelectSide('src', ds.conn, ds.db, t); await trLoadCols(); } },
-    { label: 'Jadikan Tujuan Transfer Kustom', run: async () => { await go('transfer'); await trSelectSide('tgt', ds.conn, ds.db, t); await trLoadCols(); } },
-    { label: 'Export CSV / Excel (.xlsx)…', run: () => tabularOpenExport(ds.conn, ds.db, t) },
-    { label: 'Salin Nama Tabel', run: () => copyText(t, `Disalin: ${t}`) },
-    ...(mysql ? ['-', { label: 'Hapus Tabel…', danger: true, run: () => dsDropTableNamed(t) }] : []),
+    { label: L('Jadikan Sumber Transfer Kustom', 'Set as Custom Transfer Source'), run: async () => { await go('transfer'); await trSelectSide('src', ds.conn, ds.db, t); await trLoadCols(); } },
+    { label: L('Jadikan Tujuan Transfer Kustom', 'Set as Custom Transfer Target'), run: async () => { await go('transfer'); await trSelectSide('tgt', ds.conn, ds.db, t); await trLoadCols(); } },
+    { label: L('Export CSV / Excel (.xlsx)…', 'Export CSV / Excel (.xlsx)…'), run: () => tabularOpenExport(ds.conn, ds.db, t) },
+    { label: L('Salin Nama Tabel', 'Copy Table Name'), run: () => copyText(t, L(`Disalin: ${t}`, `Copied: ${t}`)) },
+    ...(mysql ? ['-', { label: L('Hapus Tabel…', 'Drop Table…'), danger: true, run: () => dsDropTableNamed(t) }] : []),
   ];
   openCtxMenu(e.clientX, e.clientY, `${ds.db}.${t}`, items);
 });
@@ -8142,49 +8249,49 @@ $('ds-dbs').addEventListener('contextmenu', (e) => {
   const db = it.dataset.db;
   const mysql = isMysqlFamily(connById(ds.conn));
   const items = [
-    { label: 'Buka', run: () => dsSelectDb(db) },
-    { label: 'Buka di SQL Query', run: async () => { await go('query'); await qSetConnDb(ds.conn, db); } },
+    { label: L('Buka', 'Open'), run: () => dsSelectDb(db) },
+    { label: L('Buka di SQL Query', 'Open in SQL Query'), run: async () => { await go('query'); await qSetConnDb(ds.conn, db); } },
     ...(mysql ? [
-      { label: 'Cari di Database ini…', run: () => findOpenDb(ds.conn, db) },
-      { label: 'Bandingkan Skema…', run: () => diffOpenSrc(ds.conn, db) },
-      { label: 'Monitor Server…', run: () => monOpenConn(ds.conn) },
-      { label: 'Export Database (.sql)…', run: () => dumpOpenDb(ds.conn, db) },
+      { label: L('Cari di Database ini…', 'Find in this Database…'), run: () => findOpenDb(ds.conn, db) },
+      { label: L('Bandingkan Skema…', 'Compare Schema…'), run: () => diffOpenSrc(ds.conn, db) },
+      { label: L('Monitor Server…', 'Server Monitor…'), run: () => monOpenConn(ds.conn) },
+      { label: L('Export Database (.sql)…', 'Export Database (.sql)…'), run: () => dumpOpenDb(ds.conn, db) },
     ] : []),
-    { label: 'Salin Nama', run: () => copyText(db, `Disalin: ${db}`) },
-    ...(mysql ? ['-', { label: 'Hapus Database…', danger: true, run: () => dsDropDb(db) }] : []),
+    { label: L('Salin Nama', 'Copy Name'), run: () => copyText(db, L(`Disalin: ${db}`, `Copied: ${db}`)) },
+    ...(mysql ? ['-', { label: L('Hapus Database…', 'Drop Database…'), danger: true, run: () => dsDropDb(db) }] : []),
   ];
   openCtxMenu(e.clientX, e.clientY, db, items);
 });
 
 /* ------------------------------------------------------------- Command Palette (⌘K) */
-const CMDK_VIEWS = [
-  ['home', 'Beranda', 'Ringkasan alur & aktivitas', '⌘1'],
-  ['conn', 'Koneksi Database', 'Kelola koneksi & cek status server', '⌘2'],
-  ['designer', 'DB Designer', 'Edit struktur tabel, index, FK, & data', '⌘3'],
-  ['query', 'SQL Query', 'Editor SQL multi-tab, transaksi, grid edit', '⌘4'],
-  ['audit', 'Audit Upgrade', 'Cek kesiapan server sebelum upgrade', '⌘5'],
-  ['clone', 'Clone Database', 'Salin penuh database ke server tujuan', '⌘6'],
-  ['merge', 'Gabung Database', 'Konsolidasi multi-database dengan prefix', ''],
-  ['transfer', 'Transfer Kustom', 'Pemetaan kolom, ekspresi SQL & validasi', '⌘7'],
-  ['maps', 'Pemetaan Tersimpan', 'Daftar konfigurasi transfer yang disimpan', ''],
-  ['pipeline', 'Batch Pipeline', 'Jalankan banyak pemetaan tersimpan berurutan', ''],
-  ['dump', 'Export / Import Database', 'Cadangkan & muat file .sql / .sql.gz', ''],
-  ['find', 'Cari di Database', 'Cari teks/kolom lintas tabel dalam 1 database', ''],
-  ['tabular', 'Export / Import CSV & Excel', 'Ekspor & impor file .csv dan .xlsx', ''],
-  ['diff', 'Bandingkan Skema', 'Structure Sync: bandingkan & sinkronkan DDL antar database', ''],
-  ['monitor', 'Monitor Server', 'Lihat proses aktif (SHOW PROCESSLIST) & hentikan query lambat', ''],
-  ['reports', 'Laporan', 'Riwayat hasil audit, clone & transfer', '⌘8'],
-  ['settings', 'Pengaturan', 'Tema, kunci aplikasi & folder data', '⌘,'],
-  ['help', 'Panduan', 'Dokumentasi & pintasan keyboard', '⌘9'],
+const getCmdkViews = () => [
+  ['home', L('Beranda', 'Home'), L('Ringkasan alur & aktivitas', 'Workflow & activity overview'), '⌘1'],
+  ['conn', L('Koneksi Database', 'Database Connections'), L('Kelola koneksi & cek status server', 'Manage connections & check server status'), '⌘2'],
+  ['designer', L('DB Designer', 'DB Designer'), L('Edit struktur tabel, index, FK, & data', 'Edit table structure, indexes, FKs & data'), '⌘3'],
+  ['query', L('SQL Query', 'SQL Query'), L('Editor SQL multi-tab, transaksi, grid edit', 'Multi-tab SQL editor, transactions & grid editing'), '⌘4'],
+  ['audit', L('Audit Upgrade', 'Upgrade Audit'), L('Cek kesiapan server sebelum upgrade', 'Check server readiness before upgrading'), '⌘5'],
+  ['clone', L('Clone Database', 'Clone Database'), L('Salin penuh database ke server tujuan', 'Copy entire database to target server'), '⌘6'],
+  ['merge', L('Gabung Database', 'Merge Databases'), L('Konsolidasi multi-database dengan prefix', 'Consolidate multiple databases with prefixes'), ''],
+  ['transfer', L('Transfer Kustom', 'Custom Transfer'), L('Pemetaan kolom, ekspresi SQL & validasi', 'Column mapping, SQL expressions & validation'), '⌘7'],
+  ['maps', L('Pemetaan Tersimpan', 'Saved Maps'), L('Daftar konfigurasi transfer yang disimpan', 'List of saved transfer configurations'), ''],
+  ['pipeline', L('Batch Pipeline', 'Batch Pipeline'), L('Jalankan banyak pemetaan tersimpan berurutan', 'Run multiple saved mappings sequentially'), ''],
+  ['dump', L('Export / Import Database', 'Export / Import Database'), L('Cadangkan & muat file .sql / .sql.gz', 'Back up & load .sql / .sql.gz files'), ''],
+  ['find', L('Cari di Database', 'Find in Database'), L('Cari teks/kolom lintas tabel dalam 1 database', 'Search text/columns across tables in one database'), ''],
+  ['tabular', L('Export / Import CSV & Excel', 'Export / Import CSV & Excel'), L('Ekspor & impor file .csv dan .xlsx', 'Export & import .csv and .xlsx files'), ''],
+  ['diff', L('Bandingkan Skema', 'Compare Schema'), L('Structure Sync: bandingkan & sinkronkan DDL antar database', 'Structure Sync: compare & synchronize DDL between databases'), ''],
+  ['monitor', L('Monitor Server', 'Server Monitor'), L('Lihat proses aktif (SHOW PROCESSLIST) & hentikan query lambat', 'View active processes (SHOW PROCESSLIST) & stop slow queries'), ''],
+  ['reports', L('Laporan', 'Reports'), L('Riwayat hasil audit, clone & transfer', 'History of audit, clone & transfer results'), '⌘8'],
+  ['settings', L('Pengaturan', 'Settings'), L('Tema, kunci aplikasi & folder data', 'Theme, app lock & data folder'), '⌘,'],
+  ['help', L('Panduan', 'Guide'), L('Dokumentasi & pintasan keyboard', 'Documentation & keyboard shortcuts'), '⌘9'],
 ];
 let cmdkItems = [], cmdkHl = 0, cmdkPrevFocus = null;
 
 function cmdkBuildItems(query) {
   const qv = query.toLowerCase().trim();
   const out = [];
-  for (const [view, title, sub, kbd] of CMDK_VIEWS) {
+  for (const [view, title, sub, kbd] of getCmdkViews()) {
     if (!qv || title.toLowerCase().includes(qv) || sub.toLowerCase().includes(qv) || view.includes(qv)) {
-      out.push({ group: 'Menu', icon: `ico-${view === 'tabular' ? 'sheet' : view}`, title, sub, kbd, run: () => go(view) });
+      out.push({ group: L('Menu', 'Views'), icon: `ico-${view === 'tabular' ? 'sheet' : view}`, title, sub, kbd, run: () => go(view) });
     }
   }
   if (ds.conn && ds.db) {
@@ -8192,10 +8299,10 @@ function cmdkBuildItems(query) {
     const matched = tbls.filter((t) => !qv || t.name.toLowerCase().includes(qv)).slice(0, 60);
     for (const t of matched) {
       out.push({
-        group: `Tabel di ${ds.db}`,
+        group: L(`Tabel di ${ds.db}`, `Tables in ${ds.db}`),
         icon: 'ico-table',
         title: t.name,
-        sub: `${t.engine || ''} · ~${fmt(t.rows_estimate)} baris`,
+        sub: `${t.engine || ''} · ~${fmt(t.rows_estimate)} ${L('baris', 'rows')}`,
         kbd: '',
         run: (shift) => { ds.tab = shift ? 'data' : 'cols'; return dsOpenTable(t.name); },
       });
@@ -8234,10 +8341,10 @@ function cmdkBuildItems(query) {
     const hay = `${m.name} ${m.src_table} ${m.tgt_table}`;
     if (!qv || hay.toLowerCase().includes(qv)) {
       out.push({
-        group: 'Pemetaan Tersimpan',
+        group: tt('nav.maps', null, 'Pemetaan Tersimpan'),
         icon: 'ico-maps',
         title: m.name,
-        sub: `${m.src_table || '?'} → ${m.tgt_table || '?'} · ${fmt((m.mappings || []).length)} kolom`,
+        sub: `${m.src_table || '?'} → ${m.tgt_table || '?'} · ${fmt((m.mappings || []).length)} ${L('kolom', 'columns')}`,
         kbd: '',
         run: async () => { await go('transfer'); await trOpenSaved(m.id); },
       });
@@ -8247,10 +8354,10 @@ function cmdkBuildItems(query) {
     const hay = `${p.name} ${p.description || ''}`;
     if (!qv || hay.toLowerCase().includes(qv)) {
       out.push({
-        group: 'Batch Pipeline',
+        group: tt('nav.pipeline', null, 'Batch Pipeline'),
         icon: 'ico-pipeline',
         title: p.name,
-        sub: `${fmt((p.steps || []).filter((s) => s.enabled).length)} langkah aktif`,
+        sub: `${fmt((p.steps || []).filter((s) => s.enabled).length)} ${L('langkah aktif', 'active steps')}`,
         kbd: '',
         run: async () => { await go('pipeline'); plSelect(p.id); },
       });
@@ -8264,7 +8371,7 @@ function cmdkRender() {
   if (cmdkHl >= cmdkItems.length) cmdkHl = Math.max(0, cmdkItems.length - 1);
   const list = $('cmdk-list');
   if (!cmdkItems.length) {
-    list.innerHTML = '<div class="empty">Tidak ada item yang cocok.</div>';
+    list.innerHTML = `<div class="empty">${L('Tidak ada item yang cocok.', 'No matching items.')}</div>`;
     return;
   }
   let html = '', curGroup = null;
@@ -8336,10 +8443,10 @@ let findLastReport = null;
 
 async function findLoadTables() {
   const c = $('find-conn').value, d = $('find-db').value, box = $('find-tables');
-  if (!c || !d) { box.innerHTML = '<div class="muted small pad">Pilih database dulu.</div>'; return; }
-  box.innerHTML = '<div class="muted small pad">Memuat tabel…</div>';
+  if (!c || !d) { box.innerHTML = `<div class="muted small pad">${L('Pilih database dulu.', 'Select a database first.')}</div>`; return; }
+  box.innerHTML = `<div class="muted small pad">${L('Memuat tabel…', 'Loading tables…')}</div>`;
   const tbls = (await getTables(c, d)).filter((t) => t.table_type === 'BASE TABLE');
-  checklist(box, tbls.map((t) => ({ value: t.name, label: t.name, hint: fmt(t.rows_estimate) })), { placeholder: 'Cari nama tabel…' });
+  checklist(box, tbls.map((t) => ({ value: t.name, label: t.name, hint: fmt(t.rows_estimate) })), { placeholder: L('Cari nama tabel…', 'Search table name…') });
 }
 
 async function findEnter() {
@@ -8379,8 +8486,8 @@ $('find-db').addEventListener('change', safe(findLoadTables));
 $('find-q').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); $('find-run').click(); } });
 $('find-run').onclick = () => busy($('find-run'), async () => {
   const conn_id = $('find-conn').value, db_name = $('find-db').value, query = $('find-q').value.trim();
-  if (!conn_id || !db_name) throw 'Pilih koneksi dan database terlebih dahulu.';
-  if (!query) throw 'Masukkan kata kunci pencarian.';
+  if (!conn_id || !db_name) throw L('Pilih koneksi dan database terlebih dahulu.', 'Select a connection and database first.');
+  if (!query) throw L('Masukkan kata kunci pencarian.', 'Enter a search keyword.');
   const req = {
     conn_id, db_name, query,
     scope: $('find-scope').value,
@@ -8389,7 +8496,7 @@ $('find-run').onclick = () => busy($('find-run'), async () => {
     exact: $('find-exact').checked,
     max_per_table: 20, max_total: 200,
   };
-  showProgress('Mencari di database…', `${db_name} · "${query}"`);
+  showProgress(L('Mencari di database…', 'Searching database…'), `${db_name} · "${query}"`);
   let r;
   try { r = await api('find_in_db', { req }); }
   finally { hideProgress(); }
@@ -8400,31 +8507,31 @@ $('find-run').onclick = () => busy($('find-run'), async () => {
     <td class="mono">${esc(h.table || '—')}</td>
     <td class="mono">${esc(h.name)}</td>
     <td class="small muted">${esc(h.detail)}</td>
-    <td class="act">${h.table && (h.kind === 'TABLE' || h.kind === 'COLUMN') ? `<button class="btn small" type="button" data-fschema="${esc(h.table)}">Buka Tabel →</button>` : ''}</td>
+    <td class="act">${h.table && (h.kind === 'TABLE' || h.kind === 'COLUMN') ? `<button class="btn small" type="button" data-fschema="${esc(h.table)}">${L('Buka Tabel →', 'Open Table →')}</button>` : ''}</td>
   </tr>`).join('');
   const dataRows = r.data_hits.map((h, i) => `<tr>
     <td class="mono">${esc(h.table)}</td>
     <td><div class="find-hit-cols">${h.matched_cols.map((c) => `<span class="badge acc">${esc(c)}</span>`).join('')}</div></td>
     <td class="small mono">${esc(h.preview)}</td>
-    <td class="act"><button class="btn small" type="button" data-fdata="${i}">Lihat Data →</button></td>
+    <td class="act"><button class="btn small" type="button" data-fdata="${i}">${L('Lihat Data →', 'View Data →')}</button></td>
   </tr>`).join('');
   $('find-result').innerHTML = `
     <div class="card">
       <div class="verdict ${r.cancelled ? 'warn' : total ? 'ok' : 'warn'}">
-        <div class="big">${r.cancelled ? 'Pencarian dibatalkan' : `${fmt(total)} temuan di ${esc(r.db_name)}`}</div>
-        <div class="detail">${fmt(r.schema_hits.length)} skema · ${fmt(r.data_hits.length)} baris data (${fmt(r.tables_scanned)}/${fmt(r.total_tables)} tabel dipindai · ${dur(r.duration_ms)})${r.truncated ? ' · dibatasi maks hasil' : ''}</div>
+        <div class="big">${r.cancelled ? L('Pencarian dibatalkan', 'Search cancelled') : L(`${fmt(total)} temuan di ${esc(r.db_name)}`, `${fmt(total)} matches in ${esc(r.db_name)}`)}</div>
+        <div class="detail">${fmt(r.schema_hits.length)} ${L('skema', 'schema')} · ${fmt(r.data_hits.length)} ${L('baris data', 'data rows')} (${fmt(r.tables_scanned)}/${fmt(r.total_tables)} ${L('tabel dipindai', 'tables scanned')} · ${dur(r.duration_ms)})${r.truncated ? ` · ${L('dibatasi maks hasil', 'max results reached')}` : ''}</div>
       </div>
-      ${r.schema_hits.length ? `<h3>Temuan Skema (${fmt(r.schema_hits.length)})</h3>
+      ${r.schema_hits.length ? `<h3>${L('Temuan Skema', 'Schema Matches')} (${fmt(r.schema_hits.length)})</h3>
       <div class="table-wrap" style="max-height:280px"><table>
-        <thead><tr><th>Jenis</th><th>Tabel</th><th>Nama</th><th>Detail</th><th></th></tr></thead>
+        <thead><tr><th>${L('Jenis', 'Type')}</th><th>${L('Tabel', 'Table')}</th><th>${L('Nama', 'Name')}</th><th>${L('Detail', 'Detail')}</th><th></th></tr></thead>
         <tbody>${schemaRows}</tbody>
       </table></div>` : ''}
-      ${r.data_hits.length ? `<h3>Temuan Isi Data (${fmt(r.data_hits.length)})</h3>
+      ${r.data_hits.length ? `<h3>${L('Temuan Isi Data', 'Data Matches')} (${fmt(r.data_hits.length)})</h3>
       <div class="table-wrap" style="max-height:360px"><table>
-        <thead><tr><th>Tabel</th><th>Kolom Cocok</th><th>Cuplikan Baris</th><th></th></tr></thead>
+        <thead><tr><th>${L('Tabel', 'Table')}</th><th>${L('Kolom Cocok', 'Matched Columns')}</th><th>${L('Cuplikan Baris', 'Row Preview')}</th><th></th></tr></thead>
         <tbody>${dataRows}</tbody>
       </table></div>` : ''}
-      ${!total ? '<p class="muted small">Tidak ada yang cocok dengan kata kunci tersebut.</p>' : ''}
+      ${!total ? `<p class="muted small">${L('Tidak ada yang cocok dengan kata kunci tersebut.', 'Nothing matched that keyword.')}</p>` : ''}
     </div>`;
 });
 
@@ -8488,7 +8595,7 @@ async function tabularSuggestExPath() {
   if (!tabState.dir) tabState.dir = await api('default_export_dir').catch(() => '');
   if (!tabState.dir) return;
   const ext = $('tab-ex-fmt').value === 'csv' ? '.csv' : '.xlsx';
-  tabState.autoPath = `${tabState.dir.replace(/\/$/, '')}/${tbl.replace(/[^\w.-]/g, '_')}_${dumpStamp()}${ext}`;
+  tabState.autoPath = joinPath(tabState.dir, `${tbl.replace(/[^\w.-]/g, '_')}_${dumpStamp()}${ext}`);
   $('tab-ex-path').value = tabState.autoPath;
 }
 
@@ -8536,7 +8643,7 @@ $('tab-ex-table').addEventListener('change', safe(tabularSuggestExPath));
 $('tab-ex-browse').onclick = safe(async () => {
   const f = $('tab-ex-fmt').value;
   const p = await nativeFileDialog('save', {
-    title: 'Simpan file export',
+    title: L('Simpan file export', 'Save export file'),
     defaultPath: $('tab-ex-path').value || undefined,
     filters: f === 'xlsx' ? [{ name: 'Excel (.xlsx)', extensions: ['xlsx'] }] : [{ name: 'CSV (.csv)', extensions: ['csv'] }],
   });
@@ -8545,8 +8652,8 @@ $('tab-ex-browse').onclick = safe(async () => {
 $('tab-ex-run').onclick = () => busy($('tab-ex-run'), async () => {
   const conn_id = $('tab-ex-conn').value, db_name = $('tab-ex-db').value, table = $('tab-ex-table').value;
   const path = $('tab-ex-path').value.trim(), fileFmt = $('tab-ex-fmt').value;
-  if (!conn_id || !db_name || !table) throw 'Pilih koneksi, database, dan tabel sumber.';
-  if (!path) throw 'Pilih lokasi file tujuan.';
+  if (!conn_id || !db_name || !table) throw L('Pilih koneksi, database, dan tabel sumber.', 'Select a connection, database, and source table.');
+  if (!path) throw L('Pilih lokasi file tujuan.', 'Choose a destination file path.');
   const spec = {
     conn_id, db_name, table, path, format: fileFmt,
     delimiter: $('tab-ex-delim').value === '\\t' ? '\t' : $('tab-ex-delim').value,
@@ -8558,21 +8665,21 @@ $('tab-ex-run').onclick = () => busy($('tab-ex-run'), async () => {
   let r;
   try { r = await api('export_table_tabular', { spec }); }
   catch (e) {
-    if (!/sudah ada/.test(String(e))) throw e;
+    if (!/sudah ada|already exists/i.test(String(e))) throw e;
     hideProgress();
-    if (!(await dialog({ title: 'Timpa file?', body: `<p>${esc(String(e))} Timpa file tersebut?</p>`, yes: 'Timpa', danger: true }))) return;
+    if (!(await dialog({ title: L('Timpa file?', 'Overwrite file?'), body: `<p>${esc(String(e))} ${L('Timpa file tersebut?', 'Overwrite that file?')}</p>`, yes: L('Timpa', 'Overwrite'), danger: true }))) return;
     showProgress(`Export ${fileFmt.toUpperCase()}…`, `${db_name}.${table}`);
     r = await api('export_table_tabular', { spec: { ...spec, overwrite: true } });
   } finally { hideProgress(); }
-  $('tab-ex-result').innerHTML = `<div class="card"><div class="verdict ok"><div class="big">✓ Export ${esc(r.format.toUpperCase())} selesai</div><div class="detail">${fmt(r.rows)} baris · ${fmt(r.columns)} kolom · ${bytes(r.bytes)} · ${dur(r.duration_ms)}</div></div><p class="small mono">${esc(r.path)}</p></div>`;
-  toast(`${fmt(r.rows)} baris diekspor.`, 'ok');
+  $('tab-ex-result').innerHTML = `<div class="card"><div class="verdict ok"><div class="big">✓ ${L(`Export ${esc(r.format.toUpperCase())} selesai`, `${esc(r.format.toUpperCase())} export finished`)}</div><div class="detail">${fmt(r.rows)} ${L('baris', 'rows')} · ${fmt(r.columns)} ${L('kolom', 'columns')} · ${bytes(r.bytes)} · ${dur(r.duration_ms)}</div></div><p class="small mono">${esc(r.path)}</p></div>`;
+  toast(L(`${fmt(r.rows)} baris diekspor.`, `${fmt(r.rows)} rows exported.`), 'ok');
 });
 
 $('tab-im-conn').addEventListener('change', safe(async () => { renderTgtWarn('tab-im-warn', $('tab-im-conn').value); await fillDbSelect($('tab-im-conn'), $('tab-im-db')); await fillTableSelect($('tab-im-conn'), $('tab-im-db'), $('tab-im-table')); }));
 $('tab-im-db').addEventListener('change', safe(async () => { await fillTableSelect($('tab-im-conn'), $('tab-im-db'), $('tab-im-table')); }));
 $('tab-im-browse').onclick = safe(async () => {
   const p = await nativeFileDialog('open', {
-    title: 'Pilih file Excel (.xlsx) atau CSV (.csv)',
+    title: L('Pilih file Excel (.xlsx) atau CSV (.csv)', 'Choose an Excel (.xlsx) or CSV (.csv) file'),
     multiple: false, directory: false,
     filters: [{ name: 'Spreadsheet (Excel / CSV)', extensions: ['xlsx', 'csv', 'tsv', 'txt'] }],
   });
@@ -8582,18 +8689,18 @@ $('tab-im-browse').onclick = safe(async () => {
 function tabularRenderImportMap() {
   const p = tabState.preview;
   if (!p) return;
-  const tgtOpts = (sel) => '<option value="">— Lewati kolom ini —</option>' + tabState.tgtCols.map((c) =>
+  const tgtOpts = (sel) => `<option value="">${L('— Lewati kolom ini —', '— Skip this column —')}</option>` + tabState.tgtCols.map((c) =>
     `<option value="${esc(c.name)}" ${c.name === sel ? 'selected' : ''}>${esc(c.name)} (${esc(c.col_type)})</option>`).join('');
   $('tab-im-map').innerHTML = p.columns.map((cname, idx) => {
     const m = tabState.map[idx] || { target_col: '', empty_as_null: true, trim: true };
     const sampleVal = p.sample_rows.map((r) => r[idx]).find((v) => v != null && v !== '') || '';
     return `<tr data-tim-i="${idx}">
       <td class="mono"><b>${esc(cname)}</b></td>
-      <td class="small muted mono">${esc(sampleVal.length > 40 ? sampleVal.slice(0, 40) + '…' : sampleVal || '(kosong)')}</td>
+      <td class="small muted mono">${esc(sampleVal.length > 40 ? sampleVal.slice(0, 40) + '…' : sampleVal || L('(kosong)', '(empty)'))}</td>
       <td><select data-tim-tgt="${idx}">${tgtOpts(m.target_col)}</select></td>
       <td>
-        <label class="check small"><input type="checkbox" data-tim-null="${idx}" ${m.empty_as_null ? 'checked' : ''}> Kosong → NULL</label>
-        <label class="check small"><input type="checkbox" data-tim-trim="${idx}" ${m.trim ? 'checked' : ''}> TRIM spasi</label>
+        <label class="check small"><input type="checkbox" data-tim-null="${idx}" ${m.empty_as_null ? 'checked' : ''}> ${L('Kosong → NULL', 'Empty → NULL')}</label>
+        <label class="check small"><input type="checkbox" data-tim-trim="${idx}" ${m.trim ? 'checked' : ''}> ${L('TRIM spasi', 'TRIM spaces')}</label>
       </td>
     </tr>`;
   }).join('');
@@ -8615,8 +8722,8 @@ function tabularAutoMapImport() {
 async function tabularLoadImportPreview(sheetOverride = '') {
   const path = $('tab-im-path').value.trim();
   const connId = $('tab-im-conn').value, dbName = $('tab-im-db').value, table = $('tab-im-table').value;
-  if (!path) throw 'Pilih file Excel (.xlsx) atau CSV terlebih dahulu.';
-  if (!connId || !dbName || !table) throw 'Pilih koneksi, database, dan tabel tujuan.';
+  if (!path) throw L('Pilih file Excel (.xlsx) atau CSV terlebih dahulu.', 'Select an Excel (.xlsx) or CSV file first.');
+  if (!connId || !dbName || !table) throw L('Pilih koneksi, database, dan tabel tujuan.', 'Select a connection, database, and target table.');
   const delim = $('tab-im-delim').value === '\\t' ? '\t' : $('tab-im-delim').value;
   const [p, cols] = await Promise.all([
     api('import_tabular_preview', { req: { path, format: '', sheet: sheetOverride, delimiter: delim, has_header: $('tab-im-header').checked } }),
@@ -8629,12 +8736,12 @@ async function tabularLoadImportPreview(sheetOverride = '') {
   if (p.format === 'xlsx') {
     $('tab-im-sheet').innerHTML = p.sheets.map((s) => `<option value="${esc(s)}" ${s === p.active_sheet ? 'selected' : ''}>${esc(s)}</option>`).join('');
   }
-  $('tab-im-meta').textContent = `${p.format.toUpperCase()}${p.active_sheet ? ` · Sheet "${p.active_sheet}"` : ''} · ${fmt(p.total_rows)} baris data · ${fmt(p.columns.length)} kolom file → ${dbName}.${table}`;
+  $('tab-im-meta').textContent = `${p.format.toUpperCase()}${p.active_sheet ? ` · Sheet "${p.active_sheet}"` : ''} · ${fmt(p.total_rows)} ${L('baris data', 'data rows')} · ${fmt(p.columns.length)} ${L('kolom file', 'file columns')} → ${dbName}.${table}`;
   tabularAutoMapImport();
-  $('tab-im-sample').innerHTML = `<h3>Contoh isi file (maks 10 baris)</h3>
+  $('tab-im-sample').innerHTML = `<h3>${L('Contoh isi file (maks 10 baris)', 'Sample file rows (max 10 rows)')}</h3>
     <div class="table-wrap" style="max-height:220px"><table class="data-table">
       <thead><tr>${p.columns.map((c) => `<th>${esc(c)}</th>`).join('')}</tr></thead>
-      <tbody>${p.sample_rows.map((r) => `<tr>${p.columns.map((_, i) => `<td class="mono">${esc(r[i] ?? '')}</td>`).join('')}</tr>`).join('') || '<tr><td class="muted">Tidak ada baris data.</td></tr>'}</tbody>
+      <tbody>${p.sample_rows.map((r) => `<tr>${p.columns.map((_, i) => `<td class="mono">${esc(r[i] ?? '')}</td>`).join('')}</tr>`).join('') || `<tr><td class="muted">${L('Tidak ada baris data.', 'No data rows.')}</td></tr>`}</tbody>
     </table></div>`;
   $('tab-im-map-card').hidden = false;
   $('tab-im-result').innerHTML = '';
@@ -8651,22 +8758,22 @@ $('tab-im-map').addEventListener('change', (e) => {
 });
 
 $('tab-im-run').onclick = async () => {
-  if (!tabState.preview) throw 'Klik Pratinjau & Petakan Kolom terlebih dahulu.';
+  if (!tabState.preview) throw L('Klik Pratinjau & Petakan Kolom terlebih dahulu.', 'Click Preview & Map Columns first.');
   const mappings = tabState.map.map((m, idx) => ({ file_col: idx, target_col: m.target_col, empty_as_null: m.empty_as_null, trim: m.trim })).filter((m) => m.target_col);
-  if (!mappings.length) throw 'Petakan minimal satu kolom tujuan.';
+  if (!mappings.length) throw L('Petakan minimal satu kolom tujuan.', 'Map at least one target column.');
   const conn_id = $('tab-im-conn').value, db_name = $('tab-im-db').value, table = $('tab-im-table').value;
   const write_mode = $('tab-im-mode').value, atomic = $('tab-im-atomic').checked;
   const ok = await dialog({
-    title: `Impor ${fmt(tabState.preview.total_rows)} baris ke ${table}?`,
+    title: L(`Impor ${fmt(tabState.preview.total_rows)} baris ke ${table}?`, `Import ${fmt(tabState.preview.total_rows)} rows into ${table}?`),
     body: `<ul>
-      <li>Tujuan: <span class="mono">${esc(db_name)}.${esc(table)}</span></li>
-      <li>${fmt(mappings.length)} kolom dipetakan · Mode <b>${esc(write_mode)}</b></li>
-      <li>${atomic ? 'Atomik: jika gagal, seluruh baris di-ROLLBACK.' : 'Non-atomik: batch yang sudah ditulis tetap tersimpan.'}</li>
+      <li>${L('Tujuan:', 'Target:')} <span class="mono">${esc(db_name)}.${esc(table)}</span></li>
+      <li>${fmt(mappings.length)} ${L('kolom dipetakan', 'columns mapped')} · ${L('Mode', 'Mode')} <b>${esc(write_mode)}</b></li>
+      <li>${atomic ? L('Atomik: jika gagal, seluruh baris di-ROLLBACK.', 'Atomic: on failure, all rows are rolled back.') : L('Non-atomik: batch yang sudah ditulis tetap tersimpan.', 'Non-atomic: committed batches remain saved.')}</li>
     </ul>`,
-    yes: 'Mulai Import',
+    yes: L('Mulai Import', 'Start Import'),
   });
   if (!ok) return;
-  showProgress('Mengimpor data…', `${fmt(tabState.preview.total_rows)} baris → ${table}`);
+  showProgress(L('Mengimpor data…', 'Importing data…'), `${fmt(tabState.preview.total_rows)} ${L('baris', 'rows')} → ${table}`);
   try {
     const r = await api('import_tabular_run', {
       spec: {
@@ -8682,12 +8789,12 @@ $('tab-im-run').onclick = async () => {
     $('tab-im-result').innerHTML = `
       <div class="card">
         <div class="verdict ${r.ok ? 'ok' : 'err'}">
-          <div class="big">${r.ok ? '✓ Import selesai' : '✕ Import gagal'}</div>
-          <div class="detail">${r.error ? esc(r.error) : `${fmt(r.rows_written)} ditulis · ${fmt(r.rows_skipped)} dilewati · ${dur(r.duration_ms)}`}</div>
+          <div class="big">${r.ok ? L('✓ Import selesai', '✓ Import finished') : L('✕ Import gagal', '✕ Import failed')}</div>
+          <div class="detail">${r.error ? esc(r.error) : `${fmt(r.rows_written)} ${L('ditulis', 'written')} · ${fmt(r.rows_skipped)} ${L('dilewati', 'skipped')} · ${dur(r.duration_ms)}`}</div>
         </div>
-        ${r.rolled_back ? '<div class="callout warn">↩ <b>ROLLBACK</b> — seluruh perubahan dibatalkan karena gagal di tengah.</div>' : ''}
+        ${r.rolled_back ? `<div class="callout warn">↩ <b>ROLLBACK</b> — ${L('seluruh perubahan dibatalkan karena gagal di tengah.', 'all changes were rolled back after a mid-import failure.')}</div>` : ''}
       </div>`;
-    toast(r.ok ? `${fmt(r.rows_written)} baris berhasil diimpor.` : 'Import gagal — lihat detail.', r.ok ? 'ok' : 'err');
+    toast(r.ok ? L(`${fmt(r.rows_written)} baris berhasil diimpor.`, `${fmt(r.rows_written)} rows imported successfully.`) : L('Import gagal — lihat detail.', 'Import failed — see details.'), r.ok ? 'ok' : 'err');
   } catch (e) { fail(e); }
   finally { hideProgress(); }
 };
@@ -8764,10 +8871,10 @@ function diffRenderResult() {
   if (!rep) { box.innerHTML = ''; return; }
   const totalDiff = rep.only_src + rep.modified + rep.only_tgt;
   const stLabel = {
-    ONLY_SRC: ['ok', '+ BARU DI SUMBER'],
-    DIFF: ['warn', '~ BERBEDA'],
-    ONLY_TGT: ['err', '− HANYA DI TUJUAN'],
-    SAME: ['', '= IDENTIK'],
+    ONLY_SRC: ['ok', L('+ BARU DI SUMBER', '+ NEW ON SOURCE')],
+    DIFF: ['warn', L('~ BERBEDA', '~ MODIFIED')],
+    ONLY_TGT: ['err', L('− HANYA DI TUJUAN', '− ONLY IN TARGET')],
+    SAME: ['', L('= IDENTIK', '= IDENTICAL')],
   };
   const visible = rep.tables.filter((t) => {
     if (diffState.filter === 'actionable') return t.status !== 'SAME';
@@ -8788,44 +8895,44 @@ function diffRenderResult() {
           ? `<label class="diff-pick"><input type="checkbox" data-dtbl="${esc(t.table)}" ${checked ? 'checked' : ''}> ${esc(t.table)}</label>`
           : `<span class="mono" style="font-weight:650">${esc(t.table)}</span>`}
         <span class="badge ${bcls}">${blbl}</span>
-        ${t.destructive ? '<span class="badge err">DESTRUKTIF</span>' : ''}
+        ${t.destructive ? `<span class="badge err">${L('DESTRUKTIF', 'DESTRUCTIVE')}</span>` : ''}
         <span class="grow"></span>
         ${hasSql ? `<span class="small muted mono">${fmt(t.statements.length)} SQL</span>` : ''}
       </div>
       ${t.changes.length ? `<ul class="diff-changes">${t.changes.map((c) => `<li>${esc(c)}</li>`).join('')}</ul>` : ''}
       ${t.warnings.map((w) => `<div class="small ${w.level === 'danger' ? 'danger-text' : 'muted'}" style="margin:4px 0 0 24px">⚠ ${esc(w.message)}</div>`).join('')}
     </div>`;
-  }).join('') : `<div class="muted small pad">${totalDiff === 0 && diffState.filter === 'actionable' ? 'Semua tabel sudah identik.' : 'Tidak ada tabel pada filter ini.'}</div>`;
+  }).join('') : `<div class="muted small pad">${totalDiff === 0 && diffState.filter === 'actionable' ? L('Semua tabel sudah identik.', 'All tables are identical.') : L('Tidak ada tabel pada filter ini.', 'No tables match this filter.')}</div>`;
 
   box.innerHTML = `
     <div class="card">
       <div class="verdict ${totalDiff === 0 ? 'ok' : rep.modified || rep.only_src ? 'warn' : 'info'}">
-        <div class="big">${totalDiff === 0 ? '✓ Struktur database identik' : `${fmt(rep.only_src + rep.modified)} tabel siap disinkronkan`}</div>
-        <div class="detail">${esc(rep.src_db)} → ${esc(rep.tgt_db)} · ${fmt(rep.same)} identik · ${fmt(rep.modified)} berbeda · ${fmt(rep.only_src)} baru · ${fmt(rep.only_tgt)} hanya di tujuan · ${dur(rep.duration_ms)}</div>
+        <div class="big">${totalDiff === 0 ? L('✓ Struktur database identik', '✓ Database schemas are identical') : L(`${fmt(rep.only_src + rep.modified)} tabel siap disinkronkan`, `${fmt(rep.only_src + rep.modified)} tables ready to sync`)}</div>
+        <div class="detail">${esc(rep.src_db)} → ${esc(rep.tgt_db)} · ${fmt(rep.same)} ${L('identik', 'identical')} · ${fmt(rep.modified)} ${L('berbeda', 'modified')} · ${fmt(rep.only_src)} ${L('baru', 'new')} · ${fmt(rep.only_tgt)} ${L('hanya di tujuan', 'only in target')} · ${dur(rep.duration_ms)}</div>
       </div>
       <div class="card-head" style="margin-bottom:8px">
         <div class="tr-chips">
-          ${filterBtn('actionable', 'Perlu perhatian', totalDiff)}
-          ${filterBtn('DIFF', 'Berbeda', rep.modified)}
-          ${filterBtn('ONLY_SRC', 'Baru di sumber', rep.only_src)}
-          ${filterBtn('ONLY_TGT', 'Hanya di tujuan', rep.only_tgt)}
-          ${filterBtn('SAME', 'Identik', rep.same)}
-          ${filterBtn('all', 'Semua', rep.tables.length)}
+          ${filterBtn('actionable', L('Perlu perhatian', 'Needs attention'), totalDiff)}
+          ${filterBtn('DIFF', L('Berbeda', 'Modified'), rep.modified)}
+          ${filterBtn('ONLY_SRC', L('Baru di sumber', 'New on source'), rep.only_src)}
+          ${filterBtn('ONLY_TGT', L('Hanya di tujuan', 'Only in target'), rep.only_tgt)}
+          ${filterBtn('SAME', L('Identik', 'Identical'), rep.same)}
+          ${filterBtn('all', L('Semua', 'All'), rep.tables.length)}
         </div>
         <div class="actions tight">
-          <button type="button" class="btn small" id="diff-sel-safe">Pilih non-destruktif</button>
-          <button type="button" class="btn small ghost" id="diff-sel-none">Kosongkan</button>
+          <button type="button" class="btn small" id="diff-sel-safe">${L('Pilih non-destruktif', 'Select non-destructive')}</button>
+          <button type="button" class="btn small ghost" id="diff-sel-none">${L('Kosongkan', 'Clear')}</button>
         </div>
       </div>
       <div>${listHtml}</div>
       <div class="diff-sql-card">
         <div class="card-head">
-          <h3>Pratinjau SQL Sinkronisasi (${fmt(plan.statements.length)} statement dari ${fmt(plan.tables.length)} tabel)</h3>
-          <button type="button" class="btn small" id="diff-copy" ${plan.statements.length ? '' : 'disabled'}>Salin SQL</button>
+          <h3>${L(`Pratinjau SQL Sinkronisasi (${fmt(plan.statements.length)} statement dari ${fmt(plan.tables.length)} tabel)`, `Sync SQL Preview (${fmt(plan.statements.length)} statements from ${fmt(plan.tables.length)} tables)`)}</h3>
+          <button type="button" class="btn small" id="diff-copy" ${plan.statements.length ? '' : 'disabled'}>${L('Salin SQL', 'Copy SQL')}</button>
         </div>
-        <div class="pre-wrap diff-sql-pre"><pre>${sqlPreview ? esc(sqlPreview) : '(Pilih minimal satu tabel yang memiliki perubahan SQL di atas.)'}</pre></div>
+        <div class="pre-wrap diff-sql-pre"><pre>${sqlPreview ? esc(sqlPreview) : L('(Pilih minimal satu tabel yang memiliki perubahan SQL di atas.)', '(Select at least one table with SQL changes above.)')}</pre></div>
         <div class="actions" style="margin-top:10px">
-          <button type="button" class="btn ${plan.destructive ? 'danger' : 'go'}" id="diff-apply" ${plan.statements.length ? '' : 'disabled'}>▶ Jalankan Sinkronisasi (${fmt(plan.statements.length)})</button>
+          <button type="button" class="btn ${plan.destructive ? 'danger' : 'go'}" id="diff-apply" ${plan.statements.length ? '' : 'disabled'}>▶ ${L('Jalankan Sinkronisasi', 'Run Sync')} (${fmt(plan.statements.length)})</button>
         </div>
       </div>
       <div id="diff-sync-res"></div>
@@ -8835,8 +8942,8 @@ function diffRenderResult() {
 async function diffRunCompare() {
   const src_conn = $('diff-src-conn').value, src_db = $('diff-src-db').value;
   const tgt_conn = $('diff-tgt-conn').value, tgt_db = $('diff-tgt-db').value;
-  if (!src_conn || !src_db) throw 'Pilih koneksi dan database sumber.';
-  if (!tgt_conn || !tgt_db) throw 'Pilih koneksi dan database tujuan.';
+  if (!src_conn || !src_db) throw L('Pilih koneksi dan database sumber.', 'Select source connection and database.');
+  if (!tgt_conn || !tgt_db) throw L('Pilih koneksi dan database tujuan.', 'Select target connection and database.');
   const req = {
     src_conn, src_db, tgt_conn, tgt_db,
     ignore_collation: $('diff-ignore-collation').checked,
@@ -8844,7 +8951,7 @@ async function diffRunCompare() {
     include_drops: $('diff-include-drops').checked,
     tables: [],
   };
-  showProgress('Membandingkan skema…', `${src_db} → ${tgt_db}`);
+  showProgress(L('Membandingkan skema…', 'Comparing schemas…'), `${src_db} → ${tgt_db}`);
   let rep;
   try { rep = await api('schema_diff', { req }); }
   finally { hideProgress(); }
@@ -8871,27 +8978,27 @@ $('diff-result').addEventListener('click', (e) => {
   }
   if (e.target.id === 'diff-copy') {
     const plan = diffSelectedPlan();
-    if (plan.statements.length) copyText(plan.statements.map((s) => s.trim().replace(/;+$/, '') + ';').join('\n\n'), 'SQL sinkronisasi disalin ke clipboard.');
+    if (plan.statements.length) copyText(plan.statements.map((s) => s.trim().replace(/;+$/, '') + ';').join('\n\n'), L('SQL sinkronisasi disalin ke clipboard.', 'Sync SQL copied to clipboard.'));
     return;
   }
   if (e.target.id === 'diff-apply') {
     safe(async () => {
       const plan = diffSelectedPlan();
       const req = diffState.req;
-      if (!req || !plan.statements.length) throw 'Pilih minimal satu tabel untuk disinkronkan.';
+      if (!req || !plan.statements.length) throw L('Pilih minimal satu tabel untuk disinkronkan.', 'Select at least one table to synchronize.');
       const tc = conns.find((x) => x.id === req.tgt_conn);
       const isProd = tc?.env === 'prod';
       const needAck = plan.destructive || isProd;
       const previewSql = plan.statements.map((s) => s.trim().replace(/;+$/, '') + ';').join('\n\n');
       const ok = await dialog({
-        title: `Sinkronkan ${fmt(plan.tables.length)} tabel ke ${req.tgt_db}?`,
+        title: L(`Sinkronkan ${fmt(plan.tables.length)} tabel ke ${req.tgt_db}?`, `Sync ${fmt(plan.tables.length)} tables to ${req.tgt_db}?`),
         wide: true,
         danger: plan.destructive || isProd,
-        yes: 'Jalankan DDL Sekarang',
-        ack: needAck ? `Saya sudah meninjau ${fmt(plan.statements.length)} perintah DDL di atas${isProd ? ' pada server PRODUKSI' : ''}.` : null,
+        yes: L('Jalankan DDL Sekarang', 'Run DDL Now'),
+        ack: needAck ? L(`Saya sudah meninjau ${fmt(plan.statements.length)} perintah DDL di atas${isProd ? ' pada server PRODUKSI' : ''}.`, `I have reviewed the ${fmt(plan.statements.length)} DDL statements above${isProd ? ' on a PRODUCTION server' : ''}.`) : null,
         body: `
-          <p>Target: <b>${esc(tc?.name || req.tgt_conn)}</b> ${envBadge(tc?.env)} · <span class="mono">${esc(req.tgt_db)}</span></p>
-          <p class="hint">Perintah DDL dijalankan dalam strict mode. Catatan MariaDB: DDL meng-commit otomatis per statement.</p>
+          <p>${L('Target:', 'Target:')} <b>${esc(tc?.name || req.tgt_conn)}</b> ${envBadge(tc?.env)} · <span class="mono">${esc(req.tgt_db)}</span></p>
+          <p class="hint">${L('Perintah DDL dijalankan dalam strict mode. Catatan MariaDB: DDL meng-commit otomatis per statement.', 'DDL commands execute in strict mode. MariaDB note: DDL auto-commits per statement.')}</p>
           <div class="pre-wrap" style="max-height:240px;overflow:auto"><pre>${esc(previewSql)}</pre></div>`,
       });
       if (!ok) return;
@@ -8907,13 +9014,13 @@ $('diff-result').addEventListener('click', (e) => {
       dropTableCache(req.tgt_conn, req.tgt_db);
       $('diff-sync-res').innerHTML = `
         <div class="verdict ${res.ok ? 'ok' : 'err'}" style="margin-top:12px">
-          <div class="big">${res.ok ? `✓ ${fmt(res.executed.length)} statement berhasil dijalankan` : '✕ Sinkronisasi berhenti karena error'}</div>
-          <div class="detail">${res.error ? `${esc(res.error)} (${fmt(res.executed.length)} selesai sebelum gagal)` : dur(res.duration_ms)}</div>
+          <div class="big">${res.ok ? L(`✓ ${fmt(res.executed.length)} statement berhasil dijalankan`, `✓ ${fmt(res.executed.length)} statements executed successfully`) : L('✕ Sinkronisasi berhenti karena error', '✕ Synchronization stopped due to error')}</div>
+          <div class="detail">${res.error ? L(`${esc(res.error)} (${fmt(res.executed.length)} selesai sebelum gagal)`, `${esc(res.error)} (${fmt(res.executed.length)} finished before failure)`) : dur(res.duration_ms)}</div>
         </div>
         ${res.failed_statement ? `<div class="pre-wrap"><pre>${esc(res.failed_statement)}</pre></div>` : ''}
-        <div class="actions tight"><button type="button" class="btn small" id="diff-recheck">Bandingkan Ulang</button></div>`;
+        <div class="actions tight"><button type="button" class="btn small" id="diff-recheck">${L('Bandingkan Ulang', 'Compare Again')}</button></div>`;
       if ($('diff-recheck')) $('diff-recheck').onclick = () => busy($('diff-recheck'), diffRunCompare);
-      toast(res.ok ? 'Sinkronisasi skema selesai.' : 'Sinkronisasi gagal — periksa detail error.', res.ok ? 'ok' : 'err');
+      toast(res.ok ? L('Sinkronisasi skema selesai.', 'Schema synchronization finished.') : L('Sinkronisasi gagal — periksa detail error.', 'Synchronization failed — check error details.'), res.ok ? 'ok' : 'err');
     })();
   }
 });
@@ -8951,10 +9058,10 @@ function monRender() {
   if (!snap) { $('mon-stats').innerHTML = ''; $('mon-body').innerHTML = ''; return; }
   const st = snap.stats;
   $('mon-stats').innerHTML = `<div class="mon-stats">
-    <div class="stat"><div class="k">Koneksi aktif</div><div class="v">${fmt(st.threads_connected)}<span class="small muted"> / ${fmt(st.max_connections)}</span></div></div>
-    <div class="stat"><div class="k">Query berjalan</div><div class="v">${fmt(st.threads_running)}</div></div>
-    <div class="stat"><div class="k">Antre row lock</div><div class="v">${st.row_lock_waits ? `<span class="danger-text">${fmt(st.row_lock_waits)}</span>` : '0'}</div></div>
-    <div class="stat"><div class="k">Slow queries</div><div class="v">${fmt(st.slow_queries)}</div></div>
+    <div class="stat"><div class="k">${L('Koneksi aktif', 'Active connections')}</div><div class="v">${fmt(st.threads_connected)}<span class="small muted"> / ${fmt(st.max_connections)}</span></div></div>
+    <div class="stat"><div class="k">${L('Query berjalan', 'Running queries')}</div><div class="v">${fmt(st.threads_running)}</div></div>
+    <div class="stat"><div class="k">${L('Antre row lock', 'Row lock waits')}</div><div class="v">${st.row_lock_waits ? `<span class="danger-text">${fmt(st.row_lock_waits)}</span>` : '0'}</div></div>
+    <div class="stat"><div class="k">${L('Slow queries', 'Slow queries')}</div><div class="v">${fmt(st.slow_queries)}</div></div>
     <div class="stat"><div class="k">Uptime</div><div class="v small">${esc(uptime(st.uptime_s))}</div><div class="small muted">${esc(snap.version)}</div></div>
   </div>`;
 
@@ -8968,30 +9075,31 @@ function monRender() {
 
   $('mon-body').innerHTML = `<div class="card">
     <div class="card-head">
-      <h3>Daftar Proses (${fmt(rows.length)} dari ${fmt(snap.processes.length)})</h3>
-      <span class="small muted">Waktu server: <span class="mono">${esc(snap.server_time || '—')}</span></span>
+      <h3>${L('Daftar Proses', 'Process List')} (${fmt(rows.length)} ${L('dari', 'of')} ${fmt(snap.processes.length)})</h3>
+      <span class="small muted">${L('Waktu server:', 'Server time:')} <span class="mono">${esc(snap.server_time || '—')}</span></span>
     </div>
     <div class="table-wrap" style="max-height:520px"><table>
-      <thead><tr><th>ID</th><th>User / Host</th><th>DB</th><th>Command</th><th>Waktu</th><th>State</th><th>Query SQL</th><th>Aksi</th></tr></thead>
+      <thead><tr><th>ID</th><th>User / Host</th><th>DB</th><th>Command</th><th>${L('Waktu', 'Time')}</th><th>State</th><th>Query SQL</th><th>${L('Aksi', 'Actions')}</th></tr></thead>
       <tbody>${rows.length ? rows.map((p) => {
         const tcls = p.command.toLowerCase() === 'sleep' ? '' : p.time >= 30 ? 'mon-time-crit' : p.time >= 5 ? 'mon-time-slow' : '';
         const dis = p.is_self || p.is_system;
-        const whyDis = p.is_self ? 'Sesi monitor sendiri' : p.is_system ? 'Proses internal server' : '';
-        const tags = (p.is_self ? ' <span class="badge info">Sesi ini</span>' : '') + (p.is_system ? ' <span class="badge">Sistem</span>' : '');
+        const whyDis = p.is_self ? L('Sesi monitor sendiri', 'Own monitor session') : p.is_system ? L('Proses internal server', 'Internal server process') : '';
+        const tags = (p.is_self ? ` <span class="badge info">${L('Sesi ini', 'This session')}</span>` : '') + (p.is_system ? ` <span class="badge">${L('Sistem', 'System')}</span>` : '');
+        const durUnit = L('dtk', 's');
         return `<tr>
           <td class="mono num">${esc(p.id)}</td>
           <td><div><b>${esc(p.user)}</b>${tags}</div><div class="small muted mono">${esc(p.host)}</div></td>
           <td class="mono small">${esc(p.db || '—')}</td>
           <td><span class="badge ${p.command.toLowerCase() === 'sleep' ? '' : 'ok'}">${esc(p.command)}</span></td>
-          <td class="num mon-time ${tcls}">${fmt(p.time)} dtk</td>
+          <td class="num mon-time ${tcls}">${fmt(p.time)} ${durUnit}</td>
           <td class="small muted">${esc(p.state || '—')}</td>
-          <td>${p.info ? `<button type="button" class="mon-sql-btn" data-msql="${esc(p.id)}" title="Klik untuk melihat SQL lengkap">${esc(p.info)}</button>` : '<span class="muted small">—</span>'}</td>
+          <td>${p.info ? `<button type="button" class="mon-sql-btn" data-msql="${esc(p.id)}" title="${L('Klik untuk melihat SQL lengkap', 'Click to view full SQL')}">${esc(p.info)}</button>` : '<span class="muted small">—</span>'}</td>
           <td class="actions tight">
-            <button type="button" class="btn small" data-mkill="query" data-mid="${esc(p.id)}" ${dis ? `disabled title="${esc(whyDis)}"` : 'title="Hentikan query yang sedang berjalan (KILL QUERY)"'}>Stop Query</button>
-            <button type="button" class="btn small danger ghost" data-mkill="connection" data-mid="${esc(p.id)}" ${dis ? `disabled title="${esc(whyDis)}"` : 'title="Putuskan koneksi ini (KILL CONNECTION)"'}>Putus</button>
+            <button type="button" class="btn small" data-mkill="query" data-mid="${esc(p.id)}" ${dis ? `disabled title="${esc(whyDis)}"` : `title="${L('Hentikan query yang sedang berjalan (KILL QUERY)', 'Stop running query (KILL QUERY)')}"`}>Stop Query</button>
+            <button type="button" class="btn small danger ghost" data-mkill="connection" data-mid="${esc(p.id)}" ${dis ? `disabled title="${esc(whyDis)}"` : `title="${L('Putuskan koneksi ini (KILL CONNECTION)', 'Terminate this connection (KILL CONNECTION)')}"`}>${L('Putus', 'Kill')}</button>
           </td>
         </tr>`;
-      }).join('') : '<tr><td colspan="8" class="muted">Tidak ada proses yang cocok dengan filter.</td></tr>'}</tbody>
+      }).join('') : `<tr><td colspan="8" class="muted">${L('Tidak ada proses yang cocok dengan filter.', 'No processes match the filter.')}</td></tr>`}</tbody>
     </table></div>
   </div>`;
 }
@@ -9054,12 +9162,12 @@ $('mon-body').addEventListener('click', (e) => {
     const p = monState.snapshot?.processes.find((x) => String(x.id) === sqlBtn.dataset.msql);
     if (!p) return;
     dialog({
-      title: `SQL Proses #${p.id} (${p.user}@${p.host})`,
+      title: L(`SQL Proses #${p.id} (${p.user}@${p.host})`, `Process #${p.id} SQL (${p.user}@${p.host})`),
       wide: true,
-      yes: 'Salin SQL',
-      no: 'Tutup',
+      yes: L('Salin SQL', 'Copy SQL'),
+      no: L('Tutup', 'Close'),
       body: `<div class="pre-wrap" style="max-height:360px;overflow:auto"><pre>${esc(p.info)}</pre></div>`,
-    }).then((yes) => { if (yes) copyText(p.info, 'SQL proses disalin.'); });
+    }).then((yes) => { if (yes) copyText(p.info, L('SQL proses disalin.', 'Process SQL copied.')); });
     return;
   }
   const killBtn = e.target.closest('[data-mkill]');
@@ -9072,13 +9180,13 @@ $('mon-body').addEventListener('click', (e) => {
   const isProd = c?.env === 'prod';
   safe(async () => {
     const ok = await dialog({
-      title: mode === 'query' ? `Hentikan query proses #${pid}?` : `Putuskan koneksi proses #${pid}?`,
+      title: mode === 'query' ? L(`Hentikan query proses #${pid}?`, `Stop query for process #${pid}?`) : L(`Putuskan koneksi proses #${pid}?`, `Kill connection for process #${pid}?`),
       danger: true,
-      yes: mode === 'query' ? 'Stop Query' : 'Putus Koneksi',
-      ack: isProd ? `Saya yakin menghentikan proses #${pid} di server PRODUKSI` : null,
+      yes: mode === 'query' ? 'Stop Query' : L('Putus Koneksi', 'Kill Connection'),
+      ack: isProd ? L(`Saya yakin menghentikan proses #${pid} di server PRODUKSI`, `I confirm terminating process #${pid} on PRODUCTION server`) : null,
       body: `<ul>
-        <li>Server: <b>${esc(c?.name || connId)}</b> ${envBadge(c?.env)}</li>
-        <li>User: <span class="mono">${esc(p?.user || '-')}@${esc(p?.host || '-')}</span> · DB: <span class="mono">${esc(p?.db || '-')}</span> · Durasi: ${fmt(p?.time || 0)} dtk</li>
+        <li>${L('Server:', 'Server:')} <b>${esc(c?.name || connId)}</b> ${envBadge(c?.env)}</li>
+        <li>User: <span class="mono">${esc(p?.user || '-')}@${esc(p?.host || '-')}</span> · DB: <span class="mono">${esc(p?.db || '-')}</span> · ${L('Durasi:', 'Duration:')} ${fmt(p?.time || 0)} ${L('dtk', 's')}</li>
         ${p?.info ? `<li>SQL: <span class="mono small">${esc(p.info.slice(0, 220))}${p.info.length > 220 ? '…' : ''}</span></li>` : ''}
       </ul>`,
     });
@@ -9090,7 +9198,7 @@ $('mon-body').addEventListener('click', (e) => {
 });
 
 /* ------------------------------------------------------------- Init */
-window.addEventListener('error', (e) => fail('Kesalahan tak terduga: ' + e.message));
+window.addEventListener('error', (e) => fail(L('Kesalahan tak terduga: ', 'Unexpected error: ') + e.message));
 window.addEventListener('unhandledrejection', (e) => fail(e.reason));
 window.addEventListener('beforeunload', (e) => { if (isDirty() || qg.tabs.some((t) => t.inTx)) { e.preventDefault(); e.returnValue = ''; } });
 

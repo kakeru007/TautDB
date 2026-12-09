@@ -65,12 +65,16 @@ pub fn tls_status(conn: &mut impl Queryable) -> (String, String) {
 
 pub fn conn_error(c: &ConnConfig, msg: String) -> String {
     let hint = if msg.contains("os error 65") || msg.contains("No route to host") {
-        "\n\nKemungkinan besar diblokir izin macOS \"Local Network\". Buka System Settings → Privacy & Security → \
-         Local Network, aktifkan \"TautDB\", lalu tutup & buka ulang aplikasi."
+        if cfg!(target_os = "macos") {
+            "\n\nKemungkinan besar diblokir izin macOS \"Local Network\". Buka System Settings → Privacy & Security → \
+             Local Network, aktifkan \"TautDB\", lalu tutup & buka ulang aplikasi."
+        } else {
+            "\n\nPastikan alamat IP/port benar dan tidak diblokir firewall (Windows Firewall / antivirus) atau VPN."
+        }
     } else if msg.contains("os error 61") || msg.contains("Connection refused") {
         "\n\nServer terjangkau tetapi port ditolak: pastikan MariaDB berjalan di port tersebut dan bind-address tidak hanya 127.0.0.1."
     } else if msg.contains("Access denied") {
-        "\n\nUser/password ditolak, atau user tidak diizinkan login dari host Mac ini (cek `user`@`host` di server)."
+        "\n\nUser/password ditolak, atau user tidak diizinkan login dari host ini (cek `user`@`host` di server)."
     } else if msg.contains("certificate")
         || msg.contains("Certificate")
         || msg.contains("SSL")

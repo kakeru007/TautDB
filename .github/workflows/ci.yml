@@ -155,3 +155,25 @@ jobs:
           path: screenshots
           retention-days: 7
           if-no-files-found: ignore
+
+  # ---------------------------------------------------------------- 3. Windows
+  windows:
+    name: Build & Test Windows
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: ${{ env.TAURI_DIR }}
+
+      - name: cargo clippy (warning = error)
+        working-directory: ${{ env.TAURI_DIR }}
+        run: cargo clippy --all-targets --locked -- -D warnings
+
+      - name: Unit test
+        working-directory: ${{ env.TAURI_DIR }}
+        run: cargo test --lib --locked -- --test-threads=1

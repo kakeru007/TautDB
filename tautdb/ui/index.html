@@ -132,21 +132,21 @@
 </svg>
 <div class="app">
   <header class="topbar">
-    <button class="btn icon ghost explorer-toggle" id="explorer-toggle" title="Sembunyikan explorer database (⌘B)" aria-label="Explorer database" aria-controls="explorer" aria-pressed="true"><svg class="sidebar-ico" viewBox="0 0 16 16" aria-hidden="true"><rect x="1.5" y="2.5" width="13" height="11" rx="2" fill="none" stroke="currentColor" stroke-width="1.3"/><path class="pane" d="M2.2 3.2h3.6v9.6H2.2z" fill="currentColor"/><path d="M6 2.5v11" stroke="currentColor" stroke-width="1.3"/></svg></button>
-    <div class="brand" title="TautDB · MariaDB, MySQL, PostgreSQL &amp; SQLite toolkit&#10;🔒 Password di macOS Keychain&#10;🛡 Strict mode &amp; verifikasi checksum">
-      <svg class="logo" role="img" aria-label="Logo TautDB"><use href="#logo-db"/></svg>
+    <button class="btn icon ghost explorer-toggle" id="explorer-toggle" title="Sembunyikan explorer database (⌘B)" data-i18n-title="exp.toggle_title" aria-label="Explorer database" data-i18n-aria="exp.aria" aria-controls="explorer" aria-pressed="true"><svg class="sidebar-ico" viewBox="0 0 16 16" aria-hidden="true"><rect x="1.5" y="2.5" width="13" height="11" rx="2" fill="none" stroke="currentColor" stroke-width="1.3"/><path class="pane" d="M2.2 3.2h3.6v9.6H2.2z" fill="currentColor"/><path d="M6 2.5v11" stroke="currentColor" stroke-width="1.3"/></svg></button>
+    <div class="brand" title="TautDB · MariaDB, MySQL, PostgreSQL &amp; SQLite toolkit&#10;🔒 Password di macOS Keychain&#10;🛡 Strict mode &amp; verifikasi checksum" data-i18n-title="brand.title">
+      <svg class="logo" role="img" aria-label="Logo TautDB" data-i18n-aria="brand.logo_aria"><use href="#logo-db"/></svg>
       <div>
         <div class="brand-kicker">OPEN SOURCE</div>
         <div class="wordmark">Taut<span class="g">DB</span></div>
       </div>
     </div>
     <nav>
-      <button class="nav active" data-view="home" title="Beranda (⌘1)"><svg class="ico-svg" aria-hidden="true"><use href="#ico-home"/></svg><span class="lbl" data-i18n="nav.home">Beranda</span></button>
-      <button class="nav" data-view="conn" title="Koneksi (⌘2)"><svg class="ico-svg" aria-hidden="true"><use href="#ico-conn"/></svg><span class="lbl" data-i18n="nav.conn">Koneksi</span></button>
-      <button class="nav" data-view="designer" title="DB Designer (⌘3)"><svg class="ico-svg" aria-hidden="true"><use href="#ico-designer"/></svg><span class="lbl" data-i18n="nav.designer">Designer</span></button>
-      <button class="nav" data-view="query" title="SQL Query (⌘4)"><svg class="ico-svg" aria-hidden="true"><use href="#ico-query"/></svg><span class="lbl" data-i18n="nav.query">SQL Query</span></button>
+      <button class="nav active" data-view="home" title="Beranda (⌘1)" data-i18n-title="nav.home_title"><svg class="ico-svg" aria-hidden="true"><use href="#ico-home"/></svg><span class="lbl" data-i18n="nav.home">Beranda</span></button>
+      <button class="nav" data-view="conn" title="Koneksi (⌘2)" data-i18n-title="nav.conn_title"><svg class="ico-svg" aria-hidden="true"><use href="#ico-conn"/></svg><span class="lbl" data-i18n="nav.conn">Koneksi</span></button>
+      <button class="nav" data-view="designer" title="DB Designer (⌘3)" data-i18n-title="nav.designer_title"><svg class="ico-svg" aria-hidden="true"><use href="#ico-designer"/></svg><span class="lbl" data-i18n="nav.designer">Designer</span></button>
+      <button class="nav" data-view="query" title="SQL Query (⌘4)" data-i18n-title="nav.query_title"><svg class="ico-svg" aria-hidden="true"><use href="#ico-query"/></svg><span class="lbl" data-i18n="nav.query">SQL Query</span></button>
       <div class="nav-group" id="nav-migrasi">
-        <button class="nav nav-parent" aria-haspopup="menu" aria-expanded="false" aria-controls="nav-migrasi-menu" title="Migrasi: audit, clone, transfer, export/import, laporan"><svg class="ico-svg" aria-hidden="true"><use href="#ico-migrasi"/></svg><span class="lbl" data-i18n="nav.migrasi">Migrasi</span><span class="caret" aria-hidden="true">▾</span></button>
+        <button class="nav nav-parent" aria-haspopup="menu" aria-expanded="false" aria-controls="nav-migrasi-menu" title="Migrasi: audit, clone, transfer, export/import, laporan" data-i18n-title="nav.migrasi_title"><svg class="ico-svg" aria-hidden="true"><use href="#ico-migrasi"/></svg><span class="lbl" data-i18n="nav.migrasi">Migrasi</span><span class="caret" aria-hidden="true">▾</span></button>
         <div class="nav-menu" id="nav-migrasi-menu" role="menu" hidden>
           <button class="nav" role="menuitem" data-view="audit"><svg class="ico-svg" aria-hidden="true"><use href="#ico-audit"/></svg><span class="lbl" data-i18n="nav.audit">Audit Upgrade</span><kbd>⌘5</kbd></button>
           <button class="nav" role="menuitem" data-view="clone"><svg class="ico-svg" aria-hidden="true"><use href="#ico-clone"/></svg><span class="lbl" data-i18n="nav.clone">Clone Database</span><kbd>⌘6</kbd></button>
@@ -160,7 +160,7 @@
         </div>
       </div>
       <div class="nav-group" id="nav-alat">
-        <button class="nav nav-parent" aria-haspopup="menu" aria-expanded="false" aria-controls="nav-alat-menu" title="Alat bantu: cari lintas tabel, CSV &amp; Excel, bandingkan skema, monitor server"><svg class="ico-svg" aria-hidden="true"><use href="#ico-tools"/></svg><span class="lbl" data-i18n="nav.tools">Alat</span><span class="caret" aria-hidden="true">▾</span></button>
+        <button class="nav nav-parent" aria-haspopup="menu" aria-expanded="false" aria-controls="nav-alat-menu" title="Alat bantu: cari lintas tabel, CSV &amp; Excel, bandingkan skema, monitor server" data-i18n-title="nav.tools_title"><svg class="ico-svg" aria-hidden="true"><use href="#ico-tools"/></svg><span class="lbl" data-i18n="nav.tools">Alat</span><span class="caret" aria-hidden="true">▾</span></button>
         <div class="nav-menu" id="nav-alat-menu" role="menu" hidden>
           <button class="nav" role="menuitem" data-view="find"><svg class="ico-svg" aria-hidden="true"><use href="#ico-find"/></svg><span class="lbl" data-i18n="nav.find">Cari di Database</span></button>
           <button class="nav" role="menuitem" data-view="tabular"><svg class="ico-svg" aria-hidden="true"><use href="#ico-sheet"/></svg><span class="lbl" data-i18n="nav.tabular">CSV &amp; Excel (.xlsx)</span></button>
@@ -170,13 +170,13 @@
         </div>
       </div>
       <span class="nav-sep" aria-hidden="true"></span>
-      <button class="nav" data-view="settings" title="Pengaturan (⌘,)"><svg class="ico-svg" aria-hidden="true"><use href="#ico-settings"/></svg><span class="lbl" data-i18n="nav.settings">Pengaturan</span></button>
-      <button class="nav" data-view="help" title="Panduan (⌘9)"><svg class="ico-svg" aria-hidden="true"><use href="#ico-help"/></svg><span class="lbl" data-i18n="nav.help">Panduan</span></button>
+      <button class="nav" data-view="settings" title="Pengaturan (⌘,)" data-i18n-title="nav.settings_title"><svg class="ico-svg" aria-hidden="true"><use href="#ico-settings"/></svg><span class="lbl" data-i18n="nav.settings">Pengaturan</span></button>
+      <button class="nav" data-view="help" title="Panduan (⌘9)" data-i18n-title="nav.help_title"><svg class="ico-svg" aria-hidden="true"><use href="#ico-help"/></svg><span class="lbl" data-i18n="nav.help">Panduan</span></button>
     </nav>
     <div class="topbar-end">
-      <button class="btn small ghost cmd-trigger" id="cmd-open" type="button" title="Lompat cepat ke menu, tabel, koneksi, pemetaan (⌘K)"><svg class="ico-svg" aria-hidden="true"><use href="#ico-search"/></svg><span class="cmd-lbl" data-i18n="nav.cmd">Cari…</span><kbd>⌘K</kbd></button>
-      <button class="btn small ghost lock-btn" id="lock-now" hidden title="Kunci sekarang (⌃⌘L)"><svg class="ico-svg" aria-hidden="true"><use href="#ico-lock"/></svg><span data-i18n="nav.lock">Kunci</span></button>
-      <div class="seg lang-seg" title="Bahasa / Language">
+      <button class="btn small ghost cmd-trigger" id="cmd-open" type="button" title="Lompat cepat ke menu, tabel, koneksi, pemetaan (⌘K)" data-i18n-title="nav.cmd_title"><svg class="ico-svg" aria-hidden="true"><use href="#ico-search"/></svg><span class="cmd-lbl" data-i18n="nav.cmd">Cari…</span><kbd>⌘K</kbd></button>
+      <button class="btn small ghost lock-btn" id="lock-now" hidden title="Kunci sekarang (⌃⌘L)" data-i18n-title="nav.lock_title"><svg class="ico-svg" aria-hidden="true"><use href="#ico-lock"/></svg><span data-i18n="nav.lock">Kunci</span></button>
+      <div class="seg lang-seg" title="Bahasa / Language" data-i18n-title="lang.title">
         <button class="seg-btn" type="button" data-lang-set="id">ID</button>
         <button class="seg-btn" type="button" data-lang-set="en">EN</button>
       </div>
@@ -191,35 +191,35 @@
   <aside class="explorer ds-tree" id="explorer" aria-label="Explorer database" data-i18n-aria="exp.aria">
     <div class="ds-conn-row">
       <label class="ds-conn"><span data-i18n="exp.conn">Koneksi</span><select id="ds-conn" class="conn-select combo"></select></label>
-      <button class="btn icon ghost refresh-btn" id="ds-refresh" title="Segarkan database &amp; tabel koneksi ini dari server (mis. setelah ada tabel baru)" data-i18n-title="exp.refresh_conn" aria-label="Segarkan koneksi">↻</button>
+      <button class="btn icon ghost refresh-btn" id="ds-refresh" title="Segarkan database &amp; tabel koneksi ini dari server (mis. setelah ada tabel baru)" data-i18n-title="exp.refresh_conn" aria-label="Segarkan koneksi" data-i18n-aria="exp.refresh_conn_aria">↻</button>
     </div>
     <div id="ds-env-bar" class="env-bar" hidden></div>
-    <button class="db-current" id="ds-db-current" hidden aria-expanded="false" title="Ganti database (⌘⇧D)">
+    <button class="db-current" id="ds-db-current" hidden aria-expanded="false" title="Ganti database (⌘⇧D)" data-i18n-title="exp.switch_db_title">
       <span>🗄</span><span class="name" id="ds-db-current-name"></span><span class="chev">▾</span>
     </button>
     <div id="ds-db-pane">
       <div class="tree-head">
-        <b id="ds-ns-title">Database</b>
-        <button class="btn small" id="ds-new-db" title="Buat database baru" data-i18n="exp.new_db">+ Database</button>
+        <b id="ds-ns-title" data-i18n="exp.db">Database</b>
+        <button class="btn small" id="ds-new-db" title="Buat database baru" data-i18n-title="exp.new_db_title" data-i18n="exp.new_db">+ Database</button>
       </div>
       <input class="filter" id="ds-db-filter" placeholder="Cari database…" data-i18n-placeholder="exp.db_filter">
       <div id="ds-dbs" class="item-list compact"></div>
     </div>
     <div id="ds-tables-head" hidden>
       <div class="seg" id="ds-kind">
-        <button class="seg-btn active" data-kind="TABLE" title="Tabel" data-i18n="exp.tab_table">Tabel</button>
-        <button class="seg-btn" data-kind="VIEW" title="View" data-i18n="exp.tab_view">View</button>
-        <button class="seg-btn" data-kind="FUNCTION" title="Fungsi" data-i18n="exp.tab_func">Fungsi</button>
-        <button class="seg-btn" data-kind="PROCEDURE" title="Prosedur" data-i18n="exp.tab_proc">Proc</button>
+        <button class="seg-btn active" data-kind="TABLE" title="Tabel" data-i18n-title="exp.tab_table_title" data-i18n="exp.tab_table">Tabel</button>
+        <button class="seg-btn" data-kind="VIEW" title="View" data-i18n-title="exp.tab_view_title" data-i18n="exp.tab_view">View</button>
+        <button class="seg-btn" data-kind="FUNCTION" title="Fungsi" data-i18n-title="exp.tab_func_title" data-i18n="exp.tab_func">Fungsi</button>
+        <button class="seg-btn" data-kind="PROCEDURE" title="Prosedur" data-i18n-title="exp.tab_proc_title" data-i18n="exp.tab_proc">Proc</button>
       </div>
       <div class="ds-search-row">
         <input class="filter" id="ds-table-filter" placeholder="Cari…" data-i18n-placeholder="exp.search_ph">
-        <button class="btn small ghost refresh-btn" id="ds-refresh-db" title="Segarkan tabel, view &amp; routine database ini" aria-label="Segarkan database">↻</button>
+        <button class="btn small ghost refresh-btn" id="ds-refresh-db" title="Segarkan tabel, view &amp; routine database ini" data-i18n-title="exp.refresh_db_title" aria-label="Segarkan database" data-i18n-aria="exp.refresh_db_aria">↻</button>
         <button class="btn small primary" id="ds-new-table" data-i18n="exp.new_table">+ Tabel</button>
       </div>
     </div>
     <div id="ds-tables" class="item-list compact"></div>
-    <div id="explorer-resizer" class="explorer-resizer" role="separator" aria-orientation="vertical" aria-label="Ubah lebar explorer" title="Seret untuk mengubah lebar · klik dua kali untuk reset"></div>
+    <div id="explorer-resizer" class="explorer-resizer" role="separator" aria-orientation="vertical" aria-label="Ubah lebar explorer" data-i18n-aria="exp.resizer_aria" title="Seret untuk mengubah lebar · klik dua kali untuk reset" data-i18n-title="exp.resizer_title"></div>
   </aside>
 
   <main id="main">
@@ -253,7 +253,7 @@
           <p class="muted" data-i18n="conn.subtitle">Simpan server sumber, staging, maupun tujuan dengan grup, label, &amp; warna pengaman. Semua menu memakai koneksi dari sini.</p>
         </div>
         <div class="actions tight">
-          <button class="btn" id="conn-provision-btn" title="Buat docker-compose / panduan repo OS atau jalankan container staging LTS lokal" data-i18n="conn.provision_btn">🚀 Siapkan Server Tujuan LTS…</button>
+          <button class="btn" id="conn-provision-btn" title="Buat docker-compose / panduan repo OS atau jalankan container staging LTS lokal" data-i18n-title="conn.provision_title" data-i18n="conn.provision_btn">🚀 Siapkan Server Tujuan LTS…</button>
           <button class="btn primary" id="conn-new" data-i18n="conn.new_btn">+ Koneksi Baru</button>
         </div>
       </header>
@@ -265,13 +265,13 @@
               <button type="button" class="btn small conn-fpill active" data-conn-flt="all" data-i18n="common.all">Semua</button>
               <button type="button" class="btn small conn-fpill" data-conn-flt="danger" data-i18n="conn.filter_danger">⚠ Kritis</button>
               <button type="button" class="btn small conn-fpill" data-conn-flt="ro" data-i18n="conn.filter_ro">🔒 Read-Only</button>
-              <button type="button" class="btn small ghost" id="conn-new-group" data-i18n="conn.new_group_btn" title="Buat atau pindah ke grup">+ Grup</button>
+              <button type="button" class="btn small ghost" id="conn-new-group" data-i18n="conn.new_group_btn" title="Buat atau pindah ke grup" data-i18n-title="conn.new_group_btn_title">+ Grup</button>
             </div>
           </div>
           <div id="conn-list" class="item-list"></div>
         </div>
         <div class="card">
-          <h2 id="conn-form-title">Koneksi Baru</h2>
+          <h2 id="conn-form-title" data-i18n="conn.form_new">Koneksi Baru</h2>
           <form id="conn-form" class="form" autocomplete="off">
             <input type="hidden" name="id">
             <div class="row2">
@@ -297,11 +297,11 @@
             <div class="row2" id="conn-auth-row">
               <label><span data-i18n="conn.user">User</span><input name="user" required value="root"></label>
               <label><span data-i18n="conn.pass">Password</span>
-                <span class="pass-wrap"><input name="pass" type="password" placeholder="(kosong = tidak diubah)"><button type="button" class="eye" id="pass-toggle" title="Tampilkan">👁</button></span>
+                <span class="pass-wrap"><input name="pass" type="password" placeholder="(kosong = tidak diubah)" data-i18n-placeholder="conn.pass_keep"><button type="button" class="eye" id="pass-toggle" title="Tampilkan" data-i18n-title="conn.show_pass_title">👁</button></span>
               </label>
             </div>
             <div class="row3">
-              <label id="conn-db-wrap"><span class="lbl-row" id="conn-db-lbl">Database default <span class="hint">(opsional)</span></span><input name="default_db" placeholder="mis. my_database"></label>
+              <label id="conn-db-wrap"><span class="lbl-row" id="conn-db-lbl"><span data-i18n="conn.default_db">Database default</span> <span class="hint" data-i18n="common.optional">(opsional)</span></span><input name="default_db" placeholder="mis. my_database" data-i18n-placeholder="conn.default_db_ph"></label>
               <label><span class="lbl-row" data-i18n="conn.role">Peran</span>
                 <select name="role">
                   <option value="source" data-i18n="conn.role_source">Sumber — server lama</option>
@@ -331,15 +331,15 @@
               <div>
                 <span class="lbl-inline" data-i18n="conn.color">Warna penanda</span>
                 <input type="hidden" name="color" value="">
-                <div class="color-swatches" id="conn-color-swatches" role="radiogroup" aria-label="Marker color">
-                  <button type="button" class="swatch swatch-none active" data-color="" title="Default / Auto"></button>
-                  <button type="button" class="swatch c-red" data-color="red" title="Red / Danger"></button>
-                  <button type="button" class="swatch c-orange" data-color="orange" title="Orange / Staging"></button>
-                  <button type="button" class="swatch c-amber" data-color="amber" title="Amber / Caution"></button>
-                  <button type="button" class="swatch c-green" data-color="green" title="Green / Safe"></button>
-                  <button type="button" class="swatch c-blue" data-color="blue" title="Blue / Analytics"></button>
-                  <button type="button" class="swatch c-purple" data-color="purple" title="Purple"></button>
-                  <button type="button" class="swatch c-slate" data-color="slate" title="Slate"></button>
+                <div class="color-swatches" id="conn-color-swatches" role="radiogroup" aria-label="Warna penanda" data-i18n-aria="conn.color_aria">
+                  <button type="button" class="swatch swatch-none active" data-color="" title="Default / Auto" data-i18n-title="conn.swatch.default"></button>
+                  <button type="button" class="swatch c-red" data-color="red" title="Red / Danger" data-i18n-title="conn.swatch.red"></button>
+                  <button type="button" class="swatch c-orange" data-color="orange" title="Orange / Staging" data-i18n-title="conn.swatch.orange"></button>
+                  <button type="button" class="swatch c-amber" data-color="amber" title="Amber / Caution" data-i18n-title="conn.swatch.amber"></button>
+                  <button type="button" class="swatch c-green" data-color="green" title="Green / Safe" data-i18n-title="conn.swatch.green"></button>
+                  <button type="button" class="swatch c-blue" data-color="blue" title="Blue / Analytics" data-i18n-title="conn.swatch.blue"></button>
+                  <button type="button" class="swatch c-purple" data-color="purple" title="Purple" data-i18n-title="conn.swatch.purple"></button>
+                  <button type="button" class="swatch c-slate" data-color="slate" title="Slate" data-i18n-title="conn.swatch.slate"></button>
                 </div>
               </div>
               <label class="check conn-ro-check">
@@ -397,7 +397,7 @@
                 </div>
                 <div class="row2">
                   <label id="ssh-pass-wrap"><span id="ssh-pass-lbl" data-i18n="conn.ssh_passphrase">Passphrase key</span>
-                    <span class="pass-wrap"><input name="ssh_pass" type="password" placeholder="(kosong = tidak diubah / tanpa passphrase)"><button type="button" class="eye" id="ssh-pass-toggle" title="Tampilkan">👁</button></span>
+                    <span class="pass-wrap"><input name="ssh_pass" type="password" placeholder="(kosong = tidak diubah / tanpa passphrase)" data-i18n-placeholder="conn.ssh_pass_keep"><button type="button" class="eye" id="ssh-pass-toggle" title="Tampilkan" data-i18n-title="conn.show_pass_title">👁</button></span>
                   </label>
                   <label><span data-i18n="conn.ssh_strict">Verifikasi Host Key</span>
                     <select name="ssh_strict_host">
@@ -413,7 +413,7 @@
             <div class="actions">
               <button type="button" class="btn" id="conn-test" data-i18n="conn.test_btn">⚡ Tes Koneksi</button>
               <button type="submit" class="btn primary" data-i18n="common.save">Simpan</button>
-              <button type="button" class="btn" id="conn-detail-btn" hidden title="Versi, siklus hidup (perlu upgrade?), isi database, variabel server" data-i18n="conn.detail_btn">ℹ Detail Server</button>
+              <button type="button" class="btn" id="conn-detail-btn" hidden title="Versi, siklus hidup (perlu upgrade?), isi database, variabel server" data-i18n-title="conn.detail_title" data-i18n="conn.detail_btn">ℹ Detail Server</button>
               <button type="button" class="btn ghost" id="conn-dup" hidden data-i18n="common.duplicate">Duplikat</button>
               <span class="spacer"></span>
               <button type="button" class="btn danger ghost" id="conn-delete" hidden data-i18n="common.delete">Hapus</button>
@@ -429,8 +429,8 @@
     <section id="view-designer" class="view view-full">
       <header class="view-head">
         <div>
-          <h1>DB Designer <button class="help-btn" data-goto-help="designer" title="Bantuan">?</button></h1>
-          <p class="muted">Buat &amp; ubah database, tabel, kolom, index, dan foreign key. Setiap perubahan ditampilkan sebagai SQL sebelum dijalankan.</p>
+          <h1>DB Designer <button class="help-btn" data-goto-help="designer" title="Bantuan" data-i18n-title="common.help">?</button></h1>
+          <p class="muted" data-i18n="ds.subtitle">Buat &amp; ubah database, tabel, kolom, index, dan foreign key. Setiap perubahan ditampilkan sebagai SQL sebelum dijalankan.</p>
         </div>
       </header>
       <div class="designer">
@@ -463,7 +463,7 @@
           <div class="actions tight" style="margin-top:8px"><button class="btn small ghost" id="q-history-clear" hidden data-i18n="q.clear_history">Hapus semua riwayat</button></div>
         </div>
         <div class="q-main">
-          <div class="q-tabs" id="q-tabs" role="tablist" title="Klik dua kali area kosong untuk tab baru, klik dua kali sebuah tab untuk mengganti namanya"></div>
+          <div class="q-tabs" id="q-tabs" role="tablist" title="Klik dua kali area kosong untuk tab baru, klik dua kali sebuah tab untuk mengganti namanya" data-i18n-title="q.tabs_title"></div>
           <div class="card q-toolbar">
             <div class="q-row">
               <label><span data-i18n="q.conn">Koneksi</span><select id="q-conn" class="conn-select combo"></select></label>
@@ -481,17 +481,17 @@
             </div>
             <div id="q-ro-warn" class="tgt-warn-bar is-ro" hidden style="margin-bottom:8px"></div>
             <div class="q-row q-actions">
-              <button class="btn primary" id="q-run" title="⌘↵ — jalankan pilihan, atau semua bila tidak ada pilihan"><span data-i18n="q.run">▶ Jalankan</span> <kbd>⌘↵</kbd></button>
+              <button class="btn primary" id="q-run" title="⌘↵ — jalankan pilihan, atau semua bila tidak ada pilihan" data-i18n-title="q.run_title"><span data-i18n="q.run">▶ Jalankan</span> <kbd>⌘↵</kbd></button>
               <button class="btn" id="q-run-all" title="⇧⌘↵"><span data-i18n="q.run_all">Jalankan semua</span> <kbd>⇧⌘↵</kbd></button>
-              <button class="btn danger" id="q-cancel" hidden data-i18n="common.abort">■ Batalkan</button>
+              <button class="btn danger" id="q-cancel" hidden>■ <span data-i18n="common.abort">Batalkan</span></button>
               <span class="sep-v"></span>
-              <button class="btn ghost" id="q-new" title="Tab query baru (⌘T)" data-i18n="q.new_tab">＋ Tab baru</button>
+              <button class="btn ghost" id="q-new" title="Tab query baru (⌘T)" data-i18n-title="q.new_tab_title" data-i18n="q.new_tab">＋ Tab baru</button>
               <button class="btn ghost" id="q-format" title="⇧⌘F — rapikan format SQL" data-i18n-title="q.format_title"><span data-i18n="q.format">✨ Format</span> <kbd>⇧⌘F</kbd></button>
               <button class="btn" id="q-save" title="⌘S"><span data-i18n="common.save">Simpan</span> <kbd>⌘S</kbd></button>
               <button class="btn ghost" id="q-save-as" data-i18n="common.save_as">Simpan sebagai…</button>
               <span class="spacer"></span>
               <span id="q-env-pill" hidden></span>
-              <span class="q-title" id="q-title">Query baru</span><span class="dirty-dot" id="q-dirty"></span>
+              <span class="q-title" id="q-title" data-i18n="q.new_query">Query baru</span><span class="dirty-dot" id="q-dirty"></span>
             </div>
           </div>
           <div class="txbar" id="q-tx" hidden>
@@ -520,12 +520,12 @@
       </header>
       <div class="card">
         <div class="grid2">
-          <label>Server sumber (lama)<select id="audit-src" class="conn-select combo"></select></label>
-          <label><span class="lbl-row">Server tujuan (baru) <span class="hint">— opsional, untuk membandingkan versi</span></span><select id="audit-tgt" class="conn-select combo" data-optional="1"></select></label>
+          <label><span data-i18n="audit.src">Server sumber (lama)</span><select id="audit-src" class="conn-select combo"></select></label>
+          <label><span class="lbl-row"><span data-i18n="audit.tgt">Server tujuan (baru)</span> <span class="hint" data-i18n="audit.tgt_hint">— opsional, untuk membandingkan versi</span></span><select id="audit-tgt" class="conn-select combo" data-optional="1"></select></label>
         </div>
-        <label><span class="lbl-row">Database yang diaudit <span class="hint">— tidak dicentang satu pun = semua database</span></span></label>
+        <label><span class="lbl-row"><span data-i18n="audit.dbs">Database yang diaudit</span> <span class="hint" data-i18n="audit.dbs_hint">— tidak dicentang satu pun = semua database</span></span></label>
         <div id="audit-dbs" class="checklist"></div>
-        <div class="actions"><button class="btn primary" id="audit-run">Jalankan Audit</button></div>
+        <div class="actions"><button class="btn primary" id="audit-run" data-i18n="audit.run">Jalankan Audit</button></div>
       </div>
       <div id="audit-result"></div>
     </section>
@@ -545,9 +545,9 @@
       <div class="card">
         <div class="grid2">
           <fieldset>
-            <legend>1 · Sumber</legend>
-            <label>Koneksi<select id="clone-src" class="conn-select combo"></select></label>
-            <label>Database<select id="clone-src-db" class="combo"></select></label>
+            <legend data-i18n="clone.src_legend">1 · Sumber</legend>
+            <label><span data-i18n="q.conn">Koneksi</span><select id="clone-src" class="conn-select combo"></select></label>
+            <label><span data-i18n="q.db">Database</span><select id="clone-src-db" class="combo"></select></label>
           </fieldset>
           <fieldset>
             <legend data-i18n="clone.tgt_legend">2 · Tujuan</legend>
@@ -556,23 +556,23 @@
             <div id="clone-tgt-warn" class="tgt-warn-bar" hidden></div>
           </fieldset>
         </div>
-        <label><span class="lbl-row">3 · Tabel <span class="hint">— tidak dicentang satu pun = semua tabel</span></span></label>
-        <div id="clone-tables" class="checklist"><div class="muted small pad">Pilih database sumber dulu.</div></div>
-        <label style="margin-top:12px">4 · Opsi</label>
+        <label><span class="lbl-row"><span data-i18n="clone.tables_lbl">3 · Tabel</span> <span class="hint" data-i18n="clone.tables_hint">— tidak dicentang satu pun = semua tabel</span></span></label>
+        <div id="clone-tables" class="checklist"><div class="muted small pad" data-i18n="clone.pick_db_first">Pilih database sumber dulu.</div></div>
+        <label style="margin-top:12px" data-i18n="clone.opts_lbl">4 · Opsi</label>
         <div class="opts">
-          <label class="check" title="InnoDB mendukung transaksi & foreign key — wajib untuk Laravel"><input type="checkbox" id="clone-innodb" checked> MyISAM/Aria → InnoDB</label>
-          <label class="check" title="Versi baru menolak tanggal 0000-00-00; diubah menjadi NULL"><input type="checkbox" id="clone-zero" checked> Tanggal '0000-00-00' → NULL</label>
-          <label class="check" title="Format baris modern, batas panjang index lebih longgar"><input type="checkbox" id="clone-dynamic" checked> ROW_FORMAT=DYNAMIC</label>
-          <label class="check" title="Mendukung emoji & karakter 4-byte. Kolom teks ikut dikonversi."><input type="checkbox" id="clone-utf8mb4"> Ubah charset ke utf8mb4</label>
-          <label class="check" title="Dibuat setelah semua data masuk & terverifikasi. Event dibuat nonaktif (DISABLE) agar tidak berjalan ganda dengan server lama."><input type="checkbox" id="clone-objects" checked> Salin view, routine, trigger &amp; event</label>
-          <label class="inline-label">Bila tabel sudah ada
+          <label class="check" title="InnoDB mendukung transaksi & foreign key — wajib untuk Laravel" data-i18n-title="clone.opt_innodb_title"><input type="checkbox" id="clone-innodb" checked> <span data-i18n="clone.opt_innodb">MyISAM/Aria → InnoDB</span></label>
+          <label class="check" title="Versi baru menolak tanggal 0000-00-00; diubah menjadi NULL" data-i18n-title="clone.opt_zero_title"><input type="checkbox" id="clone-zero" checked> <span data-i18n="clone.opt_zero">Tanggal '0000-00-00' → NULL</span></label>
+          <label class="check" title="Format baris modern, batas panjang index lebih longgar" data-i18n-title="clone.opt_dynamic_title"><input type="checkbox" id="clone-dynamic" checked> ROW_FORMAT=DYNAMIC</label>
+          <label class="check" title="Mendukung emoji & karakter 4-byte. Kolom teks ikut dikonversi." data-i18n-title="clone.opt_utf8mb4_title"><input type="checkbox" id="clone-utf8mb4"> <span data-i18n="clone.opt_utf8mb4">Ubah charset ke utf8mb4</span></label>
+          <label class="check" title="Dibuat setelah semua data masuk & terverifikasi. Event dibuat nonaktif (DISABLE) agar tidak berjalan ganda dengan server lama." data-i18n-title="clone.opt_objects_title"><input type="checkbox" id="clone-objects" checked> <span data-i18n="clone.opt_objects">Salin view, routine, trigger &amp; event</span></label>
+          <label class="inline-label"><span data-i18n="clone.existing_lbl">Bila tabel sudah ada</span>
             <select id="clone-existing">
-              <option value="skip">Lewati (aman)</option>
-              <option value="drop">DROP lalu buat ulang</option>
+              <option value="skip" data-i18n="clone.existing_skip">Lewati (aman)</option>
+              <option value="drop" data-i18n="clone.existing_drop">DROP lalu buat ulang</option>
             </select>
           </label>
         </div>
-        <div class="actions"><button class="btn primary" id="clone-run">Mulai Clone</button></div>
+        <div class="actions"><button class="btn primary" id="clone-run" data-i18n="clone.run">Mulai Clone</button></div>
       </div>
       <div id="clone-result"></div>
     </section>
@@ -598,25 +598,25 @@
             <div id="merge-tgt-warn" class="tgt-warn-bar" hidden></div>
           </fieldset>
         </div>
-        <label><span class="lbl-row">3 · Database sumber &amp; prefix <span class="hint">— prefix terisi otomatis, bisa diubah; kosong = nama tetap</span></span></label>
-        <div id="merge-dbs" class="checklist"><div class="muted small pad">Pilih koneksi sumber dulu.</div></div>
-        <label style="margin-top:12px">4 · Opsi</label>
+        <label><span class="lbl-row"><span data-i18n="merge.dbs_lbl">3 · Database sumber &amp; prefix</span> <span class="hint" data-i18n="merge.dbs_hint">— prefix terisi otomatis, bisa diubah; kosong = nama tetap</span></span></label>
+        <div id="merge-dbs" class="checklist"><div class="muted small pad" data-i18n="merge.pick_src_first">Pilih koneksi sumber dulu.</div></div>
+        <label style="margin-top:12px" data-i18n="clone.opts_lbl">4 · Opsi</label>
         <div class="opts">
-          <label class="check" title="InnoDB mendukung transaksi & foreign key"><input type="checkbox" id="merge-innodb" checked> MyISAM/Aria → InnoDB</label>
-          <label class="check" title="Versi baru menolak tanggal 0000-00-00; diubah menjadi NULL"><input type="checkbox" id="merge-zero" checked> Tanggal '0000-00-00' → NULL</label>
-          <label class="check" title="Format baris modern, batas panjang index lebih longgar"><input type="checkbox" id="merge-dynamic" checked> ROW_FORMAT=DYNAMIC</label>
-          <label class="check" title="Mendukung emoji & karakter 4-byte. Kolom teks ikut dikonversi."><input type="checkbox" id="merge-utf8mb4"> Ubah charset ke utf8mb4</label>
-          <label class="check" title="View & trigger ikut diberi prefix dan rujukannya ditulis ulang. Badan routine/event yang menyebut tabel tanpa prefix diberi peringatan. Event dibuat nonaktif."><input type="checkbox" id="merge-objects" checked> Salin view, routine, trigger &amp; event</label>
-          <label class="inline-label">Bila tabel sudah ada
+          <label class="check" title="InnoDB mendukung transaksi & foreign key" data-i18n-title="merge.opt_innodb_title"><input type="checkbox" id="merge-innodb" checked> <span data-i18n="clone.opt_innodb">MyISAM/Aria → InnoDB</span></label>
+          <label class="check" title="Versi baru menolak tanggal 0000-00-00; diubah menjadi NULL" data-i18n-title="clone.opt_zero_title"><input type="checkbox" id="merge-zero" checked> <span data-i18n="clone.opt_zero">Tanggal '0000-00-00' → NULL</span></label>
+          <label class="check" title="Format baris modern, batas panjang index lebih longgar" data-i18n-title="clone.opt_dynamic_title"><input type="checkbox" id="merge-dynamic" checked> ROW_FORMAT=DYNAMIC</label>
+          <label class="check" title="Mendukung emoji & karakter 4-byte. Kolom teks ikut dikonversi." data-i18n-title="clone.opt_utf8mb4_title"><input type="checkbox" id="merge-utf8mb4"> <span data-i18n="clone.opt_utf8mb4">Ubah charset ke utf8mb4</span></label>
+          <label class="check" title="View & trigger ikut diberi prefix dan rujukannya ditulis ulang. Badan routine/event yang menyebut tabel tanpa prefix diberi peringatan. Event dibuat nonaktif." data-i18n-title="merge.opt_objects_title"><input type="checkbox" id="merge-objects" checked> <span data-i18n="clone.opt_objects">Salin view, routine, trigger &amp; event</span></label>
+          <label class="inline-label"><span data-i18n="clone.existing_lbl">Bila tabel sudah ada</span>
             <select id="merge-existing">
-              <option value="skip">Lewati (aman)</option>
-              <option value="drop">DROP lalu buat ulang</option>
+              <option value="skip" data-i18n="clone.existing_skip">Lewati (aman)</option>
+              <option value="drop" data-i18n="clone.existing_drop">DROP lalu buat ulang</option>
             </select>
           </label>
         </div>
         <div class="actions">
-          <button class="btn" id="merge-preview">Pratinjau pemetaan</button>
-          <button class="btn primary" id="merge-run">Mulai Gabung</button>
+          <button class="btn" id="merge-preview" data-i18n="merge.preview">Pratinjau pemetaan</button>
+          <button class="btn primary" id="merge-run" data-i18n="merge.run">Mulai Gabung</button>
         </div>
       </div>
       <div id="merge-plan"></div>
@@ -633,25 +633,25 @@
       </header>
       <div class="card">
         <div class="q-row" style="margin-bottom:12px">
-          <label style="flex:2;margin:0"><span class="lbl-row">Pemetaan tersimpan <span class="hint">— pilih untuk memuat tabel, kolom &amp; opsi tanpa atur ulang satu-satu</span></span>
-            <select id="tr-saved" class="combo"><option value="">— pilih pemetaan tersimpan —</option></select>
+          <label style="flex:2;margin:0"><span class="lbl-row"><span data-i18n="tr.saved_lbl">Pemetaan tersimpan</span> <span class="hint" data-i18n="tr.saved_hint">— pilih untuk memuat tabel, kolom &amp; opsi tanpa atur ulang satu-satu</span></span>
+            <select id="tr-saved" class="combo"><option value="" data-i18n="tr.saved_select_ph">— pilih pemetaan tersimpan —</option></select>
           </label>
           <div class="actions tight" style="align-self:flex-end">
-            <button class="btn" id="tr-apply-here" hidden title="Terapkan pemetaan kolom ini ke tabel asal &amp; tujuan yang sedang dipilih">Terapkan ke tabel ini</button>
-            <button class="btn primary" id="tr-save" disabled title="⌘S — simpan pemetaan kolom &amp; opsi">Simpan <kbd>⌘S</kbd></button>
-            <button class="btn ghost" id="tr-save-as" hidden>Simpan sebagai…</button>
-            <button class="btn danger ghost" id="tr-saved-del" hidden>Hapus</button>
-            <button class="btn ghost" id="tr-saved-export" title="Ekspor pemetaan tersimpan ke file .json (untuk cadangan atau dipakai di Mac lain)">Ekspor…</button>
-            <button class="btn ghost" id="tr-saved-import" title="Impor pemetaan dari file .json hasil ekspor">Impor…</button>
+            <button class="btn" id="tr-apply-here" hidden title="Terapkan pemetaan kolom ini ke tabel asal &amp; tujuan yang sedang dipilih" data-i18n-title="tr.apply_here_title" data-i18n="tr.apply_here">Terapkan ke tabel ini</button>
+            <button class="btn primary" id="tr-save" disabled title="⌘S — simpan pemetaan kolom &amp; opsi" data-i18n-title="tr.save_title"><span data-i18n="common.save">Simpan</span> <kbd>⌘S</kbd></button>
+            <button class="btn ghost" id="tr-save-as" hidden data-i18n="common.save_as">Simpan sebagai…</button>
+            <button class="btn danger ghost" id="tr-saved-del" hidden data-i18n="common.delete">Hapus</button>
+            <button class="btn ghost" id="tr-saved-export" title="Ekspor pemetaan tersimpan ke file .json (untuk cadangan atau dipakai di Mac lain)" data-i18n-title="tr.export_title" data-i18n="common.export">Ekspor…</button>
+            <button class="btn ghost" id="tr-saved-import" title="Impor pemetaan dari file .json hasil ekspor" data-i18n-title="tr.import_title" data-i18n="common.import">Impor…</button>
           </div>
         </div>
         <div class="grid2">
           <fieldset>
-            <legend>1 · Asal</legend>
-            <label>Koneksi<select id="tr-src" class="conn-select combo"></select></label>
+            <legend data-i18n="tr.src_legend">1 · Asal</legend>
+            <label><span data-i18n="q.conn">Koneksi</span><select id="tr-src" class="conn-select combo"></select></label>
             <div class="row2">
-              <label><span id="tr-src-db-lbl">Database</span><select id="tr-src-db" class="combo"></select></label>
-              <label>Tabel / View<select id="tr-src-table" class="combo"></select></label>
+              <label><span id="tr-src-db-lbl" data-i18n="q.db">Database</span><select id="tr-src-db" class="combo"></select></label>
+              <label><span data-i18n="tr.tbl_view">Tabel / View</span><select id="tr-src-table" class="combo"></select></label>
             </div>
           </fieldset>
           <fieldset>
@@ -666,8 +666,8 @@
         </div>
         <div id="tr-joins-wrap" class="tr-joins-wrap" hidden>
           <div class="tr-joins-head">
-            <div><b>Gabung tabel sumber (LEFT JOIN)</b> <span class="hint">— opsional, gabungkan tabel lain di DB asal agar seluruh baris utama tetap terbawa (full data)</span></div>
-            <button class="btn small" type="button" id="tr-add-join">+ Tambah LEFT JOIN</button>
+            <div><b data-i18n="tr.joins_title">Gabung tabel sumber (LEFT JOIN)</b> <span class="hint" data-i18n="tr.joins_hint">— opsional, gabungkan tabel lain di DB asal agar seluruh baris utama tetap terbawa (full data)</span></div>
+            <button class="btn small" type="button" id="tr-add-join" data-i18n="tr.add_join">+ Tambah LEFT JOIN</button>
           </div>
           <div id="tr-joins-list" class="tr-joins-list"></div>
         </div>
@@ -676,53 +676,53 @@
       <div class="card" id="tr-mapping-card" hidden>
         <div class="card-head">
           <div>
-            <h2>3 · Pemetaan Kolom <span class="q-title" id="tr-saved-title"></span><span class="dirty-dot" id="tr-saved-dirty"></span></h2>
+            <h2><span data-i18n="tr.map_title">3 · Pemetaan Kolom</span> <span class="q-title" id="tr-saved-title"></span><span class="dirty-dot" id="tr-saved-dirty"></span></h2>
             <div class="small" id="tr-map-summary"></div>
           </div>
           <div class="actions tight">
-            <div class="tr-chips" id="tr-map-chips" role="group" aria-label="Filter status kolom">
-              <button class="btn small tr-chip active" type="button" data-mfilter="all">Semua</button>
-              <button class="btn small tr-chip" type="button" data-mfilter="req">Wajib kosong <span class="cnt" id="tr-cnt-req"></span></button>
-              <button class="btn small tr-chip" type="button" data-mfilter="mapped">Dipetakan <span class="cnt" id="tr-cnt-mapped"></span></button>
-              <button class="btn small tr-chip" type="button" data-mfilter="issues" id="tr-chip-issues" hidden>Bermasalah <span class="cnt" id="tr-cnt-issues"></span></button>
+            <div class="tr-chips" id="tr-map-chips" role="group" aria-label="Filter status kolom" data-i18n-aria="tr.chips_aria">
+              <button class="btn small tr-chip active" type="button" data-mfilter="all" data-i18n="common.all">Semua</button>
+              <button class="btn small tr-chip" type="button" data-mfilter="req"><span data-i18n="tr.chip_req">Wajib kosong</span> <span class="cnt" id="tr-cnt-req"></span></button>
+              <button class="btn small tr-chip" type="button" data-mfilter="mapped"><span data-i18n="tr.chip_mapped">Dipetakan</span> <span class="cnt" id="tr-cnt-mapped"></span></button>
+              <button class="btn small tr-chip" type="button" data-mfilter="issues" id="tr-chip-issues" hidden><span data-i18n="tr.chip_issues">Bermasalah</span> <span class="cnt" id="tr-cnt-issues"></span></button>
             </div>
-            <input class="filter slim" id="tr-map-filter" placeholder="Cari kolom tujuan…">
-            <button class="btn small" id="tr-automap" title="Petakan otomatis kolom yang namanya sama">Auto-map nama sama</button>
-            <button class="btn small ghost" id="tr-clear">Kosongkan</button>
+            <input class="filter slim" id="tr-map-filter" placeholder="Cari kolom tujuan…" data-i18n-placeholder="tr.filter_ph">
+            <button class="btn small" id="tr-automap" title="Petakan otomatis kolom yang namanya sama" data-i18n-title="tr.automap_title" data-i18n="tr.automap">Auto-map nama sama</button>
+            <button class="btn small ghost" id="tr-clear" data-i18n="tr.clear">Kosongkan</button>
           </div>
         </div>
         <div class="table-wrap">
           <table class="mapping">
-            <thead><tr><th style="width:24%">Kolom tujuan</th><th style="width:16%">Diisi dengan</th><th>Kolom asal</th><th style="width:18%">Transformasi</th></tr></thead>
+            <thead><tr><th style="width:24%" data-i18n="tr.col_tgt">Kolom tujuan</th><th style="width:16%" data-i18n="tr.col_kind">Diisi dengan</th><th data-i18n="tr.col_src">Kolom asal</th><th style="width:18%" data-i18n="tr.col_tr">Transformasi</th></tr></thead>
             <tbody id="tr-mapping"></tbody>
           </table>
         </div>
       </div>
 
       <div class="card" id="tr-options-card" hidden>
-        <h2>4 · Opsi &amp; Jalankan</h2>
+        <h2 data-i18n="tr.opts_title">4 · Opsi &amp; Jalankan</h2>
         <div class="grid3">
-          <label><span class="lbl-row">Filter baris <span class="hint">(WHERE, opsional)</span></span><input id="tr-where" placeholder="tgl >= '2024-01-01' AND status = 1" title="Bila memakai LEFT JOIN, Anda bisa merujuk kolom dengan alias s.kolom atau j1.kolom"></label>
-          <label>Mode tulis
+          <label><span class="lbl-row"><span data-i18n="tr.where_lbl">Filter baris</span> <span class="hint" data-i18n="tr.where_hint">(WHERE, opsional)</span></span><input id="tr-where" placeholder="tgl >= '2024-01-01' AND status = 1" data-i18n-placeholder="tr.where_ph" title="Bila memakai LEFT JOIN, Anda bisa merujuk kolom dengan alias s.kolom atau j1.kolom" data-i18n-title="tr.where_title"></label>
+          <label><span data-i18n="tr.mode_lbl">Mode tulis</span>
             <select id="tr-mode">
-              <option value="INSERT">INSERT — gagal bila duplikat (paling aman)</option>
-              <option value="INSERT_IGNORE">INSERT IGNORE — lewati duplikat</option>
-              <option value="UPSERT">UPSERT — perbarui bila kunci sama</option>
+              <option value="INSERT" data-i18n="tr.mode_insert">INSERT — gagal bila duplikat (paling aman)</option>
+              <option value="INSERT_IGNORE" data-i18n="tr.mode_ignore">INSERT IGNORE — lewati duplikat</option>
+              <option value="UPSERT" data-i18n="tr.mode_upsert">UPSERT — perbarui bila kunci sama</option>
             </select>
           </label>
           <div class="row2">
-            <label>Ukuran batch<input id="tr-batch" type="number" value="1000" min="1" max="5000"></label>
-            <label>Batas baris<input id="tr-limit" type="number" value="0" min="0" title="0 = semua baris"></label>
+            <label><span data-i18n="tr.batch_lbl">Ukuran batch</span><input id="tr-batch" type="number" value="1000" min="1" max="5000"></label>
+            <label><span data-i18n="tr.limit_lbl">Batas baris</span><input id="tr-limit" type="number" value="0" min="0" title="0 = semua baris" data-i18n-title="tr.limit_title"></label>
           </div>
         </div>
         <div class="opts">
-          <label class="check"><input type="checkbox" id="tr-atomic" checked> Atomik — 1 transaksi, ROLLBACK total bila ada error <span class="badge ok">disarankan</span></label>
-          <label class="check danger-text"><input type="checkbox" id="tr-truncate"> Kosongkan tabel tujuan dulu</label>
+          <label class="check"><input type="checkbox" id="tr-atomic" checked> <span data-i18n-html="tr.atomic_html">Atomik — 1 transaksi, ROLLBACK total bila ada error <span class="badge ok">disarankan</span></span></label>
+          <label class="check danger-text"><input type="checkbox" id="tr-truncate"> <span data-i18n="tr.truncate">Kosongkan tabel tujuan dulu</span></label>
         </div>
         <div class="actions">
-          <button class="btn" id="tr-preview-fast" title="Cepat: struktur & 10 baris contoh">Pratinjau Cepat</button>
-          <button class="btn primary" id="tr-preview" title="⌘↵ — analisis seluruh data sumber">Validasi Penuh <kbd>⌘↵</kbd></button>
-          <button class="btn go" id="tr-run" disabled>▶ Jalankan Transfer</button>
+          <button class="btn" id="tr-preview-fast" title="Cepat: struktur & 10 baris contoh" data-i18n-title="tr.preview_fast_title" data-i18n="tr.preview_fast">Pratinjau Cepat</button>
+          <button class="btn primary" id="tr-preview" title="⌘↵ — analisis seluruh data sumber" data-i18n-title="tr.preview_full_title"><span data-i18n="tr.preview_full">Validasi Penuh</span> <kbd>⌘↵</kbd></button>
+          <button class="btn go" id="tr-run" disabled data-i18n="tr.run">▶ Jalankan Transfer</button>
         </div>
         <p class="hint" id="tr-run-hint"></p>
       </div>
@@ -730,10 +730,10 @@
       <div id="tr-sticky-bar" class="tr-sticky" hidden>
         <div id="tr-sticky-status" class="small"></div>
         <div class="actions tight">
-          <button class="btn small" type="button" id="tr-st-save" disabled title="⌘S — simpan pemetaan kolom &amp; opsi">Simpan</button>
-          <button class="btn small" type="button" id="tr-st-fast" title="Cepat: struktur &amp; 10 baris contoh">Pratinjau</button>
-          <button class="btn small primary" type="button" id="tr-st-preview" title="⌘↵ — analisis seluruh data sumber">Validasi Penuh <kbd>⌘↵</kbd></button>
-          <button class="btn small go" type="button" id="tr-st-run" disabled>▶ Jalankan</button>
+          <button class="btn small" type="button" id="tr-st-save" disabled title="⌘S — simpan pemetaan kolom &amp; opsi" data-i18n-title="tr.save_title" data-i18n="common.save">Simpan</button>
+          <button class="btn small" type="button" id="tr-st-fast" title="Cepat: struktur &amp; 10 baris contoh" data-i18n-title="tr.preview_fast_title" data-i18n="tr.st_fast">Pratinjau</button>
+          <button class="btn small primary" type="button" id="tr-st-preview" title="⌘↵ — analisis seluruh data sumber" data-i18n-title="tr.preview_full_title"><span data-i18n="tr.preview_full">Validasi Penuh</span> <kbd>⌘↵</kbd></button>
+          <button class="btn small go" type="button" id="tr-st-run" disabled data-i18n="tr.st_run">▶ Jalankan</button>
         </div>
       </div>
     </section>
@@ -746,8 +746,8 @@
           <p class="muted" data-i18n-html="dump.subtitle">Simpan database ke file <span class="mono">.sql</span> / <span class="mono">.sql.gz</span> (backup, pindah server tanpa koneksi langsung), lalu muat kembali ke database mana pun. File hasil export membawa checksum tiap tabel sehingga hasil import bisa dibuktikan identik.</p>
         </div>
         <div class="seg" id="dump-mode" role="tablist">
-          <button class="seg-btn active" data-mode="export" role="tab" aria-selected="true">⇣ Export</button>
-          <button class="seg-btn" data-mode="import" role="tab" aria-selected="false">⇡ Import</button>
+          <button class="seg-btn active" data-mode="export" role="tab" aria-selected="true" data-i18n="dump.tab_export">⇣ Export</button>
+          <button class="seg-btn" data-mode="import" role="tab" aria-selected="false" data-i18n="dump.tab_import">⇡ Import</button>
         </div>
       </header>
 
@@ -755,32 +755,32 @@
         <div class="card">
           <div class="grid2">
             <fieldset>
-              <legend>1 · Sumber</legend>
-              <label>Koneksi<select id="dump-ex-conn" class="conn-select combo"></select></label>
-              <label>Database<select id="dump-ex-db" class="combo"></select></label>
+              <legend data-i18n="clone.src_legend">1 · Sumber</legend>
+              <label><span data-i18n="q.conn">Koneksi</span><select id="dump-ex-conn" class="conn-select combo"></select></label>
+              <label><span data-i18n="q.db">Database</span><select id="dump-ex-db" class="combo"></select></label>
             </fieldset>
             <fieldset>
-              <legend>2 · File tujuan</legend>
-              <label>Simpan ke
+              <legend data-i18n="dump.tgt_file_legend">2 · File tujuan</legend>
+              <label><span data-i18n="dump.save_to">Simpan ke</span>
                 <span class="q-row" style="margin:0">
-                  <input id="dump-ex-path" class="mono" style="flex:1" placeholder="/Users/nama/Downloads/database.sql" spellcheck="false">
-                  <button class="btn" id="dump-ex-browse" type="button">Pilih…</button>
+                  <input id="dump-ex-path" class="mono" style="flex:1" placeholder="/Users/nama/Downloads/database.sql" data-i18n-placeholder="dump.path_ph" spellcheck="false">
+                  <button class="btn" id="dump-ex-browse" type="button" data-i18n="common.browse">Pilih…</button>
                 </span>
               </label>
-              <label class="check" title="File jauh lebih kecil; import di aplikasi ini mendeteksi gzip otomatis"><input type="checkbox" id="dump-ex-gz"> Kompres gzip (.sql.gz)</label>
+              <label class="check" title="File jauh lebih kecil; import di aplikasi ini mendeteksi gzip otomatis" data-i18n-title="dump.gz_title"><input type="checkbox" id="dump-ex-gz"> <span data-i18n="dump.gz">Kompres gzip (.sql.gz)</span></label>
             </fieldset>
           </div>
-          <label><span class="lbl-row">3 · Tabel <span class="hint">— tidak dicentang satu pun = semua tabel</span></span></label>
-          <div id="dump-ex-tables" class="checklist"><div class="muted small pad">Pilih database dulu.</div></div>
-          <label style="margin-top:12px">4 · Isi file</label>
+          <label><span class="lbl-row"><span data-i18n="clone.tables_lbl">3 · Tabel</span> <span class="hint" data-i18n="clone.tables_hint">— tidak dicentang satu pun = semua tabel</span></span></label>
+          <div id="dump-ex-tables" class="checklist"><div class="muted small pad" data-i18n="dump.pick_db_first">Pilih database dulu.</div></div>
+          <label style="margin-top:12px" data-i18n="dump.contents_lbl">4 · Isi file</label>
           <div class="opts">
-            <label class="check" title="CREATE TABLE. Foreign key ditulis terpisah setelah semua data."><input type="checkbox" id="dump-ex-structure" checked> Struktur tabel</label>
-            <label class="check" title="INSERT seluruh baris, dibaca dalam satu snapshot konsisten"><input type="checkbox" id="dump-ex-data" checked> Data</label>
-            <label class="check" title="Ditulis paling akhir. DEFINER dilepas; event ditulis DISABLE."><input type="checkbox" id="dump-ex-objects" checked> View, routine, trigger &amp; event</label>
-            <label class="check" title="Jumlah baris + checksum per kolom/baris dicatat di file; import membandingkannya dengan hasil di tujuan"><input type="checkbox" id="dump-ex-verify" checked> Checksum untuk verifikasi</label>
-            <label class="check" title="Import akan menghapus tabel bernama sama di tujuan sebelum membuatnya ulang (butuh konfirmasi saat import)"><input type="checkbox" id="dump-ex-drop"> Tambah DROP TABLE IF EXISTS</label>
+            <label class="check" title="CREATE TABLE. Foreign key ditulis terpisah setelah semua data." data-i18n-title="dump.opt_structure_title"><input type="checkbox" id="dump-ex-structure" checked> <span data-i18n="dump.opt_structure">Struktur tabel</span></label>
+            <label class="check" title="INSERT seluruh baris, dibaca dalam satu snapshot konsisten" data-i18n-title="dump.opt_data_title"><input type="checkbox" id="dump-ex-data" checked> <span data-i18n="dump.opt_data">Data</span></label>
+            <label class="check" title="Ditulis paling akhir. DEFINER dilepas; event ditulis DISABLE." data-i18n-title="dump.opt_objects_title"><input type="checkbox" id="dump-ex-objects" checked> <span data-i18n="clone.opt_objects">View, routine, trigger &amp; event</span></label>
+            <label class="check" title="Jumlah baris + checksum per kolom/baris dicatat di file; import membandingkannya dengan hasil di tujuan" data-i18n-title="dump.opt_verify_title"><input type="checkbox" id="dump-ex-verify" checked> <span data-i18n="dump.opt_verify">Checksum untuk verifikasi</span></label>
+            <label class="check" title="Import akan menghapus tabel bernama sama di tujuan sebelum membuatnya ulang (butuh konfirmasi saat import)" data-i18n-title="dump.opt_drop_title"><input type="checkbox" id="dump-ex-drop"> <span data-i18n="dump.opt_drop">Tambah DROP TABLE IF EXISTS</span></label>
           </div>
-          <div class="actions"><button class="btn primary" id="dump-ex-run">Mulai Export</button></div>
+          <div class="actions"><button class="btn primary" id="dump-ex-run" data-i18n="dump.export_run">Mulai Export</button></div>
         </div>
         <div id="dump-ex-result"></div>
       </div>
@@ -789,31 +789,31 @@
         <div class="card">
           <div class="grid2">
             <fieldset>
-              <legend>1 · File SQL</legend>
-              <label>File
+              <legend data-i18n="dump.im_file_legend">1 · File SQL</legend>
+              <label><span data-i18n="dump.im_file_lbl">File</span>
                 <span class="q-row" style="margin:0">
-                  <input id="dump-im-path" class="mono" style="flex:1" placeholder="/Users/nama/Downloads/database.sql" spellcheck="false">
-                  <button class="btn" id="dump-im-browse" type="button">Pilih…</button>
+                  <input id="dump-im-path" class="mono" style="flex:1" placeholder="/Users/nama/Downloads/database.sql" data-i18n-placeholder="dump.path_ph" spellcheck="false">
+                  <button class="btn" id="dump-im-browse" type="button" data-i18n="common.browse">Pilih…</button>
                 </span>
               </label>
-              <p class="hint">.sql atau .sql.gz — hasil export aplikasi ini, mysqldump, atau alat lain (UTF-8).</p>
+              <p class="hint" data-i18n="dump.im_file_hint">.sql atau .sql.gz — hasil export aplikasi ini, mysqldump, atau alat lain (UTF-8).</p>
             </fieldset>
             <fieldset>
               <legend data-i18n="clone.tgt_legend">2 · Tujuan</legend>
               <label><span data-i18n="q.conn">Koneksi</span><select id="dump-im-conn" class="conn-select combo"></select></label>
-              <label><span data-i18n="clone.tgt_db">Nama database tujuan</span><input id="dump-im-db" list="dump-im-dbs" placeholder="disarankan database baru / kosong" spellcheck="false"></label>
+              <label><span data-i18n="clone.tgt_db">Nama database tujuan</span><input id="dump-im-db" list="dump-im-dbs" placeholder="disarankan database baru / kosong" data-i18n-placeholder="dump.im_db_ph" spellcheck="false"></label>
               <datalist id="dump-im-dbs"></datalist>
               <div id="dump-im-warn" class="tgt-warn-bar" hidden></div>
             </fieldset>
           </div>
-          <label style="margin-top:4px">3 · Opsi</label>
+          <label style="margin-top:4px" data-i18n="dump.im_opts_lbl">3 · Opsi</label>
           <div class="opts">
-            <label class="check"><input type="checkbox" id="dump-im-create" checked> Buat database bila belum ada</label>
-            <label class="check" title="Bila dimatikan, statement yang gagal dicatat lalu import berlanjut"><input type="checkbox" id="dump-im-stop" checked> Berhenti di error pertama</label>
+            <label class="check"><input type="checkbox" id="dump-im-create" checked> <span data-i18n="dump.im_create">Buat database bila belum ada</span></label>
+            <label class="check" title="Bila dimatikan, statement yang gagal dicatat lalu import berlanjut" data-i18n-title="dump.im_stop_title"><input type="checkbox" id="dump-im-stop" checked> <span data-i18n="dump.im_stop">Berhenti di error pertama</span></label>
           </div>
           <div class="actions">
-            <button class="btn" id="dump-im-preview">Pratinjau file</button>
-            <button class="btn primary" id="dump-im-run">Mulai Import</button>
+            <button class="btn" id="dump-im-preview" data-i18n="dump.import_preview">Pratinjau file</button>
+            <button class="btn primary" id="dump-im-run" data-i18n="dump.import_run">Mulai Import</button>
           </div>
         </div>
         <div id="dump-im-plan"></div>
@@ -828,14 +828,14 @@
           <h1><span data-i18n="reports.title">Laporan</span> <button class="help-btn" data-goto-help="laporan" title="Bantuan" data-i18n-title="common.help">?</button></h1>
           <p class="muted small" id="reports-dir"></p>
         </div>
-        <button class="btn" id="reports-refresh">Muat Ulang</button>
+        <button class="btn" id="reports-refresh" data-i18n="common.refresh">Muat Ulang</button>
       </header>
       <div class="split">
         <div class="card list-card">
-          <input class="filter" id="reports-filter" placeholder="Cari laporan…">
+          <input class="filter" id="reports-filter" placeholder="Cari laporan…" data-i18n-placeholder="reports.filter_ph">
           <div id="reports-list" class="item-list"></div>
         </div>
-        <div id="report-view"><div class="card muted">Pilih laporan di sebelah kiri.</div></div>
+        <div id="report-view"><div class="card muted" data-i18n="reports.empty">Pilih laporan di sebelah kiri.</div></div>
       </div>
     </section>
 
@@ -844,21 +844,21 @@
       <header class="view-head">
         <div>
           <h1><span data-i18n="maps.title">Pemetaan Tersimpan</span> <button class="help-btn" data-goto-help="pemetaan" title="Bantuan" data-i18n-title="common.help">?</button></h1>
-          <p class="muted small">Pemetaan kolom Transfer Kustom yang disimpan di Mac ini. Lihat isinya, ganti nama, hapus, atau buka kembali di Transfer Kustom.</p>
+          <p class="muted small" data-i18n="maps.subtitle">Pemetaan kolom Transfer Kustom yang disimpan di Mac ini. Lihat isinya, ganti nama, hapus, atau buka kembali di Transfer Kustom.</p>
         </div>
         <div class="actions tight">
-          <button class="btn small" data-view-link="pipeline">Batch Pipeline →</button>
-          <button class="btn ghost" id="maps-import" title="Tambahkan pemetaan dari file .json hasil ekspor">Impor…</button>
-          <button class="btn ghost" id="maps-export" title="Ekspor pemetaan ke file .json">Ekspor…</button>
-          <button class="btn" id="maps-refresh">Muat Ulang</button>
+          <button class="btn small" data-view-link="pipeline" data-i18n="maps.to_pipeline">Batch Pipeline →</button>
+          <button class="btn ghost" id="maps-import" title="Tambahkan pemetaan dari file .json hasil ekspor" data-i18n-title="maps.import_title" data-i18n="common.import">Impor…</button>
+          <button class="btn ghost" id="maps-export" title="Ekspor pemetaan ke file .json" data-i18n-title="maps.export_title" data-i18n="common.export">Ekspor…</button>
+          <button class="btn" id="maps-refresh" data-i18n="common.refresh">Muat Ulang</button>
         </div>
       </header>
       <div class="split">
         <div class="card list-card">
-          <input class="filter" id="maps-filter" placeholder="Cari nama, tabel, atau database…">
+          <input class="filter" id="maps-filter" placeholder="Cari nama, tabel, atau database…" data-i18n-placeholder="maps.filter_ph">
           <div id="maps-list" class="item-list"></div>
         </div>
-        <div id="maps-view"><div class="card muted">Pilih pemetaan di sebelah kiri.</div></div>
+        <div id="maps-view"><div class="card muted" data-i18n="maps.empty">Pilih pemetaan di sebelah kiri.</div></div>
       </div>
     </section>
 
@@ -867,47 +867,47 @@
       <header class="view-head">
         <div>
           <h1><span data-i18n="pipeline.title">Batch Pipeline</span> <button class="help-btn" data-goto-help="pemetaan" title="Bantuan" data-i18n-title="common.help">?</button></h1>
-          <p class="muted">Rangkai beberapa pemetaan tersimpan agar berjalan berurutan dalam satu klik, lengkap dengan validasi massal dan laporan gabungan.</p>
+          <p class="muted" data-i18n="pipeline.subtitle">Rangkai beberapa pemetaan tersimpan agar berjalan berurutan dalam satu klik, lengkap dengan validasi massal dan laporan gabungan.</p>
         </div>
         <div class="actions tight">
-          <button class="btn primary" id="pl-new">+ Pipeline Baru</button>
-          <button class="btn" id="pl-refresh">Muat Ulang</button>
+          <button class="btn primary" id="pl-new" data-i18n="pipeline.new">+ Pipeline Baru</button>
+          <button class="btn" id="pl-refresh" data-i18n="common.refresh">Muat Ulang</button>
         </div>
       </header>
       <div class="split">
         <div class="card list-card">
-          <input class="filter" id="pl-filter" placeholder="Cari pipeline…">
+          <input class="filter" id="pl-filter" placeholder="Cari pipeline…" data-i18n-placeholder="pipeline.filter_ph">
           <div id="pl-list" class="item-list"></div>
         </div>
         <div id="pl-editor">
           <div class="card">
             <div class="card-head">
-              <h2 id="pl-form-title">Pipeline Baru</h2>
+              <h2 id="pl-form-title" data-i18n="pipeline.form_new">Pipeline Baru</h2>
               <div class="actions tight">
-                <button class="btn primary small" id="pl-save" title="⌘S — simpan pipeline">Simpan <kbd>⌘S</kbd></button>
-                <button class="btn small ghost" id="pl-dup" hidden>Duplikat</button>
-                <button class="btn small danger ghost" id="pl-del" hidden>Hapus</button>
+                <button class="btn primary small" id="pl-save" title="⌘S — simpan pipeline" data-i18n-title="pipeline.save_title"><span data-i18n="common.save">Simpan</span> <kbd>⌘S</kbd></button>
+                <button class="btn small ghost" id="pl-dup" hidden data-i18n="common.duplicate">Duplikat</button>
+                <button class="btn small danger ghost" id="pl-del" hidden data-i18n="common.delete">Hapus</button>
               </div>
             </div>
             <div class="row2">
-              <label>Nama pipeline<input id="pl-name" maxlength="120" placeholder="mis. Migrasi Master &amp; Transaksi HRD"></label>
-              <label><span class="lbl-row">Catatan <span class="hint">(opsional)</span></span><input id="pl-desc" placeholder="mis. Jalankan master pegawai sebelum transaksi gaji"></label>
+              <label><span data-i18n="pipeline.name_lbl">Nama pipeline</span><input id="pl-name" maxlength="120" placeholder="mis. Migrasi Master &amp; Transaksi HRD" data-i18n-placeholder="pipeline.name_ph"></label>
+              <label><span class="lbl-row"><span data-i18n="pipeline.desc_lbl">Catatan</span> <span class="hint" data-i18n="common.optional">(opsional)</span></span><input id="pl-desc" placeholder="mis. Jalankan master pegawai sebelum transaksi gaji" data-i18n-placeholder="pipeline.desc_ph"></label>
             </div>
-            <label style="margin-top:6px"><span class="lbl-row">Urutan langkah <span class="hint">— dijalankan dari atas ke bawah sesuai urutan</span></span></label>
+            <label style="margin-top:6px"><span class="lbl-row"><span data-i18n="pipeline.steps_lbl">Urutan langkah</span> <span class="hint" data-i18n="pipeline.steps_hint">— dijalankan dari atas ke bawah sesuai urutan</span></span></label>
             <div class="pl-add-row">
-              <select id="pl-add-sel" class="combo"><option value="">— Pilih pemetaan tersimpan —</option></select>
-              <button class="btn small" type="button" id="pl-add-btn">+ Tambah</button>
-              <button class="btn small ghost" type="button" id="pl-add-all" title="Tambahkan semua pemetaan tersimpan yang belum masuk">＋ Tambah semua</button>
+              <select id="pl-add-sel" class="combo"><option value="" data-i18n="pipeline.select_map_ph">— Pilih pemetaan tersimpan —</option></select>
+              <button class="btn small" type="button" id="pl-add-btn" data-i18n="pipeline.add_step">+ Tambah</button>
+              <button class="btn small ghost" type="button" id="pl-add-all" title="Tambahkan semua pemetaan tersimpan yang belum masuk" data-i18n-title="pipeline.add_all_title" data-i18n="pipeline.add_all">＋ Tambah semua</button>
             </div>
             <div id="pl-steps" class="pl-steps"></div>
             <div class="opts">
-              <label class="check" title="Bila dimatikan, langkah yang gagal dicatat lalu pipeline lanjut ke langkah berikutnya"><input type="checkbox" id="pl-stop-err" checked> Berhenti di error pertama</label>
+              <label class="check" title="Bila dimatikan, langkah yang gagal dicatat lalu pipeline lanjut ke langkah berikutnya" data-i18n-title="pipeline.stop_err_title"><input type="checkbox" id="pl-stop-err" checked> <span data-i18n="pipeline.stop_err">Berhenti di error pertama</span></label>
             </div>
             <div class="actions">
-              <button class="btn primary" type="button" id="pl-preflight">Validasi Semua Langkah</button>
-              <button class="btn go" type="button" id="pl-run" disabled>▶ Jalankan Pipeline</button>
+              <button class="btn primary" type="button" id="pl-preflight" data-i18n="pipeline.validate">Validasi Semua Langkah</button>
+              <button class="btn go" type="button" id="pl-run" disabled data-i18n="pipeline.run">▶ Jalankan Pipeline</button>
             </div>
-            <p class="hint" id="pl-run-hint">Tambahkan langkah lalu klik Validasi Semua Langkah sebelum menjalankan pipeline.</p>
+            <p class="hint" id="pl-run-hint" data-i18n="pipeline.run_hint_default">Tambahkan langkah lalu klik Validasi Semua Langkah sebelum menjalankan pipeline.</p>
           </div>
           <div id="pl-result"></div>
         </div>
@@ -919,32 +919,32 @@
       <header class="view-head">
         <div>
           <h1 data-i18n="find.title">Cari di Database</h1>
-          <p class="muted">Cari nama tabel, kolom, view/routine, maupun nilai data di seluruh tabel dalam satu database (hanya baca).</p>
+          <p class="muted" data-i18n="find.subtitle">Cari nama tabel, kolom, view/routine, maupun nilai data di seluruh tabel dalam satu database (hanya baca).</p>
         </div>
       </header>
       <div class="card">
         <div class="row3">
-          <label>Koneksi<select id="find-conn" class="conn-select combo"></select></label>
-          <label>Database<select id="find-db" class="combo"></select></label>
-          <label>Cakupan
+          <label><span data-i18n="q.conn">Koneksi</span><select id="find-conn" class="conn-select combo"></select></label>
+          <label><span data-i18n="q.db">Database</span><select id="find-db" class="combo"></select></label>
+          <label><span data-i18n="find.scope_lbl">Cakupan</span>
             <select id="find-scope">
-              <option value="both">Skema + Isi Data</option>
-              <option value="schema">Hanya Skema (tabel, kolom, view, routine)</option>
-              <option value="data">Hanya Isi Data</option>
+              <option value="both" data-i18n="find.scope_both">Skema + Isi Data</option>
+              <option value="schema" data-i18n="find.scope_schema">Hanya Skema (tabel, kolom, view, routine)</option>
+              <option value="data" data-i18n="find.scope_data">Hanya Isi Data</option>
             </select>
           </label>
         </div>
         <div class="row-host" style="grid-template-columns: 1fr auto; margin-top: 6px; align-items: end;">
-          <label style="margin:0">Kata kunci pencarian<input id="find-q" placeholder="mis. 2019/01/BPK/DIV, salary_group, nip, atau teks yang dicari…"></label>
-          <button class="btn primary" type="button" id="find-run">🔍 Cari</button>
+          <label style="margin:0"><span data-i18n="find.query_lbl">Kata kunci pencarian</span><input id="find-q" placeholder="mis. 2019/01/BPK/DIV, salary_group, nip, atau teks yang dicari…" data-i18n-placeholder="find.query_ph"></label>
+          <button class="btn primary" type="button" id="find-run" data-i18n="find.run">🔍 Cari</button>
         </div>
         <div class="opts">
-          <label class="check"><input type="checkbox" id="find-case"> Peka huruf besar/kecil (case-sensitive)</label>
-          <label class="check"><input type="checkbox" id="find-exact"> Cocok persis seluruh nilai</label>
+          <label class="check"><input type="checkbox" id="find-case"> <span data-i18n="find.case">Peka huruf besar/kecil (case-sensitive)</span></label>
+          <label class="check"><input type="checkbox" id="find-exact"> <span data-i18n="find.exact">Cocok persis seluruh nilai</span></label>
         </div>
         <details style="margin-top:6px">
-          <summary class="small muted" style="cursor:default">Batasi tabel tertentu (opsional — tidak dicentang = semua tabel)</summary>
-          <div id="find-tables" class="checklist" style="margin-top:6px"><div class="muted small pad">Pilih database dulu.</div></div>
+          <summary class="small muted" style="cursor:default" data-i18n="find.limit_tables">Batasi tabel tertentu (opsional — tidak dicentang = semua tabel)</summary>
+          <div id="find-tables" class="checklist" style="margin-top:6px"><div class="muted small pad" data-i18n="dump.pick_db_first">Pilih database dulu.</div></div>
         </details>
       </div>
       <div id="find-result"></div>
@@ -954,48 +954,48 @@
     <section id="view-tabular" class="view">
       <header class="view-head">
         <div>
-          <h1>Export / Import CSV &amp; Excel (.xlsx)</h1>
-          <p class="muted">Ekspor tabel ke <span class="mono">.xlsx</span> / <span class="mono">.csv</span>, atau impor spreadsheet langsung ke tabel tujuan dengan pemetaan kolom.</p>
+          <h1 data-i18n="tabular.page_title">Export / Import CSV &amp; Excel (.xlsx)</h1>
+          <p class="muted" data-i18n-html="tabular.subtitle_html">Ekspor tabel ke <span class="mono">.xlsx</span> / <span class="mono">.csv</span>, atau impor spreadsheet langsung ke tabel tujuan dengan pemetaan kolom.</p>
         </div>
         <div class="seg" id="tab-mode" role="tablist">
-          <button class="seg-btn active" data-tmode="export" role="tab" aria-selected="true">⇣ Export Tabel</button>
-          <button class="seg-btn" data-tmode="import" role="tab" aria-selected="false">⇡ Import CSV / Excel</button>
+          <button class="seg-btn active" data-tmode="export" role="tab" aria-selected="true" data-i18n="tabular.tab_export">⇣ Export Tabel</button>
+          <button class="seg-btn" data-tmode="import" role="tab" aria-selected="false" data-i18n="tabular.tab_import">⇡ Import CSV / Excel</button>
         </div>
       </header>
 
       <div id="tab-export">
         <div class="card">
           <div class="row3">
-            <label>Koneksi<select id="tab-ex-conn" class="conn-select combo"></select></label>
-            <label>Database<select id="tab-ex-db" class="combo"></select></label>
-            <label>Tabel<select id="tab-ex-table" class="combo"></select></label>
+            <label><span data-i18n="q.conn">Koneksi</span><select id="tab-ex-conn" class="conn-select combo"></select></label>
+            <label><span data-i18n="q.db">Database</span><select id="tab-ex-db" class="combo"></select></label>
+            <label><span data-i18n="tr.tbl">Tabel</span><select id="tab-ex-table" class="combo"></select></label>
           </div>
           <div class="row3" style="margin-top:4px">
-            <label>Format file
+            <label><span data-i18n="tabular.ex_fmt">Format file</span>
               <select id="tab-ex-fmt">
                 <option value="xlsx">Excel (.xlsx)</option>
                 <option value="csv">CSV (.csv)</option>
               </select>
             </label>
-            <label id="tab-ex-delim-wrap" hidden>Pemisah CSV
+            <label id="tab-ex-delim-wrap" hidden><span data-i18n="tabular.ex_delim">Pemisah CSV</span>
               <select id="tab-ex-delim">
-                <option value=",">Koma (,)</option>
-                <option value=";">Titik koma (;) — Excel Indonesia/Eropa</option>
-                <option value="\t">Tab (TSV)</option>
+                <option value="," data-i18n="tabular.delim_comma">Koma (,)</option>
+                <option value=";" data-i18n="tabular.delim_semi_ex">Titik koma (;) — Excel Indonesia/Eropa</option>
+                <option value="\t" data-i18n="tabular.delim_tab">Tab (TSV)</option>
               </select>
             </label>
-            <label><span class="lbl-row">Filter baris <span class="hint">(WHERE, opsional)</span></span><input id="tab-ex-where" placeholder="mis. per = '012019'"></label>
+            <label><span class="lbl-row"><span data-i18n="tr.where_lbl">Filter baris</span> <span class="hint" data-i18n="tr.where_hint">(WHERE, opsional)</span></span><input id="tab-ex-where" placeholder="mis. per = '012019'" data-i18n-placeholder="tabular.ex_where_ph"></label>
           </div>
           <div class="q-row" style="grid-template-columns:1fr auto;margin-top:8px;align-items:end">
-            <label style="margin:0">Simpan ke file
-              <input id="tab-ex-path" class="mono" placeholder="/Users/nama/Downloads/tabel.xlsx" spellcheck="false">
+            <label style="margin:0"><span data-i18n="tabular.ex_save">Simpan ke file</span>
+              <input id="tab-ex-path" class="mono" placeholder="/Users/nama/Downloads/tabel.xlsx" data-i18n-placeholder="tabular.ex_path_ph" spellcheck="false">
             </label>
-            <button class="btn" type="button" id="tab-ex-browse">Pilih…</button>
+            <button class="btn" type="button" id="tab-ex-browse" data-i18n="common.browse">Pilih…</button>
           </div>
           <div class="opts" id="tab-ex-bom-wrap" hidden>
-            <label class="check"><input type="checkbox" id="tab-ex-bom" checked> Sertakan UTF-8 BOM (agar karakter &amp; Excel tidak berantakan)</label>
+            <label class="check"><input type="checkbox" id="tab-ex-bom" checked> <span data-i18n="tabular.ex_bom">Sertakan UTF-8 BOM (agar karakter &amp; Excel tidak berantakan)</span></label>
           </div>
-          <div class="actions"><button class="btn primary" type="button" id="tab-ex-run">Mulai Export</button></div>
+          <div class="actions"><button class="btn primary" type="button" id="tab-ex-run" data-i18n="dump.export_run">Mulai Export</button></div>
         </div>
         <div id="tab-ex-result"></div>
       </div>
@@ -1004,26 +1004,26 @@
         <div class="card">
           <div class="grid2">
             <fieldset>
-              <legend>1 · File sumber (.xlsx / .csv)</legend>
+              <legend data-i18n="tabular.im_src_legend">1 · File sumber (.xlsx / .csv)</legend>
               <div class="q-row" style="grid-template-columns:1fr auto;align-items:end">
-                <label style="margin:0">Pilih file<input id="tab-im-path" class="mono" placeholder="/Users/nama/Downloads/data.xlsx" spellcheck="false"></label>
-                <button class="btn" type="button" id="tab-im-browse">Pilih…</button>
+                <label style="margin:0"><span data-i18n="tabular.im_pick_file">Pilih file</span><input id="tab-im-path" class="mono" placeholder="/Users/nama/Downloads/data.xlsx" data-i18n-placeholder="tabular.im_path_ph" spellcheck="false"></label>
+                <button class="btn" type="button" id="tab-im-browse" data-i18n="common.browse">Pilih…</button>
               </div>
               <div class="row2" style="margin-top:8px">
-                <label id="tab-im-sheet-wrap" hidden>Worksheet Excel<select id="tab-im-sheet"></select></label>
-                <label id="tab-im-delim-wrap">Pemisah CSV
+                <label id="tab-im-sheet-wrap" hidden><span data-i18n="tabular.im_sheet">Worksheet Excel</span><select id="tab-im-sheet"></select></label>
+                <label id="tab-im-delim-wrap"><span data-i18n="tabular.ex_delim">Pemisah CSV</span>
                   <select id="tab-im-delim">
-                    <option value="">Deteksi otomatis</option>
-                    <option value=",">Koma (,)</option>
-                    <option value=";">Titik koma (;)</option>
-                    <option value="\t">Tab (TSV)</option>
+                    <option value="" data-i18n="tabular.delim_auto">Deteksi otomatis</option>
+                    <option value="," data-i18n="tabular.delim_comma">Koma (,)</option>
+                    <option value=";" data-i18n="tabular.delim_semi">Titik koma (;)</option>
+                    <option value="\t" data-i18n="tabular.delim_tab">Tab (TSV)</option>
                   </select>
                 </label>
               </div>
-              <label class="check" style="margin-top:6px"><input type="checkbox" id="tab-im-header" checked> Baris pertama adalah nama kolom (header)</label>
+              <label class="check" style="margin-top:6px"><input type="checkbox" id="tab-im-header" checked> <span data-i18n="tabular.im_header">Baris pertama adalah nama kolom (header)</span></label>
             </fieldset>
             <fieldset>
-              <legend data-i18n="clone.tgt_legend">2 · Tabel tujuan</legend>
+              <legend data-i18n="tabular.tgt_legend">2 · Tabel tujuan</legend>
               <label><span data-i18n="q.conn">Koneksi</span><select id="tab-im-conn" class="conn-select combo"></select></label>
               <div class="row2">
                 <label><span data-i18n="q.db">Database</span><select id="tab-im-db" class="combo"></select></label>
@@ -1032,35 +1032,35 @@
               <div id="tab-im-warn" class="tgt-warn-bar" hidden></div>
             </fieldset>
           </div>
-          <div class="actions"><button class="btn primary" type="button" id="tab-im-preview">Pratinjau &amp; Petakan Kolom</button></div>
+          <div class="actions"><button class="btn primary" type="button" id="tab-im-preview" data-i18n="tabular.im_preview">Pratinjau &amp; Petakan Kolom</button></div>
         </div>
 
         <div class="card" id="tab-im-map-card" hidden>
           <div class="card-head">
             <div>
-              <h2>3 · Pemetaan Kolom File → Tabel Tujuan</h2>
+              <h2 data-i18n="tabular.im_map_title">3 · Pemetaan Kolom File → Tabel Tujuan</h2>
               <div class="small muted" id="tab-im-meta"></div>
             </div>
-            <button class="btn small" type="button" id="tab-im-automap">Auto-map nama sama</button>
+            <button class="btn small" type="button" id="tab-im-automap" data-i18n="tr.automap">Auto-map nama sama</button>
           </div>
           <div class="table-wrap" style="max-height:340px">
             <table class="mapping">
-              <thead><tr><th>Kolom di File</th><th>Contoh nilai</th><th>Kolom Tujuan</th><th>Opsi</th></tr></thead>
+              <thead><tr><th data-i18n="tabular.col_file">Kolom di File</th><th data-i18n="tabular.col_sample">Contoh nilai</th><th data-i18n="tabular.col_tgt">Kolom Tujuan</th><th data-i18n="tabular.col_opt">Opsi</th></tr></thead>
               <tbody id="tab-im-map"></tbody>
             </table>
           </div>
           <div id="tab-im-sample" style="margin-top:12px"></div>
           <div class="row2" style="margin-top:12px;align-items:end">
-            <label style="margin:0">Mode tulis
+            <label style="margin:0"><span data-i18n="tr.mode_lbl">Mode tulis</span>
               <select id="tab-im-mode">
-                <option value="INSERT">INSERT — gagal bila duplikat</option>
-                <option value="INSERT_IGNORE">INSERT IGNORE — lewati duplikat</option>
-                <option value="UPSERT">UPSERT — perbarui bila kunci sama</option>
+                <option value="INSERT" data-i18n="tabular.im_mode_insert">INSERT — gagal bila duplikat</option>
+                <option value="INSERT_IGNORE" data-i18n="tr.mode_ignore">INSERT IGNORE — lewati duplikat</option>
+                <option value="UPSERT" data-i18n="tr.mode_upsert">UPSERT — perbarui bila kunci sama</option>
               </select>
             </label>
-            <label class="check" style="margin:0"><input type="checkbox" id="tab-im-atomic" checked> Atomik — 1 transaksi, ROLLBACK total bila gagal</label>
+            <label class="check" style="margin:0"><input type="checkbox" id="tab-im-atomic" checked> <span data-i18n="tabular.im_atomic">Atomik — 1 transaksi, ROLLBACK total bila gagal</span></label>
           </div>
-          <div class="actions"><button class="btn go" type="button" id="tab-im-run">▶ Mulai Import</button></div>
+          <div class="actions"><button class="btn go" type="button" id="tab-im-run" data-i18n="tabular.im_run">▶ Mulai Import</button></div>
         </div>
         <div id="tab-im-result"></div>
       </div>
@@ -1071,29 +1071,29 @@
       <header class="view-head">
         <div>
           <h1 data-i18n="diff.title">Bandingkan &amp; Sinkronkan Skema</h1>
-          <p class="muted">Bandingkan struktur tabel, kolom, index, dan foreign key antar dua database (dev/staging → produksi) serta hasilkan DDL sinkronisasi yang aman.</p>
+          <p class="muted" data-i18n="diff.subtitle">Bandingkan struktur tabel, kolom, index, dan foreign key antar dua database (dev/staging → produksi) serta hasilkan DDL sinkronisasi yang aman.</p>
         </div>
       </header>
       <div class="card">
         <div class="grid2">
           <fieldset>
-            <legend>1 · Skema Sumber (acuan) <span id="diff-src-env"></span></legend>
-            <label>Koneksi sumber<select id="diff-src-conn" class="conn-select combo"></select></label>
-            <label>Database sumber<select id="diff-src-db" class="combo"></select></label>
+            <legend><span data-i18n="diff.src_legend">1 · Skema Sumber (acuan)</span> <span id="diff-src-env"></span></legend>
+            <label><span data-i18n="diff.src_conn">Koneksi sumber</span><select id="diff-src-conn" class="conn-select combo"></select></label>
+            <label><span data-i18n="diff.src_db">Database sumber</span><select id="diff-src-db" class="combo"></select></label>
           </fieldset>
           <fieldset>
-            <legend>2 · Skema Tujuan (yang disinkronkan) <span id="diff-tgt-env"></span></legend>
-            <label>Koneksi tujuan<select id="diff-tgt-conn" class="conn-select combo"></select></label>
-            <label>Database tujuan<select id="diff-tgt-db" class="combo"></select></label>
+            <legend><span data-i18n="diff.tgt_legend">2 · Skema Tujuan (yang disinkronkan)</span> <span id="diff-tgt-env"></span></legend>
+            <label><span data-i18n="diff.tgt_conn">Koneksi tujuan</span><select id="diff-tgt-conn" class="conn-select combo"></select></label>
+            <label><span data-i18n="diff.tgt_db">Database tujuan</span><select id="diff-tgt-db" class="combo"></select></label>
           </fieldset>
         </div>
         <div class="opts">
-          <label class="check"><input type="checkbox" id="diff-ignore-collation" checked> Abaikan perbedaan collation (disarankan untuk beda versi server)</label>
-          <label class="check"><input type="checkbox" id="diff-ignore-engine"> Abaikan perbedaan engine</label>
-          <label class="check"><input type="checkbox" id="diff-include-drops"> Sertakan perintah DROP (hapus tabel/kolom/index yang hanya ada di tujuan)</label>
+          <label class="check"><input type="checkbox" id="diff-ignore-collation" checked> <span data-i18n="diff.ignore_collation">Abaikan perbedaan collation (disarankan untuk beda versi server)</span></label>
+          <label class="check"><input type="checkbox" id="diff-ignore-engine"> <span data-i18n="diff.ignore_engine">Abaikan perbedaan engine</span></label>
+          <label class="check"><input type="checkbox" id="diff-include-drops"> <span data-i18n="diff.include_drops">Sertakan perintah DROP (hapus tabel/kolom/index yang hanya ada di tujuan)</span></label>
         </div>
         <div class="actions">
-          <button class="btn primary" type="button" id="diff-run">Bandingkan Skema</button>
+          <button class="btn primary" type="button" id="diff-run" data-i18n="diff.run">Bandingkan Skema</button>
         </div>
       </div>
       <div id="diff-result"></div>
@@ -1104,27 +1104,27 @@
       <header class="view-head">
         <div>
           <h1><span data-i18n="monitor.title">Monitor Server</span> <span id="mon-env"></span></h1>
-          <p class="muted">Pantau koneksi &amp; query aktif (<code>SHOW FULL PROCESSLIST</code>), antrean lock, serta hentikan query yang macet.</p>
+          <p class="muted" data-i18n-html="mon.subtitle_html">Pantau koneksi &amp; query aktif (<code>SHOW FULL PROCESSLIST</code>), antrean lock, serta hentikan query yang macet.</p>
         </div>
         <div class="actions tight">
-          <button class="btn" type="button" id="mon-refresh">↻ Segarkan</button>
+          <button class="btn" type="button" id="mon-refresh" data-i18n="mon.refresh_btn">↻ Segarkan</button>
         </div>
       </header>
       <div class="card">
         <div class="mon-toolbar">
-          <label>Koneksi<select id="mon-conn" class="conn-select combo"></select></label>
-          <div class="seg" id="mon-filter" role="tablist" aria-label="Filter proses">
-            <button class="seg-btn active" type="button" data-mf="active" role="tab" aria-selected="true">Aktif (non-Sleep)</button>
-            <button class="seg-btn" type="button" data-mf="slow" role="tab" aria-selected="false">Lambat ≥ 5 dtk</button>
-            <button class="seg-btn" type="button" data-mf="all" role="tab" aria-selected="false">Semua</button>
+          <label><span data-i18n="q.conn">Koneksi</span><select id="mon-conn" class="conn-select combo"></select></label>
+          <div class="seg" id="mon-filter" role="tablist" aria-label="Filter proses" data-i18n-aria="mon.filter_aria">
+            <button class="seg-btn active" type="button" data-mf="active" role="tab" aria-selected="true" data-i18n="mon.tab_active">Aktif (non-Sleep)</button>
+            <button class="seg-btn" type="button" data-mf="slow" role="tab" aria-selected="false" data-i18n="mon.tab_slow">Lambat ≥ 5 dtk</button>
+            <button class="seg-btn" type="button" data-mf="all" role="tab" aria-selected="false" data-i18n="common.all">Semua</button>
           </div>
-          <input class="filter" id="mon-q" placeholder="Filter user, database, state, SQL…">
-          <label class="inline-label">Auto-refresh
+          <input class="filter" id="mon-q" placeholder="Filter user, database, state, SQL…" data-i18n-placeholder="mon.filter_ph">
+          <label class="inline-label"><span data-i18n="mon.auto_lbl">Auto-refresh</span>
             <select id="mon-auto">
-              <option value="0">Mati</option>
-              <option value="3">3 dtk</option>
-              <option value="5">5 dtk</option>
-              <option value="10">10 dtk</option>
+              <option value="0" data-i18n="mon.auto_off">Mati</option>
+              <option value="3" data-i18n="mon.auto_3s">3 dtk</option>
+              <option value="5" data-i18n="mon.auto_5s">5 dtk</option>
+              <option value="10" data-i18n="mon.auto_10s">10 dtk</option>
             </select>
           </label>
         </div>
@@ -1144,9 +1144,9 @@
       <div class="card">
         <h2 data-i18n="set.appearance">🎨 Tampilan &amp; Bahasa</h2>
         <div class="seg theme-seg theme-big" style="max-width:460px">
-          <button class="seg-btn" data-theme-set="light" data-i18n="theme.light">☀︎ Terang</button>
-          <button class="seg-btn" data-theme-set="dark" data-i18n="theme.dark">☾ Gelap</button>
-          <button class="seg-btn" data-theme-set="system" data-i18n="theme.system">◐ Ikuti sistem</button>
+          <button class="seg-btn" data-theme-set="light">☀︎ <span data-i18n="theme.light">Terang</span></button>
+          <button class="seg-btn" data-theme-set="dark">☾ <span data-i18n="theme.dark">Gelap</span></button>
+          <button class="seg-btn" data-theme-set="system">◐ <span data-i18n="theme.system">Ikuti sistem</span></button>
         </div>
         <p class="hint" id="theme-hint"></p>
         <div style="margin-top:14px">
@@ -1167,17 +1167,17 @@
           <label class="check"><input type="checkbox" id="set-lock-enabled"> <span data-i18n="set.lock_enable">Kunci aplikasi saat dibuka &amp; saat tidak aktif</span></label>
           <label class="inline-label"><span data-i18n="set.lock_after">Kunci otomatis setelah</span>
             <select id="set-idle">
-              <option value="5">5 min</option><option value="10">10 min</option><option value="15">15 min</option>
-              <option value="30">30 min</option><option value="60">1 hr</option><option value="0">never / tidak pernah</option>
+              <option value="5" data-i18n="set.idle_5m">5 menit</option><option value="10" data-i18n="set.idle_10m">10 menit</option><option value="15" data-i18n="set.idle_15m">15 menit</option>
+              <option value="30" data-i18n="set.idle_30m">30 menit</option><option value="60" data-i18n="set.idle_1h">1 jam</option><option value="0" data-i18n="set.idle_never">Tidak pernah</option>
             </select>
           </label>
         </div>
-        <p class="hint">Saat terkunci, seluruh perintah ke database ditolak oleh aplikasi (bukan hanya disembunyikan). Kunci manual: <kbd>⌃⌘L</kbd> atau tombol 🔒 Kunci di bar atas.</p>
+        <p class="hint" data-i18n-html="set.lock_hint_html">Saat terkunci, seluruh perintah ke database ditolak oleh aplikasi (bukan hanya disembunyikan). Kunci manual: <kbd>⌃⌘L</kbd> atau tombol 🔒 Kunci di bar atas.</p>
       </div>
       <div class="card">
         <h2><span data-i18n="set.pw_title">🔑 Password aplikasi</span> <span class="hint" data-i18n="common.optional">(opsional)</span></h2>
         <p class="small" id="set-pw-status"></p>
-        <p class="hint">Alternatif bila Touch ID tidak bisa dipakai (mis. memakai keyboard eksternal tanpa Touch ID). Disimpan sebagai hash PBKDF2 di macOS Keychain — tidak bisa dibaca kembali. Minimal 8 karakter.</p>
+        <p class="hint" data-i18n="set.pw_hint">Alternatif bila Touch ID tidak bisa dipakai (mis. memakai keyboard eksternal tanpa Touch ID). Disimpan sebagai hash PBKDF2 di macOS Keychain — tidak bisa dibaca kembali. Minimal 8 karakter.</p>
         <div class="actions">
           <button class="btn" id="set-pw" data-i18n="set.pw_set">Atur password</button>
           <button class="btn danger ghost" id="set-pw-del" hidden data-i18n="set.pw_del">Hapus password</button>
@@ -1185,10 +1185,10 @@
       </div>
       <div class="card" id="set-lts-card">
         <h2 data-i18n="set.lts_title">🔄 Jadwal Versi LTS &amp; EOL</h2>
-        <p class="small muted">Menentukan rekomendasi target upgrade untuk MariaDB, MySQL, dan PostgreSQL (bawaan offline, dapat diperbarui dari <span class="mono">endoflife.date</span> atau URL katalog JSON kustom).</p>
-        <div id="set-lts-status" class="small" style="margin:8px 0 12px">Memuat katalog LTS…</div>
-        <label><span class="lbl-row">URL Sumber Kustom <span class="hint">(opsional — kosongkan untuk memakai https://endoflife.date/api)</span></span>
-          <input id="set-lts-url" placeholder="https://endoflife.date/api atau https://intranet.contoh/eol-catalog.json" spellcheck="false" autocomplete="off">
+        <p class="small muted" data-i18n-html="set.lts_desc_html">Menentukan rekomendasi target upgrade untuk MariaDB, MySQL, dan PostgreSQL (bawaan offline, dapat diperbarui dari <span class="mono">endoflife.date</span> atau URL katalog JSON kustom).</p>
+        <div id="set-lts-status" class="small" style="margin:8px 0 12px" data-i18n="set.lts_loading">Memuat katalog LTS…</div>
+        <label><span class="lbl-row"><span data-i18n="set.lts_url_lbl">URL Sumber Kustom</span> <span class="hint" data-i18n="set.lts_url_hint">(opsional — kosongkan untuk memakai https://endoflife.date/api)</span></span>
+          <input id="set-lts-url" placeholder="https://endoflife.date/api atau https://intranet.contoh/eol-catalog.json" data-i18n-placeholder="set.lts_url_ph" spellcheck="false" autocomplete="off">
         </label>
         <div class="actions">
           <button class="btn primary" id="set-lts-refresh" data-i18n="set.lts_refresh">↻ Perbarui Data LTS Sekarang</button>
@@ -1689,7 +1689,7 @@
     <div id="dialog-body"></div>
     <div id="dialog-confirm-wrap" hidden>
       <label class="check" id="dialog-ack-wrap"><input type="checkbox" id="dialog-ack"> <span id="dialog-ack-text"></span></label>
-      <label id="dialog-type-wrap">Ketik <b id="dialog-type-word"></b> untuk konfirmasi<input id="dialog-type" autocomplete="off"></label>
+      <label id="dialog-type-wrap"><span data-i18n="dialog.type_prefix">Ketik</span> <b id="dialog-type-word"></b> <span data-i18n="dialog.type_suffix">untuk konfirmasi</span><input id="dialog-type" autocomplete="off"></label>
     </div>
     <div class="actions end">
       <button class="btn" id="dialog-no" data-i18n="common.cancel">Batal</button>
@@ -1701,7 +1701,7 @@
 <div id="ctx-menu" class="ctx-menu" role="menu" hidden></div>
 
 <div id="cmdk" class="overlay cmdk-overlay" hidden>
-  <div class="cmdk-box" role="dialog" aria-modal="true" aria-label="Pencarian cepat">
+  <div class="cmdk-box" role="dialog" aria-modal="true" aria-label="Pencarian cepat" data-i18n-aria="cmdk.aria">
     <div class="cmdk-head">
       <svg class="ico-svg" aria-hidden="true"><use href="#ico-search"/></svg>
       <input id="cmdk-input" placeholder="Cari menu, tabel aktif, koneksi, atau pemetaan tersimpan…" data-i18n-placeholder="cmdk.ph" autocomplete="off" spellcheck="false">
@@ -1716,13 +1716,13 @@
   </div>
 </div>
 
-<aside id="val-drawer" class="val-drawer" hidden aria-label="Value Inspector">
+<aside id="val-drawer" class="val-drawer" hidden aria-label="Inspector Nilai" data-i18n-aria="val.title">
   <div class="val-head">
     <div class="val-title-wrap">
-      <div class="val-title" id="val-col">Column</div>
+      <div class="val-title" id="val-col" data-i18n="val.col_default">Kolom</div>
       <div class="val-meta muted small" id="val-meta"></div>
     </div>
-    <button type="button" class="btn icon ghost" id="val-close" title="Close (Esc)">✕</button>
+    <button type="button" class="btn icon ghost" id="val-close" title="Tutup (Esc)" data-i18n-title="val.close_title">✕</button>
   </div>
   <div class="val-bar">
     <div class="seg" id="val-mode-seg">

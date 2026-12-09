@@ -34,6 +34,19 @@ use serde_json::Value as JsonValue;
 use std::sync::atomic::{AtomicBool, Ordering};
 use store::ConnConfig;
 
+/// Buat `std::process::Command` latar belakang tanpa memunculkan jendela konsol di Windows.
+pub(crate) fn bg_cmd(program: impl AsRef<std::ffi::OsStr>) -> std::process::Command {
+    #[allow(unused_mut)]
+    let mut cmd = std::process::Command::new(program);
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        cmd.creation_flags(CREATE_NO_WINDOW);
+    }
+    cmd
+}
+
 /// Hanya satu pekerjaan besar (transfer / clone / gabung / export / import) yang boleh berjalan sekaligus.
 static BUSY: AtomicBool = AtomicBool::new(false);
 

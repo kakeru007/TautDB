@@ -1,9 +1,10 @@
 name: Release
 
-# Membuat installer macOS (.dmg & .app) dan draf GitHub Release setiap kali tag versi dipush:
+# Membuat installer macOS (.dmg & .app) serta Windows (.exe NSIS & .msi) dan draf GitHub Release
+# setiap kali tag versi dipush:
 #   git tag v1.1.0 && git push origin v1.1.0
 # Draf release diperiksa dulu, lalu dipublikasikan manual dari halaman Releases.
-# Build di sini bertanda tangan ad-hoc. Sebelum Publish, maintainer mengganti .dmg & .app.tar.gz
+# Build macOS di sini bertanda tangan ad-hoc. Sebelum Publish, maintainer mengganti .dmg & .app.tar.gz
 # dengan build bertanda tangan sertifikat lokal: tautdb/scripts/build-signed.sh --upload vX.Y.Z
 # (private key sengaja tidak disimpan di CI — lihat CONTRIBUTING.md → Rilis → Tanda tangan lokal).
 on:
@@ -41,18 +42,60 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         with:
           projectPath: tautdb
+          args: --bundles app,dmg
           tagName: ${{ github.ref_name }}
           releaseName: "TautDB ${{ github.ref_name }}"
           releaseBody: |
-            ## Instalasi
+            ## Instalasi macOS
             1. Unduh file `.dmg` di bawah, buka, lalu seret **TautDB** ke folder **Applications**.
             2. Buka aplikasinya. Karena belum ditandatangani Apple Developer ID, macOS akan memblokir dengan pesan *"Apple could not verify…"* — klik **Done**.
             3. Buka **System Settings → Privacy & Security**, gulir ke bawah, klik **Open Anyway**, lalu masukkan password Mac. Langkah ini hanya sekali.
             4. Saat pertama terhubung ke server di jaringan lokal, pilih **Allow** pada dialog izin *Local Network*.
             5. Bila macOS meminta izin Keychain (*"…wants to use your confidential information stored in dev.tautdb.studio"*), isi password login Mac lalu pilih **Always Allow**. Versi berikutnya yang ditandatangani sertifikat yang sama tidak menanyakan ini lagi.
 
-            **Kebutuhan:** Mac Apple Silicon (M1 atau lebih baru), macOS 11+.
+            **Kebutuhan macOS:** Mac Apple Silicon (M1 atau lebih baru), macOS 11+.
+
+            ## Instalasi Windows
+            1. Unduh installer `.exe` (NSIS) atau `.msi` di bawah lalu jalankan.
+            2. Jika Windows Defender SmartScreen menampilkan *"Windows protected your PC"*, klik **More info → Run anyway** (langkah ini hanya saat instalasi pertama karena installer belum ditandatangani sertifikat Authenticode).
+            3. Jika Windows Firewall menanyakan izin jaringan saat menghubungkan ke server lokal/LAN, izinkan akses jaringan.
+
+            **Kebutuhan Windows:** Windows 10 / 11 (64-bit, x64) dengan Microsoft Edge WebView2 Runtime (otomatis terpasang oleh installer).
 
             Daftar perubahan lengkap ada di CHANGELOG.md.
+          releaseDraft: true
+          prerelease: false
+
+  windows:
+    name: Build Windows (x64)
+    runs-on: windows-latest
+    needs: macos
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Versi tag harus sama dengan versi aplikasi
+        if: startsWith(github.ref, 'refs/tags/')
+        shell: bash
+        run: |
+          TAG="${GITHUB_REF_NAME#v}"
+          CONF=$(python -c "import json;print(json.load(open('tautdb/src-tauri/tauri.conf.json'))['version'])")
+          CARGO=$(grep -m1 '^version' tautdb/src-tauri/Cargo.toml | cut -d'"' -f2)
+          echo "tag=$TAG tauri.conf=$CONF Cargo.toml=$CARGO"
+          [ "$TAG" = "$CONF" ] && [ "$TAG" = "$CARGO" ] || { echo "::error::Samakan versi di tauri.conf.json & Cargo.toml dengan tag"; exit 1; }
+
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: tautdb/src-tauri
+
+      - name: Build installer Windows (.exe & .msi) & unggah ke draf release
+        uses: tauri-apps/tauri-action@v1
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        with:
+          projectPath: tautdb
+          args: --bundles nsis,msi
+          tagName: ${{ github.ref_name }}
+          releaseName: "TautDB ${{ github.ref_name }}"
           releaseDraft: true
           prerelease: false
