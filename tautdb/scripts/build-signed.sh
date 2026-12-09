@@ -75,9 +75,43 @@ cp "$DMG" "$OUT/$BASE.dmg"
 tar -czf "$OUT/$BASE.app.tar.gz" -C "$(dirname "$APP")" "$(basename "$APP")"
 (cd "$OUT" && shasum -a 256 "$BASE.dmg" "$BASE.app.tar.gz")
 
+# Updater: tanda tangani ulang .app.tar.gz (kunci updater, beda dengan sertifikat code signing).
+# Butuh TAURI_SIGNING_PRIVATE_KEY_PATH (default ~/.tauri/tautdb.key) dan, bila berpassword, TAURI_SIGNING_PRIVATE_KEY_PASSWORD.
+UPD_KEY="${TAURI_SIGNING_PRIVATE_KEY_PATH:-$HOME/.tauri/tautdb.key}"
+if [ -f "$UPD_KEY" ]; then
+  (cd "$TAURI" && TAURI_SIGNING_PRIVATE_KEY_PATH="$UPD_KEY" cargo tauri signer sign "$OUT/$BASE.app.tar.gz") >/dev/null || die "Gagal menandatangani $BASE.app.tar.gz untuk updater."
+  [ -f "$OUT/$BASE.app.tar.gz.sig" ] || die "File .sig updater tidak terbentuk."
+  echo "✓ Updater: $BASE.app.tar.gz.sig dibuat"
+else
+  echo "! Kunci updater $UPD_KEY tidak ada — .app.tar.gz tidak ditandatangani untuk auto-update." >&2
+  [ -z "$UPLOAD_TAG" ] || die "Upload dibatalkan: tanpa .sig, pengguna macOS tidak bisa auto-update."
+fi
+
 if [ -n "$UPLOAD_TAG" ]; then
   echo "→ Mengganti aset di draf release ${UPLOAD_TAG}…"
-  gh release upload "$UPLOAD_TAG" "$OUT/$BASE.dmg" "$OUT/$BASE.app.tar.gz" --clobber
+  gh release upload "$UPLOAD_TAG" "$OUT/$BASE.dmg" "$OUT/$BASE.app.tar.gz" "$OUT/$BASE.app.tar.gz.sig" --clobber
+  # Perbarui entri macOS di latest.json agar signature cocok dengan .app.tar.gz hasil build lokal.
+  WORK="$(mktemp -d)"; trap 'rm -rf "$WORK"' EXIT
+  if gh release download "$UPLOAD_TAG" -p latest.json -D "$WORK" 2>/dev/null; then
+    python3 - "$WORK/latest.json" "$OUT/$BASE.app.tar.gz.sig" <<'PY'
+import json, sys
+path, sigpath = sys.argv[1], sys.argv[2]
+d = json.load(open(path))
+sig = open(sigpath).read().strip()
+n = 0
+for k, v in d.get("platforms", {}).items():
+    if k.startswith("darwin"):
+        v["signature"] = sig
+        n += 1
+if n == 0:
+    sys.exit("latest.json tidak punya entri darwin-*")
+json.dump(d, open(path, "w"), indent=2)
+PY
+    gh release upload "$UPLOAD_TAG" "$WORK/latest.json" --clobber
+    echo "✓ latest.json (entri macOS) diperbarui"
+  else
+    echo "! latest.json belum ada di draf — periksa job Windows/macOS di workflow Release." >&2
+  fi
   echo "✓ Selesai. Periksa draf di GitHub, lalu klik Publish."
 else
   echo "✓ Hasil: $OUT"

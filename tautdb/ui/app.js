@@ -8303,6 +8303,53 @@ async function renderSettings() {
     if ($('set-lts-status')) $('set-lts-status').textContent = String(e);
   });
 }
+/* ------------------------------------------------------------- Pembaruan aplikasi */
+const upd = { info: null, busy: false };
+function updNotesText(n) { return String(n || '').trim(); }
+function paintUpdate() {
+  const st = $('set-upd-status'); if (!st) return;
+  const i = upd.info;
+  $('set-upd-install').hidden = !i;
+  $('set-upd-notes').hidden = !(i && updNotesText(i.notes));
+  if (i) {
+    st.innerHTML = `<span class="badge warn">${L('TERSEDIA', 'AVAILABLE')}</span> ${L('Versi', 'Version')} <b>${esc(i.version)}</b> ${L('siap dipasang.', 'is ready to install.')}`;
+    $('set-upd-notes').textContent = updNotesText(i.notes);
+  }
+}
+async function checkUpdate(silent) {
+  if (upd.busy) return;
+  try {
+    upd.info = await T.core.invoke('update_check');
+  } catch (e) {
+    if (!silent) throw e;
+    return;
+  }
+  paintUpdate();
+  if (!upd.info) {
+    if (!silent) { $('set-upd-status').innerHTML = `<span class="badge ok">${L('TERBARU', 'UP TO DATE')}</span> ${L('Anda sudah memakai versi terbaru.', 'You are on the latest version.')}`; }
+  } else if (silent) {
+    toast(L(`Pembaruan TautDB ${upd.info.version} tersedia — Pengaturan → Pembaruan aplikasi.`, `TautDB ${upd.info.version} is available — Settings → App updates.`), 'ok');
+  }
+}
+if ($('set-upd-card')) {
+  T.app?.getVersion?.().then((v) => { $('set-upd-ver').textContent = `${L('Versi saat ini', 'Current version')}: ${v}`; }).catch(() => {});
+  $('set-upd-auto').checked = ls.get('update.auto', true) !== false;
+  $('set-upd-auto').addEventListener('change', (e) => ls.set('update.auto', e.target.checked));
+  $('set-upd-check').onclick = () => busy($('set-upd-check'), () => checkUpdate(false));
+  $('set-upd-install').onclick = () => busy($('set-upd-install'), async () => {
+    if (qg.tabs.some((t) => t.inTx) || ds.dataTx.active) throw new Error(L('Selesaikan transaksi SQL yang terbuka (Commit/Rollback) sebelum memperbarui.', 'Finish open SQL transactions (Commit/Rollback) before updating.'));
+    if (!(await dialog({ title: L('Pasang pembaruan?', 'Install update?'), body: L(`TautDB versi ${esc(upd.info.version)} akan diunduh, dipasang, lalu dibuka ulang. Perubahan yang belum disimpan akan hilang.`, `TautDB ${esc(upd.info.version)} will be downloaded, installed and restarted. Unsaved changes will be lost.`), yes: L('Pasang & Restart', 'Install & Restart') }))) return;
+    upd.busy = true;
+    const prog = $('set-upd-prog'); prog.hidden = false; prog.value = 0;
+    const un = await T.event.listen('update_progress', (ev) => {
+      const p = ev.payload; if (p.total) prog.value = Math.min(100, Math.round((p.downloaded / p.total) * 100));
+    });
+    try { await T.core.invoke('update_install'); }
+    finally { un(); upd.busy = false; prog.hidden = true; }
+  });
+  // Cek senyap beberapa detik setelah dibuka (dilewati bila dimatikan atau terkunci).
+  setTimeout(() => { if (ls.get('update.auto', true) !== false && !lockState?.locked) checkUpdate(true); }, 8000);
+}
 if ($('set-lts-refresh')) {
   $('set-lts-refresh').onclick = () => busy($('set-lts-refresh'), async () => {
     const url = $('set-lts-url').value.trim() || null;

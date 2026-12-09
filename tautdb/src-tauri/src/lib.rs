@@ -27,6 +27,8 @@ pub mod ssh;
 pub mod store;
 pub mod tabular;
 pub mod transfer;
+#[cfg(any(target_os = "macos", windows))]
+pub mod updater;
 pub mod xtransfer;
 
 use serde::de::DeserializeOwned;
@@ -49,6 +51,11 @@ pub(crate) fn bg_cmd(program: impl AsRef<std::ffi::OsStr>) -> std::process::Comm
 
 /// Hanya satu pekerjaan besar (transfer / clone / gabung / export / import) yang boleh berjalan sekaligus.
 static BUSY: AtomicBool = AtomicBool::new(false);
+
+/// Ada transfer/clone/dump yang sedang berjalan?
+pub fn api_busy() -> bool {
+    BUSY.load(Ordering::SeqCst)
+}
 
 struct BusyGuard;
 impl BusyGuard {
@@ -411,10 +418,38 @@ fn query_cancel(session: String) {
     std::thread::spawn(move || query::cancel(&session));
 }
 
+/// Cek pembaruan (null = sudah terbaru).
+#[cfg(any(target_os = "macos", windows))]
+#[tauri::command]
+async fn update_check(app: tauri::AppHandle) -> Result<Option<updater::UpdateInfo>, String> {
+    updater::check(&app).await
+}
+
+/// Unduh, pasang, lalu restart. Ditolak bila ada transaksi terbuka atau proses transfer berjalan.
+#[cfg(any(target_os = "macos", windows))]
+#[tauri::command]
+async fn update_install(app: tauri::AppHandle) -> Result<(), String> {
+    updater::install(&app).await
+}
+
+#[cfg(not(any(target_os = "macos", windows)))]
+#[tauri::command]
+async fn update_check() -> Result<Option<JsonValue>, String> {
+    Err("Pembaruan otomatis hanya untuk macOS & Windows.".into())
+}
+
+#[cfg(not(any(target_os = "macos", windows)))]
+#[tauri::command]
+async fn update_install() -> Result<(), String> {
+    Err("Pembaruan otomatis hanya untuk macOS & Windows.".into())
+}
+
 pub fn run() {
-    tauri::Builder::default()
-        .plugin(tauri_plugin_dialog::init())
-        .invoke_handler(tauri::generate_handler![call, cancel_job, query_cancel])
+    let builder = tauri::Builder::default().plugin(tauri_plugin_dialog::init());
+    #[cfg(any(target_os = "macos", windows))]
+    let builder = builder.plugin(tauri_plugin_updater::Builder::new().build());
+    builder
+        .invoke_handler(tauri::generate_handler![call, cancel_job, query_cancel, update_check, update_install])
         .build(tauri::generate_context!())
         .expect("gagal membangun TautDB")
         .run(|_, event| {
