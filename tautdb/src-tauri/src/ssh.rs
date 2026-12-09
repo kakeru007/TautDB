@@ -181,6 +181,12 @@ fn ssh_binary() -> &'static str {
     }
 }
 
+/// Helper SSH_ASKPASS untuk Windows. Password dibaca PowerShell dari environment (`$env:`), bukan
+/// diekspansi oleh cmd.exe, sehingga karakter `& | < > ^ %` tidak ditafsirkan sebagai perintah.
+/// Output dipaksa UTF-8 tanpa BOM agar password non-ASCII tidak rusak oleh code page konsol.
+#[cfg_attr(not(any(windows, test)), allow(dead_code))]
+const WIN_ASKPASS_CMD: &str = "@\"%SystemRoot%\\System32\\WindowsPowerShell\\v1.0\\powershell.exe\" -NoProfile -NonInteractive -Command \"[Console]::OutputEncoding = New-Object System.Text.UTF8Encoding $false; [Console]::Out.Write($env:TAUTDB_SSH_SECRET)\"\r\n";
+
 fn create_askpass_script() -> Result<AskpassFile, String> {
     static SEQ: AtomicU64 = AtomicU64::new(0);
     let n = SEQ.fetch_add(1, Ordering::Relaxed);
@@ -190,7 +196,7 @@ fn create_askpass_script() -> Result<AskpassFile, String> {
     let path = std::env::temp_dir().join(format!("tautdb_askpass_{}_{n}.sh", std::process::id()));
 
     #[cfg(windows)]
-    fs::write(&path, "@echo off\r\necho %TAUTDB_SSH_SECRET%\r\n").map_err(|e| format!("Gagal membuat helper SSH_ASKPASS: {e}"))?;
+    fs::write(&path, WIN_ASKPASS_CMD).map_err(|e| format!("Gagal membuat helper SSH_ASKPASS: {e}"))?;
     #[cfg(not(windows))]
     {
         fs::write(&path, "#!/bin/sh\nprintf '%s\\n' \"$TAUTDB_SSH_SECRET\"\n")
@@ -248,7 +254,7 @@ fn spawn_tunnel(c: &ConnConfig, fp: String) -> Result<ActiveTunnel, String> {
                     break;
                 }
                 let text = String::from_utf8_lossy(&chunk[..n]);
-                let mut g = buf.lock().unwrap();
+                let mut g = buf.lock().unwrap_or_else(|e| e.into_inner());
                 if g.len() < 8192 {
                     let remain = 8192 - g.len();
                     g.push_str(&text.chars().take(remain).collect::<String>());
@@ -262,7 +268,7 @@ fn spawn_tunnel(c: &ConnConfig, fp: String) -> Result<ActiveTunnel, String> {
     while Instant::now() < deadline {
         if let Ok(Some(status)) = child.try_wait() {
             thread::sleep(Duration::from_millis(30));
-            let err = stderr_buf.lock().unwrap().trim().to_string();
+            let err = stderr_buf.lock().unwrap_or_else(|e| e.into_inner()).trim().to_string();
             let detail = if err.is_empty() { format!("exit code {status}") } else { err };
             return Err(format!("SSH Tunnel ke {}@{} gagal: {detail}", c.ssh_user.trim(), c.ssh_host.trim()));
         }
@@ -275,7 +281,7 @@ fn spawn_tunnel(c: &ConnConfig, fp: String) -> Result<ActiveTunnel, String> {
 
     let _ = child.kill();
     let _ = child.wait();
-    let err = stderr_buf.lock().unwrap().trim().to_string();
+    let err = stderr_buf.lock().unwrap_or_else(|e| e.into_inner()).trim().to_string();
     let suffix = if err.is_empty() { String::new() } else { format!("\n{err}") };
     Err(format!(
         "Waktu habis (10 detik) saat membuka SSH Tunnel ke {}@{}:{}.{suffix}",
@@ -295,7 +301,7 @@ pub fn resolve_endpoint(c: &ConnConfig) -> Result<ConnConfig, String> {
     let key = if c.id.is_empty() { "__test__".to_string() } else { c.id.clone() };
     let fp = tunnel_fingerprint(c);
 
-    let mut map = tunnels().lock().unwrap();
+    let mut map = tunnels().lock().unwrap_or_else(|e| e.into_inner());
     if let Some(tun) = map.get_mut(&key) {
         if tun.fingerprint == fp {
             if let Ok(None) = tun.child.try_wait() {
@@ -319,11 +325,11 @@ pub fn resolve_endpoint(c: &ConnConfig) -> Result<ConnConfig, String> {
 }
 
 pub fn close_tunnel(id: &str) {
-    tunnels().lock().unwrap().remove(id);
+    tunnels().lock().unwrap_or_else(|e| e.into_inner()).remove(id);
 }
 
 pub fn close_all() {
-    tunnels().lock().unwrap().clear();
+    tunnels().lock().unwrap_or_else(|e| e.into_inner()).clear();
 }
 
 #[cfg(test)]
@@ -401,5 +407,15 @@ mod tests {
         c.host = "/tmp/test.sqlite".into();
         let sq = resolve_endpoint(&c).unwrap();
         assert_eq!(sq.host, "/tmp/test.sqlite");
+    }
+
+    #[test]
+    fn windows_askpass_script_is_injection_safe() {
+        assert!(WIN_ASKPASS_CMD.contains("[Console]::Out.Write($env:TAUTDB_SSH_SECRET)"));
+        assert!(!WIN_ASKPASS_CMD.contains("%TAUTDB_SSH_SECRET%"));
+        assert!(!WIN_ASKPASS_CMD.contains("echo "));
+        assert!(WIN_ASKPASS_CMD.contains("UTF8Encoding $false"), "output harus UTF-8 tanpa BOM");
+        // Satu-satunya `%…%` yang boleh diekspansi cmd.exe adalah %SystemRoot%.
+        assert_eq!(WIN_ASKPASS_CMD.matches('%').count(), 2);
     }
 }

@@ -1375,7 +1375,7 @@ mod tests {
             ..Default::default()
         };
         {
-            let mut reg = crate::store::TEST_CONNS.lock().unwrap();
+            let mut reg = crate::store::TEST_CONNS.lock().unwrap_or_else(|e| e.into_inner());
             reg.retain(|c| c.id != cfg.id);
             reg.push(cfg.clone());
         }

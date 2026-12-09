@@ -1106,7 +1106,7 @@ mod tests {
             host: path.to_string_lossy().into_owned(),
             ..Default::default()
         };
-        let mut reg = TEST_CONNS.lock().unwrap();
+        let mut reg = TEST_CONNS.lock().unwrap_or_else(|e| e.into_inner());
         reg.retain(|c| c.id != cfg.id);
         reg.push(cfg.clone());
         (cfg, path)

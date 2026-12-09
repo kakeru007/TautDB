@@ -1363,6 +1363,7 @@
   <li>Sebelum disimpan, SQL ditampilkan. Semua perubahan dijalankan dalam <b>satu transaksi</b>, masing-masing dengan WHERE kunci + nilai lama. Bila ada baris yang <b>sudah diubah orang lain</b> sejak dimuat, atau data tidak valid (strict mode), <b>semua dibatalkan</b>.</li>
   <li>Hanya baca bila: JOIN, VIEW, GROUP BY/DISTINCT/UNION/agregat, tabel tanpa kunci, atau kolom kunci tidak di-SELECT. Kolom hitungan, generated, biner, dan teks sangat panjang terkunci 🔒.</li>
 </ul>
+<p>Koneksi bertanda <b>Read-Only</b> selalu dijalankan seperti mode <b>🔒 Baca saja</b> di level database, apa pun mode yang dipilih, sehingga <code>WITH … DELETE</code>, <code>EXPLAIN ANALYZE UPDATE</code>, atau fungsi yang menulis data tetap ditolak server.</p>
 <p><b>Query tersimpan</b>: klik <b>Simpan</b> (<kbd>⌘S</kbd>) dan beri nama. Tersimpan di Mac ini (<code>~/Library/Application Support/TautDB/queries.json</code>) beserta koneksi &amp; database terakhirnya. <b>Riwayat</b> menyimpan 200 query terakhir yang dijalankan.</p>
 <p><b>Batalkan</b> menghentikan query yang sedang berjalan di server (KILL QUERY).</p>
 </section>

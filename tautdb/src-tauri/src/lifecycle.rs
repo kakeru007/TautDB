@@ -193,7 +193,7 @@ fn builtin_catalog() -> LifecycleCatalog {
 
 fn active_catalog() -> LifecycleCatalog {
     let path = cache_path();
-    let mut guard = cache_store().lock().unwrap();
+    let mut guard = cache_store().lock().unwrap_or_else(|e| e.into_inner());
     if let Some((cached_path, cat)) = guard.as_ref() {
         if *cached_path == path {
             return cat.clone();
@@ -212,7 +212,7 @@ fn save_catalog(cat: &LifecycleCatalog) -> Result<(), String> {
     let path = cache_path();
     let json = serde_json::to_string_pretty(cat).map_err(|e| format!("Gagal serialisasi katalog LTS: {e}"))?;
     crate::store::write_private(&path, &json)?;
-    *cache_store().lock().unwrap() = Some((path, cat.clone()));
+    *cache_store().lock().unwrap_or_else(|e| e.into_inner()) = Some((path, cat.clone()));
     Ok(())
 }
 
@@ -543,7 +543,7 @@ pub fn reset() -> Result<LifecycleStatus, String> {
     if path.exists() {
         std::fs::remove_file(&path).map_err(|e| format!("Gagal menghapus cache LTS: {e}"))?;
     }
-    *cache_store().lock().unwrap() = None;
+    *cache_store().lock().unwrap_or_else(|e| e.into_inner()) = None;
     Ok(status())
 }
 

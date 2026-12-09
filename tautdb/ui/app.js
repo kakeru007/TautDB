@@ -675,13 +675,24 @@ const TLS_HINT = {
   verify_ca: '🔒 Rantai sertifikat diverifikasi dengan file CA; nama host/IP tidak dicek.',
   insecure: '⚠ Terenkripsi, tetapi siapa pun di jaringan bisa menyamar sebagai server (man-in-the-middle). Gunakan hanya sementara.',
 };
+function isLocalHostAddr(raw) {
+  const h = String(raw || '').trim().toLowerCase().replace(/^\[|\]$/g, '');
+  return !h || h === 'localhost' || h === '127.0.0.1' || h === '::1';
+}
 function tlsHint() {
   const f = $('conn-form'), m = f.tls_mode.value;
   $('tls-ca-wrap').hidden = m === 'off' || m === 'insecure';
-  $('tls-hint').textContent = tt('tls.' + m, null, TLS_HINT[m] || '');
+  let txt = tt('tls.' + m, null, TLS_HINT[m] || '');
+  const eng = (f.engine?.value || 'mariadb').toLowerCase();
+  if (m === 'off' && eng !== 'sqlite' && !f.ssh_enabled?.checked && !isLocalHostAddr(f.host?.value)) {
+    txt += L(' (Host remote terdeteksi — sangat disarankan mengaktifkan TLS atau SSH Tunnel.)', ' (Remote host detected — enabling TLS or an SSH Tunnel is strongly recommended.)');
+  }
+  $('tls-hint').textContent = txt;
   $('tls-hint').className = 'hint ' + (m === 'off' || m === 'insecure' ? 'danger-text' : '');
 }
 $('conn-form').tls_mode.addEventListener('change', tlsHint);
+$('conn-form').host?.addEventListener('input', tlsHint);
+$('conn-form').ssh_enabled?.addEventListener('change', tlsHint);
 
 function roleBadge(r) {
   if (r === 'source') return `<span class="badge warn">${esc(tt('conn.role.source', null, 'SUMBER'))}</span>`;

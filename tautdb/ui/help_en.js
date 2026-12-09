@@ -72,6 +72,7 @@ window.HELP_EN_HTML = `
   <li>Single-table queries with a <code>PRIMARY KEY</code> / <code>UNIQUE NOT NULL</code> show <b>✎ Edit data</b>. Double-click cells (or press <kbd>Enter</kbd>) to edit, add rows with <b>+ Row</b>, or mark rows for deletion. Changes apply inside one atomic transaction with optimistic concurrency checks.</li>
   <li>Click any cell in read-only results (or <code>Alt+Click</code> / double-click locked cells in edit mode) to open the <b>Value / JSON Inspector</b> side drawer with automatic JSON pretty-print, validation, Minify, Wrap toggle, and direct cell updates.</li>
 </ul>
+<p>Connections marked <b>Read-Only</b> always run like <b>🔒 Read-only</b> mode at the database level, whatever mode is selected, so <code>WITH … DELETE</code>, <code>EXPLAIN ANALYZE UPDATE</code>, or functions that write data are still rejected by the server.</p>
 </section>
 
 <section data-help="kunci">

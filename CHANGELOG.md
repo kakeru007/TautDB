@@ -4,6 +4,21 @@ Semua perubahan penting **TautDB** dicatat di sini. Format mengikuti [Keep a Cha
 
 ## [Belum dirilis]
 
+### Ditambahkan
+- Peringatan di form koneksi bila host remote dipakai tanpa TLS maupun SSH Tunnel.
+
+### Diubah
+- Koneksi **Read-Only** di SQL Query selalu dijalankan dalam transaksi `READ ONLY` di level database, apa pun mode yang dipilih (`auto`/`tx`).
+- Classifier SQL menandai `WITH … INSERT/UPDATE/DELETE` dan `EXPLAIN ANALYZE <DML>` sebagai perintah tulis (butuh konfirmasi, ditolak di Read-Only). `EXPLAIN ANALYZE SELECT` tetap dianggap baca.
+- Folder data aplikasi `0700`, file laporan `0600`. `write_private` menulis lewat file sementara + `rename` sehingga `connections.json` dan file lain tidak bisa setengah tertulis.
+- Mutex yang *poisoned* tidak lagi membuat fitur macet sampai aplikasi di-restart.
+
+### Diperbaiki
+- Celah keamanan: profil Read-Only bisa dilewati lewat `WITH … DELETE` (PostgreSQL/MySQL 8), `EXPLAIN ANALYZE DELETE`, atau fungsi yang menulis data di mode `auto`/`tx`.
+- Windows: helper `SSH_ASKPASS` tidak lagi memakai `echo %VAR%`. Password berisi `& | < > ^` sebelumnya gagal dan bisa menjalankan perintah; password non-ASCII kini dikirim sebagai UTF-8.
+- `read_report` menolak path absolut/`\`/`:` di Windows.
+- `ui_bridge` (alat test E2E) menolak request dengan Host/Origin selain loopback (mencegah DNS rebinding/CSRF).
+
 ## [1.0.0] — 2026-12-08
 
 Rilis perdana **TautDB** (*open-source*, lisensi **Apache-2.0**, `dev.tautdb.studio`) — studio SQL desktop macOS Apple Silicon & toolkit migrasi database tanpa rusak (*lossless*) berbasis **Rust + Tauri 2**.

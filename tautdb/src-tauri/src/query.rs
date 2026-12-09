@@ -337,13 +337,24 @@ pub fn classify(stmt: &str) -> Classified {
         "SELECT" | "WITH" | "VALUES" | "TABLE" => {
             if has("OUTFILE") || has("DUMPFILE") {
                 c("write", Some("SELECT … INTO OUTFILE/DUMPFILE menulis file di server.".into()))
+            } else if first == "WITH" && ["INSERT", "UPDATE", "DELETE", "REPLACE", "MERGE"].iter().any(|k| has(k)) {
+                c("write", Some("Query WITH (CTE) mengandung operasi ubah/hapus data.".into()))
             } else if has("FOR") && has("UPDATE") || has("LOCK") && has("SHARE") {
                 c("write", None)
             } else {
                 c("read", None)
             }
         }
-        "SHOW" | "DESCRIBE" | "DESC" | "EXPLAIN" | "HELP" | "ANALYZE" if first != "ANALYZE" || has("SELECT") => c("read", None),
+        "EXPLAIN" => {
+            // EXPLAIN ANALYZE benar-benar mengeksekusi statement-nya: berbahaya hanya bila isinya DML.
+            if (has("ANALYZE") || has("ANALYSE")) && ["INSERT", "UPDATE", "DELETE", "REPLACE", "MERGE"].iter().any(|k| has(k)) {
+                c("write", Some("EXPLAIN ANALYZE mengeksekusi query ubah/hapus data secara nyata di server.".into()))
+            } else {
+                c("read", None)
+            }
+        }
+        "ANALYZE" if has("SELECT") && !["INSERT", "UPDATE", "DELETE", "REPLACE", "MERGE"].iter().any(|k| has(k)) => c("read", None),
+        "SHOW" | "DESCRIBE" | "DESC" | "HELP" => c("read", None),
         "PRAGMA" => {
             if stmt.contains('=') {
                 c("write", None)
@@ -417,14 +428,14 @@ fn running() -> &'static Mutex<HashMap<String, RunningCancel>> {
 pub(crate) struct BusyGuard(String);
 impl Drop for BusyGuard {
     fn drop(&mut self) {
-        busy().lock().unwrap().remove(&self.0);
-        running().lock().unwrap().remove(&self.0);
+        busy().lock().unwrap_or_else(|e| e.into_inner()).remove(&self.0);
+        running().lock().unwrap_or_else(|e| e.into_inner()).remove(&self.0);
     }
 }
 
 /// Klaim sesi secara eksklusif (satu pekerjaan per sesi). Dilepas saat guard di-drop.
 pub(crate) fn claim(session: &str) -> Result<BusyGuard, String> {
-    if !busy().lock().unwrap().insert(session.to_string()) {
+    if !busy().lock().unwrap_or_else(|e| e.into_inner()).insert(session.to_string()) {
         return Err("Pekerjaan sebelumnya di sesi ini masih berjalan.".into());
     }
     Ok(BusyGuard(session.to_string()))
@@ -432,7 +443,7 @@ pub(crate) fn claim(session: &str) -> Result<BusyGuard, String> {
 
 /// Daftarkan koneksi yang sedang bekerja agar `cancel(session)` bisa mengirim KILL QUERY.
 pub(crate) fn track(session: &str, cfg: &ConnConfig, conn_id: u32) {
-    running().lock().unwrap().insert(session.to_string(), RunningCancel::MySql(cfg.clone(), conn_id));
+    running().lock().unwrap_or_else(|e| e.into_inner()).insert(session.to_string(), RunningCancel::MySql(cfg.clone(), conn_id));
 }
 
 fn fingerprint(c: &ConnConfig) -> String {
@@ -641,9 +652,8 @@ pub(crate) fn exec_one(conn: &mut Conn, sql: &str, offset: usize, max_rows: usiz
 }
 
 pub fn run(spec: &RunSpec) -> Result<RunResult, String> {
-    let mode = spec.mode.as_str();
-    if !matches!(mode, "read" | "tx" | "auto") {
-        return Err(format!("Mode '{mode}' tidak dikenal."));
+    if !matches!(spec.mode.as_str(), "read" | "tx" | "auto") {
+        return Err(format!("Mode '{}' tidak dikenal.", spec.mode));
     }
     let stmts = split_sql(&spec.sql);
     if stmts.is_empty() {
@@ -654,13 +664,18 @@ pub fn run(spec: &RunSpec) -> Result<RunResult, String> {
     let mut out = RunResult { plan: plan.clone(), ..Default::default() };
 
     // ---- Aturan per mode & koneksi Read-Only (sebelum menyentuh server)
-    if let Ok(cfg) = store::get(&spec.conn_id) {
-        if cfg.read_only {
-            if let Some((s, c)) = plan.iter().find(|(_, c)| !matches!(c.kind.as_str(), "read" | "use")) {
-                return Err(format!("Koneksi '{}' dalam mode Hanya-Baca (Read-Only): perintah {} diblokir.\n{s}", cfg.name, c.kind));
-            }
+    let ro_conn = store::get(&spec.conn_id).ok().filter(|c| c.read_only);
+    if let Some(cfg) = &ro_conn {
+        if let Some((s, c)) = plan.iter().find(|(_, c)| !matches!(c.kind.as_str(), "read" | "use")) {
+            return Err(format!("Koneksi '{}' dalam mode Hanya-Baca (Read-Only): perintah {} diblokir.\n{s}", cfg.name, c.kind));
         }
     }
+    // Paksa mode DB-level "read" bila profil Read-Only (mencegah fungsi tulis / bypass mode auto & tx).
+    let mut eff_spec = spec.clone();
+    if ro_conn.is_some() {
+        eff_spec.mode = "read".into();
+    }
+    let mode = eff_spec.mode.as_str();
     if mode == "read" {
         if let Some((s, c)) = plan.iter().find(|(_, c)| !matches!(c.kind.as_str(), "read" | "use")) {
             out.blocked = Some(format!(
@@ -727,7 +742,7 @@ pub fn run(spec: &RunSpec) -> Result<RunResult, String> {
 
     // ---- Ambil sesi (eksklusif)
     {
-        let mut b = busy().lock().unwrap();
+        let mut b = busy().lock().unwrap_or_else(|e| e.into_inner());
         if !b.insert(spec.session.clone()) {
             return Err("Query sebelumnya di tab ini masih berjalan.".into());
         }
@@ -735,11 +750,11 @@ pub fn run(spec: &RunSpec) -> Result<RunResult, String> {
     let _guard = BusyGuard(spec.session.clone());
     let cfg = store::get(&spec.conn_id)?;
     let fp = fingerprint(&cfg);
-    let existing = sessions().lock().unwrap().remove(&spec.session);
+    let existing = sessions().lock().unwrap_or_else(|e| e.into_inner()).remove(&spec.session);
     let mut sess = match existing {
         Some(s) if s.cfg_fp == fp => s,
         Some(s) if s.in_tx => {
-            sessions().lock().unwrap().insert(spec.session.clone(), s);
+            sessions().lock().unwrap_or_else(|e| e.into_inner()).insert(spec.session.clone(), s);
             return Err("Masih ada transaksi terbuka di koneksi sebelumnya. Commit atau Rollback dulu sebelum ganti koneksi.".into());
         }
         _ => {
@@ -752,7 +767,7 @@ pub fn run(spec: &RunSpec) -> Result<RunResult, String> {
         }
     };
     if mode == "read" && sess.in_tx {
-        sessions().lock().unwrap().insert(spec.session.clone(), sess);
+        sessions().lock().unwrap_or_else(|e| e.into_inner()).insert(spec.session.clone(), sess);
         return Err("Ada transaksi terbuka. Commit atau Rollback dulu sebelum memakai mode \"Baca saja\".".into());
     }
 
@@ -761,16 +776,16 @@ pub fn run(spec: &RunSpec) -> Result<RunResult, String> {
         SessionConn::Postgres(c) => RunningCancel::Postgres(c.cancel_token(), cfg.clone()),
         SessionConn::Sqlite(c) => RunningCancel::Sqlite(std::sync::Arc::new(c.get_interrupt_handle())),
     };
-    running().lock().unwrap().insert(spec.session.clone(), cancel_handle);
+    running().lock().unwrap_or_else(|e| e.into_inner()).insert(spec.session.clone(), cancel_handle);
 
     let (res, healthy) = match &mut sess.conn {
         SessionConn::Postgres(client) => {
-            let r = crate::driver::pg::exec_query_session(client, &mut sess.db, &mut sess.in_tx, spec, &stmts, &plan, max_rows);
+            let r = crate::driver::pg::exec_query_session(client, &mut sess.db, &mut sess.in_tx, &eff_spec, &stmts, &plan, max_rows);
             let ok = !client.is_closed();
             (r, ok)
         }
         SessionConn::Sqlite(conn) => {
-            let r = crate::driver::sqlite::exec_query_session(conn, &mut sess.db, &mut sess.in_tx, spec, &stmts, &plan, max_rows);
+            let r = crate::driver::sqlite::exec_query_session(conn, &mut sess.db, &mut sess.in_tx, &eff_spec, &stmts, &plan, max_rows);
             (r, true)
         }
         SessionConn::MySql(conn) => {
@@ -836,7 +851,7 @@ pub fn run(spec: &RunSpec) -> Result<RunResult, String> {
     };
 
     if healthy {
-        sessions().lock().unwrap().insert(spec.session.clone(), sess);
+        sessions().lock().unwrap_or_else(|e| e.into_inner()).insert(spec.session.clone(), sess);
     }
     let mut final_out = res?;
     if !healthy {
@@ -846,16 +861,16 @@ pub fn run(spec: &RunSpec) -> Result<RunResult, String> {
 }
 
 fn session_in_tx(session: &str) -> bool {
-    sessions().lock().unwrap().get(session).map(|s| s.in_tx).unwrap_or(false)
+    sessions().lock().unwrap_or_else(|e| e.into_inner()).get(session).map(|s| s.in_tx).unwrap_or(false)
 }
 
 /// Selesaikan transaksi sesi: commit = true untuk COMMIT, false untuk ROLLBACK.
 /// Mengembalikan peringatan bila ROLLBACK tidak bisa membatalkan semuanya (tabel non-transaksional).
 pub fn finish(session: &str, commit: bool) -> Result<Option<String>, String> {
-    if busy().lock().unwrap().contains(session) {
+    if busy().lock().unwrap_or_else(|e| e.into_inner()).contains(session) {
         return Err("Query masih berjalan — tunggu selesai atau batalkan dulu.".into());
     }
-    let mut map = sessions().lock().unwrap();
+    let mut map = sessions().lock().unwrap_or_else(|e| e.into_inner());
     let s = map.get_mut(session).ok_or("Tidak ada sesi aktif.")?;
     let cmd = if commit { "COMMIT" } else { "ROLLBACK" };
     let warn = match &mut s.conn {
@@ -889,7 +904,7 @@ pub fn finish(session: &str, commit: bool) -> Result<Option<String>, String> {
 }
 
 pub fn cancel(session: &str) {
-    let r = running().lock().unwrap().get(session).cloned();
+    let r = running().lock().unwrap_or_else(|e| e.into_inner()).get(session).cloned();
     match r {
         Some(RunningCancel::MySql(cfg, id)) => {
             if let Ok(mut k) = db::connect(&cfg, None) {
@@ -907,7 +922,7 @@ pub fn cancel(session: &str) {
 }
 
 pub fn close(session: &str) {
-    if let Some(mut s) = sessions().lock().unwrap().remove(session) {
+    if let Some(mut s) = sessions().lock().unwrap_or_else(|e| e.into_inner()).remove(session) {
         match &mut s.conn {
             SessionConn::MySql(conn) => {
                 let _ = conn.query_drop("ROLLBACK");
@@ -1079,6 +1094,17 @@ mod tests {
         assert_eq!(classify("USE app").kind, "use");
         assert_eq!(classify("SHOW TABLES").kind, "read");
         assert_eq!(classify("EXPLAIN SELECT 1").kind, "read");
+        assert_eq!(classify("WITH d AS (DELETE FROM t RETURNING *) SELECT * FROM d").kind, "write");
+        assert!(classify("WITH d AS (DELETE FROM t RETURNING *) SELECT * FROM d").risk.is_some());
+        assert_eq!(classify("WITH c AS (SELECT 1) DELETE FROM t").kind, "write");
+        assert_eq!(classify("WITH c AS (SELECT 1) UPDATE t SET a = 1").kind, "write");
+        assert_eq!(classify("WITH c AS (SELECT 1) INSERT INTO t VALUES (1)").kind, "write");
+        assert_eq!(classify("EXPLAIN ANALYZE DELETE FROM t").kind, "write");
+        assert!(classify("EXPLAIN ANALYZE DELETE FROM t").risk.is_some());
+        assert_eq!(classify("EXPLAIN ANALYZE SELECT 1").kind, "read");
+        assert_eq!(classify("EXPLAIN (ANALYZE, BUFFERS) UPDATE t SET a = 1").kind, "write");
+        assert_eq!(classify("EXPLAIN ANALYZE WITH d AS (DELETE FROM t RETURNING *) SELECT * FROM d").kind, "write");
+        assert_eq!(classify("EXPLAIN DELETE FROM t").kind, "read");
         assert_eq!(
             referenced_tables("DELETE a FROM `legacy`.`pelanggan` a JOIN kota k ON k.id=a.kota WHERE a.nama='FROM x'"),
             vec![(None, "kota".to_string()), (Some("legacy".to_string()), "pelanggan".to_string())]
@@ -1108,7 +1134,7 @@ mod tests {
         rusqlite::Connection::open(&db_path).unwrap();
         let conn_id = "test_ro_sqlite_q";
         {
-            let mut list = store::TEST_CONNS.lock().unwrap();
+            let mut list = store::TEST_CONNS.lock().unwrap_or_else(|e| e.into_inner());
             list.retain(|c| c.id != conn_id);
             list.push(store::ConnConfig {
                 id: conn_id.into(),
@@ -1134,10 +1160,21 @@ mod tests {
         assert!(err.contains("Hanya-Baca") && err.contains("Prod RO"), "{err}");
         let err_w = run(&mk("INSERT INTO x VALUES (1)", "tx")).unwrap_err();
         assert!(err_w.contains("Hanya-Baca"), "{err_w}");
+        let err_cte = run(&mk("WITH d AS (DELETE FROM x RETURNING *) SELECT * FROM d", "auto")).unwrap_err();
+        assert!(err_cte.contains("Hanya-Baca"), "{err_cte}");
+        let err_cte_tx = run(&mk("WITH c AS (SELECT 1) DELETE FROM x", "tx")).unwrap_err();
+        assert!(err_cte_tx.contains("Hanya-Baca"), "{err_cte_tx}");
+        let err_ex = run(&mk("EXPLAIN ANALYZE DELETE FROM x", "auto")).unwrap_err();
+        assert!(err_ex.contains("Hanya-Baca"), "{err_ex}");
         let ok_r = run(&mk("SELECT 42 AS n", "read")).unwrap();
         assert!(ok_r.blocked.is_none());
         assert_eq!(ok_r.results[0].rows[0][0].as_deref(), Some("42"));
-        store::TEST_CONNS.lock().unwrap().retain(|c| c.id != conn_id);
+        // Mode "tx" dan "auto" pada profil Read-Only dipaksa menjadi mode "read" di level DB (tidak membuka transaksi tulis).
+        let ok_tx_forced = run(&mk("SELECT 42 AS n", "tx")).unwrap();
+        assert!(!ok_tx_forced.in_tx);
+        let ok_auto_forced = run(&mk("SELECT 42 AS n", "auto")).unwrap();
+        assert!(!ok_auto_forced.in_tx);
+        store::TEST_CONNS.lock().unwrap_or_else(|e| e.into_inner()).retain(|c| c.id != conn_id);
         let _ = std::fs::remove_file(&db_path);
     }
 }

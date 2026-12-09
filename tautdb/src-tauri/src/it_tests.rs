@@ -32,7 +32,7 @@ fn setup() -> (mysql::Conn, mysql::Conn) {
     let s = cfg("src", "ADS_SRC");
     let t = cfg("tgt", "ADS_TGT");
     {
-        let mut reg = TEST_CONNS.lock().unwrap();
+        let mut reg = TEST_CONNS.lock().unwrap_or_else(|e| e.into_inner());
         reg.clear();
         reg.push(s.clone());
         reg.push(t.clone());
@@ -2074,7 +2074,7 @@ fn it_mysql8_flow() {
         ..Default::default()
     };
     {
-        let mut reg = TEST_CONNS.lock().unwrap();
+        let mut reg = TEST_CONNS.lock().unwrap_or_else(|e| e.into_inner());
         reg.retain(|c| c.id != cfg.id);
         reg.push(cfg.clone());
     }
