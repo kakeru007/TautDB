@@ -2001,7 +2001,7 @@ function renderServerDetail(d, target) {
       <ol class="small steps-list">${d.upgrade_steps.map((x) => `<li>${esc(x)}</li>`).join('')}</ol>` : ''}
       ${!isSq ? `<div class="actions tight" style="margin-top:8px">
         <button class="btn small primary" type="button" data-provision-engine="${esc(eng)}">${esc(tt('conn.provision_btn', null, '🚀 Siapkan Server Tujuan LTS…'))}</button>
-        ${isMysql ? `<button class="btn small" data-view-link="audit">${esc(tt('upg.to_audit_next', null, 'Audit Upgrade →'))}</button><button class="btn small" data-view-link="clone">${esc(tt('upg.to_clone', null, 'Clone Database →'))}</button>` : ''}
+        ${isMysql || isPg ? `<button class="btn small" data-view-link="audit">${esc(tt('upg.to_audit_next', null, 'Audit Upgrade →'))}</button><button class="btn small" data-view-link="clone">${esc(tt('upg.to_clone', null, 'Clone Database →'))}</button>` : ''}
       </div>` : ''}
       <h3>${isPg ? 'Schema' : 'Database'}</h3>
       <div class="table-wrap" style="max-height:320px"><table>
@@ -2404,7 +2404,7 @@ function renderAudit(r, target) {
         <thead><tr><th>Database</th><th>${esc(L('Tabel', 'Tables'))}</th><th>Engine</th><th>${esc(L('~Baris', '~Rows'))}</th><th>${esc(L('Ukuran', 'Size'))}</th><th>${esc(L('View', 'Views'))}</th><th>${esc(L('Routine', 'Routines'))}</th><th>${esc(L('Trigger', 'Triggers'))}</th><th>${esc(L('Event', 'Events'))}</th></tr></thead>
         <tbody>${r.databases.map((d) => `<tr>
           <td class="mono">${esc(d.name)}</td><td class="num">${d.tables}</td>
-          <td>${d.engines.map(([e, n]) => `<span class="badge ${e === 'InnoDB' ? 'ok' : 'warn'}">${esc(e)} ${n}</span>`).join(' ')}</td>
+          <td>${d.engines.map(([e, n]) => `<span class="badge ${['InnoDB', 'PostgreSQL'].includes(e) ? 'ok' : 'warn'}">${esc(e)} ${n}</span>`).join(' ')}</td>
           <td class="num">${fmt(d.rows_estimate)}</td><td class="num">${bytes(d.size_bytes)}</td><td class="num">${d.views}</td><td class="num">${d.routines}</td><td class="num">${d.triggers}</td><td class="num">${d.events}</td></tr>`).join('')}</tbody>
       </table></div>
       <h3>${esc(L('Temuan', 'Findings'))} <a class="small" data-goto-help="audit">${esc(L('apa artinya?', 'what does this mean?'))}</a></h3>

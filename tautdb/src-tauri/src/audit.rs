@@ -60,8 +60,38 @@ fn s(v: &Option<String>) -> String {
     v.clone().unwrap_or_default()
 }
 
+/// Hitung ringkasan temuan, beri id, dan simpan laporan (dipakai audit MariaDB/MySQL dan PostgreSQL).
+pub(crate) fn finish(source: ServerInfo, target: Option<ServerInfo>, databases: Vec<DbSummary>, issues: Vec<Issue>) -> AuditReport {
+    let counts = (
+        issues.iter().filter(|i| i.level == "error").count(),
+        issues.iter().filter(|i| i.level == "warn").count(),
+        issues.iter().filter(|i| i.level == "info").count(),
+    );
+    let now = chrono::Local::now();
+    let mut rep = AuditReport {
+        id: now.format("%Y%m%d_%H%M%S").to_string(),
+        kind: "audit".into(),
+        created: now.format("%Y-%m-%d %H:%M:%S").to_string(),
+        source,
+        target,
+        databases,
+        issues,
+        counts,
+        report_path: None,
+    };
+    rep.report_path = store::save_report("audit", &rep.id, &rep);
+    rep
+}
+
 pub fn run(src_id: &str, dbs: &[String], tgt_id: Option<&str>) -> Result<AuditReport, String> {
     let sc = store::get(src_id)?;
+    if sc.engine_kind() == crate::driver::Engine::Postgres {
+        let tc = match tgt_id.filter(|t| !t.is_empty()) {
+            Some(t) => Some(store::get(t)?),
+            None => None,
+        };
+        return crate::audit_pg::run(&sc, tc.as_ref(), dbs);
+    }
     crate::driver::require_mysql_family(&sc, "Audit Upgrade")?;
     let mut src = db::connect(&sc, None)?;
     let source = db::server_info(&mut src)?;
@@ -254,23 +284,5 @@ pub fn run(src_id: &str, dbs: &[String], tgt_id: Option<&str>) -> Result<AuditRe
         });
     }
 
-    let counts = (
-        issues.iter().filter(|i| i.level == "error").count(),
-        issues.iter().filter(|i| i.level == "warn").count(),
-        issues.iter().filter(|i| i.level == "info").count(),
-    );
-    let now = chrono::Local::now();
-    let mut rep = AuditReport {
-        id: now.format("%Y%m%d_%H%M%S").to_string(),
-        kind: "audit".into(),
-        created: now.format("%Y-%m-%d %H:%M:%S").to_string(),
-        source,
-        target,
-        databases: summaries,
-        issues,
-        counts,
-        report_path: None,
-    };
-    rep.report_path = store::save_report("audit", &rep.id, &rep);
-    Ok(rep)
+    Ok(finish(source, target, summaries, issues))
 }

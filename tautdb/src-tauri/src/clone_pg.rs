@@ -125,7 +125,7 @@ fn names(c: &mut Client, schema: &str, kinds: &str) -> Result<Vec<String>, Strin
 }
 
 /// Objek yang tidak ikut disalin, dilaporkan sebagai peringatan agar tidak ada kejutan setelah migrasi.
-fn unsupported(src: &mut Client, schema: &str) -> Vec<Issue> {
+pub(crate) fn unsupported(src: &mut Client, schema: &str) -> Vec<Issue> {
     let mut out = Vec::new();
     let mut add = |what: &str, names: Vec<String>, hint: &str| {
         if !names.is_empty() {
