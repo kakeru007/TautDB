@@ -30,8 +30,6 @@ sha2 = "0.11"
 rand = "0.9"
 flate2 = "1"
 tauri-plugin-dialog = "2"
-
-[target.'cfg(any(target_os = "macos", windows))'.dependencies]
 tauri-plugin-updater = "2"
 
 [dev-dependencies]
