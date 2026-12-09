@@ -2,7 +2,8 @@
 //! dan menghasilkan DDL sinkronisasi yang aman dengan konfirmasi eksplisit untuk operasi destruktif.
 
 use crate::db::{self, fq};
-use crate::{designer, store, transfer};
+use crate::driver::Engine;
+use crate::{designer, designer_pg, store, transfer};
 use mysql::prelude::*;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
@@ -72,9 +73,39 @@ pub struct SyncResult {
 
 pub fn is_destructive_sql(sql: &str) -> bool {
     let up = sql.to_uppercase();
-    ["DROP TABLE", "DROP COLUMN", "DROP PRIMARY KEY", "DROP INDEX", "DROP FOREIGN KEY", "CHANGE COLUMN", "MODIFY COLUMN", "TRUNCATE"]
+    // PostgreSQL: DROP CONSTRAINT/IDENTITY, ALTER COLUMN ... TYPE (konversi data, bisa gagal/memotong).
+    let pg_type_change = up.contains("ALTER COLUMN") && (up.contains(" TYPE ") || up.contains("SET DATA TYPE"));
+    pg_type_change
+        || [
+            "DROP TABLE",
+            "DROP COLUMN",
+            "DROP PRIMARY KEY",
+            "DROP INDEX",
+            "DROP FOREIGN KEY",
+            "DROP CONSTRAINT",
+            "DROP IDENTITY",
+            "CHANGE COLUMN",
+            "MODIFY COLUMN",
+            "TRUNCATE",
+        ]
         .iter()
         .any(|kw| up.contains(kw))
+}
+
+/// Default `nextval('schema.seq'::regclass)` (kolom serial): memuat nama schema sumber, jadi tidak boleh disalin ke schema lain.
+pub(crate) fn is_serial_default(c: &designer::ColumnDef) -> bool {
+    c.default_kind == "expr" && c.default_value.to_lowercase().contains("nextval(")
+}
+
+/// Kolom serial → identity (sama seperti Clone PostgreSQL), karena sequence serial milik schema asal.
+pub(crate) fn serial_to_identity(c: &mut designer::ColumnDef) -> bool {
+    if is_serial_default(c) && !c.auto_increment {
+        c.auto_increment = true;
+        c.default_kind = "none".into();
+        c.default_value.clear();
+        return true;
+    }
+    false
 }
 
 fn col_type_label(c: &designer::ColumnDef) -> String {
@@ -130,6 +161,20 @@ pub fn diff_table_designs(
     ignore_collation: bool,
     ignore_engine: bool,
 ) -> Result<TableDiff, String> {
+    diff_designs(Engine::MariaDb, tgt_db, src, tgt, include_drops, ignore_collation, ignore_engine)
+}
+
+/// Inti pembanding: bekerja pada `TableDesign` (netral engine); rendering & rencana ALTER memakai designer engine terkait.
+pub(crate) fn diff_designs(
+    eng: Engine,
+    tgt_db: &str,
+    src: &designer::TableDesign,
+    tgt: &designer::TableDesign,
+    include_drops: bool,
+    ignore_collation: bool,
+    ignore_engine: bool,
+) -> Result<TableDiff, String> {
+    let pgx = eng == Engine::Postgres;
     let mut changes: Vec<String> = Vec::new();
     let mut extra_warnings: Vec<designer::Warning> = Vec::new();
 
@@ -170,9 +215,21 @@ pub fn diff_table_designs(
             } else if nc.collation.is_empty() {
                 nc.collation = desired_collation.clone();
             }
-            if let (Ok(old_sql), Ok(new_sql)) =
-                (designer::render_column(oc, &tgt.collation), designer::render_column(&nc, &desired_collation))
-            {
+            if pgx && is_serial_default(sc) && is_serial_default(oc) {
+                // Sama-sama serial: pertahankan sequence milik tabel tujuan (nama sequence memuat schema).
+                nc.default_value = oc.default_value.clone();
+            } else if pgx && serial_to_identity(&mut nc) {
+                extra_warnings.push(designer::Warning {
+                    level: "warn".into(),
+                    message: format!(
+                        "Kolom '{}' memakai serial di sumber; di tujuan dijadikan IDENTITY (sequence serial milik schema sumber).",
+                        nc.name
+                    ),
+                });
+            }
+            let render =
+                |c: &designer::ColumnDef, coll: &str| if pgx { designer_pg::render_column(c) } else { designer::render_column(c, coll) };
+            if let (Ok(old_sql), Ok(new_sql)) = (render(oc, &tgt.collation), render(&nc, &desired_collation)) {
                 if old_sql != new_sql {
                     changes.push(format!("~ Ubah kolom {} ({})", nc.name, col_type_label(&nc)));
                 }
@@ -202,6 +259,12 @@ pub fn diff_table_designs(
         if ignore_collation {
             nc.collation.clear();
         }
+        if pgx && serial_to_identity(&mut nc) {
+            extra_warnings.push(designer::Warning {
+                level: "warn".into(),
+                message: format!("Kolom baru '{}' memakai serial di sumber; dibuat sebagai IDENTITY di tujuan.", nc.name),
+            });
+        }
         changes.push(format!("+ Kolom {} ({})", nc.name, col_type_label(&nc)));
         desired_cols.push(nc);
     }
@@ -213,7 +276,8 @@ pub fn diff_table_designs(
             let mut ni = si.clone();
             ni.original = Some(oi.name.clone());
             if oi.kind == "PRIMARY" {
-                ni.name = "PRIMARY".into();
+                // MySQL: selalu "PRIMARY". PostgreSQL: pertahankan nama constraint PK milik tujuan (jangan DROP+ADD tanpa perubahan).
+                ni.name = if pgx { oi.name.clone() } else { "PRIMARY".into() };
             }
             if !index_same(oi, &ni) {
                 changes.push(format!("~ Ubah index {} ({})", ni.name, ni.columns.join(", ")));
@@ -295,7 +359,7 @@ pub fn diff_table_designs(
         fks: desired_fks,
     };
 
-    let plan = designer::plan_alter(tgt_db, tgt, &desired)?;
+    let plan = if pgx { designer_pg::plan_alter(tgt_db, tgt, &desired)? } else { designer::plan_alter(tgt_db, tgt, &desired)? };
     if plan.statements.is_empty() {
         return Ok(TableDiff {
             table: tgt.name.clone(),
@@ -325,6 +389,12 @@ pub fn compare(req: &DiffReq, emit: &dyn Fn(transfer::Progress)) -> Result<DiffR
 
     let sc = store::get(&req.src_conn)?;
     let tc = store::get(&req.tgt_conn)?;
+    if sc.engine_kind() == Engine::Postgres || tc.engine_kind() == Engine::Postgres {
+        if sc.engine_kind() != tc.engine_kind() {
+            return Err("Bandingkan Skema PostgreSQL hanya bisa antar server PostgreSQL (tipe dan DDL antar engine berbeda).".into());
+        }
+        return crate::diff_pg::compare(req, &sc, &tc, emit);
+    }
     crate::driver::require_mysql_family(&sc, "Bandingkan Skema")?;
     crate::driver::require_mysql_family(&tc, "Bandingkan Skema")?;
     let mut sconn = db::pooled(&sc)?;
@@ -475,6 +545,9 @@ pub fn apply_sync(req: &SyncReq) -> Result<SyncResult, String> {
 
     let t0 = Instant::now();
     let tc = store::get(&req.tgt_conn)?;
+    if tc.engine_kind() == Engine::Postgres {
+        return crate::diff_pg::apply(&tc, stmts);
+    }
     crate::driver::require_mysql_family(&tc, "Sinkronisasi Skema")?;
     let mut conn = db::connect(&tc, Some(&req.tgt_db))?;
     db::enforce_strict(&mut conn)?;

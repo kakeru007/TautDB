@@ -76,6 +76,33 @@ const { chromium } = require(process.env.PLAYWRIGHT_CORE || 'playwright-core');
   if (!/tanpa_pk/.test(audit) || !/PRIMARY KEY/.test(audit)) throw new Error('audit tidak menandai tabel tanpa PK: ' + audit.slice(0, 400));
   if (!/clui_src/.test(audit) || !/PostgreSQL/.test(audit)) throw new Error('ringkasan audit PostgreSQL tidak tampil');
   step('Audit Upgrade PostgreSQL: tabel tanpa PK ditandai');
+  // Bandingkan Skema PostgreSQL: kolom dihapus di tujuan → diff mengusulkan ADD COLUMN, lalu sinkronkan.
+  await call('query_run', { spec: { session: 'e2e4', conn_id: cid, db: '', sql: 'ALTER TABLE clui_tgt.ord DROP COLUMN total', mode: 'auto', max_rows: 1, confirmed: true } });
+  await page.evaluate(() => document.querySelector('button.nav[data-view="diff"]').click());
+  await page.waitForSelector('#view-diff.active, #view-diff:not([hidden])', { timeout: 10000 });
+  for (const sel of ['diff-src-conn', 'diff-tgt-conn']) {
+    await page.evaluate(([s, id]) => { const e = document.getElementById(s); e.value = id; e.dispatchEvent(new Event('change', { bubbles: true })); }, [sel, cid]);
+  }
+  for (const [sel, db] of [['diff-src-db', 'clui_src'], ['diff-tgt-db', 'clui_tgt']]) {
+    await page.waitForFunction(([s, d]) => [...document.getElementById(s).options].some((o) => o.value === d), [sel, db], { timeout: 15000 });
+    await page.evaluate(([s, d]) => { const e = document.getElementById(s); e.value = d; e.dispatchEvent(new Event('change', { bubbles: true })); }, [sel, db]);
+  }
+  if (await page.locator('#diff-engine-opt').isVisible()) throw new Error('opsi engine MySQL seharusnya tersembunyi untuk PostgreSQL');
+  await page.click('#diff-run');
+  await page.waitForSelector('#diff-result .verdict, #diff-result table, #diff-result .card', { timeout: 30000 });
+  await page.waitForFunction(() => /ADD COLUMN/.test(document.getElementById('diff-result')?.textContent || ''), null, { timeout: 15000 });
+  const dtxt = await page.locator('#diff-result').textContent();
+  if (!/"total"/.test(dtxt)) throw new Error('diff tidak mengusulkan kolom total: ' + dtxt.slice(0, 400));
+  step('Bandingkan Skema PostgreSQL: ADD COLUMN "total" diusulkan');
+  await page.click('#diff-apply');
+  await page.locator('#dialog-yes').waitFor({ state: 'visible' });
+  if (!/SATU transaksi/.test(await page.locator('#dialog-box').textContent())) throw new Error('teks dialog sinkronisasi bukan versi PostgreSQL');
+  if (await page.locator('#dialog-ack-wrap').isVisible()) await page.check('#dialog-ack');
+  await page.click('#dialog-yes');
+  await page.waitForSelector('#diff-sync-res .verdict.ok', { timeout: 30000 });
+  const back = await call('query_run', { spec: { session: 'e2e5', conn_id: cid, db: '', sql: "SELECT count(*)::text FROM information_schema.columns WHERE table_schema='clui_tgt' AND table_name='ord' AND column_name='total'", mode: 'read', max_rows: 3 } });
+  if (!JSON.stringify(back).includes('"1"')) throw new Error('kolom total tidak kembali setelah sinkronisasi: ' + JSON.stringify(back).slice(0, 300));
+  step('sinkronisasi dijalankan dan kolom kembali');
   await call('query_run', { spec: { session: 'e2e3', conn_id: cid, db: '', sql: 'DROP SCHEMA clui_src CASCADE; DROP SCHEMA clui_tgt CASCADE;', mode: 'auto', max_rows: 1, confirmed: true } });
   if (errs.length) throw new Error('error di konsol: ' + errs.join(' | '));
   console.log('✔ semua langkah lulus');
