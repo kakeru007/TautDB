@@ -434,10 +434,58 @@ fn val_to_cell(v: ValueRef<'_>, max_chars: usize) -> (Option<String>, bool) {
     }
 }
 
-pub fn table_data_query(c: &ConnConfig, req: &TableDataReq) -> Result<DataPage, String> {
-    let conn = connect(c)?;
+pub fn table_edit_info(conn: &Connection, schema: &str, table: &str, col_infos: &[ColInfo]) -> Result<EditInfo, String> {
+    let schema_sql = db_prefix(schema);
+    let obj_type: Option<String> =
+        conn.query_row(&format!("SELECT type FROM {schema_sql}.sqlite_master WHERE name = ?1"), [table], |r| r.get(0)).ok();
+    match obj_type.as_deref() {
+        Some("table") => {}
+        Some("view") => return Err(format!("Hanya baca: hasil dari VIEW {table} — edit di tabel asalnya.")),
+        _ => return Err("Hanya baca: tabel asal tidak ditemukan.".into()),
+    }
+    let key = table_key(conn, schema, table).map_err(|e| format!("Hanya baca: {e}"))?;
+    let mut key_idx = Vec::new();
+    for k in &key {
+        let pos = col_infos.iter().position(|c| c.name.eq_ignore_ascii_case(k));
+        match pos {
+            Some(p) => key_idx.push(p),
+            None => return Err(format!("Hanya baca: kolom kunci \"{k}\" tidak ditemukan di kolom tabel.")),
+        }
+    }
+    let edit_cols = col_infos
+        .iter()
+        .map(|tc| {
+            let reason = if tc.is_generated() {
+                Some("generated column (dihitung server)".to_string())
+            } else if tc.class == "bin" {
+                Some("data biner".to_string())
+            } else {
+                None
+            };
+            EditCol {
+                name: Some(tc.name.clone()),
+                editable: reason.is_none(),
+                reason,
+                nullable: tc.nullable,
+                data_type: tc.col_type.clone(),
+                auto_increment: tc.is_auto_increment(),
+                has_default: tc.default.is_some() || tc.nullable || tc.is_auto_increment(),
+            }
+        })
+        .collect();
+    Ok(EditInfo {
+        schema: if schema.trim().is_empty() { "main".into() } else { schema.to_string() },
+        table: table.to_string(),
+        key,
+        key_idx,
+        columns: edit_cols,
+        engine: "SQLite".into(),
+    })
+}
+
+pub fn table_data_on_conn(conn: &Connection, c: &ConnConfig, req: &TableDataReq) -> Result<DataPage, String> {
     let limit = req.limit.clamp(1, 1000);
-    let col_infos = columns(&conn, &req.db_name, &req.table)?;
+    let col_infos = columns(conn, &req.db_name, &req.table)?;
     let (where_sql, order_sql) = build_data_clauses_for(Engine::Sqlite, &col_infos, req)?;
     let cols: Vec<String> = col_infos.iter().map(|c| c.name.clone()).collect();
     let table_fq = Engine::Sqlite.fq(&req.db_name, &req.table);
@@ -455,15 +503,33 @@ pub fn table_data_query(c: &ConnConfig, req: &TableDataReq) -> Result<DataPage, 
     let col_count = stmt.column_count();
     let mut rows_iter = stmt.query([]).map_err(sq_err)?;
     let mut rows: Vec<Vec<Option<String>>> = Vec::new();
+    let mut locked_cells: Vec<(usize, usize)> = Vec::new();
     while let Some(r) = rows_iter.next().map_err(sq_err)? {
-        let mut row_vals = Vec::with_capacity(col_count);
-        for i in 0..col_count {
-            row_vals.push(val_to_cell(r.get_ref(i).map_err(sq_err)?, 2000).0);
+        let ri = rows.len();
+        if ri < limit as usize {
+            let mut row_vals = Vec::with_capacity(col_count);
+            for i in 0..col_count {
+                let (s, ok) = val_to_cell(r.get_ref(i).map_err(sq_err)?, 20000);
+                if !ok {
+                    locked_cells.push((ri, i));
+                }
+                row_vals.push(s);
+            }
+            rows.push(row_vals);
+        } else {
+            rows.push(Vec::new());
         }
-        rows.push(row_vals);
     }
     let has_more = rows.len() as u64 > limit;
     rows.truncate(limit as usize);
+    let (edit, edit_reason) = if c.read_only {
+        (None, Some("Hanya baca: koneksi dalam mode Hanya-Baca (Read-Only).".into()))
+    } else {
+        match table_edit_info(conn, &req.db_name, &req.table, &col_infos) {
+            Ok(info) => (Some(info), None),
+            Err(why) => (None, Some(why)),
+        }
+    };
     let sort_dir = if req.sort_col.trim().is_empty() {
         String::new()
     } else if req.sort_dir.eq_ignore_ascii_case("DESC") {
@@ -480,7 +546,15 @@ pub fn table_data_query(c: &ConnConfig, req: &TableDataReq) -> Result<DataPage, 
         total_filtered,
         sort_col: req.sort_col.trim().to_string(),
         sort_dir,
+        edit,
+        edit_reason,
+        locked_cells,
     })
+}
+
+pub fn table_data_query(c: &ConnConfig, req: &TableDataReq) -> Result<DataPage, String> {
+    let conn = connect(c)?;
+    table_data_on_conn(&conn, c, req)
 }
 
 fn sqlite_edit_info(conn: &Connection, stmt: &str, cur_db: &str, cols: &[String]) -> Result<EditInfo, String> {
@@ -677,12 +751,22 @@ pub fn grid_apply(cfg: &ConnConfig, spec: &GridSpec) -> Result<GridResult, Strin
     if spec.changes.is_empty() {
         return Err("Tidak ada perubahan.".into());
     }
-    let mut conn = connect(cfg)?;
-    let key = table_key(&conn, &spec.schema, &spec.table)?;
+    if let Some(sess) = spec.session.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        return crate::query::with_open_tx(sess, &spec.conn_id, |sc| match sc {
+            crate::query::SessionConn::Sqlite(conn) => grid_apply_on_conn(conn, spec, true),
+            _ => Err("Sesi transaksi terbuka tidak cocok dengan koneksi SQLite.".into()),
+        });
+    }
+    let conn = connect(cfg)?;
+    grid_apply_on_conn(&conn, spec, false)
+}
+
+fn grid_apply_on_conn(conn: &Connection, spec: &GridSpec, in_open_tx: bool) -> Result<GridResult, String> {
+    let key = table_key(conn, &spec.schema, &spec.table)?;
     if key != spec.key {
         return Err("Kunci tabel berubah sejak data dimuat. Jalankan ulang query.".into());
     }
-    let cols = columns(&conn, &spec.schema, &spec.table)?;
+    let cols = columns(conn, &spec.schema, &spec.table)?;
     let col = |n: &str| cols.iter().find(|c| c.name == n).ok_or_else(|| format!("Kolom \"{n}\" tidak ada di tabel {}.", spec.table));
     let target = Engine::Sqlite.fq(&spec.schema, &spec.table);
     let show = |v: &Option<String>| v.as_ref().map(|s| Engine::Sqlite.quote_lit(s)).unwrap_or_else(|| "NULL".into());
@@ -783,6 +867,11 @@ pub fn grid_apply(cfg: &ConnConfig, spec: &GridSpec) -> Result<GridResult, Strin
 
     let mut res = GridResult { statements: stmts.iter().map(|s| s.display.clone()).collect(), ..Default::default() };
     res.warnings.push(format!("{nu} baris diubah, {ni} baris ditambah, {nd} baris dihapus di {}.{}.", spec.schema, spec.table));
+    if in_open_tx {
+        res.warnings.push(
+            "Diterapkan dalam transaksi terbuka — perubahan baru permanen setelah Commit dan bisa dibatalkan dengan Rollback.".into(),
+        );
+    }
     if nd > 0 {
         res.warnings.push(format!("{nd} baris akan DIHAPUS permanen."));
     }
@@ -791,9 +880,13 @@ pub fn grid_apply(cfg: &ConnConfig, spec: &GridSpec) -> Result<GridResult, Strin
         return Ok(res);
     }
 
-    let tx = conn.transaction().map_err(sq_err)?;
+    if in_open_tx {
+        conn.execute_batch("SAVEPOINT tautdb_grid").map_err(sq_err)?;
+    } else {
+        conn.execute_batch("BEGIN IMMEDIATE").map_err(sq_err)?;
+    }
     for (i, s) in stmts.iter().enumerate() {
-        let fail = match tx.execute(&s.sql, params_from_iter(s.params.iter())) {
+        let fail = match conn.execute(&s.sql, params_from_iter(s.params.iter())) {
             Err(e) => Some(format!("Perubahan #{} gagal: {e}\n{}", i + 1, s.display)),
             Ok(aff) if aff != 1 => {
                 Some(format!("Perubahan #{}: baris tidak ditemukan atau SUDAH DIUBAH orang lain sejak data dimuat.\n{}", i + 1, s.display))
@@ -801,15 +894,23 @@ pub fn grid_apply(cfg: &ConnConfig, spec: &GridSpec) -> Result<GridResult, Strin
             Ok(_) => None,
         };
         if let Some(msg) = fail {
-            let _ = tx.rollback();
+            if in_open_tx {
+                let _ = conn.execute_batch("ROLLBACK TO SAVEPOINT tautdb_grid; RELEASE SAVEPOINT tautdb_grid");
+                return Err(format!("{msg}\n\nBatch perubahan ini dibatalkan (SAVEPOINT ROLLBACK); transaksi Anda tetap terbuka."));
+            }
+            let _ = conn.execute_batch("ROLLBACK");
             return Err(format!("{msg}\n\nSemua perubahan dibatalkan (ROLLBACK) — data tetap seperti semula. Jalankan ulang query untuk memuat data terbaru."));
         }
         if s.is_insert {
-            res.inserted_ids.push(tx.last_insert_rowid().max(0) as u64);
+            res.inserted_ids.push(conn.last_insert_rowid().max(0) as u64);
         }
         res.applied += 1;
     }
-    tx.commit().map_err(sq_err)?;
+    if in_open_tx {
+        conn.execute_batch("RELEASE SAVEPOINT tautdb_grid").map_err(sq_err)?;
+    } else {
+        conn.execute_batch("COMMIT").map_err(sq_err)?;
+    }
     Ok(res)
 }
 
@@ -1106,7 +1207,7 @@ mod tests {
             host: path.to_string_lossy().into_owned(),
             ..Default::default()
         };
-        let mut reg = TEST_CONNS.lock().unwrap();
+        let mut reg = TEST_CONNS.lock().unwrap_or_else(|e| e.into_inner());
         reg.retain(|c| c.id != cfg.id);
         reg.push(cfg.clone());
         (cfg, path)
@@ -1227,6 +1328,7 @@ mod tests {
                 orig: vec![("name".into(), Some("Budi".into()))],
             }],
             confirmed: false,
+            ..Default::default()
         })
         .unwrap();
         assert!(preview.needs_confirm);
@@ -1252,6 +1354,7 @@ mod tests {
                 Change { op: "delete".into(), key: vec![Some("3".into())], set: vec![], orig: vec![] },
             ],
             confirmed: true,
+            ..Default::default()
         })
         .unwrap();
         assert_eq!(applied.applied, 3);
@@ -1270,6 +1373,7 @@ mod tests {
                 orig: vec![("name".into(), Some("Budi".into()))],
             }],
             confirmed: true,
+            ..Default::default()
         });
         assert!(stale.is_err());
 
@@ -1340,5 +1444,142 @@ mod tests {
         let _ = fs::remove_file(&path);
         let _ = fs::remove_file(&csv_path);
         let _ = fs::remove_file(&xlsx_path);
+    }
+
+    #[test]
+    fn sqlite_transactional_table_data_rollback_and_commit() {
+        let (mut cfg, path) = setup_sqlite_db("tx_data_grid");
+
+        // 1. table_data_query returns edit metadata + respects read_only
+        let page0 = crate::designer::table_data_query(&TableDataReq {
+            conn_id: cfg.id.clone(),
+            db_name: "main".into(),
+            table: "users".into(),
+            limit: 20,
+            sort_col: "id".into(),
+            sort_dir: "ASC".into(),
+            ..Default::default()
+        })
+        .unwrap();
+        let edit = page0.edit.expect("writable SQLite table must return edit metadata");
+        assert_eq!(edit.key, vec!["id".to_string()]);
+        assert_eq!(edit.columns[4].name.as_deref(), Some("avatar"));
+        assert!(!edit.columns[4].editable);
+
+        let update_test_conn = |c: &ConnConfig| {
+            let mut reg = crate::store::TEST_CONNS.lock().unwrap_or_else(|e| e.into_inner());
+            reg.retain(|x| x.id != c.id);
+            reg.push(c.clone());
+        };
+        cfg.read_only = true;
+        update_test_conn(&cfg);
+        let ro_page = crate::designer::table_data_query(&TableDataReq {
+            conn_id: cfg.id.clone(),
+            db_name: "main".into(),
+            table: "users".into(),
+            limit: 20,
+            ..Default::default()
+        })
+        .unwrap();
+        assert!(ro_page.edit.is_none());
+        assert!(ro_page.edit_reason.unwrap_or_default().contains("Hanya-Baca"));
+
+        cfg.read_only = false;
+        update_test_conn(&cfg);
+
+        // 2. Open transaction -> grid::apply (update+insert+delete) -> see uncommitted in table_data_query -> ROLLBACK
+        let sess = "ds_it_tx";
+        crate::query::begin_tx(sess, &cfg.id, "main").unwrap();
+        let tx_res = crate::grid::apply(&GridSpec {
+            conn_id: cfg.id.clone(),
+            schema: "main".into(),
+            table: "users".into(),
+            key: vec!["id".into()],
+            changes: vec![
+                Change {
+                    op: "update".into(),
+                    key: vec![Some("1".into())],
+                    set: vec![("name".into(), Some("Budi Sementara".into()))],
+                    orig: vec![("name".into(), Some("Budi".into()))],
+                },
+                Change {
+                    op: "insert".into(),
+                    key: vec![],
+                    set: vec![("name".into(), Some("Sementara".into())), ("age".into(), Some("40".into()))],
+                    orig: vec![],
+                },
+                Change { op: "delete".into(), key: vec![Some("2".into())], set: vec![], orig: vec![] },
+            ],
+            confirmed: true,
+            session: Some(sess.into()),
+        })
+        .unwrap();
+        assert_eq!(tx_res.applied, 3);
+
+        let uncommitted = crate::designer::table_data_query(&TableDataReq {
+            conn_id: cfg.id.clone(),
+            db_name: "main".into(),
+            table: "users".into(),
+            limit: 20,
+            sort_col: "id".into(),
+            sort_dir: "ASC".into(),
+            tx_session: Some(sess.into()),
+            ..Default::default()
+        })
+        .unwrap();
+        assert_eq!(uncommitted.rows.len(), 3);
+        assert_eq!(uncommitted.rows[0][1].as_deref(), Some("Budi Sementara"));
+        assert!(uncommitted.rows.iter().all(|r| r[0].as_deref() != Some("2")));
+
+        crate::query::finish(sess, false).unwrap(); // ROLLBACK
+
+        let after_rb = crate::designer::table_data_query(&TableDataReq {
+            conn_id: cfg.id.clone(),
+            db_name: "main".into(),
+            table: "users".into(),
+            limit: 20,
+            sort_col: "id".into(),
+            sort_dir: "ASC".into(),
+            ..Default::default()
+        })
+        .unwrap();
+        assert_eq!(after_rb.rows.len(), 3);
+        assert_eq!(after_rb.rows[0][1].as_deref(), Some("Budi"));
+        assert_eq!(after_rb.rows[1][1].as_deref(), Some("Siti"));
+
+        // 3. Open transaction -> grid::apply -> COMMIT -> persisted
+        crate::query::begin_tx(sess, &cfg.id, "main").unwrap();
+        crate::grid::apply(&GridSpec {
+            conn_id: cfg.id.clone(),
+            schema: "main".into(),
+            table: "users".into(),
+            key: vec!["id".into()],
+            changes: vec![Change {
+                op: "update".into(),
+                key: vec![Some("1".into())],
+                set: vec![("name".into(), Some("Budi Permanen".into()))],
+                orig: vec![("name".into(), Some("Budi".into()))],
+            }],
+            confirmed: true,
+            session: Some(sess.into()),
+        })
+        .unwrap();
+        crate::query::finish(sess, true).unwrap(); // COMMIT
+        crate::query::close(sess);
+
+        let after_commit = crate::designer::table_data_query(&TableDataReq {
+            conn_id: cfg.id.clone(),
+            db_name: "main".into(),
+            table: "users".into(),
+            limit: 20,
+            sort_col: "id".into(),
+            sort_dir: "ASC".into(),
+            ..Default::default()
+        })
+        .unwrap();
+        assert_eq!(after_commit.rows[0][1].as_deref(), Some("Budi Permanen"));
+
+        crate::store::TEST_CONNS.lock().unwrap_or_else(|e| e.into_inner()).retain(|x| x.id != cfg.id);
+        let _ = fs::remove_file(&path);
     }
 }

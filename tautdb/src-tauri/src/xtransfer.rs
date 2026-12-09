@@ -30,7 +30,7 @@ fn pg_running() -> &'static Mutex<Vec<(usize, ConnConfig, postgres::CancelToken)
 
 fn next_pg_token_id() -> usize {
     let m = PG_SEQ.get_or_init(|| Mutex::new(1));
-    let mut g = m.lock().unwrap();
+    let mut g = m.lock().unwrap_or_else(|e| e.into_inner());
     let id = *g;
     *g += 1;
     id
@@ -41,7 +41,7 @@ pub(crate) struct PgRunGuard(Vec<usize>);
 impl PgRunGuard {
     fn new(items: Vec<(usize, ConnConfig, postgres::CancelToken)>) -> Self {
         let ids: Vec<usize> = items.iter().map(|(id, _, _)| *id).collect();
-        pg_running().lock().unwrap().extend(items);
+        pg_running().lock().unwrap_or_else(|e| e.into_inner()).extend(items);
         PgRunGuard(ids)
     }
 }
@@ -49,7 +49,7 @@ impl PgRunGuard {
 impl Drop for PgRunGuard {
     fn drop(&mut self) {
         if !self.0.is_empty() {
-            pg_running().lock().unwrap().retain(|(id, _, _)| !self.0.contains(id));
+            pg_running().lock().unwrap_or_else(|e| e.into_inner()).retain(|(id, _, _)| !self.0.contains(id));
         }
     }
 }
@@ -57,7 +57,7 @@ impl Drop for PgRunGuard {
 /// Batalkan seluruh query PostgreSQL yang sedang berjalan dari job transfer.
 pub fn cancel_running() {
     let items: Vec<(ConnConfig, postgres::CancelToken)> =
-        pg_running().lock().unwrap().iter().map(|(_, c, t)| (c.clone(), t.clone())).collect();
+        pg_running().lock().unwrap_or_else(|e| e.into_inner()).iter().map(|(_, c, t)| (c.clone(), t.clone())).collect();
     for (c, tok) in items {
         driver::pg::cancel_query(&c, &tok);
     }
@@ -3398,7 +3398,7 @@ mod tests {
             ..Default::default()
         };
         {
-            let mut reg = TEST_CONNS.lock().unwrap();
+            let mut reg = TEST_CONNS.lock().unwrap_or_else(|e| e.into_inner());
             reg.retain(|x| x.id != sc.id && x.id != tc.id);
             reg.push(sc.clone());
             reg.push(tc.clone());
@@ -3575,7 +3575,7 @@ mod tests {
         assert!(bad_insert.rolled_back);
 
         // Bersihkan TEST_CONNS & dir
-        TEST_CONNS.lock().unwrap().retain(|x| x.id != sc.id && x.id != tc.id);
+        TEST_CONNS.lock().unwrap_or_else(|e| e.into_inner()).retain(|x| x.id != sc.id && x.id != tc.id);
         let _ = fs::remove_dir_all(&dir);
     }
 
@@ -3658,7 +3658,7 @@ mod tests {
         };
 
         {
-            let mut reg = TEST_CONNS.lock().unwrap();
+            let mut reg = TEST_CONNS.lock().unwrap_or_else(|e| e.into_inner());
             reg.retain(|x| !["it_xt_ma", "it_xt_my", "it_xt_pg", "it_xt_sq"].contains(&x.id.as_str()));
             reg.extend([ma_cfg.clone(), my_cfg.clone(), pg_cfg.clone(), sq_cfg.clone()]);
         }
@@ -3950,7 +3950,10 @@ mod tests {
 
         let _ = transfer::saved_delete(&m1.id);
         let _ = transfer::saved_delete(&m2.id);
-        TEST_CONNS.lock().unwrap().retain(|x| !["it_xt_ma", "it_xt_my", "it_xt_pg", "it_xt_sq"].contains(&x.id.as_str()));
+        TEST_CONNS
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .retain(|x| !["it_xt_ma", "it_xt_my", "it_xt_pg", "it_xt_sq"].contains(&x.id.as_str()));
         let _ = fs::remove_dir_all(&dir);
     }
 
@@ -4006,7 +4009,7 @@ mod tests {
             ..Default::default()
         };
         {
-            let mut reg = TEST_CONNS.lock().unwrap();
+            let mut reg = TEST_CONNS.lock().unwrap_or_else(|e| e.into_inner());
             reg.retain(|x| !["it_6w_ma", "it_6w_my", "it_6w_pg"].contains(&x.id.as_str()));
             reg.extend([ma_cfg.clone(), my_cfg.clone(), pg_cfg.clone()]);
         }
@@ -4243,7 +4246,7 @@ mod tests {
         let _ = my.query_drop("SET SESSION foreign_key_checks = 0");
         let _ = my.query_drop("DROP DATABASE IF EXISTS sim_my");
         let _ = pg.batch_execute("DROP TABLE IF EXISTS public.sim_pg_from_ma, public.sim_pg_from_my;");
-        TEST_CONNS.lock().unwrap().retain(|x| !["it_6w_ma", "it_6w_my", "it_6w_pg"].contains(&x.id.as_str()));
+        TEST_CONNS.lock().unwrap_or_else(|e| e.into_inner()).retain(|x| !["it_6w_ma", "it_6w_my", "it_6w_pg"].contains(&x.id.as_str()));
     }
 
     #[test]
@@ -4305,7 +4308,7 @@ mod tests {
             ..Default::default()
         };
         {
-            let mut reg = TEST_CONNS.lock().unwrap();
+            let mut reg = TEST_CONNS.lock().unwrap_or_else(|e| e.into_inner());
             reg.retain(|x| !["it_bm_ma", "it_bm_my", "it_bm_pg"].contains(&x.id.as_str()));
             reg.extend([ma_cfg.clone(), my_cfg.clone(), pg_cfg.clone()]);
         }
@@ -4537,6 +4540,6 @@ mod tests {
         let _ = ma.query_drop("DROP DATABASE IF EXISTS bench_ma_back");
         let _ = my.query_drop("DROP DATABASE IF EXISTS bench_my");
         let _ = pg.batch_execute("DROP TABLE IF EXISTS public.bench_pg_from_ma, public.bench_pg_from_my;");
-        TEST_CONNS.lock().unwrap().retain(|x| !["it_bm_ma", "it_bm_my", "it_bm_pg"].contains(&x.id.as_str()));
+        TEST_CONNS.lock().unwrap_or_else(|e| e.into_inner()).retain(|x| !["it_bm_ma", "it_bm_my", "it_bm_pg"].contains(&x.id.as_str()));
     }
 }

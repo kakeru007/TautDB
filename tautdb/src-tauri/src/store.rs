@@ -207,7 +207,14 @@ pub fn app_dir() -> PathBuf {
         _ => dirs::data_dir().unwrap_or_else(|| PathBuf::from(".")),
     };
     let dir = base.join("TautDB");
-    let _ = fs::create_dir_all(dir.join("reports"));
+    let reports_dir = dir.join("reports");
+    let _ = fs::create_dir_all(&reports_dir);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = fs::set_permissions(&dir, fs::Permissions::from_mode(0o700));
+        let _ = fs::set_permissions(&reports_dir, fs::Permissions::from_mode(0o700));
+    }
     #[cfg(not(test))]
     migrate_legacy_data_dir(&base, &dir);
     dir
@@ -229,13 +236,34 @@ pub fn new_id(prefix: &str) -> String {
     format!("{prefix}_{ns:x}{:04x}", SEQ.fetch_add(1, Ordering::Relaxed) & 0xffff)
 }
 
-/// Tulis file yang hanya bisa dibaca pemilik (0600).
+/// Tulis file yang hanya bisa dibaca pemilik (0600), secara atomik:
+/// isi ditulis ke file sementara baru (langsung 0600) di folder yang sama, di-`fsync`, lalu di-`rename`
+/// menimpa file lama. Bila aplikasi berhenti di tengah jalan, file lama tetap utuh (tidak setengah tertulis).
 pub fn write_private(path: &std::path::Path, content: &str) -> Result<(), String> {
-    fs::write(path, content).map_err(|e| e.to_string())?;
+    use std::io::Write;
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static SEQ: AtomicU64 = AtomicU64::new(0);
+    let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| "file".into());
+    let tmp = path.with_file_name(format!(".{name}.{}.{}.tmp", std::process::id(), SEQ.fetch_add(1, Ordering::Relaxed)));
+
+    let mut o = fs::OpenOptions::new();
+    // create_new: tidak pernah mengikuti/menimpa file atau symlink yang sudah ada di path sementara.
+    o.write(true).create_new(true);
     #[cfg(unix)]
     {
-        use std::os::unix::fs::PermissionsExt;
-        let _ = fs::set_permissions(path, fs::Permissions::from_mode(0o600));
+        use std::os::unix::fs::OpenOptionsExt;
+        o.mode(0o600);
+    }
+    let res = (|| -> std::io::Result<()> {
+        let mut f = o.open(&tmp)?;
+        f.write_all(content.as_bytes())?;
+        f.sync_all()?;
+        drop(f);
+        fs::rename(&tmp, path)
+    })();
+    if let Err(e) = res {
+        let _ = fs::remove_file(&tmp);
+        return Err(e.to_string());
     }
     Ok(())
 }
@@ -263,12 +291,12 @@ pub fn secret_set(account: &str, value: &str) -> Result<(), String> {
     if !memory_only() {
         keychain(account)?.set_password(value).map_err(|e| format!("Gagal menyimpan ke Keychain: {e}"))?;
     }
-    secret_cache().lock().unwrap().insert(account.to_string(), value.to_string());
+    secret_cache().lock().unwrap_or_else(|e| e.into_inner()).insert(account.to_string(), value.to_string());
     Ok(())
 }
 
 pub fn secret_delete(account: &str) -> Result<(), String> {
-    secret_cache().lock().unwrap().remove(account);
+    secret_cache().lock().unwrap_or_else(|e| e.into_inner()).remove(account);
     if !memory_only() {
         if let Ok(e) = keychain(account) {
             match e.delete_credential() {
@@ -284,7 +312,7 @@ pub fn secret_delete(account: &str) -> Result<(), String> {
 }
 
 pub fn get_password(id: &str) -> Result<String, String> {
-    if let Some(p) = secret_cache().lock().unwrap().get(id) {
+    if let Some(p) = secret_cache().lock().unwrap_or_else(|e| e.into_inner()).get(id) {
         return Ok(p.clone());
     }
     if memory_only() {
@@ -299,7 +327,7 @@ pub fn get_password(id: &str) -> Result<String, String> {
         },
         Err(e) => return Err(format!("Gagal membaca password dari Keychain: {e}")),
     };
-    secret_cache().lock().unwrap().insert(id.to_string(), p.clone());
+    secret_cache().lock().unwrap_or_else(|e| e.into_inner()).insert(id.to_string(), p.clone());
     Ok(p)
 }
 
@@ -375,7 +403,7 @@ pub fn save(mut c: ConnConfig) -> Result<ConnConfig, String> {
         if !memory_only() {
             keychain(&c.id)?.set_password(&c.pass).map_err(|e| format!("Gagal menyimpan password ke Keychain: {e}"))?;
         }
-        secret_cache().lock().unwrap().insert(c.id.clone(), c.pass.clone());
+        secret_cache().lock().unwrap_or_else(|e| e.into_inner()).insert(c.id.clone(), c.pass.clone());
     }
     if !c.ssh_pass.is_empty() {
         secret_set(&ssh_secret_key(&c.id), &c.ssh_pass)?;
@@ -397,7 +425,7 @@ pub fn delete(id: &str) -> Result<(), String> {
     let mut all = list();
     all.retain(|c| c.id != id);
     write_all(&all)?;
-    secret_cache().lock().unwrap().remove(id);
+    secret_cache().lock().unwrap_or_else(|e| e.into_inner()).remove(id);
     crate::db::invalidate_pool(id);
     crate::ssh::close_tunnel(id);
     let _ = secret_delete(&ssh_secret_key(id));
@@ -430,7 +458,7 @@ pub fn validate_tls(c: &ConnConfig) -> Result<(), String> {
 /// Ambil profil lengkap (dengan password dari Keychain) untuk membuka koneksi.
 pub fn get(id: &str) -> Result<ConnConfig, String> {
     #[cfg(test)]
-    if let Some(c) = TEST_CONNS.lock().unwrap().iter().find(|c| c.id == id) {
+    if let Some(c) = TEST_CONNS.lock().unwrap_or_else(|e| e.into_inner()).iter().find(|c| c.id == id) {
         return Ok(c.clone());
     }
     let mut c = list().into_iter().find(|c| c.id == id).ok_or_else(|| format!("Koneksi '{id}' tidak ditemukan."))?;
@@ -444,7 +472,7 @@ pub fn get(id: &str) -> Result<ConnConfig, String> {
 /// Pastikan koneksi tidak dalam mode Hanya-Baca (Read-Only) sebelum menjalankan mutasi/DDL/transfer.
 pub fn require_writable(conn_id: &str, action: &str) -> Result<(), String> {
     #[cfg(test)]
-    if let Some(c) = TEST_CONNS.lock().unwrap().iter().find(|c| c.id == conn_id) {
+    if let Some(c) = TEST_CONNS.lock().unwrap_or_else(|e| e.into_inner()).iter().find(|c| c.id == conn_id) {
         if c.read_only {
             return Err(format!("Koneksi '{}' dalam mode Hanya-Baca (Read-Only): {action} diblokir.", c.name));
         }
@@ -460,7 +488,7 @@ pub fn require_writable(conn_id: &str, action: &str) -> Result<(), String> {
 pub fn save_report<T: Serialize>(kind: &str, id: &str, report: &T) -> Option<String> {
     let path = app_dir().join("reports").join(format!("{kind}_{id}.json"));
     let s = serde_json::to_string_pretty(report).ok()?;
-    fs::write(&path, s).ok()?;
+    write_private(&path, &s).ok()?;
     Some(path.to_string_lossy().into_owned())
 }
 
@@ -495,10 +523,23 @@ pub fn list_reports() -> Vec<ReportEntry> {
 }
 
 pub fn read_report(file: &str) -> Result<serde_json::Value, String> {
-    if file.contains('/') || file.contains("..") {
+    if file.is_empty() || file.contains('/') || file.contains('\\') || file.contains(':') || file.contains("..") || file.contains('\0') {
         return Err("Nama file laporan tidak valid.".into());
     }
-    let s = fs::read_to_string(app_dir().join("reports").join(file)).map_err(|e| e.to_string())?;
+    let rel = std::path::Path::new(file);
+    let mut comps = rel.components();
+    if !matches!(comps.next(), Some(std::path::Component::Normal(_))) || comps.next().is_some() {
+        return Err("Nama file laporan tidak valid.".into());
+    }
+    if rel.extension().and_then(|e| e.to_str()) != Some("json") {
+        return Err("Nama file laporan harus berakhiran .json.".into());
+    }
+    let dir = app_dir().join("reports");
+    let target = dir.join(rel);
+    if target.parent() != Some(dir.as_path()) {
+        return Err("Nama file laporan tidak valid.".into());
+    }
+    let s = fs::read_to_string(&target).map_err(|e| e.to_string())?;
     serde_json::from_str(&s).map_err(|e| e.to_string())
 }
 
@@ -635,5 +676,55 @@ mod tests {
         assert!(bad.is_err());
 
         let _ = fs::remove_file(conn_file());
+    }
+
+    #[test]
+    fn private_permissions_and_safe_read_report() {
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let dir = app_dir();
+            let rep_dir = dir.join("reports");
+            assert_eq!(fs::metadata(&dir).unwrap().permissions().mode() & 0o777, 0o700);
+            assert_eq!(fs::metadata(&rep_dir).unwrap().permissions().mode() & 0o777, 0o700);
+        }
+        let saved_path = save_report("audit", "unit_perm_test", &serde_json::json!({"ok": true})).unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            assert_eq!(fs::metadata(&saved_path).unwrap().permissions().mode() & 0o777, 0o600);
+        }
+        let loaded = read_report("audit_unit_perm_test.json").unwrap();
+        assert_eq!(loaded["ok"], true);
+        let _ = fs::remove_file(&saved_path);
+
+        for bad in ["", "../x.json", "a/b.json", r"a\b.json", r"C:\x.json", r"C:\Windows\win.ini", "notjson.txt", "bad\0.json"] {
+            assert!(read_report(bad).is_err(), "harus ditolak: {bad:?}");
+        }
+    }
+
+    #[test]
+    fn write_private_replaces_atomically_without_leftovers() {
+        let dir = std::env::temp_dir().join(format!("ads_wp_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let p = dir.join("connections.json");
+        fs::write(&p, "lama").unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            fs::set_permissions(&p, fs::Permissions::from_mode(0o644)).unwrap();
+        }
+        write_private(&p, "baru-1").unwrap();
+        write_private(&p, "baru-2").unwrap();
+        assert_eq!(fs::read_to_string(&p).unwrap(), "baru-2");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            assert_eq!(fs::metadata(&p).unwrap().permissions().mode() & 0o777, 0o600, "file lama 0644 harus menjadi 0600");
+        }
+        let names: Vec<String> = fs::read_dir(&dir).unwrap().flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect();
+        assert_eq!(names, vec!["connections.json".to_string()], "tidak boleh ada file sementara tersisa");
+        let _ = fs::remove_dir_all(&dir);
     }
 }

@@ -616,10 +616,53 @@ fn format_pg_cell(raw: Option<&str>, max_chars: usize) -> (Option<String>, bool)
     }
 }
 
-pub fn table_data_query(c: &ConnConfig, req: &TableDataReq) -> Result<DataPage, String> {
-    let mut client = connect(c)?;
+pub fn table_edit_info(client: &mut Client, schema: &str, table: &str, col_infos: &[ColInfo]) -> Result<EditInfo, String> {
+    let relkind: Option<String> = client
+        .query_opt(
+            "SELECT c.relkind::text FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace WHERE n.nspname = $1 AND c.relname = $2",
+            &[&schema, &table],
+        )
+        .map_err(pg_err)?
+        .map(|r| r.get(0));
+    if !matches!(relkind.as_deref(), Some("r") | Some("p")) {
+        return Err(format!("Hanya baca: hasil bukan tabel dasar ({table})."));
+    }
+    let key = table_key(client, schema, table).map_err(|e| format!("Hanya baca: {e}"))?;
+    let mut key_idx = Vec::new();
+    for k in &key {
+        let pos = col_infos.iter().position(|c| c.name == *k);
+        match pos {
+            Some(p) => key_idx.push(p),
+            None => return Err(format!("Hanya baca: kolom kunci \"{k}\" tidak ditemukan di kolom tabel.")),
+        }
+    }
+    let edit_cols = col_infos
+        .iter()
+        .map(|tc| {
+            let reason = if tc.is_generated() {
+                Some("generated column (dihitung server)".to_string())
+            } else if tc.class == "bin" {
+                Some("data biner".to_string())
+            } else {
+                None
+            };
+            EditCol {
+                name: Some(tc.name.clone()),
+                editable: reason.is_none(),
+                reason,
+                nullable: tc.nullable,
+                data_type: tc.col_type.clone(),
+                auto_increment: tc.is_auto_increment(),
+                has_default: tc.default.is_some() || tc.nullable || tc.is_auto_increment(),
+            }
+        })
+        .collect();
+    Ok(EditInfo { schema: schema.to_string(), table: table.to_string(), key, key_idx, columns: edit_cols, engine: "PostgreSQL".into() })
+}
+
+pub fn table_data_on_client(client: &mut Client, c: &ConnConfig, req: &TableDataReq) -> Result<DataPage, String> {
     let limit = req.limit.clamp(1, 1000);
-    let col_infos = columns(&mut client, &req.db_name, &req.table)?;
+    let col_infos = columns(client, &req.db_name, &req.table)?;
     let (where_sql, order_sql) = build_data_clauses_for(Engine::Postgres, &col_infos, req)?;
     let cols: Vec<String> = col_infos.iter().map(|c| c.name.clone()).collect();
     let table_fq = Engine::Postgres.fq(&req.db_name, &req.table);
@@ -635,13 +678,35 @@ pub fn table_data_query(c: &ConnConfig, req: &TableDataReq) -> Result<DataPage, 
     let sql = format!("SELECT {select} FROM {table_fq}{where_sql}{order_sql} LIMIT {} OFFSET {}", limit + 1, req.offset);
     let msgs = client.simple_query(&sql).map_err(pg_err)?;
     let mut rows: Vec<Vec<Option<String>>> = Vec::new();
+    let mut locked_cells: Vec<(usize, usize)> = Vec::new();
     for m in msgs {
         if let SimpleQueryMessage::Row(r) = m {
-            rows.push((0..r.len()).map(|i| format_pg_cell(r.get(i), 2000).0).collect());
+            let ri = rows.len();
+            if ri < limit as usize {
+                let mut row_vals = Vec::with_capacity(r.len());
+                for i in 0..r.len() {
+                    let (s, ok) = format_pg_cell(r.get(i), 20000);
+                    if !ok {
+                        locked_cells.push((ri, i));
+                    }
+                    row_vals.push(s);
+                }
+                rows.push(row_vals);
+            } else {
+                rows.push(Vec::new());
+            }
         }
     }
     let has_more = rows.len() as u64 > limit;
     rows.truncate(limit as usize);
+    let (edit, edit_reason) = if c.read_only {
+        (None, Some("Hanya baca: koneksi dalam mode Hanya-Baca (Read-Only).".into()))
+    } else {
+        match table_edit_info(client, &req.db_name, &req.table, &col_infos) {
+            Ok(info) => (Some(info), None),
+            Err(why) => (None, Some(why)),
+        }
+    };
     let sort_dir = if req.sort_col.trim().is_empty() {
         String::new()
     } else if req.sort_dir.eq_ignore_ascii_case("DESC") {
@@ -658,7 +723,15 @@ pub fn table_data_query(c: &ConnConfig, req: &TableDataReq) -> Result<DataPage, 
         total_filtered,
         sort_col: req.sort_col.trim().to_string(),
         sort_dir,
+        edit,
+        edit_reason,
+        locked_cells,
     })
+}
+
+pub fn table_data_query(c: &ConnConfig, req: &TableDataReq) -> Result<DataPage, String> {
+    let mut client = connect(c)?;
+    table_data_on_client(&mut client, c, req)
 }
 
 fn pg_col_meta(client: &mut Client, stmt_sql: &str) -> Vec<ColMeta> {
@@ -931,12 +1004,22 @@ pub fn grid_apply(cfg: &ConnConfig, spec: &GridSpec) -> Result<GridResult, Strin
     if spec.changes.is_empty() {
         return Err("Tidak ada perubahan.".into());
     }
+    if let Some(sess) = spec.session.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        return crate::query::with_open_tx(sess, &spec.conn_id, |sc| match sc {
+            crate::query::SessionConn::Postgres(client) => grid_apply_on_client(client, spec, true),
+            _ => Err("Sesi transaksi terbuka tidak cocok dengan koneksi PostgreSQL.".into()),
+        });
+    }
     let mut client = connect(cfg)?;
-    let key = table_key(&mut client, &spec.schema, &spec.table)?;
+    grid_apply_on_client(&mut client, spec, false)
+}
+
+fn grid_apply_on_client(client: &mut Client, spec: &GridSpec, in_open_tx: bool) -> Result<GridResult, String> {
+    let key = table_key(client, &spec.schema, &spec.table)?;
     if key != spec.key {
         return Err("Kunci tabel berubah sejak data dimuat. Jalankan ulang query.".into());
     }
-    let cols = columns(&mut client, &spec.schema, &spec.table)?;
+    let cols = columns(client, &spec.schema, &spec.table)?;
     let col = |n: &str| cols.iter().find(|c| c.name == n).ok_or_else(|| format!("Kolom \"{n}\" tidak ada di tabel {}.", spec.table));
     let target = Engine::Postgres.fq(&spec.schema, &spec.table);
     let show = |v: &Option<String>| v.as_ref().map(|s| Engine::Postgres.quote_lit(s)).unwrap_or_else(|| "NULL".into());
@@ -1046,6 +1129,11 @@ pub fn grid_apply(cfg: &ConnConfig, spec: &GridSpec) -> Result<GridResult, Strin
 
     let mut res = GridResult { statements: stmts.iter().map(|s| s.display.clone()).collect(), ..Default::default() };
     res.warnings.push(format!("{nu} baris diubah, {ni} baris ditambah, {nd} baris dihapus di {}.{}.", spec.schema, spec.table));
+    if in_open_tx {
+        res.warnings.push(
+            "Diterapkan dalam transaksi terbuka — perubahan baru permanen setelah Commit dan bisa dibatalkan dengan Rollback.".into(),
+        );
+    }
     if nd > 0 {
         res.warnings.push(format!("{nd} baris akan DIHAPUS permanen."));
     }
@@ -1054,7 +1142,11 @@ pub fn grid_apply(cfg: &ConnConfig, spec: &GridSpec) -> Result<GridResult, Strin
         return Ok(res);
     }
 
-    client.batch_execute("BEGIN").map_err(pg_err)?;
+    if in_open_tx {
+        client.batch_execute("SAVEPOINT tautdb_grid").map_err(pg_err)?;
+    } else {
+        client.batch_execute("BEGIN").map_err(pg_err)?;
+    }
     for (i, s) in stmts.iter().enumerate() {
         let refs: Vec<&(dyn ToSql + Sync)> = s.params.iter().map(|p| p as &(dyn ToSql + Sync)).collect();
         let fail = match client.execute(&s.sql, &refs) {
@@ -1065,12 +1157,20 @@ pub fn grid_apply(cfg: &ConnConfig, spec: &GridSpec) -> Result<GridResult, Strin
             Ok(_) => None,
         };
         if let Some(msg) = fail {
+            if in_open_tx {
+                let _ = client.batch_execute("ROLLBACK TO SAVEPOINT tautdb_grid; RELEASE SAVEPOINT tautdb_grid");
+                return Err(format!("{msg}\n\nBatch perubahan ini dibatalkan (SAVEPOINT ROLLBACK); transaksi Anda tetap terbuka."));
+            }
             let _ = client.batch_execute("ROLLBACK");
             return Err(format!("{msg}\n\nSemua perubahan dibatalkan (ROLLBACK) — data tetap seperti semula. Jalankan ulang query untuk memuat data terbaru."));
         }
         res.applied += 1;
     }
-    client.batch_execute("COMMIT").map_err(pg_err)?;
+    if in_open_tx {
+        client.batch_execute("RELEASE SAVEPOINT tautdb_grid").map_err(pg_err)?;
+    } else {
+        client.batch_execute("COMMIT").map_err(pg_err)?;
+    }
     Ok(res)
 }
 
@@ -1375,7 +1475,7 @@ mod tests {
             ..Default::default()
         };
         {
-            let mut reg = crate::store::TEST_CONNS.lock().unwrap();
+            let mut reg = crate::store::TEST_CONNS.lock().unwrap_or_else(|e| e.into_inner());
             reg.retain(|c| c.id != cfg.id);
             reg.push(cfg.clone());
         }
@@ -1537,6 +1637,7 @@ mod tests {
                 orig: vec![("name".into(), Some("Alpha".into()))],
             }],
             confirmed: false,
+            ..Default::default()
         })
         .unwrap();
         assert!(preview.needs_confirm);
@@ -1572,6 +1673,7 @@ mod tests {
                 crate::grid::Change { op: "delete".into(), key: vec![Some("2".into())], set: vec![], orig: vec![] },
             ],
             confirmed: true,
+            ..Default::default()
         })
         .unwrap();
         assert_eq!(applied.applied, 3);
@@ -1588,6 +1690,7 @@ mod tests {
                 orig: vec![("name".into(), Some("Alpha".into()))],
             }],
             confirmed: true,
+            ..Default::default()
         });
         assert!(stale.is_err());
 

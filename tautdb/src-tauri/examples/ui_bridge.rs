@@ -39,6 +39,8 @@ window.__TAURI__ = {
 struct HttpRequest {
     method: String,
     target: String,
+    host: Option<String>,
+    origin: Option<String>,
     body: Vec<u8>,
 }
 
@@ -86,14 +88,22 @@ fn read_http_request(stream: &mut TcpStream) -> Result<HttpRequest, ParseError> 
     }
 
     let mut content_len: usize = 0;
+    let mut host: Option<String> = None;
+    let mut origin: Option<String> = None;
     for hline in lines {
         let hline = hline.trim_end_matches('\r');
         if let Some((name, val)) = hline.split_once(':') {
-            if name.trim().eq_ignore_ascii_case("content-length") {
-                content_len = val.trim().parse::<usize>().map_err(|_| ParseError::BadRequest("Content-Length tidak valid"))?;
+            let name = name.trim();
+            let val = val.trim();
+            if name.eq_ignore_ascii_case("content-length") {
+                content_len = val.parse::<usize>().map_err(|_| ParseError::BadRequest("Content-Length tidak valid"))?;
                 if content_len > MAX_BODY_BYTES {
                     return Err(ParseError::PayloadTooLarge);
                 }
+            } else if name.eq_ignore_ascii_case("host") {
+                host = Some(val.to_string());
+            } else if name.eq_ignore_ascii_case("origin") {
+                origin = Some(val.to_string());
             }
         }
     }
@@ -102,7 +112,7 @@ fn read_http_request(stream: &mut TcpStream) -> Result<HttpRequest, ParseError> 
     if content_len > 0 {
         reader.read_exact(&mut body).map_err(|_| ParseError::BadRequest("Body HTTP terputus"))?;
     }
-    Ok(HttpRequest { method, target, body })
+    Ok(HttpRequest { method, target, host, origin, body })
 }
 
 fn send_response(stream: &mut TcpStream, status: &str, content_type: &str, body: &[u8], head_only: bool) {
@@ -129,7 +139,21 @@ fn has_unsafe_path_tokens(raw_path: &str) -> bool {
         || lower.contains("%00")
 }
 
-fn handle_client(mut stream: TcpStream, ui_canon: &Path, events: &Arc<Mutex<Vec<serde_json::Value>>>) {
+fn is_allowed_loopback_headers(req: &HttpRequest, port: u16) -> bool {
+    let h_ok = match req.host.as_deref() {
+        Some(h) => h.eq_ignore_ascii_case(&format!("127.0.0.1:{port}")) || h.eq_ignore_ascii_case(&format!("localhost:{port}")),
+        None => true,
+    };
+    let o_ok = match req.origin.as_deref() {
+        Some(o) => {
+            o.eq_ignore_ascii_case(&format!("http://127.0.0.1:{port}")) || o.eq_ignore_ascii_case(&format!("http://localhost:{port}"))
+        }
+        None => true,
+    };
+    h_ok && o_ok
+}
+
+fn handle_client(mut stream: TcpStream, ui_canon: &Path, events: &Arc<Mutex<Vec<serde_json::Value>>>, port: u16) {
     let _ = stream.set_read_timeout(Some(IO_TIMEOUT));
     let _ = stream.set_write_timeout(Some(IO_TIMEOUT));
 
@@ -148,6 +172,10 @@ fn handle_client(mut stream: TcpStream, ui_canon: &Path, events: &Arc<Mutex<Vec<
             return;
         }
     };
+    if !is_allowed_loopback_headers(&req, port) {
+        send_response(&mut stream, "403 Forbidden", "text/plain; charset=utf-8", b"Host/Origin tidak diizinkan", false);
+        return;
+    }
 
     let raw_url = req.target.split('?').next().unwrap_or("/");
     if has_unsafe_path_tokens(raw_url) {
@@ -239,6 +267,6 @@ fn main() {
         let Ok(stream) = incoming else { continue };
         let events = events.clone();
         let ui_canon = ui_canon.clone();
-        std::thread::spawn(move || handle_client(stream, &ui_canon, &events));
+        std::thread::spawn(move || handle_client(stream, &ui_canon, &events, port));
     }
 }
