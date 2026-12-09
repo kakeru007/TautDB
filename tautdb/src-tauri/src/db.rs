@@ -139,7 +139,7 @@ fn pools() -> &'static Mutex<HashMap<String, (String, Pool)>> {
 }
 
 pub fn invalidate_pool(id: &str) {
-    pools().lock().unwrap().remove(id);
+    pools().lock().unwrap_or_else(|e| e.into_inner()).remove(id);
     crate::ssh::close_tunnel(id);
 }
 
@@ -148,7 +148,7 @@ pub fn pooled(c: &ConnConfig) -> Result<PooledConn, String> {
     let fp = format!("{}|{}|{}|{}|{}|{}|{}", eff.host, eff.port, c.user, c.pass, c.tls_effective(), c.tls_ca, c.ssh_enabled);
     let key = if c.id.is_empty() { fp.clone() } else { c.id.clone() };
     let pool = {
-        let mut map = pools().lock().unwrap();
+        let mut map = pools().lock().unwrap_or_else(|e| e.into_inner());
         match map.get(&key) {
             Some((f, p)) if *f == fp => p.clone(),
             _ => {
@@ -173,20 +173,20 @@ fn running() -> &'static Mutex<Vec<(ConnConfig, u32)>> {
 }
 
 pub fn register_running(c: &ConnConfig, id: u32) {
-    running().lock().unwrap().push((c.clone(), id));
+    running().lock().unwrap_or_else(|e| e.into_inner()).push((c.clone(), id));
 }
 
 pub fn unregister_running(id: u32) {
-    running().lock().unwrap().retain(|(_, x)| *x != id);
+    running().lock().unwrap_or_else(|e| e.into_inner()).retain(|(_, x)| *x != id);
 }
 
 pub fn clear_running() {
-    running().lock().unwrap().clear();
+    running().lock().unwrap_or_else(|e| e.into_inner()).clear();
 }
 
 /// Hentikan semua query yang terdaftar (koneksi tetap hidup sehingga ROLLBACK masih bisa dijalankan).
 pub fn kill_running() {
-    let list = running().lock().unwrap().clone();
+    let list = running().lock().unwrap_or_else(|e| e.into_inner()).clone();
     for (c, id) in list {
         if let Ok(mut k) = connect(&c, None) {
             let _ = k.query_drop(format!("KILL QUERY {id}"));

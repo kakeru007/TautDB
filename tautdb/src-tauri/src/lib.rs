@@ -293,6 +293,7 @@ pub fn dispatch(cmd: &str, a: &JsonValue, emit: &dyn Fn(transfer::Progress)) -> 
             filter_col: arg::<Option<String>>(a, "filterCol")?.unwrap_or_default(),
             filter_op: arg::<Option<String>>(a, "filterOp")?.unwrap_or_default(),
             filter_val: arg::<Option<String>>(a, "filterVal")?.unwrap_or_default(),
+            tx_session: arg::<Option<String>>(a, "txSession")?,
         })),
         "find_in_db" => ok(find::search(&arg(a, "req")?, emit)),
         "export_table_tabular" => ok(api::export_table_tabular(arg(a, "spec")?, emit)),
@@ -321,6 +322,11 @@ pub fn dispatch(cmd: &str, a: &JsonValue, emit: &dyn Fn(transfer::Progress)) -> 
             ok(grid::apply(&spec))
         }
         "query_run" => ok(query::run_logged(&arg(a, "spec")?)),
+        "tx_begin" => ok(query::begin_tx(
+            &arg::<String>(a, "session")?,
+            &arg::<String>(a, "connId")?,
+            &arg::<Option<String>>(a, "dbName")?.unwrap_or_default(),
+        )),
         "query_finish" => ok(query::finish(&arg::<String>(a, "session")?, arg(a, "commit")?)),
         "query_cancel" => {
             query::cancel(&arg::<String>(a, "session")?);

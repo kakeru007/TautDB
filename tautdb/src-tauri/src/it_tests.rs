@@ -32,7 +32,7 @@ fn setup() -> (mysql::Conn, mysql::Conn) {
     let s = cfg("src", "ADS_SRC");
     let t = cfg("tgt", "ADS_TGT");
     {
-        let mut reg = TEST_CONNS.lock().unwrap();
+        let mut reg = TEST_CONNS.lock().unwrap_or_else(|e| e.into_inner());
         reg.clear();
         reg.push(s.clone());
         reg.push(t.clone());
@@ -818,6 +818,7 @@ fn grid_flow(conn: &str, label: &str) {
         key: vec!["id".into()],
         changes,
         confirmed,
+        ..Default::default()
     };
     let upd = |id: &str, col: &str, new: Option<&str>, old: Option<&str>| grid::Change {
         op: "update".into(),
@@ -883,6 +884,105 @@ fn grid_flow(conn: &str, label: &str) {
     eprintln!("[{label}] grid OK");
 }
 
+/// Tab Data DB Designer: pemotongan nilai besar di server, transaksi manual (Commit/Rollback),
+/// dan edit grid Query Editor di dalam transaksi terbuka (sesi tanpa CLIENT_FOUND_ROWS).
+fn data_tab_flow(conn: &str, label: &str) {
+    use crate::designer::{self, TableDataReq};
+    let c = crate::store::get(conn).unwrap();
+    let mut m = db::connect(&c, None).unwrap();
+    for q in [
+        "DROP DATABASE IF EXISTS dtest",
+        "CREATE DATABASE dtest",
+        "CREATE TABLE dtest.t (id INT PRIMARY KEY AUTO_INCREMENT, nama VARCHAR(20) NOT NULL, harga DECIMAL(10,2) NULL, isi LONGTEXT NULL, foto BLOB NULL) ENGINE=InnoDB",
+        "INSERT INTO dtest.t (nama, harga, isi, foto) VALUES ('Besar', 1500.50, REPEAT('x', 30000), REPEAT('a', 100)), ('Kecil', 200, 'pendek', NULL)",
+    ] {
+        m.query_drop(q).unwrap();
+    }
+    let req = |tx: Option<&str>| TableDataReq {
+        conn_id: conn.into(),
+        db_name: "dtest".into(),
+        table: "t".into(),
+        limit: 50,
+        sort_col: "id".into(),
+        sort_dir: "ASC".into(),
+        tx_session: tx.map(Into::into),
+        ..Default::default()
+    };
+
+    // 1. Nilai besar dipotong di server dan dikunci; nilai kecil utuh dan bisa diedit.
+    let page = designer::table_data_query(&req(None)).unwrap();
+    let edit = page.edit.clone().unwrap_or_else(|| panic!("[{label}] tab Data harus bisa diedit: {:?}", page.edit_reason));
+    assert_eq!(edit.key, vec!["id".to_string()]);
+    assert!(!edit.columns[4].editable, "[{label}] kolom BLOB harus terkunci");
+    assert!(page.rows[0][3].as_deref().unwrap().ends_with("(lebih dari 20000 karakter)"), "[{label}]");
+    assert!(page.locked_cells.contains(&(0, 3)), "[{label}] teks terpotong harus terkunci");
+    assert!(!page.locked_cells.contains(&(1, 3)), "[{label}] teks pendek harus bisa diedit");
+    assert_eq!(page.rows[1][3].as_deref(), Some("pendek"));
+
+    let change = |id: &str, col: &str, new: &str, old: &str| grid::Change {
+        op: "update".into(),
+        key: vec![Some(id.into())],
+        set: vec![(col.into(), Some(new.into()))],
+        orig: vec![(col.into(), Some(old.into()))],
+    };
+    let spec = |changes: Vec<grid::Change>, session: &str| grid::GridSpec {
+        conn_id: conn.into(),
+        schema: "dtest".into(),
+        table: "t".into(),
+        key: vec!["id".into()],
+        changes,
+        confirmed: true,
+        session: Some(session.into()),
+    };
+    let nama2 = |m: &mut mysql::Conn| -> String { m.query_first("SELECT nama FROM dtest.t WHERE id=2").unwrap().unwrap() };
+
+    // 2. Transaksi tab Data: perubahan terlihat di sesi transaksi saja, lalu ROLLBACK.
+    let sess = format!("dtx_{conn}");
+    query::begin_tx(&sess, conn, "dtest").unwrap();
+    let r = grid::apply(&spec(vec![change("2", "nama", "Sementara", "Kecil")], &sess)).unwrap();
+    assert_eq!(r.applied, 1);
+    let in_tx = designer::table_data_query(&req(Some(&sess))).unwrap();
+    assert_eq!(in_tx.rows[1][1].as_deref(), Some("Sementara"), "[{label}] sesi transaksi melihat perubahannya");
+    assert_eq!(nama2(&mut m), "Kecil", "[{label}] sesi lain belum melihat perubahan");
+    // Batch gagal di dalam transaksi: hanya batch itu yang batal (SAVEPOINT), transaksi tetap hidup.
+    let e = grid::apply(&spec(vec![change("2", "nama", "Lagi", "BUKAN-NILAI-LAMA")], &sess)).unwrap_err();
+    assert!(e.contains("SAVEPOINT"), "[{label}] {e}");
+    let still = designer::table_data_query(&req(Some(&sess))).unwrap();
+    assert_eq!(still.rows[1][1].as_deref(), Some("Sementara"), "[{label}] perubahan sebelumnya tetap ada di transaksi");
+    query::finish(&sess, false).unwrap();
+    assert_eq!(nama2(&mut m), "Kecil", "[{label}] ROLLBACK harus membatalkan");
+
+    // 3. Transaksi tab Data: COMMIT menyimpan permanen.
+    query::begin_tx(&sess, conn, "dtest").unwrap();
+    grid::apply(&spec(vec![change("2", "nama", "Permanen", "Kecil")], &sess)).unwrap();
+    query::finish(&sess, true).unwrap();
+    query::close(&sess);
+    assert_eq!(nama2(&mut m), "Permanen", "[{label}] COMMIT harus tersimpan");
+
+    // 4. Query Editor mode Transaksi: nilai baru yang sama secara numerik (1500.50 → 1500.5) tidak boleh
+    //    dianggap "baris tidak ditemukan" walau sesi editor tidak memakai CLIENT_FOUND_ROWS.
+    let qs = format!("qtx_{conn}");
+    query::run(&query::RunSpec {
+        session: qs.clone(),
+        conn_id: conn.into(),
+        db: "dtest".into(),
+        sql: "SELECT id, harga FROM t".into(),
+        mode: "tx".into(),
+        max_rows: 10,
+        offset: 0,
+        confirmed: false,
+        stop_on_error: None,
+    })
+    .unwrap();
+    assert!(query::status(&qs), "[{label}] sesi editor harus dalam transaksi");
+    let r = grid::apply(&spec(vec![change("1", "harga", "1500.5", "1500.50")], &qs))
+        .unwrap_or_else(|e| panic!("[{label}] update bernilai sama di transaksi editor gagal: {e}"));
+    assert_eq!(r.applied, 1);
+    query::finish(&qs, false).unwrap();
+    query::close(&qs);
+    eprintln!("[{label}] tab Data OK");
+}
+
 #[test]
 fn it_grid_edit_both_versions() {
     if !enabled() {
@@ -891,6 +991,8 @@ fn it_grid_edit_both_versions() {
     let _ = setup();
     grid_flow("src", "MariaDB 10.1");
     grid_flow("tgt", "MariaDB 11.4");
+    data_tab_flow("src", "MariaDB 10.1");
+    data_tab_flow("tgt", "MariaDB 11.4");
 }
 
 // ============================================================================
@@ -2074,7 +2176,7 @@ fn it_mysql8_flow() {
         ..Default::default()
     };
     {
-        let mut reg = TEST_CONNS.lock().unwrap();
+        let mut reg = TEST_CONNS.lock().unwrap_or_else(|e| e.into_inner());
         reg.retain(|c| c.id != cfg.id);
         reg.push(cfg.clone());
     }
@@ -2171,6 +2273,7 @@ fn it_mysql8_flow() {
             orig: vec![("nama".into(), Some("Kopi".into()))],
         }],
         confirmed: true,
+        ..Default::default()
     })
     .unwrap();
     assert_eq!(ga.applied, 1);

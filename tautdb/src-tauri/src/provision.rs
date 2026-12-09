@@ -749,7 +749,7 @@ fn runtime_bin(rt: RuntimeKind) -> String {
                 return (*p).to_string();
             }
         }
-        return lookup_name;
+        lookup_name
     }
     #[cfg(not(windows))]
     {
@@ -1200,7 +1200,11 @@ mod tests {
         assert!(validate_bind_path("/", true).is_err());
         assert!(validate_bind_path("/etc", true).is_err());
         assert!(validate_bind_path("/System/Library", true).is_err());
+        // Path gaya Unix hanya absolut di host non-Windows; di Windows absolut butuh huruf drive.
+        #[cfg(not(windows))]
         assert_eq!(validate_bind_path("/Volumes/Data/db/", true).unwrap(), "/Volumes/Data/db");
+        #[cfg(windows)]
+        assert!(validate_bind_path("/Volumes/Data/db/", true).is_err());
         assert_eq!(validate_bind_path(r"C:\data\mariadb", true).unwrap(), r"C:\data\mariadb");
         assert_eq!(validate_bind_path("D:/tautdb/pg/", true).unwrap(), "D:/tautdb/pg");
         assert!(validate_bind_path(r"C:\data:ro", true).is_err());

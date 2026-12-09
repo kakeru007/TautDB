@@ -1033,6 +1033,8 @@ pub struct TableDataReq {
     pub filter_op: String,
     #[serde(default)]
     pub filter_val: String,
+    #[serde(default)]
+    pub tx_session: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -1045,6 +1047,12 @@ pub struct DataPage {
     pub total_filtered: Option<u64>,
     pub sort_col: String,
     pub sort_dir: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub edit: Option<crate::grid::EditInfo>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub edit_reason: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub locked_cells: Vec<(usize, usize)>,
 }
 
 fn is_text_searchable(c: &db::ColInfo) -> bool {
@@ -1152,17 +1160,50 @@ pub fn build_data_clauses(cols: &[db::ColInfo], req: &TableDataReq) -> Result<(S
     build_data_clauses_for(crate::driver::Engine::MariaDb, cols, req)
 }
 
-/// Pratinjau isi tabel dengan sortir & filter opsional (hanya baca).
-pub fn table_data_query(req: &TableDataReq) -> Result<DataPage, String> {
-    let c = store::get(&req.conn_id)?;
-    if !c.is_mysql_family() {
-        return crate::driver::table_data_query(&c, req);
+/// Batas karakter sel di tab Data. Kolom teks/JSON/biner dipotong DI SERVER ke `DATA_CELL_MAX + 1`
+/// supaya LONGTEXT/LONGBLOB besar tidak ikut terunduh; nilai yang melewati batas ditandai terkunci
+/// (tidak bisa diedit) karena isinya tidak lengkap.
+pub(crate) const DATA_CELL_MAX: usize = 20000;
+
+/// Ekspresi SELECT untuk satu kolom tab Data (MySQL/MariaDB).
+fn mysql_data_select_expr(c: &db::ColInfo) -> String {
+    if matches!(c.class.as_str(), "str" | "json" | "bin") {
+        format!("LEFT({0}, {1}) AS {0}", q(&c.name), DATA_CELL_MAX + 1)
+    } else {
+        q(&c.name)
     }
-    let mut conn = db::pooled(&c)?;
+}
+
+/// Ubah nilai sel menjadi teks tampilan. `false` = sel tidak lengkap/biner sehingga tidak boleh diedit.
+fn mysql_data_cell(v: &mysql::Value, is_bin: bool) -> (Option<String>, bool) {
+    match v {
+        mysql::Value::NULL => (None, true),
+        mysql::Value::Bytes(b) => match std::str::from_utf8(b) {
+            Ok(s) if !is_bin && s.chars().count() > DATA_CELL_MAX => {
+                (Some(format!("{}… (lebih dari {DATA_CELL_MAX} karakter)", s.chars().take(DATA_CELL_MAX).collect::<String>())), false)
+            }
+            Ok(s) if !is_bin => (Some(s.to_string()), true),
+            _ => {
+                let hex: String = b.iter().take(64).map(|x| format!("{x:02X}")).collect();
+                let more = if b.len() > DATA_CELL_MAX {
+                    format!("… (lebih dari {DATA_CELL_MAX} byte)")
+                } else if b.len() > 64 {
+                    format!("… ({} byte)", b.len())
+                } else {
+                    String::new()
+                };
+                (Some(format!("0x{hex}{more}")), false)
+            }
+        },
+        other => (db::vs(other), true),
+    }
+}
+
+pub(crate) fn table_data_mysql(conn: &mut impl Queryable, c: &store::ConnConfig, req: &TableDataReq) -> Result<DataPage, String> {
     let limit = req.limit.clamp(1, 1000);
-    let col_infos = db::columns(&mut conn, &req.db_name, &req.table)?;
+    let col_infos = db::columns(conn, &req.db_name, &req.table)?;
     let (where_sql, order_sql) = build_data_clauses(&col_infos, req)?;
-    let cols: Vec<String> = col_infos.into_iter().map(|c| c.name).collect();
+    let cols: Vec<String> = col_infos.iter().map(|c| c.name.clone()).collect();
     let table_fq = fq(&req.db_name, &req.table);
 
     let total_filtered = if where_sql.is_empty() {
@@ -1170,11 +1211,35 @@ pub fn table_data_query(req: &TableDataReq) -> Result<DataPage, String> {
     } else {
         conn.query_first(format!("SELECT COUNT(*) FROM {table_fq}{where_sql}")).map_err(db::err)?
     };
-    let select =
-        cols.iter().map(|c| format!("IF(LENGTH({0}) > 2000, CONCAT(LEFT({0}, 2000), '…'), {0})", q(c))).collect::<Vec<_>>().join(", ");
+    let select = col_infos.iter().map(mysql_data_select_expr).collect::<Vec<_>>().join(", ");
     let sql = format!("SELECT {select} FROM {table_fq}{where_sql}{order_sql} LIMIT {} OFFSET {}", limit + 1, req.offset);
-    let rows: Vec<Row> = conn.query(sql).map_err(db::err)?;
-    let has_more = rows.len() as u64 > limit;
+    let raw_rows: Vec<Row> = conn.query(sql).map_err(db::err)?;
+    let has_more = raw_rows.len() as u64 > limit;
+    let mut rows = Vec::with_capacity(limit as usize);
+    let mut locked_cells = Vec::new();
+    for (ri, r) in raw_rows.iter().take(limit as usize).enumerate() {
+        let mut row_vals = Vec::with_capacity(r.len());
+        for ci in 0..r.len() {
+            let is_bin = col_infos.get(ci).is_some_and(|c| c.class == "bin");
+            let (s, ok) = match r.as_ref(ci) {
+                Some(v) => mysql_data_cell(v, is_bin),
+                None => (None, true),
+            };
+            if !ok {
+                locked_cells.push((ri, ci));
+            }
+            row_vals.push(s);
+        }
+        rows.push(row_vals);
+    }
+    let (edit, edit_reason) = if c.read_only {
+        (None, Some("Hanya baca: koneksi dalam mode Hanya-Baca (Read-Only).".into()))
+    } else {
+        match crate::grid::table_edit_info(conn, &req.db_name, &req.table, &col_infos) {
+            Ok(info) => (Some(info), None),
+            Err(why) => (None, Some(why)),
+        }
+    };
     let sort_dir = if req.sort_col.trim().is_empty() {
         String::new()
     } else if req.sort_dir.eq_ignore_ascii_case("DESC") {
@@ -1184,14 +1249,34 @@ pub fn table_data_query(req: &TableDataReq) -> Result<DataPage, String> {
     };
     Ok(DataPage {
         columns: cols,
-        rows: rows.iter().take(limit as usize).map(row_strings).collect(),
+        rows,
         offset: req.offset,
         limit,
         has_more,
         total_filtered,
         sort_col: req.sort_col.trim().to_string(),
         sort_dir,
+        edit,
+        edit_reason,
+        locked_cells,
     })
+}
+
+/// Pratinjau isi tabel dengan sortir & filter opsional (beserta metadata edit bila tersedia).
+pub fn table_data_query(req: &TableDataReq) -> Result<DataPage, String> {
+    let c = store::get(&req.conn_id)?;
+    if let Some(sess) = req.tx_session.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        return crate::query::with_open_tx(sess, &req.conn_id, |sc| match sc {
+            crate::query::SessionConn::MySql(conn) => table_data_mysql(conn, &c, req),
+            crate::query::SessionConn::Postgres(client) => crate::driver::pg::table_data_on_client(client, &c, req),
+            crate::query::SessionConn::Sqlite(conn) => crate::driver::sqlite::table_data_on_conn(conn, &c, req),
+        });
+    }
+    if !c.is_mysql_family() {
+        return crate::driver::table_data_query(&c, req);
+    }
+    let mut conn = db::pooled(&c)?;
+    table_data_mysql(&mut conn, &c, req)
 }
 
 /// Pratinjau isi tabel (wrapper kompatibel).
@@ -1209,6 +1294,52 @@ pub fn table_data(conn_id: &str, db_name: &str, table: &str, offset: u64, limit:
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn info(name: &str, class: &str) -> db::ColInfo {
+        db::ColInfo {
+            name: name.into(),
+            col_type: String::new(),
+            data_type: String::new(),
+            nullable: true,
+            key: String::new(),
+            default: None,
+            extra: String::new(),
+            max_len: None,
+            class: class.into(),
+        }
+    }
+
+    #[test]
+    fn data_tab_truncates_large_columns_on_server() {
+        assert_eq!(mysql_data_select_expr(&info("isi", "str")), "LEFT(`isi`, 20001) AS `isi`");
+        assert_eq!(mysql_data_select_expr(&info("doc", "json")), "LEFT(`doc`, 20001) AS `doc`");
+        assert_eq!(mysql_data_select_expr(&info("foto", "bin")), "LEFT(`foto`, 20001) AS `foto`");
+        assert_eq!(mysql_data_select_expr(&info("id", "num")), "`id`");
+        assert_eq!(mysql_data_select_expr(&info("tgl", "date")), "`tgl`");
+    }
+
+    #[test]
+    fn data_tab_cells_lock_incomplete_values() {
+        let full = "a".repeat(DATA_CELL_MAX);
+        let (s, ok) = mysql_data_cell(&mysql::Value::Bytes(full.clone().into_bytes()), false);
+        assert!(ok);
+        assert_eq!(s.as_deref(), Some(full.as_str()));
+
+        let cut = "é".repeat(DATA_CELL_MAX + 1);
+        let (s, ok) = mysql_data_cell(&mysql::Value::Bytes(cut.into_bytes()), false);
+        assert!(!ok, "nilai terpotong tidak boleh bisa diedit");
+        assert!(s.unwrap().ends_with("(lebih dari 20000 karakter)"));
+
+        let (s, ok) = mysql_data_cell(&mysql::Value::Bytes(b"teks biasa".to_vec()), true);
+        assert!(!ok, "kolom biner selalu terkunci walau isinya UTF-8");
+        assert_eq!(s.as_deref(), Some("0x74656B73206269617361"));
+
+        let (s, ok) = mysql_data_cell(&mysql::Value::Bytes(vec![0xff; DATA_CELL_MAX + 1]), true);
+        assert!(!ok);
+        assert!(s.unwrap().ends_with("(lebih dari 20000 byte)"));
+
+        assert_eq!(mysql_data_cell(&mysql::Value::NULL, false), (None, true));
+    }
 
     fn col(name: &str, t: &str, len: &str) -> ColumnDef {
         ColumnDef {
