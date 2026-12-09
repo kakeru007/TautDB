@@ -99,6 +99,9 @@ window.HELP_EN_HTML = `
   <li>Transfers data per table in a single transaction sized to target <code>max_allowed_packet</code>, followed by per-column &amp; per-row CRC32 checksum verification.</li>
   <li>Creates views (in dependency order), routines, triggers, and disabled events last so triggers never mutate migrated data.</li>
 </ol>
+<h3>PostgreSQL → PostgreSQL</h3>
+<p>When both sides are PostgreSQL (e.g. 13 → 17), Clone copies one <b>schema</b>: tables (columns, identity, defaults, comments, primary key), data with checksum verification, then unique/check/exclusion constraints and secondary indexes exactly as on the source (GIN, partial and expression indexes included). <b>Foreign keys</b> are added after all data is loaded (<code>DEFERRABLE</code> preserved), so table order does not matter. <i>serial</i> columns become <i>identity</i>, <code>GENERATED ALWAYS</code> identity becomes <code>BY DEFAULT</code> so rows can be copied (noted in the report), and sequences are advanced to <code>max(column)+1</code>. <b>Copy views</b> creates views &amp; materialized views in dependency order.</p>
+<div class="callout warn">⚠ <b>Not copied</b> (reported as warnings): functions/procedures, triggers, enum/domain types, standalone sequences, partitioned tables, owners &amp; GRANTs. Use <code>pg_dump --schema-only</code> for those. Tables using an enum type fail to create unless the type exists on the target. Cross-engine Clone is not available — use Transfer.</div>
 </section>
 
 <section data-help="merge">

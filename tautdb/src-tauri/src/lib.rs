@@ -4,6 +4,7 @@
 
 pub mod audit;
 pub mod clone;
+pub mod clone_pg;
 pub mod db;
 pub mod designer;
 pub mod designer_pg;
@@ -13,6 +14,8 @@ pub mod dump;
 pub mod erd;
 pub mod find;
 pub mod grid;
+#[cfg(test)]
+mod it_pg_clone_tests;
 #[cfg(test)]
 mod it_pg_seq_tests;
 #[cfg(test)]
