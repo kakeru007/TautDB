@@ -3078,6 +3078,9 @@ pub fn run(
         rep.verdict = "DIBATALKAN".into();
         return fail_tx(&mut tgt_b.conn, rep, "Dibatalkan oleh pengguna.".into());
     }
+    // PostgreSQL: baris disalin dengan id eksplisit, jadi sequence identity/serial harus dimajukan
+    // (di dalam transaksi yang sama bila atomik) agar INSERT berikutnya di aplikasi tidak bentrok.
+    sync_pg_sequences(&mut tgt_b.conn, spec, rep);
     if spec.atomic {
         tgt_b.conn.commit_write_tx()?;
     }
@@ -3086,6 +3089,36 @@ pub fn run(
     verify_x(spec, &prep, &src_checksums, &src_row_cs, kept_rows, &mut tgt_b.conn, rep)?;
     emit("selesai", rep.rows_read, kept_rows, rep.verdict.clone());
     Ok(())
+}
+
+/// Majukan sequence identity/serial tabel tujuan PostgreSQL. Gagal = peringatan (data tetap benar), bukan error transfer.
+fn sync_pg_sequences(conn: &mut EngineConn, spec: &TransferSpec, rep: &mut Report) {
+    let EngineConn::Pg(p) = conn else { return };
+    let mk = |level: &str, col: &str, message: String| transfer::Issue {
+        level: level.into(),
+        category: "sequence".into(),
+        object: format!("{}.{}", spec.tgt_table, col),
+        message,
+        target: col.into(),
+        rows: 0,
+        fixes: Vec::new(),
+    };
+    let in_tx = p.in_tx;
+    match driver::pg::sync_identity_sequences(&mut p.client, &spec.tgt_db, &spec.tgt_table, in_tx) {
+        Ok(done) => {
+            for (col, next) in done {
+                rep.issues.push(mk("info", &col, format!("Sequence kolom {col} dimajukan: id berikutnya {next}.")));
+            }
+        }
+        Err(e) => rep.issues.push(mk(
+            "warn",
+            "",
+            format!(
+                "Sequence identity/serial tidak bisa disesuaikan otomatis ({e}). INSERT tanpa id berikutnya bisa gagal duplicate key — \
+                 jalankan setval() manual ke max(kolom)+1."
+            ),
+        )),
+    }
 }
 
 /// Normalisasi nilai sumber untuk checksum, termasuk reverse key bagi kolom lookup tujuan.

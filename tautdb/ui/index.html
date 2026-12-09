@@ -1488,6 +1488,7 @@
 <p>Buka dari <b>Migrasi</b> → <b>Transfer Kustom</b> (<kbd>⌘7</kbd>). Mendukung transfer satu tabel ke tabel lain pada server yang sama, beda server, maupun <b>beda jenis database</b> (MariaDB, MySQL, PostgreSQL, SQLite) dengan verifikasi checksum CRC32 per kolom dan per baris.</p>
 <ol>
   <li>Pilih tabel <b>asal</b> dan tabel <b>tujuan</b> (bisa beda server atau beda engine; untuk PostgreSQL, daftar pemilih menampilkan <i>Schema</i>). Kolom yang namanya sama otomatis dipetakan.</li>
+  <li><b>Tujuan PostgreSQL:</b> setelah data tertulis, sequence kolom <i>identity/serial</i> otomatis dimajukan ke <code>max(kolom)+1</code> (dalam transaksi yang sama bila atomik) agar INSERT berikutnya tanpa id tidak bentrok. Hasilnya muncul sebagai catatan di laporan; sequence tidak pernah dimundurkan.</li>
   <li>Untuk tiap kolom tujuan, pilih <b>Diisi dengan</b>:
     <ul>
       <li><b>1 kolom</b>: salin dari satu kolom asal.</li>

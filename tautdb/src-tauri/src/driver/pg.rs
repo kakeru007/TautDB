@@ -451,6 +451,49 @@ pub(crate) fn count_rows(client: &mut Client, schema: &str, table: &str) -> Resu
     Ok(n.max(0) as u64)
 }
 
+/// Majukan sequence identity/serial tabel ke `max(kolom) + 1` setelah baris disalin dengan id eksplisit.
+/// Tanpa ini, INSERT berikutnya tanpa id memakai nilai awal sequence dan gagal `duplicate key`.
+/// Sequence tidak pernah dimundurkan. Di dalam transaksi, kegagalan tidak membatalkan transaksi (SAVEPOINT).
+/// Mengembalikan (kolom, nilai berikutnya) untuk tiap sequence yang diatur.
+pub(crate) fn sync_identity_sequences(client: &mut Client, schema: &str, table: &str, in_tx: bool) -> Result<Vec<(String, i64)>, String> {
+    let tbl = Engine::Postgres.fq(schema, table);
+    let seqs = client
+        .query(
+            "SELECT a.attname::text, pg_get_serial_sequence($1::text, a.attname::text) \
+             FROM pg_attribute a WHERE a.attrelid = $1::text::regclass AND a.attnum > 0 AND NOT a.attisdropped",
+            &[&tbl],
+        )
+        .map_err(pg_err)?;
+    let mut done = Vec::new();
+    for r in &seqs {
+        let (col, seq): (String, Option<String>) = (r.get(0), r.get(1));
+        let Some(seq) = seq else { continue };
+        let sql = format!(
+            "SELECT setval($1::text::regclass, GREATEST(COALESCE((SELECT max({}) FROM {tbl}), 0) + 1, \
+             COALESCE(pg_sequence_last_value($1::text::regclass) + 1, 1)), false)",
+            Engine::Postgres.quote_ident(&col)
+        );
+        if in_tx {
+            client.batch_execute("SAVEPOINT ads_seq_sync").map_err(pg_err)?;
+        }
+        match client.query_one(&sql, &[&seq]) {
+            Ok(row) => {
+                if in_tx {
+                    client.batch_execute("RELEASE SAVEPOINT ads_seq_sync").map_err(pg_err)?;
+                }
+                done.push((col, row.get::<_, i64>(0)));
+            }
+            Err(e) => {
+                if in_tx {
+                    let _ = client.batch_execute("ROLLBACK TO SAVEPOINT ads_seq_sync");
+                }
+                return Err(format!("kolom {col}: {}", pg_err(e)));
+            }
+        }
+    }
+    Ok(done)
+}
+
 pub(crate) fn table_kind(client: &mut Client, schema: &str, table: &str) -> Result<String, String> {
     let row = client
         .query_opt(
