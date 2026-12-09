@@ -1347,7 +1347,7 @@
   <li><b>Panjang</b>: angka untuk VARCHAR/CHAR/INT, <code>presisi,skala</code> untuk DECIMAL (mis. <code>12,2</code>), dan daftar nilai untuk ENUM/SET (mis. <code>'aktif','nonaktif'</code>).</li>
   <li><b>Default</b>: <i>Tidak ada</i>, <i>NULL</i>, <i>Nilai</i> (teks/angka apa adanya), atau <i>Ekspresi</i> (mis. <code>CURRENT_TIMESTAMP</code>). Untuk TIMESTAMP/DATETIME tersedia <i>ON UPDATE</i>.</li>
   <li>Mengganti nama kolom otomatis memperbarui index &amp; foreign key yang memakainya. Menghapus kolom ikut melepasnya dari index/foreign key.</li>
-  <li>Tab <b>Index</b>: PRIMARY, UNIQUE, INDEX, FULLTEXT, SPATIAL. Panjang prefix bisa ditulis <code>nama(20)</code>.</li>
+  <li>Tab <b>Index</b>: PRIMARY, UNIQUE, INDEX, FULLTEXT, SPATIAL. Panjang prefix bisa ditulis <code>nama(20)</code>. Di PostgreSQL tersedia kolom <i>Metode</i> (btree, hash, GIN, GiST, SP-GiST, BRIN), kunci berupa ekspresi (<code>lower(nama)</code>) atau dengan opclass/<code>DESC</code> (ketik di kotak lalu Enter), <i>INCLUDE</i>, <i>WHERE</i> (index parsial), dan <i>WITH</i> (mis. <code>fillfactor=70</code>). Constraint EXCLUDE dan index <code>NULLS NOT DISTINCT</code> tidak ditampilkan dan tidak disentuh.</li>
   <li>Tab <b>Foreign Key</b>: pilih kolom, tabel &amp; kolom referensi, aturan ON DELETE / ON UPDATE.</li>
   <li>Pilihan <b>+ kolom</b> (Index, Foreign Key), <b>tabel referensi</b>, dan <b>kolom referensi</b> bisa dicari: klik lalu ketik sebagian nama; ↑/↓ memilih, Enter memastikan, Esc menutup.</li>
   <li>Tab <b>Opsi</b>: engine, collation default, komentar tabel. Tab <b>DDL</b> menampilkan <code>SHOW CREATE TABLE</code>, tab <b>Data</b> menampilkan isi tabel.</li>
