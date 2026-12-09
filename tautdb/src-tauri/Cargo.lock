@@ -4529,7 +4529,7 @@ dependencies = [
  "pbkdf2",
  "postgres",
  "postgres-native-tls",
- "rand 0.9.5",
+ "rand 0.10.4",
  "rusqlite",
  "serde",
  "serde_json",
