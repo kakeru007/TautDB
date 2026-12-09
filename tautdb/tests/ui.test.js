@@ -212,6 +212,49 @@ async function pick(id, text) {
   await yes();
   await saved();
 
+  step('Designer: edit tab Data dalam transaksi (Rollback lalu Commit)');
+  await page.click('.tab[data-tab=data]');
+  await page.locator('#dg-tx-begin').waitFor();
+  const colIdx = (name) => page.$$eval('th[data-sort]', (ths, n) => ths.findIndex((t) => t.dataset.sort === n), name);
+  const cNama = await colIdx('nama_produk'), cHarga = await colIdx('harga');
+  if (cNama < 0 || cHarga < 0) throw 'kolom tab Data tidak ditemukan';
+  const editNew = async (c, v) => {
+    await page.locator(`#dg-body td.ce[data-dn="0"][data-dc="${c}"]`).dblclick();
+    const inp = page.locator('#dg-body .cell-ed input');
+    await inp.fill(v);
+    await inp.press('Enter');
+    await page.locator('#dg-body .cell-ed').waitFor({ state: 'detached' });
+  };
+  const addRowInTx = async (nama) => {
+    await page.click('#dg-tx-begin');
+    await page.locator('#dg-tx-banner').waitFor();
+    await page.click('#dg-add');
+    await editNew(cNama, nama);
+    await editNew(cHarga, '1500');
+    await page.click('#dg-save');
+    await page.locator('#dialog-body pre').waitFor();
+    if (!(await page.locator('#dialog-body pre').innerText()).includes('INSERT')) throw 'pratinjau INSERT tab Data tidak muncul';
+    await yes();
+    // Banner baru menghitung perubahan setelah grid_apply selesai dan data dimuat ulang dari sesi transaksi.
+    await page.locator('#dg-tx-banner', { hasText: 'belum di-Commit' }).waitFor({ timeout: 10000 });
+    await page.locator('#dg-body tr:not(.radd) td', { hasText: nama }).first().waitFor({ timeout: 10000 });
+  };
+  // Rollback: baris yang diterapkan ke transaksi hilang lagi.
+  await addRowInTx('Sementara');
+  await shot('05b-data-transaksi');
+  await page.click('#dg-tx-rollback');
+  await yes();
+  await page.locator('#dg-tx-banner').waitFor({ state: 'detached' });
+  if (await page.locator('#dg-body td', { hasText: 'Sementara' }).count()) throw 'Rollback tab Data tidak membatalkan baris baru';
+  // Commit: baris tetap ada setelah tab dimuat ulang dari server.
+  await addRowInTx('Permanen');
+  await page.click('#dg-tx-commit');
+  await page.locator('#dg-tx-banner').waitFor({ state: 'detached' });
+  await page.click('.tab[data-tab=cols]');
+  await page.click('.tab[data-tab=data]');
+  await page.locator('#dg-body td', { hasText: 'Permanen' }).first().waitFor({ timeout: 10000 });
+  await page.click('.tab[data-tab=cols]');
+
   step('Designer: buka tabel lama (10.1) & tab-tab');
   await pick('ds-conn', 'Lama 10.1');
   await pickDb('legacy');

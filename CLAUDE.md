@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Overview
 
-TautDB: a macOS desktop app (Rust + Tauri 2) for MariaDB, MySQL, PostgreSQL, and SQLite work — DB Designer (tables/columns/indexes/FKs/views/routines), SQL query editor with formatter & inline grid editing, version-upgrade audit, database clone, LTS target provisioner, and cross-engine column-mapped data transfer with CRC32 checksum verification. Typical use: upgrading MariaDB/MySQL LTS versions or migrating cleanly across engines. Bilingual UI (ID | EN), code comments and Indonesian/English docs.
+TautDB: a cross-platform desktop app (macOS & Windows x64, Rust + Tauri 2) for MariaDB, MySQL, PostgreSQL, and SQLite work — DB Designer (tables/columns/indexes/FKs/views/routines & Navicat-style editable Data tab), SQL query editor with formatter & inline grid editing, version-upgrade audit, database clone, LTS target provisioner, and cross-engine column-mapped data transfer with CRC32 checksum verification. Typical use: upgrading MariaDB/MySQL LTS versions or migrating cleanly across engines. Bilingual UI (ID | EN), code comments and Indonesian/English docs.
 
 **The git repo contains only `tautdb/` plus GitHub workflow files.** `.gitignore` is a whitelist (`/*` then `!/tautdb/`, `!/.github/`, …). The working directory may also hold local, untracked files (scripts, backups, `.env`); they are intentionally outside git and the app does not depend on them — don't add them to git or reference them from tracked files.
 
@@ -30,7 +30,7 @@ Frontend is plain HTML/CSS/JS in `tautdb/ui/` (no build step). Every backend cal
 
 Backend modules in `src-tauri/src/`:
 
-- `store.rs`: connection profiles in `~/Library/Application Support/TautDB/` (0600), passwords/secrets in macOS Keychain with an in-memory cache, reports, `new_id()`.
+- `store.rs`: connection profiles in `~/Library/Application Support/TautDB/` (macOS) / `%APPDATA%\TautDB\` (Windows) with `0700`/`0600` permissions, passwords/secrets in macOS Keychain / Windows Credential Manager (`keyring`) with an in-memory cache, reports, `new_id()`.
 - `db.rs`: connections (session init: utf8mb4, `time_zone='+00:00'`, strips `NO_BACKSLASH_ESCAPES`), per-profile pool, TLS modes, metadata, `enforce_strict`, KILL QUERY registry.
 - `designer.rs`: load table → diff → CREATE/ALTER; apply recomputes the plan and refuses if it differs from the previewed SQL.
 - `query.rs`: SQL splitter (DELIMITER aware), risk classifier, per-editor sessions. Read mode = statement whitelist + `READ ONLY` tx. Tx mode holds changes until `query_finish`. Risky or non-InnoDB writes need `confirmed`.

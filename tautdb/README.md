@@ -28,7 +28,7 @@ Most lightweight GUIs stop at ad-hoc queries, while bulk migration tools silentl
   - Navicat-style **Connection Groups**, marker colors, tags, and pointer drag-and-drop.
   - Side-by-side **LTS Target Provisioner** supporting **Docker** (auto-detecting **Kiri**, OrbStack, Rancher Desktop, and Docker Desktop), **Podman**, and **Native OS** (`apt` / `dnf` / Homebrew), with selectable **Named Volume**, **Bind Mount (Host Folder)** via native folder picker, or **Ephemeral** storage — plus **1-click upgrade workflow shortcuts** across Provision → Audit → Clone → Schema Diff.
   - Multi-tab **SQL Editor** with schema autocomplete (`⌃Space`), **SQL Formatter** (`⇧⌘F`), multi-statement & `DELIMITER` support.
-  - Inline **Data Grid Editor** with old-value optimistic concurrency checks + **Value / JSON Inspector** drawer.
+  - Inline **Data Grid Editor** with old-value optimistic concurrency checks + **Value / JSON Inspector** drawer — in SQL Query results and in the DB Designer **Data tab**, with optional manual transactions (**Start Transaction → Commit / Rollback**).
   - Instant **Bilingual UI (`EN | ID`)** and **2-bar progress overlay** (overall + per-table progress, step pills, live stopwatch, and server heartbeat).
 
 ---

@@ -172,6 +172,51 @@ pub fn edit_info(conn: &mut impl Queryable, stmt: &str, cur_db: &str, meta: &[Co
     Ok(EditInfo { schema, table, key, key_idx, columns, engine: engine.unwrap_or_default() })
 }
 
+/// Metadata bisa-diedit langsung untuk tab Data sebuah tabel dasar (tanpa parsing teks query SELECT).
+pub fn table_edit_info(conn: &mut impl Queryable, schema: &str, table: &str, col_infos: &[db::ColInfo]) -> Result<EditInfo, String> {
+    if schema.trim().is_empty() {
+        return Err("Hanya baca: pilih database terlebih dahulu.".into());
+    }
+    let tt: Option<(String, Option<String>)> = conn
+        .exec_first("SELECT TABLE_TYPE, ENGINE FROM information_schema.TABLES WHERE TABLE_SCHEMA=? AND TABLE_NAME=?", (schema, table))
+        .map_err(db::err)?;
+    let (ttype, engine) = tt.ok_or("Hanya baca: tabel asal tidak ditemukan.")?;
+    if ttype != "BASE TABLE" {
+        return Err(format!("Hanya baca: hasil dari VIEW {table} — edit di tabel asalnya."));
+    }
+    let key = table_key(conn, schema, table).map_err(|e| format!("Hanya baca: {e}"))?;
+    let mut key_idx = Vec::new();
+    for k in &key {
+        let pos = col_infos.iter().position(|c| c.name.eq_ignore_ascii_case(k));
+        match pos {
+            Some(p) => key_idx.push(p),
+            None => return Err(format!("Hanya baca: kolom kunci `{k}` tidak ditemukan di kolom tabel.")),
+        }
+    }
+    let columns = col_infos
+        .iter()
+        .map(|tc| {
+            let reason = if tc.is_generated() {
+                Some("generated column (dihitung server)".to_string())
+            } else if tc.class == "bin" {
+                Some("data biner".to_string())
+            } else {
+                None
+            };
+            EditCol {
+                name: Some(tc.name.clone()),
+                editable: reason.is_none(),
+                reason,
+                nullable: tc.nullable,
+                data_type: tc.col_type.clone(),
+                auto_increment: tc.is_auto_increment(),
+                has_default: tc.default.is_some() || tc.nullable || tc.is_auto_increment(),
+            }
+        })
+        .collect();
+    Ok(EditInfo { schema: schema.to_string(), table: table.to_string(), key, key_idx, columns, engine: engine.unwrap_or_default() })
+}
+
 // --------------------------------------------------------------------------
 // Penerapan perubahan
 // --------------------------------------------------------------------------
@@ -191,7 +236,7 @@ pub struct Change {
     pub orig: Vec<(String, Option<String>)>,
 }
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Deserialize, Default)]
 pub struct GridSpec {
     pub conn_id: String,
     pub schema: String,
@@ -200,6 +245,8 @@ pub struct GridSpec {
     pub changes: Vec<Change>,
     #[serde(default)]
     pub confirmed: bool,
+    #[serde(default)]
+    pub session: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Default)]
@@ -237,15 +284,40 @@ pub fn apply(spec: &GridSpec) -> Result<GridResult, String> {
         crate::driver::Engine::Sqlite => return crate::driver::sqlite::grid_apply(&cfg, spec),
         crate::driver::Engine::MariaDb | crate::driver::Engine::MySql => {}
     }
+    let open_session = spec.session.as_deref().map(str::trim).filter(|s| !s.is_empty());
+    if let Some(sess) = open_session {
+        return crate::query::with_open_tx(sess, &spec.conn_id, |sc| match sc {
+            crate::query::SessionConn::MySql(conn) => apply_mysql_on_conn(conn, spec, true),
+            _ => Err("Sesi transaksi terbuka tidak cocok dengan koneksi MySQL/MariaDB.".into()),
+        });
+    }
     let mut conn = db::connect_found_rows(&cfg)?;
+    apply_mysql_on_conn(&mut conn, spec, false)
+}
+
+/// Ambil angka "Rows matched" dari info string server (`Rows matched: 1  Changed: 0  Warnings: 0`).
+fn parse_rows_matched(info: &str) -> Option<u64> {
+    let rest = info.split("Rows matched:").nth(1)?;
+    rest.split_whitespace().next()?.parse().ok()
+}
+
+/// Jumlah baris yang COCOK dengan WHERE pada statement terakhir.
+/// Sesi transaksi Query Editor dibuka tanpa CLIENT_FOUND_ROWS, sehingga `affected_rows()` untuk UPDATE
+/// bernilai 0 bila nilai baru sama dengan nilai lama (mis. `1` → `1.00` pada DECIMAL). Info string server
+/// selalu memuat jumlah baris yang cocok, jadi dipakai lebih dulu agar hasilnya sama dengan koneksi FOUND_ROWS.
+fn matched_rows(conn: &mysql::Conn) -> u64 {
+    parse_rows_matched(&conn.info_str()).unwrap_or_else(|| conn.affected_rows())
+}
+
+fn apply_mysql_on_conn(conn: &mut mysql::Conn, spec: &GridSpec, in_open_tx: bool) -> Result<GridResult, String> {
     // Validasi ulang di server: tabel, kunci, kolom.
-    let key = table_key(&mut conn, &spec.schema, &spec.table)?;
+    let key = table_key(conn, &spec.schema, &spec.table)?;
     if key != spec.key {
         return Err("Kunci tabel berubah sejak data dimuat. Jalankan ulang query.".into());
     }
-    let cols = db::columns(&mut conn, &spec.schema, &spec.table)?;
+    let cols = db::columns(conn, &spec.schema, &spec.table)?;
     let col = |n: &str| cols.iter().find(|c| c.name == n).ok_or_else(|| format!("Kolom `{n}` tidak ada di tabel {}.", spec.table));
-    let engine = db::table_engine(&mut conn, &spec.schema, &spec.table)?;
+    let engine = db::table_engine(conn, &spec.schema, &spec.table)?;
     let target = fq(&spec.schema, &spec.table);
 
     let key_where = |kv: &[Option<String>], params: &mut Vec<Value>, disp: &mut Vec<String>| -> Result<String, String> {
@@ -336,6 +408,11 @@ pub fn apply(spec: &GridSpec) -> Result<GridResult, String> {
     let transactional = engine.eq_ignore_ascii_case("InnoDB");
     let mut res = GridResult { statements: stmts.iter().map(|s| s.display.clone()).collect(), ..Default::default() };
     res.warnings.push(format!("{nu} baris diubah, {ni} baris ditambah, {nd} baris dihapus di {}.{}.", spec.schema, spec.table));
+    if in_open_tx && transactional {
+        res.warnings.push(
+            "Diterapkan dalam transaksi terbuka — perubahan baru permanen setelah Commit dan bisa dibatalkan dengan Rollback.".into(),
+        );
+    }
     if nd > 0 {
         res.warnings.push(format!("{nd} baris akan DIHAPUS permanen."));
     }
@@ -349,20 +426,31 @@ pub fn apply(spec: &GridSpec) -> Result<GridResult, String> {
         return Ok(res);
     }
 
-    db::enforce_strict(&mut conn)?;
-    conn.query_drop("START TRANSACTION").map_err(db::err)?;
+    db::enforce_strict(conn)?;
+    if in_open_tx {
+        conn.query_drop("SAVEPOINT tautdb_grid").map_err(db::err)?;
+    } else {
+        conn.query_drop("START TRANSACTION").map_err(db::err)?;
+    }
     for (i, s) in stmts.iter().enumerate() {
         let r = conn.exec_drop(&s.sql, Params::Positional(s.params.clone()));
         let fail = match r {
             Err(e) => Some(format!("Perubahan #{} gagal: {e}\n{}", i + 1, s.display)),
-            Ok(_) if conn.affected_rows() != 1 => {
+            Ok(_) if matched_rows(conn) != 1 => {
                 Some(format!("Perubahan #{}: baris tidak ditemukan atau SUDAH DIUBAH orang lain sejak data dimuat.\n{}", i + 1, s.display))
             }
             Ok(_) => None,
         };
         if let Some(msg) = fail {
-            let _ = conn.query_drop("ROLLBACK");
-            return Err(if transactional {
+            if in_open_tx {
+                let _ = conn.query_drop("ROLLBACK TO SAVEPOINT tautdb_grid");
+                let _ = conn.query_drop("RELEASE SAVEPOINT tautdb_grid");
+            } else {
+                let _ = conn.query_drop("ROLLBACK");
+            }
+            return Err(if in_open_tx && transactional {
+                format!("{msg}\n\nBatch perubahan ini dibatalkan (SAVEPOINT ROLLBACK); transaksi Anda tetap terbuka.")
+            } else if transactional {
                 format!("{msg}\n\nSemua perubahan dibatalkan (ROLLBACK) — data tetap seperti semula. Jalankan ulang query untuk memuat data terbaru.")
             } else {
                 format!("{msg}\n\nPERHATIAN: tabel {engine} non-transaksional — {i} perubahan sebelumnya SUDAH tersimpan.")
@@ -373,6 +461,23 @@ pub fn apply(spec: &GridSpec) -> Result<GridResult, String> {
         }
         res.applied += 1;
     }
-    conn.query_drop("COMMIT").map_err(db::err)?;
+    if in_open_tx {
+        conn.query_drop("RELEASE SAVEPOINT tautdb_grid").map_err(db::err)?;
+    } else {
+        conn.query_drop("COMMIT").map_err(db::err)?;
+    }
     Ok(res)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::parse_rows_matched;
+
+    #[test]
+    fn rows_matched_from_server_info() {
+        assert_eq!(parse_rows_matched("Rows matched: 1  Changed: 0  Warnings: 0"), Some(1));
+        assert_eq!(parse_rows_matched("Rows matched: 12  Changed: 3  Warnings: 1"), Some(12));
+        assert_eq!(parse_rows_matched(""), None);
+        assert_eq!(parse_rows_matched("Records: 1  Duplicates: 0  Warnings: 0"), None);
+    }
 }

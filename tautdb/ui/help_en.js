@@ -51,6 +51,8 @@ window.HELP_EN_HTML = `
   <li><b>Laravel helpers</b>: quick buttons <b>+ timestamps</b> and <b>+ soft delete</b> add standard columns in one click.</li>
   <li><b>SQL Preview (<kbd>⌘S</kbd>)</b>: every schema edit previews exact <code>ALTER</code>/<code>CREATE</code> statements before applying in strict mode, rejecting stale schemas if modified concurrently.</li>
   <li><b>Data tab</b>: sort, filter across columns, copy/export CSV &amp; Excel, or click any cell to open the <b>Value / JSON Inspector</b> drawer.</li>
+  <li><b>Editing in the Data tab</b>: tables with a <code>PRIMARY KEY</code> / <code>UNIQUE NOT NULL</code> on a non-Read-Only connection show <b>✎ Edit rows</b>; <b>Save changes</b> runs one transaction keyed on the primary key + old values. Generated, binary, and text values over 20,000 characters are locked 🔒.</li>
+  <li><b>🔒 Start Transaction</b> holds every Data-tab change until you press <b>Commit</b> or <b>Rollback</b> in the yellow banner. While it is open the table stays locked for other sessions, so saving the table structure or dropping the table/database first asks you to finish the transaction. Not available on non-transactional engines (MyISAM/Aria).</li>
 </ul>
 </section>
 
@@ -71,6 +73,7 @@ window.HELP_EN_HTML = `
 <ul>
   <li>Single-table queries with a <code>PRIMARY KEY</code> / <code>UNIQUE NOT NULL</code> show <b>✎ Edit data</b>. Double-click cells (or press <kbd>Enter</kbd>) to edit, add rows with <b>+ Row</b>, or mark rows for deletion. Changes apply inside one atomic transaction with optimistic concurrency checks.</li>
   <li>Click any cell in read-only results (or <code>Alt+Click</code> / double-click locked cells in edit mode) to open the <b>Value / JSON Inspector</b> side drawer with automatic JSON pretty-print, validation, Minify, Wrap toggle, and direct cell updates.</li>
+  <li>In <b>↩ Transaction</b> mode with an open transaction, <b>Apply to Transaction</b> runs grid edits inside that same transaction (SAVEPOINT): they become permanent on <b>Commit</b> and are all undone by <b>Rollback</b>.</li>
 </ul>
 <p>Connections marked <b>Read-Only</b> always run like <b>🔒 Read-only</b> mode at the database level, whatever mode is selected, so <code>WITH … DELETE</code>, <code>EXPLAIN ANALYZE UPDATE</code>, or functions that write data are still rejected by the server.</p>
 </section>
