@@ -4,6 +4,11 @@ Semua perubahan penting **TautDB** dicatat di sini. Format mengikuti [Keep a Cha
 
 ## [Belum dirilis]
 
+## [1.1.1] — 2026-12-09
+
+### Diubah
+- Rilis kecil untuk menguji alur pembaruan otomatis 1.1.0 → 1.1.1 (tidak ada perubahan perilaku).
+
 ## [1.1.0] — 2026-12-09
 
 ### Ditambahkan
