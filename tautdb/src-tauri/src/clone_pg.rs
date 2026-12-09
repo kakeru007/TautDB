@@ -1,0 +1,532 @@
+//! Clone satu schema PostgreSQL ke server/schema PostgreSQL lain (alur upgrade versi, mis. 13 → 17).
+//!
+//! Urutan: CREATE SCHEMA → per tabel (CREATE tanpa FK/index sekunder → salin data + verifikasi checksum
+//! → constraint unique/check/exclusion + index sekunder) → semua foreign key (setelah semua data masuk,
+//! jadi urutan tabel tidak masalah dan server memvalidasi referensial seluruh data) → view.
+//!
+//! Definisi constraint dan index diambil apa adanya dari server (`pg_get_constraintdef`, `pg_get_indexdef`),
+//! sehingga index non-btree/parsial/berekspresi, DEFERRABLE, dan CHECK ikut terbawa persis.
+//! Yang TIDAK disalin dilaporkan sebagai peringatan (fungsi, trigger, tipe enum/domain, sequence mandiri,
+//! tabel partisi, hak akses/owner).
+
+use crate::clone::{emit_table_done, CloneReport, CloneSpec, TableResult};
+use crate::designer_pg;
+use crate::driver::pg;
+use crate::store::ConnConfig;
+use crate::transfer::{self, Issue, Mapping, Progress, TransferSpec};
+use postgres::Client;
+use std::sync::atomic::Ordering;
+use std::time::Instant;
+
+fn qi(s: &str) -> String {
+    format!("\"{}\"", s.replace('"', "\"\""))
+}
+
+/// Ganti bagian `ON <tabel sumber> USING` pada hasil `pg_get_indexdef` dengan nama tabel tujuan.
+pub(crate) fn retarget_indexdef(def: &str, target_fq: &str) -> Option<String> {
+    let on = def.find(" ON ")? + 4;
+    let using = def[on..].find(" USING ")? + on;
+    Some(format!("{} ON {target_fq}{}", &def[..on - 4], &def[using..]))
+}
+
+pub(crate) fn is_numeric_type(t: &str) -> bool {
+    let u = t.to_uppercase();
+    ["INT", "NUMERIC", "DECIMAL", "REAL", "DOUBLE", "FLOAT"].iter().any(|k| u.contains(k))
+}
+
+struct Extra {
+    /// ADD CONSTRAINT unique / check / exclusion: (nama, definisi)
+    constraints: Vec<(String, String)>,
+    /// CREATE INDEX untuk index non-primary yang tidak dibackup constraint.
+    indexes: Vec<(String, String)>,
+}
+
+fn serial_cols(src: &mut Client, schema: &str, table: &str) -> Result<Vec<String>, String> {
+    let fq = format!("{}.{}", qi(schema), qi(table));
+    let rows = src
+        .query(
+            "SELECT a.attname::text FROM pg_attribute a \
+             WHERE a.attrelid = $1::text::regclass AND a.attnum > 0 AND NOT a.attisdropped AND a.attidentity = '' \
+             AND pg_get_serial_sequence($1::text, a.attname::text) IS NOT NULL",
+            &[&fq],
+        )
+        .map_err(pg::pg_err)?;
+    Ok(rows.into_iter().map(|r| r.get(0)).collect())
+}
+
+fn identity_always_cols(src: &mut Client, schema: &str, table: &str) -> Result<Vec<String>, String> {
+    let fq = format!("{}.{}", qi(schema), qi(table));
+    let rows = src
+        .query(
+            "SELECT a.attname::text FROM pg_attribute a WHERE a.attrelid = $1::text::regclass AND a.attnum > 0 \
+             AND NOT a.attisdropped AND a.attidentity = 'a'",
+            &[&fq],
+        )
+        .map_err(pg::pg_err)?;
+    Ok(rows.into_iter().map(|r| r.get(0)).collect())
+}
+
+fn extras(src: &mut Client, schema: &str, table: &str, tgt_schema: &str) -> Result<Extra, String> {
+    let fq = format!("{}.{}", qi(schema), qi(table));
+    let constraints = src
+        .query(
+            "SELECT conname::text, pg_get_constraintdef(oid, true) FROM pg_constraint \
+             WHERE conrelid = $1::text::regclass AND contype IN ('u', 'x', 'c') ORDER BY CASE contype WHEN 'u' THEN 0 WHEN 'x' THEN 1 ELSE 2 END, conname",
+            &[&fq],
+        )
+        .map_err(pg::pg_err)?
+        .into_iter()
+        .map(|r| (r.get(0), r.get(1)))
+        .collect();
+    let tgt_fq = format!("{}.{}", qi(tgt_schema), qi(table));
+    let mut indexes = Vec::new();
+    let rows = src
+        .query(
+            "SELECT i.indexrelid::regclass::text, pg_get_indexdef(i.indexrelid) FROM pg_index i \
+             WHERE i.indrelid = $1::text::regclass AND NOT i.indisprimary \
+             AND NOT EXISTS (SELECT 1 FROM pg_constraint k WHERE k.conindid = i.indexrelid AND k.contype IN ('p', 'u', 'x')) \
+             ORDER BY i.indexrelid",
+            &[&fq],
+        )
+        .map_err(pg::pg_err)?;
+    for r in rows {
+        let name: String = r.get(0);
+        let def: String = r.get(1);
+        let def = retarget_indexdef(&def, &tgt_fq).ok_or_else(|| format!("Definisi index '{name}' tidak dikenali: {def}"))?;
+        indexes.push((name, def));
+    }
+    Ok(Extra { constraints, indexes })
+}
+
+fn foreign_keys(src: &mut Client, schema: &str) -> Result<Vec<(String, String, String)>, String> {
+    // search_path sesi sumber sudah diarahkan ke schema sumber → referensi sesama schema tidak dikualifikasi.
+    let rows = src
+        .query(
+            "SELECT t.relname::text, k.conname::text, pg_get_constraintdef(k.oid, true) FROM pg_constraint k \
+             JOIN pg_class t ON t.oid = k.conrelid JOIN pg_namespace n ON n.oid = t.relnamespace \
+             WHERE k.contype = 'f' AND n.nspname = $1 ORDER BY t.relname, k.conname",
+            &[&schema],
+        )
+        .map_err(pg::pg_err)?;
+    Ok(rows.into_iter().map(|r| (r.get(0), r.get(1), r.get(2))).collect())
+}
+
+fn names(c: &mut Client, schema: &str, kinds: &str) -> Result<Vec<String>, String> {
+    let rows = c
+        .query(
+            &format!(
+                "SELECT c.relname::text FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace \
+                 WHERE n.nspname = $1 AND c.relkind IN ({kinds}) ORDER BY c.oid"
+            ),
+            &[&schema],
+        )
+        .map_err(pg::pg_err)?;
+    Ok(rows.into_iter().map(|r| r.get(0)).collect())
+}
+
+/// Objek yang tidak ikut disalin, dilaporkan sebagai peringatan agar tidak ada kejutan setelah migrasi.
+fn unsupported(src: &mut Client, schema: &str) -> Vec<Issue> {
+    let mut out = Vec::new();
+    let mut add = |what: &str, names: Vec<String>, hint: &str| {
+        if !names.is_empty() {
+            let shown: Vec<String> = names.iter().take(8).cloned().collect();
+            let more = if names.len() > 8 { format!(" (+{} lainnya)", names.len() - 8) } else { String::new() };
+            out.push(Issue::new(
+                "warn",
+                "tidak_disalin",
+                what,
+                format!("{} tidak disalin: {}{more}. {hint}", names.len(), shown.join(", ")),
+            ));
+        }
+    };
+    let q = |c: &mut Client, sql: &str| -> Vec<String> {
+        c.query(sql, &[&schema]).map(|rows| rows.into_iter().map(|r| r.get::<_, String>(0)).collect()).unwrap_or_default()
+    };
+    add(
+        "fungsi/prosedur",
+        q(
+            src,
+            "SELECT p.proname::text FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace WHERE n.nspname = $1 \
+             AND NOT EXISTS (SELECT 1 FROM pg_depend d WHERE d.objid = p.oid AND d.deptype = 'e') ORDER BY 1",
+        ),
+        "Salin manual (pg_dump --schema-only).",
+    );
+    add(
+        "trigger",
+        q(
+            src,
+            "SELECT t.tgname::text FROM pg_trigger t JOIN pg_class c ON c.oid = t.tgrelid JOIN pg_namespace n ON n.oid = c.relnamespace \
+             WHERE n.nspname = $1 AND NOT t.tgisinternal ORDER BY 1",
+        ),
+        "Salin manual.",
+    );
+    add(
+        "tipe enum/domain",
+        q(
+            src,
+            "SELECT t.typname::text FROM pg_type t JOIN pg_namespace n ON n.oid = t.typnamespace WHERE n.nspname = $1 AND t.typtype IN ('e', 'd') ORDER BY 1",
+        ),
+        "Tabel yang memakai tipe ini akan gagal dibuat; buat tipenya di tujuan terlebih dulu.",
+    );
+    add(
+        "sequence mandiri",
+        q(
+            src,
+            "SELECT c.relname::text FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace WHERE n.nspname = $1 AND c.relkind = 'S' \
+             AND NOT EXISTS (SELECT 1 FROM pg_depend d WHERE d.objid = c.oid AND d.deptype IN ('a', 'i')) ORDER BY 1",
+        ),
+        "Salin manual beserta nilai terakhirnya (setval).",
+    );
+    add(
+        "tabel partisi",
+        q(
+            src,
+            "SELECT c.relname::text FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace WHERE n.nspname = $1 \
+             AND (c.relkind = 'p' OR c.relispartition) ORDER BY 1",
+        ),
+        "Tabel induk dan partisinya dilewati karena struktur partisi belum didukung.",
+    );
+    out
+}
+
+pub(crate) fn run_inner(
+    spec: &CloneSpec,
+    sc: &ConnConfig,
+    tc: &ConnConfig,
+    job: &str,
+    progress: &dyn Fn(Progress),
+    rep: &mut CloneReport,
+) -> Result<(), String> {
+    if spec.existing == "drop" && !spec.confirm_drop {
+        return Err("Opsi DROP tabel yang sudah ada butuh konfirmasi eksplisit.".into());
+    }
+    let mut src = pg::connect(sc)?;
+    let mut tgt = pg::connect(tc)?;
+    let ns = src.query_opt("SELECT 1 FROM pg_namespace WHERE nspname = $1", &[&spec.src_db]).map_err(pg::pg_err)?;
+    if ns.is_none() {
+        return Err(format!("Schema sumber '{}' tidak ditemukan.", spec.src_db));
+    }
+    let create_schema = designer_pg::create_schema_sql(&spec.tgt_db)?.replacen("CREATE SCHEMA", "CREATE SCHEMA IF NOT EXISTS", 1);
+    tgt.batch_execute(&create_schema).map_err(pg::pg_err)?;
+    // Definisi constraint/view dibaca dengan search_path = schema sumber (rujukan sesama schema tidak dikualifikasi),
+    // lalu dijalankan di tujuan dengan search_path = schema tujuan.
+    src.batch_execute(&format!("SET search_path = {}, public", qi(&spec.src_db))).map_err(pg::pg_err)?;
+    tgt.batch_execute(&format!("SET search_path = {}, public", qi(&spec.tgt_db))).map_err(pg::pg_err)?;
+
+    rep.issues.extend(unsupported(&mut src, &spec.src_db));
+
+    let list: Vec<String> = src
+        .query(
+            "SELECT c.relname::text FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace \
+             WHERE n.nspname = $1 AND c.relkind = 'r' AND NOT c.relispartition ORDER BY c.relname",
+            &[&spec.src_db],
+        )
+        .map_err(pg::pg_err)?
+        .into_iter()
+        .map(|r| r.get::<_, String>(0))
+        .filter(|n| spec.tables.is_empty() || spec.tables.contains(n))
+        .collect();
+    let existing = names(&mut tgt, &spec.tgt_db, "'r', 'p', 'v', 'm'")?;
+    let total = list.len() as u64;
+    let mut copied: Vec<String> = Vec::new();
+
+    for (i, table) in list.iter().enumerate() {
+        if transfer::CANCEL.load(Ordering::SeqCst) {
+            return Err("Dibatalkan oleh pengguna.".into());
+        }
+        let t0 = Instant::now();
+        let label = format!("[{}/{}] {}", i + 1, total, table);
+        progress(Progress { job: job.into(), stage: "tabel".into(), done: i as u64, total, message: label.clone() });
+        let mut res = TableResult { table: table.clone(), status: "ok".into(), ..Default::default() };
+        let finish = |res: TableResult, rep: &mut CloneReport| {
+            emit_table_done(progress, job, (i + 1) as u64, total, &label, &res, t0.elapsed().as_millis());
+            rep.tables.push(res);
+        };
+
+        if existing.contains(table) {
+            if spec.existing == "drop" {
+                if let Err(e) = tgt.batch_execute(&format!("DROP TABLE {}.{}", qi(&spec.tgt_db), qi(table))) {
+                    res.status = "gagal".into();
+                    res.message = format!("Gagal DROP tabel lama: {}", pg::pg_err(e));
+                    finish(res, rep);
+                    continue;
+                }
+            } else {
+                res.status = "dilewati".into();
+                res.message = "Tabel sudah ada di tujuan.".into();
+                finish(res, rep);
+                continue;
+            }
+        }
+
+        let mut design = designer_pg::load_table(&mut src, &spec.src_db, table)?;
+        let serials = serial_cols(&mut src, &spec.src_db, table)?;
+        let always = identity_always_cols(&mut src, &spec.src_db, table)?;
+        let ex = extras(&mut src, &spec.src_db, table, &spec.tgt_db)?;
+        // Hanya PRIMARY KEY lewat designer; unique/check/index/FK dipasang setelah data masuk.
+        design.original = None;
+        design.fks.clear();
+        design.indexes.retain(|x| x.kind == "PRIMARY");
+        for x in design.indexes.iter_mut() {
+            x.original = None;
+        }
+        for c in design.columns.iter_mut() {
+            c.original = None;
+            // Default angka pada kolom numerik ditulis apa adanya (0), bukan string literal ('0') seperti di Designer.
+            if c.default_kind == "value" && is_numeric_type(&c.data_type) && c.default_value.parse::<f64>().is_ok() {
+                c.default_kind = "expr".into();
+            }
+            if serials.contains(&c.name) {
+                c.auto_increment = true;
+                c.default_kind = "none".into();
+                c.default_value.clear();
+                res.message.push_str(&format!("Kolom {} (serial) menjadi IDENTITY di tujuan. ", c.name));
+            }
+        }
+        if !always.is_empty() {
+            res.message
+                .push_str(&format!("Kolom {} (GENERATED ALWAYS) menjadi BY DEFAULT di tujuan agar data bisa disalin. ", always.join(", ")));
+        }
+        let plan = match designer_pg::plan_create_opts(&spec.tgt_db, &design, true) {
+            Ok(p) => p,
+            Err(e) => {
+                res.status = "gagal".into();
+                res.message.push_str(&e);
+                finish(res, rep);
+                continue;
+            }
+        };
+        res.ddl = plan.statements.join(";\n");
+        let applied = designer_pg::exec_transaction(tc, &plan.statements)?;
+        if let Some(e) = applied.error {
+            res.status = "gagal".into();
+            res.message.push_str(&format!("CREATE TABLE gagal: {e}"));
+            finish(res, rep);
+            continue;
+        }
+
+        let mappings: Vec<Mapping> = design
+            .columns
+            .iter()
+            .filter(|c| c.generated.is_empty())
+            .map(|c| Mapping {
+                target: c.name.clone(),
+                mode: "column".into(),
+                sources: vec![c.name.clone()],
+                separator: String::new(),
+                constant: String::new(),
+                transforms: vec![],
+                ..Default::default()
+            })
+            .collect();
+        let tspec = TransferSpec {
+            src_conn: spec.src_conn.clone(),
+            src_db: spec.src_db.clone(),
+            src_table: table.clone(),
+            joins: vec![],
+            tgt_conn: spec.tgt_conn.clone(),
+            tgt_db: spec.tgt_db.clone(),
+            tgt_table: table.clone(),
+            where_clause: String::new(),
+            write_mode: "INSERT".into(),
+            truncate_first: false,
+            confirm_overwrite: false,
+            confirm_skip: false,
+            atomic: true,
+            batch_size: 500,
+            limit: 0,
+            mappings,
+        };
+        let sub = |p: Progress| {
+            progress(Progress {
+                job: job.into(),
+                stage: format!("data:{}", p.stage),
+                done: p.done,
+                total: p.total,
+                message: format!("{label} — {}", p.message),
+            })
+        };
+        let r = transfer::execute(&tspec, job, &sub);
+        res.rows = r.rows_written;
+        res.verdict = r.verdict.clone();
+        if let Some(e) = &r.error {
+            res.status = "gagal".into();
+            res.message.push_str(e);
+            let errs: Vec<String> =
+                r.issues.iter().filter(|x| x.level == "error").map(|x| format!("{}: {}", x.object, x.message)).collect();
+            if !errs.is_empty() {
+                res.message.push_str(&format!("\n{}", errs.join("\n")));
+            }
+            finish(res, rep);
+            continue;
+        }
+        res.message.push_str(&r.verdict_detail);
+        copied.push(table.clone());
+
+        // Constraint unique/check/exclusion + index sekunder, dipasang setelah data masuk.
+        let tfq = format!("{}.{}", qi(&spec.tgt_db), qi(table));
+        let mut ok_n = 0;
+        let mut errs: Vec<String> = Vec::new();
+        for (name, def) in &ex.constraints {
+            match tgt.batch_execute(&format!("ALTER TABLE {tfq} ADD CONSTRAINT {} {def}", qi(name))) {
+                Ok(_) => ok_n += 1,
+                Err(e) => errs.push(format!("constraint {name}: {}", pg::pg_err(e))),
+            }
+        }
+        for (name, def) in &ex.indexes {
+            match tgt.batch_execute(def) {
+                Ok(_) => ok_n += 1,
+                Err(e) => errs.push(format!("index {name}: {}", pg::pg_err(e))),
+            }
+        }
+        if ok_n > 0 {
+            res.message.push_str(&format!(" {ok_n} constraint/index tambahan terpasang."));
+        }
+        if !errs.is_empty() {
+            res.status = "gagal".into();
+            res.message.push_str(&format!("\nGagal memasang: {}", errs.join("; ")));
+        }
+        finish(res, rep);
+    }
+
+    // Foreign key: setelah semua data masuk, server memvalidasi seluruh baris. Hanya untuk tabel yang berhasil disalin.
+    let fks: Vec<_> = foreign_keys(&mut src, &spec.src_db)?.into_iter().filter(|(t, _, _)| copied.contains(t)).collect();
+    let n = fks.len() as u64;
+    for (k, (table, name, def)) in fks.iter().enumerate() {
+        progress(Progress {
+            job: job.into(),
+            stage: "fk".into(),
+            done: k as u64,
+            total: n,
+            message: format!("Foreign key {table}.{name}"),
+        });
+        let sql = format!("ALTER TABLE {}.{} ADD CONSTRAINT {} {def}", qi(&spec.tgt_db), qi(table), qi(name));
+        let (status, message) = match tgt.batch_execute(&sql) {
+            Ok(_) => ("ok", "Terpasang & seluruh data lolos validasi referensial.".to_string()),
+            Err(e) => ("gagal", format!("{}. Periksa baris anak yatim atau tabel induk yang tidak ikut disalin.", pg::pg_err(e))),
+        };
+        rep.foreign_keys.push(TableResult {
+            table: format!("{table}.{name}"),
+            status: status.into(),
+            message,
+            ddl: sql,
+            ..Default::default()
+        });
+    }
+
+    if spec.copy_objects {
+        if transfer::CANCEL.load(Ordering::SeqCst) {
+            return Err("Dibatalkan oleh pengguna.".into());
+        }
+        rep.objects = copy_views(&mut src, &mut tgt, spec, job, progress)?;
+    }
+    progress(Progress { job: job.into(), stage: "selesai".into(), done: total, total, message: "Selesai".into() });
+    Ok(())
+}
+
+/// View & materialized view. Urutan pembuatan (oid) bisa tidak sama dengan urutan dependensi, jadi yang gagal
+/// diulang selama masih ada kemajuan.
+fn copy_views(
+    src: &mut Client,
+    tgt: &mut Client,
+    spec: &CloneSpec,
+    job: &str,
+    progress: &dyn Fn(Progress),
+) -> Result<Vec<TableResult>, String> {
+    let rows = src
+        .query(
+            "SELECT c.relname::text, c.relkind::text, pg_get_viewdef(c.oid, true) FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace \
+             WHERE n.nspname = $1 AND c.relkind IN ('v', 'm') ORDER BY c.oid",
+            &[&spec.src_db],
+        )
+        .map_err(pg::pg_err)?;
+    let existing = names(tgt, &spec.tgt_db, "'r', 'p', 'v', 'm'")?;
+    let mut out: Vec<TableResult> = Vec::new();
+    let mut pending: Vec<(String, String, String)> = Vec::new();
+    for r in rows {
+        let (name, kind, def): (String, String, Option<String>) = (r.get(0), r.get(1), r.get(2));
+        let kind_label = if kind == "m" { "MATERIALIZED VIEW" } else { "VIEW" };
+        let mut res = TableResult { table: name.clone(), status: "ok".into(), verdict: kind_label.into(), ..Default::default() };
+        if existing.contains(&name) {
+            if spec.existing == "drop" {
+                let kw = if kind == "m" { "MATERIALIZED VIEW" } else { "VIEW" };
+                if let Err(e) = tgt.batch_execute(&format!("DROP {kw} {}.{}", qi(&spec.tgt_db), qi(&name))) {
+                    res.status = "gagal".into();
+                    res.message = format!("Gagal DROP view lama: {}", pg::pg_err(e));
+                    out.push(res);
+                    continue;
+                }
+            } else {
+                res.status = "dilewati".into();
+                res.message = "Sudah ada di tujuan.".into();
+                out.push(res);
+                continue;
+            }
+        }
+        pending.push((name, kind, def.unwrap_or_default().trim_end().trim_end_matches(';').to_string()));
+        out.push(res);
+    }
+    let mut last_err: std::collections::HashMap<String, String> = Default::default();
+    loop {
+        let mut progressed = false;
+        let mut still: Vec<(String, String, String)> = Vec::new();
+        for (name, kind, def) in pending {
+            let kw = if kind == "m" { "MATERIALIZED VIEW" } else { "VIEW" };
+            let tail = if kind == "m" { " WITH DATA" } else { "" };
+            let sql = format!("CREATE {kw} {}.{} AS\n{def}{tail}", qi(&spec.tgt_db), qi(&name));
+            progress(Progress { job: job.into(), stage: "objek".into(), done: 0, total: 0, message: format!("Objek: {kw} {name}") });
+            match tgt.batch_execute(&sql) {
+                Ok(_) => {
+                    progressed = true;
+                    if let Some(r) = out.iter_mut().find(|r| r.table == name) {
+                        r.ddl = sql;
+                        r.message = "Dibuat.".into();
+                    }
+                }
+                Err(e) => {
+                    last_err.insert(name.clone(), pg::pg_err(e));
+                    still.push((name, kind, def));
+                }
+            }
+        }
+        pending = still;
+        if pending.is_empty() || !progressed {
+            break;
+        }
+    }
+    for (name, _, def) in pending {
+        if let Some(r) = out.iter_mut().find(|r| r.table == name) {
+            r.status = "gagal".into();
+            r.ddl = def;
+            r.message = last_err.get(&name).cloned().unwrap_or_default();
+        }
+    }
+    Ok(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn numeric_type_detection() {
+        for t in ["INTEGER", "BIGINT", "SMALLINT", "NUMERIC", "DOUBLE PRECISION", "REAL"] {
+            assert!(is_numeric_type(t), "{t}");
+        }
+        for t in ["TEXT", "CHARACTER VARYING", "BOOLEAN", "UUID", "TIMESTAMP WITH TIME ZONE"] {
+            assert!(!is_numeric_type(t), "{t}");
+        }
+    }
+
+    #[test]
+    fn retarget_replaces_table_only() {
+        let d = "CREATE UNIQUE INDEX uq_email ON sales.customers USING btree (email) WHERE (email IS NOT NULL)";
+        assert_eq!(
+            retarget_indexdef(d, "\"baru\".\"customers\"").unwrap(),
+            "CREATE UNIQUE INDEX uq_email ON \"baru\".\"customers\" USING btree (email) WHERE (email IS NOT NULL)"
+        );
+        let d2 = "CREATE INDEX idx_gin ON public.\"Tabel X\" USING gin (profil jsonb_path_ops)";
+        assert!(retarget_indexdef(d2, "\"s\".\"Tabel X\"").unwrap().contains("ON \"s\".\"Tabel X\" USING gin (profil jsonb_path_ops)"));
+        assert!(retarget_indexdef("bukan index", "x").is_none());
+    }
+}

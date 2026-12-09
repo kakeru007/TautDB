@@ -183,9 +183,21 @@ fn render_collate(c: &ColumnDef) -> Result<String, String> {
 
 /// Definisi kolom untuk CREATE TABLE / ADD COLUMN.
 pub fn render_column(c: &ColumnDef) -> Result<String, String> {
+    render_column_opts(c, false)
+}
+
+/// `allow_generated`: dipakai Clone untuk menyalin kolom generated apa adanya (designer UI tetap menolaknya).
+pub(crate) fn render_column_opts(c: &ColumnDef, allow_generated: bool) -> Result<String, String> {
     check_pg_name("kolom", &c.name)?;
     if !c.generated.is_empty() {
-        return Err(format!("Kolom generated '{}' tidak bisa dibuat dari designer.", c.name));
+        if !allow_generated {
+            return Err(format!("Kolom generated '{}' tidak bisa dibuat dari designer.", c.name));
+        }
+        let mut s = format!("{} {} {}", qi(&c.name), render_type(c)?, c.generated);
+        if !c.nullable {
+            s.push_str(" NOT NULL");
+        }
+        return Ok(s);
     }
     let mut s = format!("{} {}{}", qi(&c.name), render_type(c)?, render_collate(c)?);
     if c.auto_increment {
@@ -328,11 +340,15 @@ fn comment_stmt(target: &str, text: &str) -> String {
 // --------------------------------------------------------------------------
 
 pub fn plan_create(schema: &str, d: &TableDesign) -> Result<Plan, String> {
+    plan_create_opts(schema, d, false)
+}
+
+pub(crate) fn plan_create_opts(schema: &str, d: &TableDesign, allow_generated: bool) -> Result<Plan, String> {
     let mut warnings = validate(d)?;
     let table = PG.fq(schema, &d.name);
     let mut parts: Vec<String> = Vec::new();
     for c in &d.columns {
-        parts.push(format!("  {}", render_column(c)?));
+        parts.push(format!("  {}", render_column_opts(c, allow_generated)?));
     }
     let mut after: Vec<String> = Vec::new();
     for i in &d.indexes {

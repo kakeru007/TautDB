@@ -2457,8 +2457,17 @@ $('audit-run').onclick = (e) => busy(e.currentTarget, async () => {
 /* ------------------------------------------------------------- Clone */
 $('clone-src').addEventListener('change', safe(async () => { await fillDbSelect($('clone-src'), $('clone-src-db')); await cloneDbChanged(); }));
 $('clone-src-db').addEventListener('change', safe(cloneDbChanged));
+// Opsi khusus MariaDB/MySQL (InnoDB, tanggal nol, ROW_FORMAT, utf8mb4, routine/trigger/event) disembunyikan untuk PostgreSQL.
+function cloneApplyEngine() {
+  const pg = isPgConn(connById($('clone-src').value));
+  document.querySelectorAll('#view-clone [data-mysql-only]').forEach((el) => { el.hidden = pg; });
+  document.querySelectorAll('#view-clone [data-pg-only]').forEach((el) => { el.hidden = !pg; });
+  $('clone-tgt-db').placeholder = pg ? L('schema tujuan — dibuat otomatis bila belum ada', 'target schema — created automatically if missing') : tt('clone.tgt_db_ph', null, 'dibuat otomatis bila belum ada');
+}
+$('clone-src').addEventListener('change', cloneApplyEngine);
 
 async function cloneDbChanged({ selected = [] } = {}) {
+  cloneApplyEngine();
   const el = $('clone-tables');
   if (!$('clone-src-db').value) { el.innerHTML = `<div class="muted small pad">${esc(tt('clone.pick_db_first', null, 'Pilih database sumber dulu.'))}</div>`; return; }
   el.innerHTML = `<div class="muted small pad">${esc(L('Memuat tabel…', 'Loading tables…'))}</div>`;
@@ -2510,7 +2519,7 @@ $('clone-run').onclick = async () => {
       <li>${esc(L('Dari', 'From'))} <b>${esc(src.name)}</b> · <span class="mono">${esc(spec.src_db)}</span> <span class="badge ok">${esc(L('hanya dibaca', 'read-only'))}</span></li>
       <li>${esc(L('Ke', 'To'))} <b>${esc(tgt.name)}</b> · <span class="mono">${esc(spec.tgt_db)}</span></li>
       <li>${spec.tables.length ? fmt(spec.tables.length) : L('Semua', 'All')} ${esc(L('tabel · tiap tabel 1 transaksi + verifikasi checksum', 'tables · 1 transaction per table + checksum verification'))}</li>
-      ${spec.copy_objects ? `<li>${esc(L('View, routine, trigger & event disalin setelah data selesai (event dibuat nonaktif)', 'Views, routines, triggers & events copied after data completes (events disabled)'))}</li>` : ''}
+      ${spec.copy_objects ? `<li>${esc(isPgConn(src) ? L('View & materialized view disalin setelah data selesai; fungsi, trigger, tipe enum/domain & sequence mandiri TIDAK ikut (dilaporkan sebagai peringatan)', 'Views & materialized views copied after data completes; functions, triggers, enum/domain types & standalone sequences are NOT copied (reported as warnings)') : L('View, routine, trigger & event disalin setelah data selesai (event dibuat nonaktif)', 'Views, routines, triggers & events copied after data completes (events disabled)'))}</li>` : ''}
       ${drop ? `<li class="danger-text"><b>${esc(L('Tabel bernama sama di tujuan akan di-DROP (dihapus permanen).', 'Existing target tables with matching names will be DROPPED permanently.'))}</b></li>` : `<li>${esc(L('Tabel yang sudah ada di tujuan dilewati.', 'Existing target tables will be skipped.'))}</li>`}
     </ul>`,
     ack: drop ? L(`Saya paham tabel di ${spec.tgt_db} yang bernama sama akan dihapus permanen.`, `I understand matching tables in ${spec.tgt_db} will be permanently dropped.`) : null,

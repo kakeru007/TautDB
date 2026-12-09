@@ -378,6 +378,12 @@ fn run_inner(spec: &CloneSpec, job: &str, progress: &dyn Fn(Progress), rep: &mut
     }
     let sc = store::get(&spec.src_conn)?;
     let tc = store::get(&spec.tgt_conn)?;
+    if sc.engine_kind() == crate::driver::Engine::Postgres || tc.engine_kind() == crate::driver::Engine::Postgres {
+        if sc.engine_kind() != tc.engine_kind() {
+            return Err("Clone PostgreSQL hanya bisa antar server PostgreSQL. Untuk lintas engine gunakan Transfer.".into());
+        }
+        return crate::clone_pg::run_inner(spec, &sc, &tc, job, progress, rep);
+    }
     crate::driver::require_mysql_family(&sc, "Clone Database")?;
     crate::driver::require_mysql_family(&tc, "Clone Database")?;
     let mut src = db::connect(&sc, Some(&spec.src_db))?;
