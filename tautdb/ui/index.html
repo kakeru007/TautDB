@@ -1451,6 +1451,19 @@
 <tr><td>charset / row_format</td><td>Saran (info): utf8mb4 dan ROW_FORMAT=DYNAMIC.</td></tr>
 <tr><td>objek</td><td>Jumlah view/routine/trigger/event. Ikut disalin Clone Database bila opsi <i>Salin view, routine, trigger &amp; event</i> dicentang.</td></tr>
 </table>
+<h3>Audit untuk PostgreSQL</h3>
+<p>Bila sumber PostgreSQL, audit memeriksa (tujuan PostgreSQL opsional, tetapi dibutuhkan untuk beberapa pemeriksaan):</p>
+<table class="doc">
+<tr><th>Kategori</th><th>Arti &amp; tindakan</th></tr>
+<tr><td>versi</td><td>Tujuan lebih lama dari sumber = error.</td></tr>
+<tr><td>ekstensi</td><td>Ekstensi (mis. <code>pg_trgm</code>, <code>postgis</code>) yang tidak tersedia di tujuan = <b>error</b>. Yang tersedia harus dibuat dengan <code>CREATE EXTENSION</code> di tujuan; Clone tidak membuatnya.</td></tr>
+<tr><td>encoding / collation</td><td>Berbeda antar server: urutan teks berubah, index teks dan UNIQUE bisa berperilaku lain. Periksa hasil dan <code>REINDEX</code> bila perlu.</td></tr>
+<tr><td>tipe_dihapus / with_oids</td><td>Khusus sumber &lt; 12: <code>abstime/reltime/tinterval</code> dan tabel <code>WITH OIDS</code> tidak didukung PostgreSQL 12+ (error).</td></tr>
+<tr><td>primary_key</td><td>Tabel tanpa PK (partisi tidak dihitung).</td></tr>
+<tr><td>pewarisan / unlogged / identity</td><td>Tabel <code>INHERITS</code> disalin tanpa relasi pewarisan; UNLOGGED menjadi tabel biasa; identity <code>ALWAYS</code> menjadi <code>BY DEFAULT</code>.</td></tr>
+<tr><td>large_object / hak_akses</td><td>Large object dan owner/GRANT tidak disalin; buat ulang di tujuan (<code>pg_dump --large-objects</code>).</td></tr>
+<tr><td>tidak_disalin</td><td>Fungsi, trigger, tipe enum/domain, sequence mandiri, tabel partisi: tidak ikut Clone (lihat bagian Clone).</td></tr>
+</table>
 </section>
 
 <section data-help="clone">

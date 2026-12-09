@@ -3,6 +3,7 @@
 //! bridge pengujian UI (examples/ui_bridge.rs) sehingga UI bisa diuji end-to-end terhadap backend asli.
 
 pub mod audit;
+pub mod audit_pg;
 pub mod clone;
 pub mod clone_pg;
 pub mod db;
@@ -14,6 +15,8 @@ pub mod dump;
 pub mod erd;
 pub mod find;
 pub mod grid;
+#[cfg(test)]
+mod it_pg_audit_tests;
 #[cfg(test)]
 mod it_pg_clone_tests;
 #[cfg(test)]

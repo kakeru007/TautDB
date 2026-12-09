@@ -89,6 +89,8 @@ window.HELP_EN_HTML = `
 <section data-help="audit">
 <h2>6. Upgrade Readiness Audit</h2>
 <p>Open <b>Migration</b> → <a data-view-link="audit">Upgrade Audit</a> (<kbd>⌘5</kbd>) to scan a source server (read-only) and optionally compare against a target server version. Checks engine types (MyISAM/Aria), <code>0000-00-00</code> dates, missing Primary Keys, newly reserved keywords, orphaned <code>DEFINER</code> accounts, charset/row format, and routine/trigger/event counts.</p>
+<h3>Audit for PostgreSQL</h3>
+<p>For a PostgreSQL source the audit checks (a PostgreSQL target is optional but needed for some checks): <b>version</b> (older target = error); <b>extensions</b> missing on the target (error; available ones must be created with <code>CREATE EXTENSION</code>, Clone does not); <b>encoding / collation</b> differences (text ordering changes; indexes and UNIQUE on text may behave differently, <code>REINDEX</code> if needed); <b>removed types / WITH OIDS</b> for sources older than 12 (error); tables without a <b>primary key</b>; <b>inheritance</b>, <b>UNLOGGED</b> and <code>GENERATED ALWAYS</code> identity; <b>large objects</b> and owners/GRANTs (not copied); and everything <b>Clone does not copy</b> (functions, triggers, enum/domain types, standalone sequences, partitioned tables).</p>
 </section>
 
 <section data-help="clone">
