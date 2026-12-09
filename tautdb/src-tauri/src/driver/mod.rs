@@ -80,8 +80,8 @@ impl Engine {
             transfer: true,
             clone_merge: mysql,
             dump: mysql,
-            audit: mysql,
-            diff: mysql,
+            audit: mysql || self == Engine::Postgres,
+            diff: mysql || self == Engine::Postgres,
             monitor: mysql || self == Engine::Postgres,
             find: mysql || self == Engine::Postgres,
         }
@@ -331,6 +331,8 @@ mod tests {
         assert!(!Engine::Sqlite.capabilities().designer);
         assert!(Engine::Postgres.capabilities().query);
         assert!(Engine::Postgres.capabilities().transfer);
+        assert!(Engine::Postgres.capabilities().audit && Engine::Postgres.capabilities().diff);
+        assert!(!Engine::Sqlite.capabilities().audit && !Engine::Sqlite.capabilities().diff);
         assert!(Engine::Sqlite.capabilities().grid_edit);
         assert!(Engine::Sqlite.capabilities().transfer);
     }

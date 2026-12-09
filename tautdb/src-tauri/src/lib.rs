@@ -10,6 +10,7 @@ pub mod db;
 pub mod designer;
 pub mod designer_pg;
 pub mod diff;
+pub mod diff_pg;
 pub mod driver;
 pub mod dump;
 pub mod erd;
@@ -19,6 +20,8 @@ pub mod grid;
 mod it_pg_audit_tests;
 #[cfg(test)]
 mod it_pg_clone_tests;
+#[cfg(test)]
+mod it_pg_diff_tests;
 #[cfg(test)]
 mod it_pg_seq_tests;
 #[cfg(test)]

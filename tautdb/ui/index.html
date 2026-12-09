@@ -1130,7 +1130,7 @@
         </div>
         <div class="opts">
           <label class="check"><input type="checkbox" id="diff-ignore-collation" checked> <span data-i18n="diff.ignore_collation">Abaikan perbedaan collation (disarankan untuk beda versi server)</span></label>
-          <label class="check"><input type="checkbox" id="diff-ignore-engine"> <span data-i18n="diff.ignore_engine">Abaikan perbedaan engine</span></label>
+          <label class="check" id="diff-engine-opt"><input type="checkbox" id="diff-ignore-engine"> <span data-i18n="diff.ignore_engine">Abaikan perbedaan engine</span></label>
           <label class="check"><input type="checkbox" id="diff-include-drops"> <span data-i18n="diff.include_drops">Sertakan perintah DROP (hapus tabel/kolom/index yang hanya ada di tujuan)</span></label>
         </div>
         <div class="actions">
@@ -1301,7 +1301,7 @@
 
 <section data-help="koneksi">
 <h2>2. Koneksi</h2>
-<p>Aplikasi mendukung <b>MariaDB</b>, <b>MySQL</b>, <b>PostgreSQL</b>, dan <b>SQLite</b> (file lokal). Untuk PostgreSQL dan SQLite, kini tersedia: Explorer (schema/database, tabel/view/kolom), Pratinjau Data (sortir &amp; filter), <b>SQL Query</b> (lengkap dengan edit grid langsung), <b>Export / Import CSV &amp; Excel</b>, serta <b>Transfer Kustom</b> &amp; <b>Batch Pipeline</b> (termasuk migrasi data <b>antar jenis database</b>: MariaDB ↔ MySQL ↔ PostgreSQL ↔ SQLite). Alat migrasi/DDL lain (<i>Audit Upgrade</i>, <i>Clone</i>, <i>Gabung</i>, <i>Bandingkan Skema</i>, <i>Monitor</i>, <i>Dump .sql</i>, dan <i>DB Designer</i> pengubah skema) saat ini khusus untuk <b>MariaDB / MySQL</b>.</p>
+<p>Aplikasi mendukung <b>MariaDB</b>, <b>MySQL</b>, <b>PostgreSQL</b>, dan <b>SQLite</b> (file lokal). Untuk PostgreSQL dan SQLite, kini tersedia: Explorer (schema/database, tabel/view/kolom), Pratinjau Data (sortir &amp; filter), <b>SQL Query</b> (lengkap dengan edit grid langsung), <b>Export / Import CSV &amp; Excel</b>, serta <b>Transfer Kustom</b> &amp; <b>Batch Pipeline</b> (termasuk migrasi data <b>antar jenis database</b>: MariaDB ↔ MySQL ↔ PostgreSQL ↔ SQLite). Khusus <b>PostgreSQL</b> tersedia juga: <i>DB Designer</i> (tabel, kolom, index, foreign key), <i>Cari di Database</i>, <i>Monitor Server</i>, <i>Audit Upgrade</i>, <i>Clone Database</i> (PostgreSQL → PostgreSQL), dan <i>Bandingkan Skema</i> (PostgreSQL → PostgreSQL; semua perubahan dijalankan dalam <b>satu transaksi</b>, gagal = tidak ada yang berubah). Bandingkan Skema PostgreSQL membandingkan tabel, kolom, index btree, dan foreign key; tabel baru dibuat menurut urutan foreign key, kolom <i>serial</i> menjadi <i>identity</i>, dan tabel partisi dilewati. Index khusus (GIN, parsial, berekspresi) serta <code>CHECK</code> hanya dilaporkan bila berbeda (tidak disinkronkan otomatis), kecuali pada tabel baru yang disalin lengkap. <i>Gabung</i>, <i>Dump .sql</i>, dan editor view/routine saat ini khusus <b>MariaDB / MySQL</b>; SQLite tidak punya alat-alat ini.</p>
 <table class="doc">
 <tr><th>Isian</th><th>Penjelasan</th></tr>
 <tr><td>Jenis Database</td><td>Pilih <b>MariaDB</b>, <b>MySQL</b>, <b>PostgreSQL</b>, atau <b>SQLite (file lokal)</b>.</td></tr>

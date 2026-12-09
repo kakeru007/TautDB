@@ -52,7 +52,8 @@ TautDB supports 4 engines natively and is transparent about which features are c
 | **Full Database Clone (Upgrade) & Multi-DB Merge (Prefix)** | ✅ | ✅ | ✅ (Clone only) | ❌ | PostgreSQL → PostgreSQL Clone (e.g. 13 → 17): exact constraints/indexes (btree, GIN, partial, expression, `CHECK`, `DEFERRABLE` FK), serial → identity, sequences advanced, views/materialized views; functions/triggers/enum types are reported as warnings, not copied. `MariaDB ↔ MySQL`: DDL adaptation (`MyISAM → InnoDB`, `AUTO_INCREMENT` key auto-fix for Error `1075`, `utf8mb4`, `ROW_FORMAT=DYNAMIC`), atomic table copy, deferred Foreign Keys, and views/routines/triggers/events (`DISABLED`). |
 | **Global Find & Server Monitor** | ✅ | ✅ | ✅ | ❌ | PostgreSQL: search per schema (`pg_catalog`), process list from `pg_stat_activity`, cancel (`pg_cancel_backend`) / terminate (`pg_terminate_backend`). SQLite has no server to monitor. |
 | **Visual DB Designer** | ✅ | ✅ | ✅ | ❌ | PostgreSQL: columns (identity, defaults, comments), btree indexes, foreign keys, create/drop schema & table; changes run in a single transaction (all-or-nothing). Routines/views editor remains MariaDB/MySQL-only. |
-| **Schema Diff & Sync, SQL Dump/Import** | ✅ | ✅ | ❌ | ❌ | Tailored for MariaDB/MySQL `information_schema` & DDL. |
+| **Schema Diff & Sync** | ✅ | ✅ | ✅ | ❌ | PostgreSQL → PostgreSQL: tables, columns, btree indexes, foreign keys; new tables created in FK order, `serial` → identity, partitions skipped, all changes in **one transaction** (all-or-nothing). GIN/partial/expression indexes and `CHECK` are reported, not synced (copied fully on new tables). |
+| **SQL Dump/Import** | ✅ | ✅ | ❌ | ❌ | Tailored for MariaDB/MySQL `information_schema` & DDL. |
 
 > **Cross-Engine Note (`MariaDB / MySQL ↔ PostgreSQL ↔ SQLite`)**: Cross-engine migration uses **Custom Transfer** and **Batch Pipelines** into existing target tables (with preflight validation and canonical CRC32 checksum verification), while automated DDL creation (`Clone Database` / `Merge Databases`) targets `MariaDB ↔ MySQL` upgrades and, for Clone only, `PostgreSQL → PostgreSQL` upgrades.
 
@@ -174,6 +175,7 @@ PLAYWRIGHT_CORE=/path/to/node_modules/playwright-core CHROME_PATH=/path/to/chrom
 - `lock.rs` — macOS Touch ID (`LocalAuthentication`), PBKDF2 app password, idle auto-lock.
 - `transfer.rs` — MySQL/MariaDB fast path with O(N) half-duplex keyset chunking, preflight analysis, `Prepared` SQL expressions, and CRC32 verification.
 - `xtransfer.rs` — 6-way cross-engine streaming (`MariaDB ↔ MySQL ↔ PostgreSQL ↔ SQLite`) & canonical CRC32 checksum engine.
+- `diff_pg.rs` — PostgreSQL schema diff/sync (FK-ordered new tables, special indexes/CHECK reporting, single-transaction apply) on top of the shared `diff::diff_designs`.
 - `audit_pg.rs` — PostgreSQL upgrade audit (version, extensions, encoding/collation, removed types, what Clone skips).
 - `clone_pg.rs` — PostgreSQL → PostgreSQL schema clone (data, exact constraints/indexes via `pg_get_constraintdef`/`pg_get_indexdef`, deferred FKs, views).
 - `clone.rs` & `merge.rs` — DDL adaptation, MyISAM → InnoDB, `ERROR 1075` auto-increment fix, deferred FK attachment, and prefix-based database consolidation.

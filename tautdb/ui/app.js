@@ -9316,6 +9316,8 @@ function diffUpdateEnv() {
   const t = conns.find((x) => x.id === $('diff-tgt-conn')?.value);
   if ($('diff-src-env')) $('diff-src-env').innerHTML = `${envBadge(s?.env)} ${connTagBadge(s)} ${roBadge(s)}`;
   if ($('diff-tgt-env')) $('diff-tgt-env').innerHTML = `${envBadge(t?.env)} ${connTagBadge(t)} ${roBadge(t)}`;
+  // PostgreSQL tidak punya engine tabel.
+  if ($('diff-engine-opt')) $('diff-engine-opt').hidden = isPgConn(s) || isPgConn(t);
 }
 
 async function diffEnter() {
@@ -9507,7 +9509,7 @@ $('diff-result').addEventListener('click', (e) => {
         ack: needAck ? L(`Saya sudah meninjau ${fmt(plan.statements.length)} perintah DDL di atas${isProd ? ' pada server PRODUKSI' : ''}.`, `I have reviewed the ${fmt(plan.statements.length)} DDL statements above${isProd ? ' on a PRODUCTION server' : ''}.`) : null,
         body: `
           <p>${L('Target:', 'Target:')} <b>${esc(tc?.name || req.tgt_conn)}</b> ${envBadge(tc?.env)} · <span class="mono">${esc(req.tgt_db)}</span></p>
-          <p class="hint">${L('Perintah DDL dijalankan dalam strict mode. Catatan MariaDB: DDL meng-commit otomatis per statement.', 'DDL commands execute in strict mode. MariaDB note: DDL auto-commits per statement.')}</p>
+          <p class="hint">${isPgConn(tc) ? L('Semua perintah dijalankan dalam SATU transaksi: bila ada yang gagal, tidak ada yang berubah (ROLLBACK).', 'All statements run in ONE transaction: if any fails, nothing changes (ROLLBACK).') : L('Perintah DDL dijalankan dalam strict mode. Catatan MariaDB: DDL meng-commit otomatis per statement.', 'DDL commands execute in strict mode. MariaDB note: DDL auto-commits per statement.')}</p>
           <div class="pre-wrap" style="max-height:240px;overflow:auto"><pre>${esc(previewSql)}</pre></div>`,
       });
       if (!ok) return;
