@@ -5,6 +5,9 @@ Semua perubahan penting **TautDB** dicatat di sini. Format mengikuti [Keep a Cha
 ## [Belum dirilis]
 
 ### Ditambahkan
+- **Tab Data di DB Designer bisa diedit** (MariaDB/MySQL, PostgreSQL, SQLite): ubah sel, `+ Baris`, hapus baris, dengan WHERE kunci + nilai lama dalam satu transaksi. Sel generated, biner, dan teks lebih dari 20.000 karakter terkunci (nilai besar dipotong di server, tidak diunduh utuh).
+- **Transaksi manual di tab Data** (`🔒 Mulai Transaksi` → `Commit` / `Rollback`, command backend `tx_begin`). Perubahan grid dijalankan di dalam transaksi lewat `SAVEPOINT`, jadi batch yang gagal tidak membatalkan transaksi. Menyimpan struktur atau menghapus tabel/database meminta transaksi diselesaikan dulu agar tidak menunggu lock.
+- Edit grid di **SQL Query** kini bisa dilakukan saat transaksi terbuka (`Terapkan ke Transaksi`).
 - Peringatan di form koneksi bila host remote dipakai tanpa TLS maupun SSH Tunnel.
 
 ### Diubah

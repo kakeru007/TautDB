@@ -392,7 +392,7 @@ pub fn classify(stmt: &str) -> Classified {
 // Sesi
 // --------------------------------------------------------------------------
 
-enum SessionConn {
+pub(crate) enum SessionConn {
     MySql(Conn),
     Postgres(Box<postgres::Client>),
     Sqlite(rusqlite::Connection),
@@ -901,6 +901,93 @@ pub fn finish(session: &str, commit: bool) -> Result<Option<String>, String> {
     };
     s.in_tx = false;
     Ok(warn)
+}
+
+/// Mulai transaksi eksplisit untuk sesi tertentu (mis. tab Data di DB Designer).
+pub fn begin_tx(session: &str, conn_id: &str, db: &str) -> Result<(), String> {
+    store::require_writable(conn_id, "mulai transaksi")?;
+    let _guard = claim(session)?;
+    let cfg = store::get(conn_id)?;
+    let fp = fingerprint(&cfg);
+
+    let existing = sessions().lock().unwrap_or_else(|e| e.into_inner()).remove(session);
+    if let Some(mut s) = existing {
+        if s.in_tx {
+            if s.cfg_fp == fp {
+                if !db.is_empty() && s.db != db {
+                    if let SessionConn::MySql(conn) = &mut s.conn {
+                        conn.query_drop(format!("USE {}", db::q(db))).map_err(db::err)?;
+                    }
+                    s.db = db.to_string();
+                }
+                sessions().lock().unwrap_or_else(|e| e.into_inner()).insert(session.to_string(), s);
+                return Ok(());
+            }
+            sessions().lock().unwrap_or_else(|e| e.into_inner()).insert(session.to_string(), s);
+            return Err(
+                "Masih ada transaksi terbuka di koneksi sebelumnya. Commit atau Rollback dulu sebelum memulai transaksi baru.".into()
+            );
+        }
+    }
+
+    let mut conn = match cfg.engine_kind() {
+        crate::driver::Engine::MariaDb | crate::driver::Engine::MySql => SessionConn::MySql(db::connect_found_rows(&cfg)?),
+        crate::driver::Engine::Postgres => SessionConn::Postgres(Box::new(crate::driver::pg::connect(&cfg)?)),
+        crate::driver::Engine::Sqlite => SessionConn::Sqlite(crate::driver::sqlite::connect(&cfg)?),
+    };
+    match &mut conn {
+        SessionConn::MySql(c) => {
+            if !db.is_empty() {
+                c.query_drop(format!("USE {}", db::q(db))).map_err(db::err)?;
+            }
+            db::enforce_strict(c)?;
+            c.query_drop("START TRANSACTION").map_err(db::err)?;
+        }
+        SessionConn::Postgres(client) => {
+            client.batch_execute("BEGIN").map_err(|e| crate::driver::pg::pg_error(&cfg, e.to_string()))?;
+        }
+        SessionConn::Sqlite(c) => {
+            c.execute_batch("BEGIN IMMEDIATE").map_err(|e| format!("SQLite: {e}"))?;
+        }
+    }
+    sessions()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .insert(session.to_string(), Session { conn, cfg_fp: fp, db: db.to_string(), in_tx: true });
+    Ok(())
+}
+
+/// Jalankan operasi pada koneksi sesi yang sedang memiliki transaksi terbuka.
+pub(crate) fn with_open_tx<T, F>(session: &str, conn_id: &str, f: F) -> Result<T, String>
+where
+    F: FnOnce(&mut SessionConn) -> Result<T, String>,
+{
+    let _guard = claim(session)?;
+    let cfg = store::get(conn_id)?;
+    let fp = fingerprint(&cfg);
+    let mut sess = {
+        let mut map = sessions().lock().unwrap_or_else(|e| e.into_inner());
+        let s = map.remove(session).ok_or("Tidak ada transaksi terbuka.")?;
+        if !s.in_tx {
+            map.insert(session.to_string(), s);
+            return Err("Sesi tidak sedang dalam transaksi terbuka.".into());
+        }
+        if s.cfg_fp != fp {
+            map.insert(session.to_string(), s);
+            return Err("Transaksi terbuka berasal dari koneksi berbeda.".into());
+        }
+        s
+    };
+    let out = f(&mut sess.conn);
+    let healthy = match &mut sess.conn {
+        SessionConn::MySql(conn) => conn.ping().is_ok(),
+        SessionConn::Postgres(client) => !client.is_closed(),
+        SessionConn::Sqlite(_) => true,
+    };
+    if healthy {
+        sessions().lock().unwrap_or_else(|e| e.into_inner()).insert(session.to_string(), sess);
+    }
+    out
 }
 
 pub fn cancel(session: &str) {

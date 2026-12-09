@@ -1292,7 +1292,9 @@
   <li>Tab <b>Index</b>: PRIMARY, UNIQUE, INDEX, FULLTEXT, SPATIAL. Panjang prefix bisa ditulis <code>nama(20)</code>.</li>
   <li>Tab <b>Foreign Key</b>: pilih kolom, tabel &amp; kolom referensi, aturan ON DELETE / ON UPDATE.</li>
   <li>Pilihan <b>+ kolom</b> (Index, Foreign Key), <b>tabel referensi</b>, dan <b>kolom referensi</b> bisa dicari: klik lalu ketik sebagian nama; ↑/↓ memilih, Enter memastikan, Esc menutup.</li>
-  <li>Tab <b>Opsi</b>: engine, collation default, komentar tabel. Tab <b>DDL</b> menampilkan <code>SHOW CREATE TABLE</code>, tab <b>Data</b> menampilkan isi tabel (hanya baca).</li>
+  <li>Tab <b>Opsi</b>: engine, collation default, komentar tabel. Tab <b>DDL</b> menampilkan <code>SHOW CREATE TABLE</code>, tab <b>Data</b> menampilkan isi tabel.</li>
+  <li>Tab <b>Data</b> bisa diedit bila tabel punya PRIMARY KEY (atau UNIQUE NOT NULL) dan koneksi tidak Read-Only: klik <b>✎ Edit data</b>, ubah sel, lalu <b>Simpan perubahan</b> (satu transaksi, WHERE kunci + nilai lama). Kolom generated, biner, dan teks lebih dari 20.000 karakter terkunci 🔒.</li>
+  <li><b>🔒 Mulai Transaksi</b> menahan semua perubahan tab Data sampai Anda klik <b>Commit</b> atau <b>Rollback</b> di banner kuning. Selama transaksi terbuka, tabel itu terkunci bagi pengguna lain; menyimpan struktur atau menghapus tabel/database akan meminta transaksi diselesaikan dulu. Tidak tersedia untuk engine non-transaksional (MyISAM/Aria).</li>
 </ul>
 <h3>Menyimpan (⌘S)</h3>
 <ol>
@@ -1362,6 +1364,7 @@
   <li>Sel kuning = diubah, baris hijau = baru, baris merah = akan dihapus. Belum ada yang tersimpan sampai Anda klik <b>Simpan perubahan</b>.</li>
   <li>Sebelum disimpan, SQL ditampilkan. Semua perubahan dijalankan dalam <b>satu transaksi</b>, masing-masing dengan WHERE kunci + nilai lama. Bila ada baris yang <b>sudah diubah orang lain</b> sejak dimuat, atau data tidak valid (strict mode), <b>semua dibatalkan</b>.</li>
   <li>Hanya baca bila: JOIN, VIEW, GROUP BY/DISTINCT/UNION/agregat, tabel tanpa kunci, atau kolom kunci tidak di-SELECT. Kolom hitungan, generated, biner, dan teks sangat panjang terkunci 🔒.</li>
+  <li>Di mode <b>↩ Transaksi</b> dengan transaksi terbuka, <b>Terapkan ke Transaksi</b> menjalankan perubahan grid di transaksi yang sama (SAVEPOINT): baru permanen setelah <b>Commit</b>, dan batal semua dengan <b>Rollback</b>.</li>
 </ul>
 <p>Koneksi bertanda <b>Read-Only</b> selalu dijalankan seperti mode <b>🔒 Baca saja</b> di level database, apa pun mode yang dipilih, sehingga <code>WITH … DELETE</code>, <code>EXPLAIN ANALYZE UPDATE</code>, atau fungsi yang menulis data tetap ditolak server.</p>
 <p><b>Query tersimpan</b>: klik <b>Simpan</b> (<kbd>⌘S</kbd>) dan beri nama. Tersimpan di Mac ini (<code>~/Library/Application Support/TautDB/queries.json</code>) beserta koneksi &amp; database terakhirnya. <b>Riwayat</b> menyimpan 200 query terakhir yang dijalankan.</p>

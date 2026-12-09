@@ -474,7 +474,12 @@ document.addEventListener('keydown', (e) => {
   if (e.key.toLowerCase() === 'd' && e.shiftKey && !e.altKey && ds.db) { e.preventDefault(); dsDbSwitch(); return; }
   if (/^[1-9]$/.test(e.key)) { e.preventDefault(); go(VIEWS[Number(e.key) - 1]); }
   else if (e.key === 'Enter' && currentView === 'designer' && ds.obj?.tab === 'run' && $('rt-run')) { e.preventDefault(); rtRun(ds.obj); }
-  else if (e.key.toLowerCase() === 's' && currentView === 'designer') { e.preventDefault(); if (ds.obj) dsObjSave(); else if (ds.design) dsSave(); }
+  else if (e.key.toLowerCase() === 's' && currentView === 'designer') {
+    e.preventDefault();
+    if (ds.tab === 'data' && ds.dataGrid.editing && dsDataPending() > 0) dsGridSave().catch(fail);
+    else if (ds.obj) dsObjSave();
+    else if (ds.design) dsSave();
+  }
   else if (e.key.toLowerCase() === 's' && currentView === 'query') { e.preventDefault(); qSave(false).catch(fail); }
   else if (e.key.toLowerCase() === 's' && currentView === 'transfer' && !$('tr-save').disabled) { e.preventDefault(); trSave(e.shiftKey).catch(fail); }
   else if (e.key.toLowerCase() === 's' && currentView === 'pipeline') { e.preventDefault(); plSave().catch(fail); }
@@ -5272,9 +5277,12 @@ async function openReport(file) {
 /* =====================================================================
    DB Designer
    ===================================================================== */
+const dsNewDataGrid = (editing = false) => ({ editing, edits: {}, del: new Set(), added: [] });
 const ds = {
   conn: '', db: '', table: null, meta: null, design: null, base: null, tab: 'cols',
   dataOffset: 0, dataSortCol: '', dataSortDir: '', dataFilterCol: '', dataFilterOp: 'contains', dataFilterVal: '',
+  dataGrid: dsNewDataGrid(false), dataPage: null, dataCtx: null,
+  dataTx: { active: false, session: 'ds-data', conn: '', db: '', table: '', applied: 0 },
   refCols: {}, metaCache: {}, kind: 'TABLE', obj: null, dbOpen: true,
 };
 const NUMERIC = ['TINYINT', 'SMALLINT', 'MEDIUMINT', 'INT', 'INTEGER', 'BIGINT', 'DECIMAL', 'NUMERIC', 'FLOAT', 'DOUBLE', 'REAL'];
@@ -5291,14 +5299,45 @@ const LEN_HINT = { VARCHAR: '255', CHAR: '10', DECIMAL: '12,2', ENUM: "'a','b'",
 
 const newCol = (o = {}) => ({ name: '', original: null, data_type: 'VARCHAR', length: '255', unsigned: false, zerofill: false, nullable: true, default_kind: 'null', default_value: '', auto_increment: false, on_update: '', collation: '', comment: '', generated: '', ...o });
 const isDirty = () => ds.obj ? (!ds.obj.ro && ds.obj.sql !== ds.obj.base) : (!!ds.design && (ds.base === null || JSON.stringify(ds.design) !== ds.base));
+const dsDataPending = () => Object.values(ds.dataGrid.edits).reduce((n, r) => n + Object.keys(r).length, 0) + ds.dataGrid.del.size + ds.dataGrid.added.length;
+const dsDataRowsChanged = () => new Set([...Object.keys(ds.dataGrid.edits).filter((r) => Object.keys(ds.dataGrid.edits[r]).length), ...ds.dataGrid.del]).size + ds.dataGrid.added.length;
+
+async function dsConfirmDiscardDataEdits() {
+  if (!dsDataPending()) return true;
+  const ok = await dialog({
+    title: L('Buang perubahan data?', 'Discard grid edits?'),
+    body: `<p>${esc(L(`Ada ${dsDataRowsChanged()} baris yang diubah di tab Data dan belum disimpan.`, `${dsDataRowsChanged()} edited row(s) in the Data grid have not been saved.`))}</p>`,
+    yes: L('Buang perubahan', 'Discard'), no: L('Tetap di sini', 'Go back'), danger: true,
+  });
+  if (ok) { ds.dataGrid.edits = {}; ds.dataGrid.del = new Set(); ds.dataGrid.added = []; }
+  return ok;
+}
+
+async function dsConfirmCloseDataTx() {
+  if (!ds.dataTx.active) return true;
+  const ok = await dialog({
+    title: L('Rollback transaksi Data yang terbuka?', 'Rollback open Data transaction?'),
+    body: `<p>${L(`Masih ada transaksi terbuka untuk tabel <b>${esc(ds.dataTx.table)}</b>. Bila dilanjutkan, semua perubahan yang belum di-<b>Commit</b> akan dibatalkan (<b>ROLLBACK</b>).`, `There is an open transaction on table <b>${esc(ds.dataTx.table)}</b>. Continuing will roll back all uncommitted changes.`)}</p>`,
+    yes: L('Rollback & Lanjutkan', 'Rollback & Continue'), no: L('Tetap di sini', 'Stay here'), danger: true,
+  });
+  if (!ok) return false;
+  try { await dsDataTxFinish(false); }
+  catch (err) { fail(L('Rollback gagal: ', 'Rollback failed: ') + err); return false; }
+  return true;
+}
 
 async function dsConfirmDiscard() {
-  if (!isDirty()) return true;
-  return dialog({
-    title: L('Buang perubahan?', 'Discard changes?'),
-    body: `<p>${L(`Perubahan pada <b>${esc(ds.obj ? (ds.obj.original || 'objek baru') : ds.design.name)}</b> belum disimpan.`, `Unsaved changes to <b>${esc(ds.obj ? (ds.obj.original || 'new object') : ds.design.name)}</b> will be lost.`)}</p>`,
-    yes: L('Buang perubahan', 'Discard'), no: L('Tetap di sini', 'Stay here'), danger: true,
-  });
+  if (isDirty()) {
+    const ok = await dialog({
+      title: L('Buang perubahan?', 'Discard changes?'),
+      body: `<p>${L(`Perubahan pada <b>${esc(ds.obj ? (ds.obj.original || 'objek baru') : ds.design.name)}</b> belum disimpan.`, `Unsaved changes to <b>${esc(ds.obj ? (ds.obj.original || 'new object') : ds.design.name)}</b> will be lost.`)}</p>`,
+      yes: L('Buang perubahan', 'Discard'), no: L('Tetap di sini', 'Stay here'), danger: true,
+    });
+    if (!ok) return false;
+  }
+  if (!(await dsConfirmDiscardDataEdits())) return false;
+  if (!(await dsConfirmCloseDataTx())) return false;
+  return true;
 }
 
 async function dsEnter() {
@@ -5327,10 +5366,36 @@ onConnRefresh(async (connId, dbName) => {
 $('ds-refresh').onclick = (e) => busy(e.currentTarget, () => refreshConn(ds.conn));
 $('ds-refresh-db').onclick = (e) => busy(e.currentTarget, () => refreshConn(ds.conn, { dbName: ds.db }));
 
+/** Akhiri transaksi tab Data di backend lalu reset status UI. `commit=false` = ROLLBACK.
+ *  Bila sesi sudah hilang di server (koneksi putus → server otomatis ROLLBACK), status UI tetap dibersihkan
+ *  supaya pengguna tidak terjebak di mode transaksi. */
+async function dsDataTxFinish(commit) {
+  let warn = null, lost = false;
+  try { warn = await api('query_finish', { session: ds.dataTx.session, commit }); }
+  catch (err) {
+    if (!/Tidak ada sesi aktif/i.test(String(err))) throw err;
+    lost = true;
+  }
+  ds.dataTx = { active: false, session: ds.dataTx.session, conn: '', db: '', table: '', applied: 0 };
+  ds.dataGrid = dsNewDataGrid(false);
+  return { warn, lost };
+}
+
+/** DDL (ALTER/DROP) pada tabel/database yang sedang dipegang transaksi tab Data akan menunggu lock tanpa batas.
+ *  Minta pengguna menyelesaikan transaksi itu dulu. */
+async function dsEnsureNoDataTx(dbName) {
+  if (!ds.dataTx.active || ds.dataTx.conn !== ds.conn || (dbName && ds.dataTx.db !== dbName)) return true;
+  return dsConfirmCloseDataTx();
+}
+
 async function dsConnChanged() {
+  // Dipanggil juga tanpa konfirmasi (mis. database hilang dari server): jangan tinggalkan transaksi menggantung.
+  if (ds.dataTx.active) await dsDataTxFinish(false).catch(() => {});
   ds.conn = $('ds-conn').value;
   ds.db = ''; ds.table = null; ds.design = null; ds.roTable = null; ds.base = null; ds.refCols = {}; ds.obj = null;
   ds.dataSortCol = ''; ds.dataSortDir = ''; ds.dataFilterCol = ''; ds.dataFilterOp = 'contains'; ds.dataFilterVal = '';
+  ds.dataGrid = dsNewDataGrid(false); ds.dataPage = null; ds.dataCtx = null;
+  ds.dataTx = { active: false, session: 'ds-data', conn: '', db: '', table: '', applied: 0 };
   $('ds-tables').innerHTML = ''; $('ds-tables-head').hidden = true;
   const c = connById(ds.conn);
   const mysql = !c || isMysqlFamily(c);
@@ -5404,6 +5469,7 @@ async function dsSelectDb(dbName, force = false) {
   if (dbName !== ds.db) {
     ds.design = null; ds.roTable = null; ds.base = null; ds.table = null; ds.obj = null;
     ds.dataSortCol = ''; ds.dataSortDir = ''; ds.dataFilterCol = ''; ds.dataFilterOp = 'contains'; ds.dataFilterVal = '';
+    ds.dataGrid = dsNewDataGrid(false); ds.dataPage = null; ds.dataCtx = null;
     dsEmptyEditor();
   }
   ds.db = dbName;
@@ -5454,12 +5520,15 @@ async function dsOpenTable(name, opts = {}) {
   if (!isMysqlFamily(c)) {
     if (name === ds.table && ds.roTable && !ds.obj && !opts.keepFilter) return;
     if (name !== ds.table && !(await dsConfirmDiscard())) return;
+    if (name === ds.table && opts.keepFilter && !(await dsConfirmDiscardDataEdits())) return;
     $('ds-editor').innerHTML = `<div class="card muted">${esc(L('Memuat struktur tabel…', 'Loading table schema…'))}</div>`;
     const cols = await api('list_columns', { connId: ds.conn, dbName: ds.db, table: name });
     ds.obj = null; ds.design = null; ds.base = null;
     ds.table = name;
     ds.roTable = { name, cols };
     ds.dataOffset = 0;
+    ds.dataGrid = dsNewDataGrid(ds.dataTx.active && ds.dataTx.conn === ds.conn && ds.dataTx.db === ds.db && ds.dataTx.table === name);
+    ds.dataPage = null;
     if (!opts.keepFilter) {
       ds.dataSortCol = ''; ds.dataSortDir = ''; ds.dataFilterCol = ''; ds.dataFilterOp = 'contains'; ds.dataFilterVal = '';
     }
@@ -5470,10 +5539,13 @@ async function dsOpenTable(name, opts = {}) {
   }
   if (name === ds.table && ds.design && !ds.obj && !opts.keepFilter) return;
   if (name !== ds.table && !(await dsConfirmDiscard())) return;
+  if (name === ds.table && opts.keepFilter && !(await dsConfirmDiscardDataEdits())) return;
   $('ds-editor').innerHTML = `<div class="card muted">${esc(L('Memuat struktur tabel…', 'Loading table schema…'))}</div>`;
   const design = await api('designer_load', { connId: ds.conn, dbName: ds.db, table: name });
   ds.obj = null; ds.roTable = null;
   ds.table = name; ds.design = design; ds.base = JSON.stringify(design); ds.dataOffset = 0;
+  ds.dataGrid = dsNewDataGrid(ds.dataTx.active && ds.dataTx.conn === ds.conn && ds.dataTx.db === ds.db && ds.dataTx.table === name);
+  ds.dataPage = null;
   if (!opts.keepFilter) {
     ds.dataSortCol = ''; ds.dataSortDir = ''; ds.dataFilterCol = ''; ds.dataFilterOp = 'contains'; ds.dataFilterVal = '';
   }
@@ -5502,7 +5574,12 @@ async function dsRenderRoTable() {
       <div id="ds-tab"></div>
     </div>`;
   $('ds-query').onclick = () => qOpenWith(ds.conn, ds.db, `SELECT *\nFROM ${qidFor(t.name, ds.conn)}\nLIMIT 100;`).catch(fail);
-  $$('.tab', $('ds-editor')).forEach((b) => b.onclick = () => { ds.tab = b.dataset.tab; dsRenderRoTable(); });
+  $$('.tab', $('ds-editor')).forEach((b) => b.onclick = async () => {
+    if (b.dataset.tab === ds.tab) return;
+    if (ds.tab === 'data' && !(await dsConfirmDiscardDataEdits())) return;
+    ds.tab = b.dataset.tab;
+    dsRenderRoTable();
+  });
   if (ds.tab === 'cols') {
     $('ds-tab').innerHTML = `<div class="table-wrap"><table>
       <thead><tr><th>#</th><th>${esc(L('Kolom', 'Column'))}</th><th>${esc(L('Tipe', 'Type'))}</th><th>Null</th><th>${esc(L('Kunci', 'Key'))}</th><th>Default</th><th>${esc(L('Keterangan', 'Extra'))}</th></tr></thead>
@@ -5583,6 +5660,7 @@ $('ds-new-db').onclick = async () => {
 };
 
 async function dsDropDb(name) {
+  if (!(await dsEnsureNoDataTx(name))) return;
   const tables = await getTables(ds.conn, name).catch(() => []);
   const ok = await dialog({
     title: L(`Hapus database ${name}?`, `Drop database ${name}?`),
@@ -5633,7 +5711,12 @@ function dsRender() {
     $('ds-drop').onclick = () => dsDropTable().catch(fail);
     $('ds-query').onclick = () => qOpenWith(ds.conn, ds.db, `SELECT *\nFROM ${qidFor(d.original, ds.conn)}\nLIMIT 100;`).catch(fail);
   }
-  $$('.tab', $('ds-editor')).forEach((b) => b.onclick = () => { if (b.disabled) return; ds.tab = b.dataset.tab; dsRender(); });
+  $$('.tab', $('ds-editor')).forEach((b) => b.onclick = async () => {
+    if (b.disabled || b.dataset.tab === ds.tab) return;
+    if (ds.tab === 'data' && !(await dsConfirmDiscardDataEdits())) return;
+    ds.tab = b.dataset.tab;
+    dsRender();
+  });
   dsDirty();
   ({ cols: dsRenderCols, idx: dsRenderIdx, fk: dsRenderFk, opt: dsRenderOpt, ddl: dsRenderDdl, data: dsRenderData })[ds.tab]();
 }
@@ -6207,18 +6290,135 @@ $('val-apply')?.addEventListener('click', () => {
   }
 });
 
-async function dataView(targetId, table, stillHere, rerender) {
+function dsGridCellValue(td) {
+  const page = ds.dataPage, g = ds.dataGrid, c = Number(td.dataset.dc);
+  if (td.dataset.dn != null) { const nr = g.added[Number(td.dataset.dn)]; return nr && Object.prototype.hasOwnProperty.call(nr, c) ? nr[c] : undefined; }
+  const r = Number(td.dataset.dr);
+  return g.edits[r] && Object.prototype.hasOwnProperty.call(g.edits[r], c) ? g.edits[r][c] : page.rows[r][c];
+}
+
+function dsGridSet(td, val, focusNext) {
+  const page = ds.dataPage, g = ds.dataGrid, c = Number(td.dataset.dc);
+  const col = page?.edit?.columns?.[c];
+  if (!page?.edit || !col) return false;
+  if (val === null && !col.nullable) { fail(L(`Kolom ${col.name} tidak boleh NULL.`, `Column ${col.name} cannot be NULL.`)); return false; }
+  let key;
+  if (td.dataset.dn != null) { const n = Number(td.dataset.dn); g.added[n][c] = val; key = `[data-dn="${n}"][data-dc="${c}"]`; }
+  else {
+    const r = Number(td.dataset.dr);
+    g.edits[r] = g.edits[r] || {};
+    if (val === page.rows[r][c]) delete g.edits[r][c]; else g.edits[r][c] = val;
+    key = `[data-dr="${r}"][data-dc="${c}"]`;
+  }
+  dsPaintDataView();
+  const cells = $$('#dg-body td.ce');
+  const cur = document.querySelector('#dg-body td' + key);
+  const i = cells.indexOf(cur);
+  const target = focusNext ? cells[i + 1] || cur : cur;
+  target?.focus();
+  if (focusNext && target && target !== cur) dsOpenCellEditor(target);
+  return true;
+}
+
+function dsOpenCellEditor(td) {
+  if (td.querySelector('.cell-ed')) return;
+  const page = ds.dataPage, c = Number(td.dataset.dc), col = page?.edit?.columns?.[c];
+  if (!col) return;
+  const cur = dsGridCellValue(td);
+  const text = cur == null ? '' : cur;
+  const multi = text.includes('\n') || text.length > 80 || /text|json/i.test(col.data_type);
+  td.classList.add('editing');
+  td.innerHTML = `<div class="cell-ed">${multi ? '<textarea></textarea>' : '<input>'}${col.nullable ? '<button class="btn" data-null title="Set NULL">NULL</button>' : ''}</div>`;
+  const inp = td.querySelector('input,textarea');
+  inp.value = text;
+  inp.placeholder = cur == null ? 'NULL' : '';
+  inp.title = `${col.name} · ${col.data_type}${col.nullable ? '' : ' · NOT NULL'}${multi ? L(' · ⌘↵ / Ctrl↵ simpan', ' · ⌘↵ / Ctrl↵ commit') : ''}`;
+  inp.focus();
+  inp.select();
+  let done = false;
+  const commit = (next) => { if (done) return; done = true; dsGridSet(td, inp.value, next); };
+  const cancel = () => { if (done) return; done = true; dsPaintDataView(); document.querySelector(`#dg-body td[data-dc="${c}"]${td.dataset.dn != null ? `[data-dn="${td.dataset.dn}"]` : `[data-dr="${td.dataset.dr}"]`}`)?.focus(); };
+  inp.addEventListener('keydown', (ev) => {
+    ev.stopPropagation();
+    if (ev.key === 'Escape') { ev.preventDefault(); cancel(); }
+    else if (ev.key === 'Tab') { ev.preventDefault(); commit(true); }
+    else if (ev.key === 'Enter' && (!multi || isMod(ev))) { ev.preventDefault(); commit(false); }
+  });
+  inp.addEventListener('blur', () => setTimeout(() => { if (!done && !td.contains(document.activeElement)) commit(false); }, 120));
+  td.querySelector('[data-null]')?.addEventListener('mousedown', (ev) => { ev.preventDefault(); done = true; dsGridSet(td, null); });
+}
+
+async function dsGridSave() {
+  const ctx = ds.dataCtx, page = ds.dataPage, g = ds.dataGrid, e = page?.edit;
+  if (!ctx || !page || !e) return;
+  const name = (c) => e.columns[c].name;
+  const keyOf = (r) => e.key_idx.map((i) => page.rows[r][i]);
+  const changes = [];
+  for (const [r, cols] of Object.entries(g.edits)) {
+    const ri = Number(r);
+    if (g.del.has(ri) || !Object.keys(cols).length) continue;
+    changes.push({ op: 'update', key: keyOf(ri), set: Object.entries(cols).map(([c, v]) => [name(c), v]), orig: Object.keys(cols).map((c) => [name(c), page.rows[ri][c]]) });
+  }
+  for (const nr of g.added) {
+    const missing = e.columns.filter((c, i) => c.editable && !c.has_default && !Object.prototype.hasOwnProperty.call(nr, i)).map((c) => c.name);
+    if (missing.length) return fail(L(`Baris baru: kolom wajib belum diisi — ${missing.join(', ')}.`, `New row: required columns missing — ${missing.join(', ')}.`));
+    changes.push({ op: 'insert', set: Object.entries(nr).map(([c, v]) => [name(c), v]) });
+  }
+  for (const r of g.del) changes.push({ op: 'delete', key: keyOf(r) });
+  if (!changes.length) return toast(L('Tidak ada perubahan.', 'No changes.'));
+
+  const inTxHere = ds.dataTx.active && ds.dataTx.conn === ds.conn && ds.dataTx.db === ds.db && ds.dataTx.table === ctx.table;
+  const spec = {
+    conn_id: ds.conn, schema: e.schema, table: e.table, key: e.key, changes,
+    confirmed: false, session: inTxHere ? ds.dataTx.session : null,
+  };
+  const plan = await api('grid_apply', { spec });
+  const risky = g.del.size > 0 || (e.engine && !['InnoDB', 'PostgreSQL', 'SQLite'].includes(e.engine));
+  const ok = await dialog({
+    title: inTxHere
+      ? L(`Terapkan ${changes.length} perubahan ke transaksi ${e.table}?`, `Apply ${changes.length} change(s) to ${e.table} transaction?`)
+      : L(`Simpan ${changes.length} perubahan ke ${e.table}?`, `Save ${changes.length} change(s) to ${e.table}?`),
+    wide: true,
+    body: `<div class="issues" style="margin-bottom:10px">${plan.warnings.map((w) => `<div class="issue ${/DIHAPUS|non-transaksional/.test(w) ? 'error' : 'info'}" style="grid-template-columns:1fr"><span>${esc(w)}</span></div>`).join('')}</div>
+      <p class="small muted">${esc(inTxHere
+        ? L('Dijalankan dalam transaksi terbuka (SAVEPOINT). Perubahan bisa dibatalkan dengan Rollback sebelum Commit.', 'Executed inside your open transaction (SAVEPOINT). You can Rollback before Commit.')
+        : L('Dijalankan dalam satu transaksi (strict mode). Bila ada baris yang sudah diubah orang lain sejak dimuat, semua dibatalkan.', 'Executed in a single strict-mode transaction. If a row was concurrently modified, the entire batch rolls back.'))}</p>
+      <pre>${esc(plan.statements.join(';\n') + ';')}</pre>`,
+    ack: risky ? L('Saya sudah memeriksa perubahan di atas.', 'I have reviewed the changes above.') : null,
+    yes: inTxHere ? L('Terapkan ke Transaksi', 'Apply to Transaction') : tt('common.save', null, 'Simpan'),
+    danger: risky,
+  });
+  if (!ok) return;
+  spec.confirmed = true;
+  const btn = $('dg-save');
+  btn && (btn.disabled = true, btn.classList.add('busy'));
+  let res;
+  try { res = await api('grid_apply', { spec }); }
+  catch (err) {
+    await dialog({ title: L('Perubahan tidak disimpan', 'Changes not saved'), wide: true, hideNo: true, yes: tt('common.close', null, 'Tutup'), body: `<div class="callout err" style="white-space:pre-wrap">${esc(err)}</div>` });
+    if (btn?.isConnected) { btn.disabled = false; btn.classList.remove('busy'); }
+    return;
+  }
+  if (inTxHere) {
+    ds.dataTx.applied += res.applied;
+    toast(L(`${res.applied} perubahan diterapkan ke transaksi ${e.table} — tekan Commit untuk permanen atau Rollback untuk membatalkan.`, `${res.applied} change(s) applied in transaction for ${e.table} — press Commit to save permanently or Rollback to undo.`), 'ok');
+  } else {
+    toast(L(`${res.applied} perubahan tersimpan ke ${e.table}.`, `${res.applied} change(s) saved to ${e.table}.`), 'ok');
+  }
+  ds.dataGrid = dsNewDataGrid(true);
+  await dataView(ctx.targetId, ctx.table, ctx.stillHere, ctx.rerender);
+}
+
+function dsPaintDataView() {
+  const ctx = ds.dataCtx, page = ds.dataPage;
+  if (!ctx || !page || !ctx.stillHere() || !$(ctx.targetId)) return;
+  const { targetId, table, stillHere, rerender } = ctx;
   const limit = ls.get('data.limit', 100);
-  $(targetId).innerHTML = `<div class="muted">${esc(L('Memuat data…', 'Loading rows…'))}</div>`;
-  let page;
-  try {
-    page = await api('table_data', {
-      connId: ds.conn, dbName: ds.db, table, offset: ds.dataOffset, limit,
-      sortCol: ds.dataSortCol, sortDir: ds.dataSortDir,
-      filterCol: ds.dataFilterCol, filterOp: ds.dataFilterOp, filterVal: ds.dataFilterVal,
-    });
-  } catch (e) { $(targetId).innerHTML = `<div class="callout err">${esc(e)}</div>`; return; }
-  if (!stillHere() || !$(targetId)) return;
+  const g = ds.dataGrid, e = page.edit, editing = !!(e && g.editing);
+  const locked = new Set((page.locked_cells || []).map(([r, c]) => r + ':' + c));
+  const inTxHere = ds.dataTx.active && ds.dataTx.conn === ds.conn && ds.dataTx.db === ds.db && ds.dataTx.table === table;
+  const transactional = !e?.engine || ['InnoDB', 'PostgreSQL', 'SQLite'].includes(e.engine);
+
   const est = (cache.tables[ds.conn + '|' + ds.db] || []).find((t) => t.name === table)?.rows_estimate;
   const types = Object.fromEntries((ds.design?.columns || []).map((c) => [c.name, c.data_type + (c.length ? `(${c.length})` : '')]));
   const num = numericCols(page.columns, page.rows);
@@ -6235,6 +6435,62 @@ async function dataView(targetId, table, stillHere, rerender) {
     ['not_null', 'IS NOT NULL'],
   ];
   const needVal = ds.dataFilterOp !== 'is_null' && ds.dataFilterOp !== 'not_null';
+
+  let txBanner = '';
+  if (inTxHere) {
+    txBanner = `<div class="callout warn" id="dg-tx-banner" style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:8px">
+      <span>⏳ <b>${esc(L('TRANSAKSI TERBUKA', 'OPEN TRANSACTION'))}</b> · <span class="mono">${esc(table)}</span> · ${ds.dataTx.applied ? `${fmt(ds.dataTx.applied)} ${esc(L('perubahan belum di-Commit', 'uncommitted change(s)'))}` : esc(L('perubahan ditahan hingga Commit / Rollback', 'changes held until Commit / Rollback'))}</span>
+      <span class="spacer"></span>
+      <button type="button" class="btn small go" id="dg-tx-commit">✓ Commit</button>
+      <button type="button" class="btn small danger" id="dg-tx-rollback">↩ Rollback</button>
+    </div>`;
+  }
+
+  let gridBar = '';
+  if (!e) {
+    gridBar = `<span class="hint" title="${esc(page.edit_reason || '')}">🔒 ${esc((page.edit_reason || L('Hanya baca', 'Read-only')).replace(/^Hanya baca: /, L('Hanya baca — ', 'Read-only — ')))}</span>`;
+  } else if (!editing) {
+    gridBar = `<button class="btn small" type="button" id="dg-edit">${esc(L('✎ Edit data', '✎ Edit rows'))}</button>
+      <button class="btn small ghost" type="button" id="dg-tx-begin" ${inTxHere || !transactional ? 'disabled' : ''} title="${esc(transactional ? L('Mulai transaksi manual (bisa Commit & Rollback seperti Navicat)', 'Start manual transaction (Commit & Rollback like Navicat)') : L(`Engine ${e.engine} non-transaksional — tidak mendukung Rollback`, `${e.engine} is non-transactional — Rollback unsupported`))}">${esc(L('🔒 Mulai Transaksi', '🔒 Start Transaction'))}</button>
+      <span class="hint">${esc(L('tabel', 'table'))} <code>${esc(e.schema)}.${esc(e.table)}</code> · ${esc(L('kunci', 'key'))} <code>${esc(e.key.join(', '))}</code>${e.engine && !transactional ? ` · <span class="danger-text">${esc(e.engine)} ${esc(L('non-transaksional', 'non-transactional'))}</span>` : ''}</span>`;
+  } else {
+    const n = dsDataRowsChanged();
+    gridBar = `<span class="badge acc">${esc(L('✎ MODE EDIT ·', '✎ EDIT MODE ·'))} ${esc(e.table)}</span>
+      <button class="btn small" type="button" id="dg-add">${esc(L('+ Baris', '+ Row'))}</button>
+      ${!inTxHere ? `<button class="btn small ghost" type="button" id="dg-tx-begin" ${!transactional ? 'disabled' : ''} title="${esc(transactional ? L('Mulai transaksi manual (bisa Commit & Rollback seperti Navicat)', 'Start manual transaction (Commit & Rollback like Navicat)') : L(`Engine ${e.engine} non-transaksional — tidak mendukung Rollback`, `${e.engine} is non-transactional — Rollback unsupported`))}">${esc(L('🔒 Mulai Transaksi', '🔒 Start Transaction'))}</button>` : ''}
+      <span class="spacer"></span>
+      <span class="small ${n ? '' : 'muted'}">${esc(n ? L(`${n} baris berubah`, `${n} row(s) changed`) : L('Klik dua kali sel untuk mengedit', 'Double-click a cell to edit'))}</span>
+      <button class="btn small ghost" type="button" id="dg-revert" ${n ? '' : 'disabled'}>${esc(L('Batalkan perubahan', 'Discard changes'))}</button>
+      <button class="btn small go" type="button" id="dg-save" ${n ? '' : 'disabled'}>${esc(inTxHere ? L('Terapkan ke Transaksi', 'Apply to Transaction') : L('Simpan perubahan', 'Save changes'))}</button>
+      <button class="btn small" type="button" id="dg-done" ${inTxHere ? `disabled title="${esc(L('Commit atau Rollback transaksi untuk keluar dari mode edit', 'Commit or Rollback transaction to exit edit mode'))}"` : ''}>${esc(L('Selesai', 'Done'))}</button>`;
+  }
+
+  const colEditable = (c) => editing && e.columns[c]?.editable;
+  const head = page.columns.map((c, i) => {
+    const ind = page.sort_col === c ? `<span class="sort-ind">${page.sort_dir === 'DESC' ? '▼' : '▲'}</span>` : '';
+    const ki = editing && e ? (e.key_idx.includes(i) ? `<span class="ki" title="${esc(L('Kolom kunci', 'Key column'))}">🔑</span>` : !e.columns[i]?.editable ? `<span class="ki" title="${esc(e.columns[i]?.reason || '')}">🔒</span>` : '') : '';
+    return `<th class="sortable ${num[i] ? 'num' : ''}" data-sort="${esc(c)}" title="${esc((types[c] ? types[c] + ' · ' : '') + L('Klik untuk urutkan', 'Click to sort'))}">${esc(c)}${ki}${ind}${types[c] ? `<span class="ty">${esc(types[c].toLowerCase())}</span>` : ''}</th>`;
+  }).join('');
+
+  const body = page.rows.map((row, r) => {
+    const del = editing && g.del.has(r);
+    const tds = row.map((v, c) => {
+      const ed = editing && g.edits[r] && Object.prototype.hasOwnProperty.call(g.edits[r], c);
+      const val = ed ? g.edits[r][c] : v;
+      const can = colEditable(c) && !locked.has(r + ':' + c) && !del;
+      return dataCell(val, num[c], `${can ? 'ce' : editing ? 'lk' : ''} ${ed ? 'chg' : ''}`, `data-dr="${r}" data-dc="${c}"${can ? ' tabindex="0"' : ''}`);
+    }).join('');
+    const act = editing ? `<td class="act"><button type="button" class="btn icon ghost" data-dgdel="${r}" title="${esc(del ? L('Batal hapus', 'Undo delete') : L('Tandai hapus', 'Mark for delete'))}">${del ? '↺' : '🗑'}</button></td>` : '';
+    return `<tr class="${del ? 'rdel' : ''}">${act}<td class="rn">${fmt(page.offset + r + 1)}</td>${tds}</tr>`;
+  }).join('');
+
+  const added = editing ? g.added.map((nr, i) => `<tr class="radd"><td class="act"><button type="button" class="btn icon ghost" data-dgaddrm="${i}" title="${esc(L('Hapus baris baru', 'Remove new row'))}">✕</button></td><td class="rn">+</td>${page.columns.map((_, c) => {
+    const can = e.columns[c]?.editable;
+    const has = Object.prototype.hasOwnProperty.call(nr, c);
+    if (!can) return `<td class="lk muted small" data-dn="${i}" data-dc="${c}">${esc(e.columns[c]?.auto_increment ? L('otomatis', 'auto') : '—')}</td>`;
+    return has ? dataCell(nr[c], num[c], 'ce chg', `tabindex="0" data-dn="${i}" data-dc="${c}"`) : `<td class="ce muted small" tabindex="0" data-dn="${i}" data-dc="${c}">${esc(e.columns[c].auto_increment ? L('otomatis', 'auto') : e.columns[c].has_default ? 'DEFAULT' : L('⚠ wajib', '⚠ required'))}</td>`;
+  }).join('')}</tr>`).join('') : '';
+
   $(targetId).innerHTML = `
     <div class="data-filter-bar">
       <select id="ds-fcol" title="${esc(L('Kolom filter', 'Filter column'))}">
@@ -6257,38 +6513,131 @@ async function dataView(targetId, table, stillHere, rerender) {
         <select id="ds-limit" class="slim-select">${[50, 100, 250, 500, 1000].map((n) => `<option ${n === limit ? 'selected' : ''}>${n}</option>`).join('')}</select>
       </label>
       <span class="spacer"></span>
-      <span class="badge" title="${esc(L('Tab ini hanya membaca data', 'This tab is read-only'))}">${esc(tt('conn.ro_badge', null, 'HANYA BACA'))}</span>
+      ${!e ? `<span class="badge" title="${esc(page.edit_reason || L('Tab ini hanya membaca data', 'This tab is read-only'))}">${esc(tt('conn.ro_badge', null, 'HANYA BACA'))}</span>` : ''}
       <button class="btn small" id="ds-copy-page" ${page.rows.length ? '' : 'disabled'}>${esc(L('Salin halaman', 'Copy page'))}</button>
       <button class="btn small" id="ds-exp-csv" title="${esc(L('Ekspor seluruh hasil tabel/filter ini ke CSV', 'Export all matching rows to CSV'))}">CSV</button>
       <button class="btn small" id="ds-exp-xlsx" title="${esc(L('Ekspor seluruh hasil tabel/filter ini ke Excel (.xlsx)', 'Export all matching rows to Excel (.xlsx)'))}">Excel</button>
-      <button class="btn small" id="ds-open-query" title="${esc(L('Buka di SQL Query — data bisa diedit langsung di grid', 'Open in SQL Query — live grid editing supported'))}">${esc(L('⌨ Buka di SQL Query', '⌨ Open in SQL Query'))}</button>
+      <button class="btn small" id="ds-open-query" title="${esc(L('Buka di SQL Query — edit lewat editor SQL & transaksi', 'Open in SQL Query — edit with SQL editor & transactions'))}">${esc(L('⌨ Buka di SQL Query', '⌨ Open in SQL Query'))}</button>
     </div>
-    <div class="table-wrap data"><table class="data-table">
-      <thead><tr><th class="rn">#</th>${page.columns.map((c, i) => {
-        const ind = page.sort_col === c ? `<span class="sort-ind">${page.sort_dir === 'DESC' ? '▼' : '▲'}</span>` : '';
-        return `<th class="sortable ${num[i] ? 'num' : ''}" data-sort="${esc(c)}" title="${esc((types[c] ? types[c] + ' · ' : '') + L('Klik untuk urutkan', 'Click to sort'))}">${esc(c)}${ind}${types[c] ? `<span class="ty">${esc(types[c].toLowerCase())}</span>` : ''}</th>`;
-      }).join('')}</tr></thead>
-      <tbody>${page.rows.map((r, i) => `<tr><td class="rn">${fmt(page.offset + i + 1)}</td>${r.map((v, c) => dataCell(v, num[c], '', `data-dr="${i}" data-dc="${c}"`)).join('')}</tr>`).join('') || `<tr><td colspan="${page.columns.length + 1}" class="muted">${esc(L('Tidak ada data.', 'No data.'))}</td></tr>`}</tbody>
+    ${txBanner}
+    <div class="grid-bar">${gridBar}</div>
+    <div class="table-wrap data"><table class="datagrid data-table ${editing ? 'editing-grid' : ''}">
+      <thead><tr>${editing ? '<th></th>' : ''}<th class="rn">#</th>${head}</tr></thead>
+      <tbody id="dg-body">${body}${added}${!page.rows.length && !g.added.length ? `<tr><td colspan="${page.columns.length + (editing ? 2 : 1)}" class="muted">${esc(L('Tidak ada data.', 'No data.'))}</td></tr>` : ''}</tbody>
     </table></div>
-    <div class="hint small" style="margin-top:6px" data-i18n="val.inspect_hint">${esc(tt('val.inspect_hint', null, 'Klik sel untuk inspeksi JSON/teks lengkap'))}</div>`;
+    <div class="hint small" style="margin-top:6px">${esc(tt(editing ? 'val.inspect_edit_hint' : 'val.inspect_hint', null, 'Klik sel untuk inspeksi JSON/teks lengkap'))}</div>`;
 
   const dt = $(targetId).querySelector('table.data-table');
   attachColResize(dt);
-  dt.querySelector('tbody')?.addEventListener('click', (e) => {
-    if (window.getSelection()?.toString()) return;
-    const td = e.target.closest('td[data-dr]');
-    if (!td) return;
-    const r = Number(td.dataset.dr), c = Number(td.dataset.dc);
+  const tb = $('dg-body');
+  const openInspector = (td) => {
+    if (td.querySelector('.cell-ed')) return;
+    const c = Number(td.dataset.dc);
+    const colName = page.columns[c];
+    let val = null, rowNum = null;
+    if (td.dataset.dn != null) {
+      const nr = g.added[Number(td.dataset.dn)];
+      val = nr && Object.prototype.hasOwnProperty.call(nr, c) ? nr[c] : null;
+    } else if (td.dataset.dr != null) {
+      const r = Number(td.dataset.dr);
+      rowNum = page.offset + r + 1;
+      const ed = editing && g.edits[r] && Object.prototype.hasOwnProperty.call(g.edits[r], c);
+      val = ed ? g.edits[r][c] : page.rows[r]?.[c] ?? null;
+    }
+    const canEdit = editing && td.classList.contains('ce');
+    const nullable = Boolean(e?.columns?.[c]?.nullable);
     openValueInspector({
-      col: page.columns[c],
-      rowNum: page.offset + r + 1,
-      value: page.rows[r]?.[c] ?? null,
-      editable: false,
-      td,
+      col: colName, rowNum, value: val, editable: canEdit, nullable, td,
+      onApply: canEdit ? (nextVal) => dsGridSet(td, nextVal) : null,
     });
+  };
+  tb?.addEventListener('click', (ev) => {
+    if (window.getSelection()?.toString()) return;
+    const td = ev.target.closest('td[data-dr], td[data-dn]');
+    if (td && (!editing || ev.altKey)) { openInspector(td); return; }
+    if (!editing) return;
+    const d = ev.target.closest('[data-dgdel]');
+    if (d) { const r = Number(d.dataset.dgdel); g.del.has(r) ? g.del.delete(r) : g.del.add(r); dsPaintDataView(); return; }
+    const rm = ev.target.closest('[data-dgaddrm]');
+    if (rm) { g.added.splice(Number(rm.dataset.dgaddrm), 1); dsPaintDataView(); }
   });
-  $$('th[data-sort]', dt).forEach((th) => th.addEventListener('click', (e) => {
+  if (editing) {
+    tb?.addEventListener('dblclick', (ev) => {
+      const ce = ev.target.closest('td.ce');
+      if (ce) { dsOpenCellEditor(ce); return; }
+      const lk = ev.target.closest('td.lk');
+      if (lk) openInspector(lk);
+    });
+    tb?.addEventListener('keydown', (ev) => {
+      const td = ev.target.closest('td.ce');
+      if (!td || ev.target !== td) return;
+      if (ev.key === 'Enter') { ev.preventDefault(); dsOpenCellEditor(td); }
+      else if (ev.key === 'Backspace' || ev.key === 'Delete') { ev.preventDefault(); dsGridSet(td, null); }
+    });
+  }
+
+  $('dg-edit')?.addEventListener('click', () => {
+    g.editing = true;
+    dsPaintDataView();
+    toast(L('Mode edit aktif. Klik dua kali sel untuk mengubah; perubahan baru tersimpan setelah disimpan.', 'Edit mode active. Double-click cells to edit; changes apply only after saving.'));
+  });
+  $('dg-done')?.addEventListener('click', async () => {
+    if (!(await dsConfirmDiscardDataEdits())) return;
+    ds.dataGrid = dsNewDataGrid(false);
+    dsPaintDataView();
+  });
+  $('dg-revert')?.addEventListener('click', () => {
+    ds.dataGrid = dsNewDataGrid(true);
+    dsPaintDataView();
+  });
+  $('dg-add')?.addEventListener('click', () => {
+    g.added.push({});
+    dsPaintDataView();
+    const last = $$('#dg-body tr.radd td.ce');
+    last[0]?.focus();
+  });
+  $('dg-save')?.addEventListener('click', () => dsGridSave().catch(fail));
+
+  $('dg-tx-begin')?.addEventListener('click', () => busy($('dg-tx-begin'), async () => {
+    await api('tx_begin', { session: ds.dataTx.session, connId: ds.conn, dbName: ds.db });
+    ds.dataTx = { active: true, session: ds.dataTx.session, conn: ds.conn, db: ds.db, table, applied: 0 };
+    ds.dataGrid.editing = true;
+    toast(L('Transaksi dimulai — perubahan yang diterapkan baru permanen setelah Commit dan bisa di-Rollback.', 'Transaction started — applied edits stay uncommitted until Commit and can be Rolled Back.'), 'ok');
+    await dataView(targetId, table, stillHere, rerender);
+  }));
+  $('dg-tx-commit')?.addEventListener('click', () => busy($('dg-tx-commit'), async () => {
+    if (dsDataPending() > 0) {
+      return fail(L('Ada sel yang belum diterapkan. Klik "Terapkan ke Transaksi" atau "Batalkan perubahan" dulu sebelum Commit.', 'There are unstaged cell edits. Click "Apply to Transaction" or "Discard changes" before Commit.'));
+    }
+    const { lost } = await dsDataTxFinish(true);
+    if (lost) {
+      await dialog({ title: L('Transaksi sudah berakhir', 'Transaction already ended'), wide: true, hideNo: true, yes: tt('common.close', null, 'Tutup'), body: `<div class="callout err">${esc(L('Koneksi transaksi terputus sebelum Commit, sehingga server sudah membatalkan (ROLLBACK) semua perubahan di transaksi ini. Periksa data lalu terapkan ulang bila perlu.', 'The transaction connection dropped before Commit, so the server rolled back every change in it. Check the data and re-apply if needed.'))}</div>` });
+    } else {
+      toast(L('Transaksi di-Commit — seluruh perubahan disimpan permanen.', 'Transaction committed — all changes saved permanently.'), 'ok');
+    }
+    await dataView(targetId, table, stillHere, rerender);
+  }));
+  $('dg-tx-rollback')?.addEventListener('click', () => busy($('dg-tx-rollback'), async () => {
+    if (ds.dataTx.applied > 0 || dsDataPending() > 0) {
+      const ok = await dialog({
+        title: L('Rollback semua perubahan di transaksi?', 'Roll back all changes in transaction?'),
+        body: `<p>${L('Semua perubahan yang diterapkan sejak transaksi dimulai akan dibatalkan ke kondisi awal sebelum transaksi.', 'All changes applied since the transaction started will be rolled back to their pre-transaction state.')}</p>`,
+        yes: L('Ya, Rollback', 'Yes, Rollback'), danger: true,
+      });
+      if (!ok) return;
+    }
+    const { warn } = await dsDataTxFinish(false);
+    if (warn) {
+      await dialog({ title: L('Peringatan Rollback', 'Rollback warning'), wide: true, hideNo: true, yes: tt('common.close', null, 'Tutup'), body: `<div class="callout warn">${esc(warn)}</div>` });
+    } else {
+      toast(L('Transaksi di-Rollback — semua perubahan dibatalkan.', 'Transaction rolled back — all changes undone.'), 'ok');
+    }
+    await dataView(targetId, table, stillHere, rerender);
+  }));
+
+  $$('th[data-sort]', dt).forEach((th) => th.addEventListener('click', async (e) => {
     if (e.target.closest('.col-resizer') || dt._wasResizing?.()) return;
+    if (!(await dsConfirmDiscardDataEdits())) return;
     const col = th.dataset.sort;
     if (ds.dataSortCol !== col) { ds.dataSortCol = col; ds.dataSortDir = 'ASC'; }
     else if (ds.dataSortDir === 'ASC') { ds.dataSortDir = 'DESC'; }
@@ -6297,30 +6646,35 @@ async function dataView(targetId, table, stillHere, rerender) {
     rerender();
   }));
 
-  const applyFilter = () => {
+  const applyFilter = async () => {
+    if (!(await dsConfirmDiscardDataEdits())) return;
     ds.dataFilterCol = $('ds-fcol').value;
     ds.dataFilterOp = $('ds-fop').value;
     ds.dataFilterVal = $('ds-fval').value;
     ds.dataOffset = 0;
     rerender();
   };
-  $('ds-fop').onchange = () => {
+  $('ds-fop').onchange = async () => {
     const op = $('ds-fop').value;
     const need = op !== 'is_null' && op !== 'not_null';
     $('ds-fval').hidden = !need;
-    if (!need) { ds.dataFilterCol = $('ds-fcol').value; ds.dataFilterOp = op; ds.dataOffset = 0; rerender(); }
+    if (!need) {
+      if (!(await dsConfirmDiscardDataEdits())) return;
+      ds.dataFilterCol = $('ds-fcol').value; ds.dataFilterOp = op; ds.dataOffset = 0; rerender();
+    }
   };
-  $('ds-fapply').onclick = applyFilter;
-  $('ds-fval').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); applyFilter(); } });
-  $('ds-freset').onclick = () => {
+  $('ds-fapply').onclick = () => applyFilter().catch(fail);
+  $('ds-fval').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); applyFilter().catch(fail); } });
+  $('ds-freset').onclick = async () => {
+    if (!(await dsConfirmDiscardDataEdits())) return;
     ds.dataSortCol = ''; ds.dataSortDir = ''; ds.dataFilterCol = ''; ds.dataFilterOp = 'contains'; ds.dataFilterVal = '';
     ds.dataOffset = 0;
     rerender();
   };
 
-  $('ds-prev').onclick = () => { ds.dataOffset = Math.max(0, ds.dataOffset - limit); rerender(); };
-  $('ds-next').onclick = () => { ds.dataOffset += limit; rerender(); };
-  $('ds-limit').onchange = (e) => { ls.set('data.limit', Number(e.target.value)); ds.dataOffset = 0; rerender(); };
+  $('ds-prev').onclick = async () => { if (!(await dsConfirmDiscardDataEdits())) return; ds.dataOffset = Math.max(0, ds.dataOffset - limit); rerender(); };
+  $('ds-next').onclick = async () => { if (!(await dsConfirmDiscardDataEdits())) return; ds.dataOffset += limit; rerender(); };
+  $('ds-limit').onchange = async (e) => { if (!(await dsConfirmDiscardDataEdits())) { e.target.value = String(limit); return; } ls.set('data.limit', Number(e.target.value)); ds.dataOffset = 0; rerender(); };
   $('ds-copy-page').onclick = () => {
     const clean = (v) => (v == null ? 'NULL' : String(v).replace(/[\t\n\r]/g, ' '));
     const tsv = [page.columns.join('\t'), ...page.rows.map((r) => r.map(clean).join('\t'))].join('\n');
@@ -6332,11 +6686,31 @@ async function dataView(targetId, table, stillHere, rerender) {
   $('ds-open-query').onclick = () => qOpenWith(ds.conn, ds.db, `SELECT *\nFROM ${qidFor(table, ds.conn)}\nLIMIT ${limit} OFFSET ${ds.dataOffset};`).catch(fail);
 }
 
+async function dataView(targetId, table, stillHere, rerender) {
+  const limit = ls.get('data.limit', 100);
+  ds.dataCtx = { targetId, table, stillHere, rerender };
+  $(targetId).innerHTML = `<div class="muted">${esc(L('Memuat data…', 'Loading rows…'))}</div>`;
+  const inTxHere = ds.dataTx.active && ds.dataTx.conn === ds.conn && ds.dataTx.db === ds.db && ds.dataTx.table === table;
+  let page;
+  try {
+    page = await api('table_data', {
+      connId: ds.conn, dbName: ds.db, table, offset: ds.dataOffset, limit,
+      sortCol: ds.dataSortCol, sortDir: ds.dataSortDir,
+      filterCol: ds.dataFilterCol, filterOp: ds.dataFilterOp, filterVal: ds.dataFilterVal,
+      txSession: inTxHere ? ds.dataTx.session : null,
+    });
+  } catch (e) { $(targetId).innerHTML = `<div class="callout err">${esc(e)}</div>`; return; }
+  if (!stillHere() || !$(targetId)) return;
+  ds.dataPage = page;
+  dsPaintDataView();
+}
+
 /* ---------- Simpan ---------- */
 async function dsSave() {
   document.activeElement?.blur?.();
   const d = ds.design;
   if (!d) return;
+  if (!(await dsEnsureNoDataTx(ds.db))) return;
   const btn = $('ds-save');
   await busy(btn, async () => {
     const p = await api('designer_plan', { connId: ds.conn, dbName: ds.db, design: d });
@@ -6376,6 +6750,7 @@ async function dsSave() {
 async function dsDropTableNamed(tableName) {
   if (!tableName || !ds.conn || !ds.db) return;
   if (ds.table === tableName && isDirty() && !(await dsConfirmDiscard())) return;
+  if (!(await dsEnsureNoDataTx(ds.db))) return;
   const t = (cache.tables[ds.conn + '|' + ds.db] || []).find((x) => x.name === tableName);
   const ok = await dialog({
     title: L(`Hapus tabel ${tableName}?`, `Drop table ${tableName}?`),
@@ -7512,9 +7887,10 @@ function qRenderPanel() {
   $('q-exp-csv')?.addEventListener('click', () => safe(() => exportRowsViaDialog('csv', x.columns, x.rows, 'hasil_query'))());
   $('q-exp-xlsx')?.addEventListener('click', () => safe(() => exportRowsViaDialog('xlsx', x.columns, x.rows, 'hasil_query'))());
   $('g-edit')?.addEventListener('click', () => {
-    if (qs.inTx) return fail(L('Selesaikan transaksi terbuka (Commit/Rollback) dulu sebelum mengedit data di grid.', 'Finish the open transaction (Commit/Rollback) before editing rows in the grid.'));
     g.editing = true; qRenderPanel();
-    toast(L('Mode edit aktif. Klik dua kali sel untuk mengubah; perubahan baru tersimpan setelah "Simpan perubahan".', 'Edit mode active. Double-click cells to edit; commit with "Save changes".'));
+    toast(qs.inTx
+      ? L('Mode edit aktif di dalam transaksi terbuka — perubahan baru permanen setelah Commit dan bisa di-Rollback.', 'Edit mode active inside open transaction — changes persist after Commit and can be Rolled Back.')
+      : L('Mode edit aktif. Klik dua kali sel untuk mengubah; perubahan baru tersimpan setelah "Simpan perubahan".', 'Edit mode active. Double-click cells to edit; commit with "Save changes".'));
   });
   $('g-done')?.addEventListener('click', async () => { if (await gridConfirmDiscard()) { qs.grid = newGrid(qs.resTab); qRenderPanel(); } });
   $('g-revert')?.addEventListener('click', () => { qs.grid = { ...newGrid(qs.resTab), editing: true }; qRenderPanel(); });
@@ -7648,7 +8024,6 @@ function openCellEditor(td) {
 
 async function gridSave() {
   const t = qs, idx = t.resTab, x = t.results[idx], g = t.grid, e = x.edit;
-  if (t.inTx) return fail(L('Selesaikan transaksi terbuka (Commit/Rollback) dulu.', 'Finish the open transaction (Commit/Rollback) first.'));
   const name = (c) => e.columns[c].name;
   const keyOf = (r) => e.key_idx.map((i) => x.rows[r][i]);
   const changes = [];
@@ -7664,17 +8039,21 @@ async function gridSave() {
   }
   for (const r of g.del) changes.push({ op: 'delete', key: keyOf(r) });
   if (!changes.length) return toast(L('Tidak ada perubahan.', 'No changes.'));
-  const spec = { conn_id: t.conn, schema: e.schema, table: e.table, key: e.key, changes, confirmed: false };
+  const spec = { conn_id: t.conn, schema: e.schema, table: e.table, key: e.key, changes, confirmed: false, session: t.inTx ? t.session : null };
   const plan = await api('grid_apply', { spec });
   const risky = g.del.size > 0 || (e.engine && !['InnoDB', 'PostgreSQL', 'SQLite'].includes(e.engine));
   const ok = await dialog({
-    title: L(`Simpan ${changes.length} perubahan ke ${e.table}?`, `Save ${changes.length} change(s) to ${e.table}?`),
+    title: t.inTx
+      ? L(`Terapkan ${changes.length} perubahan ke transaksi ${e.table}?`, `Apply ${changes.length} change(s) to ${e.table} transaction?`)
+      : L(`Simpan ${changes.length} perubahan ke ${e.table}?`, `Save ${changes.length} change(s) to ${e.table}?`),
     wide: true,
     body: `<div class="issues" style="margin-bottom:10px">${plan.warnings.map((w) => `<div class="issue ${/DIHAPUS|non-transaksional/.test(w) ? 'error' : 'info'}" style="grid-template-columns:1fr"><span>${esc(w)}</span></div>`).join('')}</div>
-      <p class="small muted">${esc(L('Dijalankan dalam satu transaksi (strict mode). Bila ada baris yang sudah diubah orang lain sejak dimuat, semua dibatalkan.', 'Executed in a single strict-mode transaction. If a row was concurrently modified, the entire batch rolls back.'))}</p>
+      <p class="small muted">${esc(t.inTx
+        ? L('Dijalankan dalam transaksi terbuka (SAVEPOINT). Gunakan tombol Commit atau Rollback di toolbar query untuk mengakhiri.', 'Executed inside your open transaction (SAVEPOINT). Use Commit or Rollback in the query toolbar to finish.')
+        : L('Dijalankan dalam satu transaksi (strict mode). Bila ada baris yang sudah diubah orang lain sejak dimuat, semua dibatalkan.', 'Executed in a single strict-mode transaction. If a row was concurrently modified, the entire batch rolls back.'))}</p>
       <pre>${esc(plan.statements.join(';\n') + ';')}</pre>`,
     ack: risky ? L('Saya sudah memeriksa perubahan di atas.', 'I have reviewed the changes above.') : null,
-    yes: tt('common.save', null, 'Simpan'), danger: risky,
+    yes: t.inTx ? L('Terapkan ke Transaksi', 'Apply to Transaction') : tt('common.save', null, 'Simpan'), danger: risky,
   });
   if (!ok) return;
   spec.confirmed = true;
@@ -7687,10 +8066,12 @@ async function gridSave() {
     if (btn?.isConnected) { btn.disabled = false; btn.classList.remove('busy'); }
     return;
   }
-  toast(L(`${res.applied} perubahan tersimpan ke ${e.table}.`, `${res.applied} change(s) saved to ${e.table}.`), 'ok');
-  // Muat ulang hasil dari server (sesi baca terpisah) agar grid menampilkan data terbaru.
+  toast(t.inTx
+    ? L(`${res.applied} perubahan diterapkan ke transaksi ${e.table} — gunakan Commit / Rollback.`, `${res.applied} change(s) applied in transaction for ${e.table} — use Commit / Rollback.`)
+    : L(`${res.applied} perubahan tersimpan ke ${e.table}.`, `${res.applied} change(s) saved to ${e.table}.`), 'ok');
+  // Muat ulang hasil dari server agar grid menampilkan data terbaru (pakai sesi transaksi bila sedang terbuka).
   try {
-    const r = await api('query_run', { spec: { session: 'grid-' + Q_SESSION, conn_id: t.conn, db: t.db || '', sql: x.full_sql, mode: 'read', max_rows: Number(t.max) || 1000, offset: x.offset || 0, confirmed: false } });
+    const r = await api('query_run', { spec: { session: t.inTx ? t.session : 'grid-' + Q_SESSION, conn_id: t.conn, db: t.db || '', sql: x.full_sql, mode: t.inTx ? 'tx' : 'read', max_rows: Number(t.max) || 1000, offset: x.offset || 0, confirmed: false } });
     if (r.results?.[0]) { t.results[idx] = { ...r.results[0], index: x.index }; }
   } catch (err) { fail(L('Data tersimpan, tetapi gagal memuat ulang: ', 'Changes saved, but reload failed: ') + err); }
   t.grid = { ...newGrid(idx), editing: true };
@@ -8058,6 +8439,7 @@ window.onLangChange = (lang) => {
   if (currentView === 'home') renderHome().catch(() => {});
   else if (currentView === 'designer') {
     if (ds.obj) dsRenderObj();
+    else if (ds.tab === 'data' && ds.dataPage && ds.dataCtx?.stillHere?.()) dsPaintDataView();
     else if (ds.table && ds.tab !== 'data') dsRender();
   } else if (currentView === 'transfer') {
     trRenderSticky();
@@ -9211,7 +9593,7 @@ $('mon-body').addEventListener('click', (e) => {
 /* ------------------------------------------------------------- Init */
 window.addEventListener('error', (e) => fail(L('Kesalahan tak terduga: ', 'Unexpected error: ') + e.message));
 window.addEventListener('unhandledrejection', (e) => fail(e.reason));
-window.addEventListener('beforeunload', (e) => { if (isDirty() || qg.tabs.some((t) => t.inTx)) { e.preventDefault(); e.returnValue = ''; } });
+window.addEventListener('beforeunload', (e) => { if (isDirty() || dsDataPending() || ds.dataTx.active || qg.tabs.some((t) => t.inTx)) { e.preventDefault(); e.returnValue = ''; } });
 
 (async function init() {
   if (typeof window.applyLang === 'function') window.applyLang(window.currentLang(), false);
