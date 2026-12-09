@@ -453,7 +453,7 @@ pub(crate) fn count_rows(client: &mut Client, schema: &str, table: &str) -> Resu
 
 /// Majukan sequence identity/serial tabel ke `max(kolom) + 1` setelah baris disalin dengan id eksplisit.
 /// Tanpa ini, INSERT berikutnya tanpa id memakai nilai awal sequence dan gagal `duplicate key`.
-/// Sequence tidak pernah dimundurkan. Di dalam transaksi, kegagalan tidak membatalkan transaksi (SAVEPOINT).
+/// Sequence tidak pernah dimundurkan (sequence yang belum dipakai mulai dari START-nya, bukan 1; increment negatif dibiarkan). Di dalam transaksi, kegagalan tidak membatalkan transaksi (SAVEPOINT).
 /// Mengembalikan (kolom, nilai berikutnya) untuk tiap sequence yang diatur.
 pub(crate) fn sync_identity_sequences(client: &mut Client, schema: &str, table: &str, in_tx: bool) -> Result<Vec<(String, i64)>, String> {
     let tbl = Engine::Postgres.fq(schema, table);
@@ -469,8 +469,10 @@ pub(crate) fn sync_identity_sequences(client: &mut Client, schema: &str, table: 
         let (col, seq): (String, Option<String>) = (r.get(0), r.get(1));
         let Some(seq) = seq else { continue };
         let sql = format!(
-            "SELECT setval($1::text::regclass, GREATEST(COALESCE((SELECT max({}) FROM {tbl}), 0) + 1, \
-             COALESCE(pg_sequence_last_value($1::text::regclass) + 1, 1)), false)",
+            "SELECT setval($1::text::regclass, \
+               CASE WHEN s.seqincrement > 0 THEN GREATEST(COALESCE((SELECT max({}) FROM {tbl}) + 1, n.nxt), n.nxt) ELSE n.nxt END, false) \
+             FROM pg_sequence s, LATERAL (SELECT COALESCE(pg_sequence_last_value(s.seqrelid) + s.seqincrement, s.seqstart) AS nxt) n \
+             WHERE s.seqrelid = $1::text::regclass",
             Engine::Postgres.quote_ident(&col)
         );
         if in_tx {

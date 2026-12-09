@@ -35,19 +35,19 @@ pub(crate) fn is_numeric_type(t: &str) -> bool {
 }
 
 /// Sequence milik kolom (identity maupun serial) beserta opsi dan posisinya di sumber.
-struct SeqInfo {
-    col: String,
-    incr: i64,
-    min: i64,
-    max: i64,
-    start: i64,
-    cycle: bool,
-    cache: i64,
+pub(crate) struct SeqInfo {
+    pub(crate) col: String,
+    pub(crate) incr: i64,
+    pub(crate) min: i64,
+    pub(crate) max: i64,
+    pub(crate) start: i64,
+    pub(crate) cycle: bool,
+    pub(crate) cache: i64,
     /// Nilai terakhir yang sudah dibagikan sequence sumber (None = belum pernah dipakai).
-    last: Option<i64>,
+    pub(crate) last: Option<i64>,
 }
 
-fn seq_infos(src: &mut Client, schema: &str, table: &str) -> Result<Vec<SeqInfo>, String> {
+pub(crate) fn seq_infos(src: &mut Client, schema: &str, table: &str) -> Result<Vec<SeqInfo>, String> {
     let fq = format!("{}.{}", qi(schema), qi(table));
     let rows = src
         .query(
@@ -75,9 +75,10 @@ fn seq_infos(src: &mut Client, schema: &str, table: &str) -> Result<Vec<SeqInfo>
 }
 
 /// Opsi sequence sumber (increment, batas, start, cycle, cache) dipasang di tujuan, sebelum data masuk.
-fn seq_options_sql(tfq: &str, q: &SeqInfo) -> String {
+/// `RESTART` perlu: `SET START` saja tidak menggeser nilai awal sequence yang sudah dibuat.
+pub(crate) fn seq_options_sql(tfq: &str, q: &SeqInfo) -> String {
     format!(
-        "ALTER TABLE {tfq} ALTER COLUMN {} SET INCREMENT BY {} SET MINVALUE {} SET MAXVALUE {} SET START WITH {} SET {} SET CACHE {}",
+        "ALTER TABLE {tfq} ALTER COLUMN {} SET INCREMENT BY {} SET MINVALUE {} SET MAXVALUE {} SET START WITH {} SET {} SET CACHE {} RESTART",
         qi(&q.col),
         q.incr,
         q.min,
@@ -90,7 +91,7 @@ fn seq_options_sql(tfq: &str, q: &SeqInfo) -> String {
 
 /// Posisi sequence tujuan tidak boleh lebih rendah dari sumber (id yang pernah dibagikan tidak dipakai ulang).
 /// Mengembalikan nilai berikutnya bila dimajukan.
-fn advance_seq_to_source(tgt: &mut Client, tgt_schema: &str, table: &str, q: &SeqInfo) -> Result<Option<i64>, String> {
+pub(crate) fn advance_seq_to_source(tgt: &mut Client, tgt_schema: &str, table: &str, q: &SeqInfo) -> Result<Option<i64>, String> {
     let Some(last) = q.last else { return Ok(None) };
     if q.incr <= 0 {
         return Ok(None);
@@ -605,6 +606,17 @@ fn copy_views(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn seq_options_sql_renders_all_options() {
+        let q = super::SeqInfo { col: "Id".into(), incr: -2, min: -100, max: -1, start: -1, cycle: true, cache: 5, last: None };
+        assert_eq!(
+            super::seq_options_sql("\"s\".\"t\"", &q),
+            "ALTER TABLE \"s\".\"t\" ALTER COLUMN \"Id\" SET INCREMENT BY -2 SET MINVALUE -100 SET MAXVALUE -1 SET START WITH -1 SET CYCLE SET CACHE 5 RESTART"
+        );
+        let q = super::SeqInfo { cycle: false, ..q };
+        assert!(super::seq_options_sql("t", &q).contains("SET NO CYCLE"));
+    }
+
     use super::*;
 
     #[test]
