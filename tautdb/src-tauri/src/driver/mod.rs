@@ -75,7 +75,7 @@ impl Engine {
             tabular: true,
             browse: true,
             views: true,
-            designer: mysql,
+            designer: mysql || self == Engine::Postgres,
             routines: mysql,
             transfer: true,
             clone_merge: mysql,
@@ -327,7 +327,8 @@ mod tests {
 
         assert!(Engine::MariaDb.capabilities().designer);
         assert!(Engine::MySql.capabilities().transfer);
-        assert!(!Engine::Postgres.capabilities().designer);
+        assert!(Engine::Postgres.capabilities().designer);
+        assert!(!Engine::Sqlite.capabilities().designer);
         assert!(Engine::Postgres.capabilities().query);
         assert!(Engine::Postgres.capabilities().transfer);
         assert!(Engine::Sqlite.capabilities().grid_edit);

@@ -6,6 +6,7 @@ pub mod audit;
 pub mod clone;
 pub mod db;
 pub mod designer;
+pub mod designer_pg;
 pub mod diff;
 pub mod driver;
 pub mod dump;
