@@ -395,7 +395,183 @@ pub(crate) fn functions_items(src: &mut Client, src_schema: &str, tgt_schema: &s
             late,
         });
     }
+    items.extend(base_type_items(src, src_schema, tgt_schema)?);
+    items.extend(aggregate_items(src, src_schema, tgt_schema)?);
     Ok((items, refs_src))
+}
+
+/// Tipe dasar buatan pengguna (`CREATE TYPE t (INPUT = …, OUTPUT = …, …)`). Fungsi I/O-nya harus sudah ada di tujuan:
+/// fungsi SQL/internal disalin bersama fungsi lain; fungsi bahasa C butuh library-nya terpasang di server tujuan.
+pub(crate) fn base_type_items(src: &mut Client, src_schema: &str, tgt_schema: &str) -> Result<Vec<Item>, String> {
+    let rows = src
+        .query(
+            "SELECT t.typname::text, t.typinput::regproc::text, t.typoutput::regproc::text, \
+                    CASE WHEN t.typreceive = 0 THEN NULL ELSE t.typreceive::regproc::text END, \
+                    CASE WHEN t.typsend = 0 THEN NULL ELSE t.typsend::regproc::text END, \
+                    CASE WHEN t.typmodin = 0 THEN NULL ELSE t.typmodin::regproc::text END, \
+                    CASE WHEN t.typmodout = 0 THEN NULL ELSE t.typmodout::regproc::text END, \
+                    CASE WHEN t.typanalyze = 0 THEN NULL ELSE t.typanalyze::regproc::text END, \
+                    t.typlen::int4, t.typbyval, t.typalign::text, t.typstorage::text, t.typcategory::text, t.typispreferred, \
+                    t.typdelim::text, t.typdefault, \
+                    CASE WHEN t.typelem <> 0 THEN t.typelem::regtype::text END, t.typcollation <> 0 \
+             FROM pg_type t JOIN pg_namespace n ON n.oid = t.typnamespace \
+             WHERE n.nspname = $1 AND t.typtype = 'b' AND t.typcategory <> 'A' \
+               AND NOT EXISTS (SELECT 1 FROM pg_depend d WHERE d.objid = t.oid AND d.deptype = 'e') ORDER BY t.oid",
+            &[&src_schema],
+        )
+        .map_err(pg::pg_err)?;
+    let lit = |v: &str| format!("'{}'", v.replace('\'', "''"));
+    let mut items = Vec::new();
+    for r in rows {
+        let name: String = r.get(0);
+        let mut opts = vec![format!("INPUT = {}", r.get::<_, String>(1)), format!("OUTPUT = {}", r.get::<_, String>(2))];
+        for (i, k) in [(3, "RECEIVE"), (4, "SEND"), (5, "TYPMOD_IN"), (6, "TYPMOD_OUT"), (7, "ANALYZE")] {
+            if let Some(f) = r.get::<_, Option<String>>(i) {
+                opts.push(format!("{k} = {f}"));
+            }
+        }
+        let len: i32 = r.get(8);
+        opts.push(format!("INTERNALLENGTH = {}", if len < 0 { "VARIABLE".to_string() } else { len.to_string() }));
+        if r.get::<_, bool>(9) {
+            opts.push("PASSEDBYVALUE".into());
+        }
+        let align = match r.get::<_, String>(10).as_str() {
+            "c" => "char",
+            "s" => "int2",
+            "d" => "double",
+            _ => "int4",
+        };
+        opts.push(format!("ALIGNMENT = {align}"));
+        let storage = match r.get::<_, String>(11).as_str() {
+            "p" => "plain",
+            "e" => "external",
+            "m" => "main",
+            _ => "extended",
+        };
+        opts.push(format!("STORAGE = {storage}"));
+        opts.push(format!("CATEGORY = {}", lit(&r.get::<_, String>(12))));
+        if r.get::<_, bool>(13) {
+            opts.push("PREFERRED = true".into());
+        }
+        opts.push(format!("DELIMITER = {}", lit(&r.get::<_, String>(14))));
+        if let Some(d) = r.get::<_, Option<String>>(15) {
+            opts.push(format!("DEFAULT = {}", lit(&d)));
+        }
+        if let Some(e) = r.get::<_, Option<String>>(16) {
+            opts.push(format!("ELEMENT = {e}"));
+        }
+        if r.get::<_, bool>(17) {
+            opts.push("COLLATABLE = true".into());
+        }
+        let fq = format!("{}.{}", qi(tgt_schema), qi(&name));
+        items.push(Item {
+            drop_sql: format!("DROP TYPE {fq}"),
+            sql: format!("CREATE TYPE {fq} ({})", opts.join(", ")),
+            name,
+            kind: "BASE TYPE",
+            note: String::new(),
+            late: false,
+        });
+    }
+    Ok(items)
+}
+
+/// Agregat biasa (`aggkind = 'n'`), termasuk varian moving-aggregate dan parallel. Agregat ordered-set/hypothetical tidak didukung.
+pub(crate) fn aggregate_items(src: &mut Client, src_schema: &str, tgt_schema: &str) -> Result<Vec<Item>, String> {
+    let rows = src
+        .query(
+            "SELECT p.proname::text, pg_get_function_identity_arguments(p.oid), pg_get_function_arguments(p.oid), \
+                    a.aggtransfn::regproc::text, a.aggtranstype::regtype::text, a.aggtransspace, \
+                    CASE WHEN a.aggfinalfn = 0 THEN NULL ELSE a.aggfinalfn::regproc::text END, a.aggfinalextra, a.aggfinalmodify::text, \
+                    CASE WHEN a.aggcombinefn = 0 THEN NULL ELSE a.aggcombinefn::regproc::text END, \
+                    CASE WHEN a.aggserialfn = 0 THEN NULL ELSE a.aggserialfn::regproc::text END, \
+                    CASE WHEN a.aggdeserialfn = 0 THEN NULL ELSE a.aggdeserialfn::regproc::text END, a.agginitval, \
+                    CASE WHEN a.aggmtransfn = 0 THEN NULL ELSE a.aggmtransfn::regproc::text END, \
+                    CASE WHEN a.aggminvtransfn = 0 THEN NULL ELSE a.aggminvtransfn::regproc::text END, \
+                    CASE WHEN a.aggmtranstype = 0 THEN NULL ELSE a.aggmtranstype::regtype::text END, a.aggmtransspace, \
+                    CASE WHEN a.aggmfinalfn = 0 THEN NULL ELSE a.aggmfinalfn::regproc::text END, a.aggmfinalextra, a.aggmfinalmodify::text, \
+                    a.aggminitval, CASE WHEN a.aggsortop = 0 THEN NULL ELSE a.aggsortop::regoperator::text END, p.proparallel::text \
+             FROM pg_aggregate a JOIN pg_proc p ON p.oid = a.aggfnoid JOIN pg_namespace n ON n.oid = p.pronamespace \
+             WHERE n.nspname = $1 AND a.aggkind = 'n' \
+               AND NOT EXISTS (SELECT 1 FROM pg_depend d WHERE d.objid = p.oid AND d.deptype = 'e') ORDER BY p.oid",
+            &[&src_schema],
+        )
+        .map_err(pg::pg_err)?;
+    let lit = |v: &str| format!("'{}'", v.replace('\'', "''"));
+    let modify = |m: &str| match m {
+        "s" => "SHAREABLE",
+        "w" => "READ_WRITE",
+        _ => "READ_ONLY",
+    };
+    let mut items = Vec::new();
+    for r in rows {
+        let (name, idargs, args): (String, String, String) = (r.get(0), r.get(1), r.get(2));
+        let mut o = vec![format!("SFUNC = {}", r.get::<_, String>(3)), format!("STYPE = {}", r.get::<_, String>(4))];
+        let sspace: i32 = r.get(5);
+        if sspace > 0 {
+            o.push(format!("SSPACE = {sspace}"));
+        }
+        if let Some(f) = r.get::<_, Option<String>>(6) {
+            o.push(format!("FINALFUNC = {f}"));
+            if r.get::<_, bool>(7) {
+                o.push("FINALFUNC_EXTRA".into());
+            }
+            o.push(format!("FINALFUNC_MODIFY = {}", modify(&r.get::<_, String>(8))));
+        }
+        for (i, k) in [(9, "COMBINEFUNC"), (10, "SERIALFUNC"), (11, "DESERIALFUNC")] {
+            if let Some(f) = r.get::<_, Option<String>>(i) {
+                o.push(format!("{k} = {f}"));
+            }
+        }
+        if let Some(v) = r.get::<_, Option<String>>(12) {
+            o.push(format!("INITCOND = {}", lit(&v)));
+        }
+        if let (Some(ms), Some(mi), Some(mt)) =
+            (r.get::<_, Option<String>>(13), r.get::<_, Option<String>>(14), r.get::<_, Option<String>>(15))
+        {
+            o.push(format!("MSFUNC = {ms}"));
+            o.push(format!("MINVFUNC = {mi}"));
+            o.push(format!("MSTYPE = {mt}"));
+            let msp: i32 = r.get(16);
+            if msp > 0 {
+                o.push(format!("MSSPACE = {msp}"));
+            }
+            if let Some(f) = r.get::<_, Option<String>>(17) {
+                o.push(format!("MFINALFUNC = {f}"));
+                if r.get::<_, bool>(18) {
+                    o.push("MFINALFUNC_EXTRA".into());
+                }
+                o.push(format!("MFINALFUNC_MODIFY = {}", modify(&r.get::<_, String>(19))));
+            }
+            if let Some(v) = r.get::<_, Option<String>>(20) {
+                o.push(format!("MINITCOND = {}", lit(&v)));
+            }
+        }
+        if let Some(op) = r.get::<_, Option<String>>(21) {
+            // regoperator → OPERATOR(schema.op) tidak perlu; bentuk "<(integer,integer)" dipangkas menjadi nama operatornya.
+            let opname = op.split('(').next().unwrap_or("").to_string();
+            o.push(format!("SORTOP = OPERATOR(pg_catalog.{opname})"));
+        }
+        o.push(format!(
+            "PARALLEL = {}",
+            match r.get::<_, String>(22).as_str() {
+                "s" => "SAFE",
+                "r" => "RESTRICTED",
+                _ => "UNSAFE",
+            }
+        ));
+        let fq = format!("{}.{}", qi(tgt_schema), qi(&name));
+        let shown_args = if args.is_empty() { "*".to_string() } else { args };
+        items.push(Item {
+            drop_sql: format!("DROP AGGREGATE {fq}({})", if idargs.is_empty() { "*" } else { &idargs }),
+            sql: format!("CREATE AGGREGATE {fq}({shown_args}) ({})", o.join(", ")),
+            name: norm_sig(&format!("{name}({idargs})")),
+            kind: "AGGREGATE",
+            note: String::new(),
+            late: false,
+        });
+    }
+    Ok(items)
 }
 
 /// Fungsi & prosedur untuk Clone. Mengembalikan yang belum berhasil untuk dicoba lagi setelah tabel ada
@@ -409,7 +585,9 @@ pub(crate) fn collect_functions(
     let have: Vec<String> = tgt
         .query(
             "SELECT p.proname::text || '(' || pg_get_function_identity_arguments(p.oid) || ')' FROM pg_proc p \
-             JOIN pg_namespace n ON n.oid = p.pronamespace WHERE n.nspname = $1 AND p.prokind IN ('f', 'p')",
+             JOIN pg_namespace n ON n.oid = p.pronamespace WHERE n.nspname = $1 AND p.prokind IN ('f', 'p', 'a') \
+             UNION ALL SELECT t.typname::text FROM pg_type t JOIN pg_namespace n ON n.oid = t.typnamespace \
+             WHERE n.nspname = $1 AND t.typtype = 'b' AND t.typcategory <> 'A'",
             &[&spec.tgt_db],
         )
         .map_err(pg::pg_err)?
