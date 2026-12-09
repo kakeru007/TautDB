@@ -57,6 +57,9 @@ pub struct IndexDef {
     pub kind: String,
     /// Nama kolom, opsional dengan panjang prefix: "nama(10)".
     pub columns: Vec<String>,
+    /// PostgreSQL: index ini ditopang constraint (PRIMARY KEY/UNIQUE) sehingga dihapus lewat `DROP CONSTRAINT`.
+    #[serde(default)]
+    pub constraint: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq)]
@@ -808,7 +811,9 @@ pub fn load_table(conn: &mut impl Queryable, db_name: &str, table: &str) -> Resu
         };
         match indexes.iter_mut().find(|i| i.name == key) {
             Some(i) => i.columns.push(col),
-            None => indexes.push(IndexDef { original: Some(key.clone()), name: key, kind: kind.into(), columns: vec![col] }),
+            None => {
+                indexes.push(IndexDef { original: Some(key.clone()), name: key, kind: kind.into(), columns: vec![col], constraint: false })
+            }
         }
     }
 
@@ -875,6 +880,14 @@ pub struct Meta {
 
 pub fn meta(conn_id: &str) -> Result<Meta, String> {
     let c = store::get(conn_id)?;
+    if c.engine_kind() == crate::driver::Engine::Postgres {
+        return Ok(Meta {
+            server: crate::driver::server_info(&c)?,
+            collations: vec![],
+            engines: vec![("PostgreSQL".into(), true)],
+            types: crate::designer_pg::PG_TYPES.to_vec(),
+        });
+    }
     if !c.is_mysql_family() {
         return Ok(Meta {
             server: crate::driver::server_info(&c)?,
@@ -906,6 +919,9 @@ pub fn meta(conn_id: &str) -> Result<Meta, String> {
 
 pub fn load(conn_id: &str, db_name: &str, table: &str) -> Result<TableDesign, String> {
     let c = store::get(conn_id)?;
+    if c.engine_kind() == crate::driver::Engine::Postgres {
+        return crate::designer_pg::load_table(&mut crate::driver::pg::connect(&c)?, db_name, table);
+    }
     crate::driver::require_mysql_family(&c, "DB Designer")?;
     let mut conn = db::pooled(&c)?;
     load_table(&mut conn, db_name, table)
@@ -913,6 +929,15 @@ pub fn load(conn_id: &str, db_name: &str, table: &str) -> Result<TableDesign, St
 
 pub fn plan(conn_id: &str, db_name: &str, d: &TableDesign) -> Result<Plan, String> {
     let c = store::get(conn_id)?;
+    if c.engine_kind() == crate::driver::Engine::Postgres {
+        return match &d.original {
+            None => crate::designer_pg::plan_create(db_name, d),
+            Some(orig) => {
+                let old = crate::designer_pg::load_table(&mut crate::driver::pg::connect(&c)?, db_name, orig)?;
+                crate::designer_pg::plan_alter(db_name, &old, d)
+            }
+        };
+    }
     crate::driver::require_mysql_family(&c, "DB Designer")?;
     match &d.original {
         None => plan_create(db_name, d),
@@ -933,6 +958,9 @@ pub struct ApplyResult {
 
 fn exec_strict(conn_id: &str, statements: &[String]) -> Result<ApplyResult, String> {
     let c = store::get(conn_id)?;
+    if c.engine_kind() == crate::driver::Engine::Postgres {
+        return crate::designer_pg::exec_transaction(&c, statements);
+    }
     let mut conn = db::pooled(&c)?;
     db::enforce_strict(&mut conn)?;
     let mut res = ApplyResult { executed: Vec::new(), error: None, failed_statement: None };
@@ -949,6 +977,12 @@ fn exec_strict(conn_id: &str, statements: &[String]) -> Result<ApplyResult, Stri
     Ok(res)
 }
 
+/// Hanya untuk test integrasi: jalankan statement mentah lewat jalur transaksi yang sama dengan `apply`.
+#[cfg(test)]
+pub fn exec_pg_for_test(conn_id: &str, statements: &[String]) -> Result<ApplyResult, String> {
+    exec_strict(conn_id, statements)
+}
+
 pub fn apply(conn_id: &str, db_name: &str, d: &TableDesign, expected: &[String], confirm: bool) -> Result<ApplyResult, String> {
     let p = plan(conn_id, db_name, d)?;
     if p.statements != expected {
@@ -961,7 +995,15 @@ pub fn apply(conn_id: &str, db_name: &str, d: &TableDesign, expected: &[String],
 }
 
 pub fn create_database(conn_id: &str, name: &str, collation: &str) -> Result<String, String> {
-    crate::driver::require_mysql_family(&store::get(conn_id)?, "Buat Database")?;
+    let c = store::get(conn_id)?;
+    if c.engine_kind() == crate::driver::Engine::Postgres {
+        let sql = crate::designer_pg::create_schema_sql(name)?;
+        return match exec_strict(conn_id, std::slice::from_ref(&sql))?.error {
+            Some(e) => Err(e),
+            None => Ok(sql),
+        };
+    }
+    crate::driver::require_mysql_family(&c, "Buat Database")?;
     check_name("database", name)?;
     if !collation.is_empty() && !is_word(collation) {
         return Err("Collation tidak valid.".into());
@@ -986,7 +1028,16 @@ fn require_confirm(name: &str, confirm: &str) -> Result<(), String> {
 }
 
 pub fn drop_database(conn_id: &str, name: &str, confirm: &str) -> Result<String, String> {
-    crate::driver::require_mysql_family(&store::get(conn_id)?, "Hapus Database")?;
+    let c = store::get(conn_id)?;
+    if c.engine_kind() == crate::driver::Engine::Postgres {
+        require_confirm(name, confirm)?;
+        let sql = crate::designer_pg::drop_schema_sql(name)?;
+        return match exec_strict(conn_id, std::slice::from_ref(&sql))?.error {
+            Some(e) => Err(e),
+            None => Ok(sql),
+        };
+    }
+    crate::driver::require_mysql_family(&c, "Hapus Database")?;
     require_confirm(name, confirm)?;
     if db::SYSTEM_DBS.contains(&name.to_lowercase().as_str()) {
         return Err("Database sistem tidak boleh dihapus.".into());
@@ -1000,7 +1051,16 @@ pub fn drop_database(conn_id: &str, name: &str, confirm: &str) -> Result<String,
 }
 
 pub fn drop_table(conn_id: &str, db_name: &str, table: &str, confirm: &str) -> Result<String, String> {
-    crate::driver::require_mysql_family(&store::get(conn_id)?, "Hapus Tabel")?;
+    let c = store::get(conn_id)?;
+    if c.engine_kind() == crate::driver::Engine::Postgres {
+        require_confirm(table, confirm)?;
+        let sql = crate::designer_pg::drop_table_sql(db_name, table);
+        return match exec_strict(conn_id, std::slice::from_ref(&sql))?.error {
+            Some(e) => Err(e),
+            None => Ok(sql),
+        };
+    }
+    crate::driver::require_mysql_family(&c, "Hapus Tabel")?;
     require_confirm(table, confirm)?;
     let sql = format!("DROP TABLE {}", fq(db_name, table));
     let r = exec_strict(conn_id, std::slice::from_ref(&sql))?;
@@ -1371,6 +1431,7 @@ mod tests {
                 original: Some("PRIMARY".into()),
                 kind: "PRIMARY".into(),
                 columns: vec!["id".into()],
+                constraint: false,
             }],
             fks: vec![],
         }
@@ -1416,7 +1477,13 @@ mod tests {
                 ..Default::default()
             },
         );
-        new.indexes.push(IndexDef { name: "uq_kode".into(), original: None, kind: "UNIQUE".into(), columns: vec!["kode".into()] });
+        new.indexes.push(IndexDef {
+            name: "uq_kode".into(),
+            original: None,
+            kind: "UNIQUE".into(),
+            columns: vec!["kode".into()],
+            constraint: false,
+        });
         let p = plan_alter("app", &old, &new).unwrap();
         assert!(p.needs_confirm, "drop column butuh konfirmasi");
         assert_eq!(

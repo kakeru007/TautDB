@@ -430,7 +430,13 @@ fn designer_roundtrip(conn_id: &str, label: &str) {
         default_kind: "null".into(),
         ..Default::default()
     });
-    alt.indexes.push(designer::IndexDef { name: "idx_email".into(), original: None, kind: "INDEX".into(), columns: vec!["email".into()] });
+    alt.indexes.push(designer::IndexDef {
+        name: "idx_email".into(),
+        original: None,
+        kind: "INDEX".into(),
+        columns: vec!["email".into()],
+        constraint: false,
+    });
     let pa = designer::plan(conn_id, "dsg", &alt).unwrap();
     let ra = designer::apply(conn_id, "dsg", &alt, &pa.statements, pa.needs_confirm).unwrap();
     assert!(ra.error.is_none(), "[{label}] alter gagal: {:?}\n{:#?}", ra.error, pa.statements);
@@ -2224,6 +2230,7 @@ fn it_mysql8_flow() {
             original: None,
             kind: "PRIMARY".into(),
             columns: vec!["id".into()],
+            constraint: false,
         }],
         fks: vec![],
     };
