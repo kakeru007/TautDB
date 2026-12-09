@@ -3,7 +3,8 @@
   "private": true,
   "description": "End-to-end UI tests for TautDB (Playwright) against the Rust backend via examples/ui_bridge.rs",
   "scripts": {
-    "test": "node ui.test.js"
+    "test": "node ui.test.js",
+    "test:pg": "node pg.ui.test.js"
   },
   "devDependencies": {
     "playwright-core": "1.64.1"
