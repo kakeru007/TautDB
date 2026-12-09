@@ -749,7 +749,7 @@ fn runtime_bin(rt: RuntimeKind) -> String {
                 return (*p).to_string();
             }
         }
-        return lookup_name;
+        lookup_name
     }
     #[cfg(not(windows))]
     {
