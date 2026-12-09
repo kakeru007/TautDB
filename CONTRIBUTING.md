@@ -60,7 +60,18 @@ ADS_IT=1 ADS_SRC=127.0.0.1:3391 ADS_TGT=127.0.0.1:3392 ADS_PW=testpw cargo test 
 # Test UI end-to-end (setelah integration test di atas)
 cargo run --example ui_bridge -- 1430 &
 cd ../tests && npm ci && npx playwright-core install chromium && npm test
+
+# Integration test PostgreSQL (13 sumber, 17 tujuan; CI menjalankannya sebagai job "Test PostgreSQL")
+docker run -d --name ads_pg13 -e POSTGRES_PASSWORD=testpw -e POSTGRES_DB=appdb -p 127.0.0.1:5413:5432 postgres:13-alpine
+docker run -d --name ads_pg17 -e POSTGRES_PASSWORD=testpw -e POSTGRES_DB=appdb -p 127.0.0.1:5417:5432 postgres:17-alpine
+ADS_REQUIRE_PG=1 ADS_PG=127.0.0.1:5413 ADS_PG_TGT=127.0.0.1:5417 ADS_PW=testpw cargo test --lib it_pg -- --test-threads=1   # 13 → 17
+ADS_REQUIRE_PG=1 ADS_PG=127.0.0.1:5417 ADS_PW=testpw cargo test --lib it_pg -- --test-threads=1                              # 17 → 17
+# E2E UI PostgreSQL (Designer, Clone, Audit); pastikan tidak ada ui_bridge lama di port itu (`lsof -ti tcp:1437`)
+cargo run --example ui_bridge -- 1437 &
+cd ../tests && ADS_PG=127.0.0.1:5417 ADS_PW=testpw BRIDGE_PORT=1437 node pg.ui.test.js && ADS_PG=127.0.0.1:5417 ADS_PW=testpw BRIDGE_PORT=1437 node pg.clone.ui.test.js
 ```
+
+Tanpa `ADS_PG` test PostgreSQL dilewati. `ADS_REQUIRE_PG=1` membuat test penjaga gagal bila server tidak terjangkau, agar tidak ada test yang dilewati diam-diam.
 
 ## Aturan keamanan data (wajib untuk perubahan di jalur tulis)
 

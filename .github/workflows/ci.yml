@@ -156,6 +156,95 @@ jobs:
           retention-days: 7
           if-no-files-found: ignore
 
+  # ---------------------------------------------------------------- 2b. Test PostgreSQL
+  test-postgres:
+    name: Test PostgreSQL (integration 13 → 17 · E2E UI)
+    runs-on: ubuntu-24.04
+    needs: lint
+    services:
+      pg13:
+        image: postgres:13-alpine
+        env:
+          POSTGRES_PASSWORD: testpw
+          POSTGRES_DB: appdb  # dipakai test driver::pg dan erd (ADS_PG_DB)
+        ports: ["5413:5432"]
+        options: >-
+          --health-cmd "pg_isready -U postgres" --health-interval 3s --health-timeout 3s --health-retries 20
+      pg17:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_PASSWORD: testpw
+          POSTGRES_DB: appdb  # dipakai test driver::pg dan erd (ADS_PG_DB)
+        ports: ["5417:5432"]
+        options: >-
+          --health-cmd "pg_isready -U postgres" --health-interval 3s --health-timeout 3s --health-retries 20
+    env:
+      ADS_PW: testpw
+      # Test it_pg_env_guard gagal bila server PostgreSQL tidak terjangkau (mencegah semua test dilewati diam-diam).
+      ADS_REQUIRE_PG: "1"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      - name: Dependensi sistem Tauri (Linux)
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq libwebkit2gtk-4.1-dev libgtk-3-dev libsoup-3.0-dev \
+            libjavascriptcoregtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libssl-dev pkg-config
+
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          workspaces: ${{ env.TAURI_DIR }}
+
+      # Upgrade nyata: sumber PostgreSQL 13, tujuan PostgreSQL 17 (Clone, Audit, Transfer + sequence).
+      - name: Integration PostgreSQL 13 → 17
+        working-directory: ${{ env.TAURI_DIR }}
+        env:
+          ADS_PG: 127.0.0.1:5413
+          ADS_PG_TGT: 127.0.0.1:5417
+        run: cargo test --lib --locked it_pg -- --test-threads=1
+
+      # Satu server (17 → 17): memastikan tidak ada asumsi dua server berbeda.
+      - name: Integration PostgreSQL 17 → 17
+        working-directory: ${{ env.TAURI_DIR }}
+        env:
+          ADS_PG: 127.0.0.1:5417
+        run: cargo test --lib --locked it_pg -- --test-threads=1
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: ${{ env.APP_DIR }}/tests/package-lock.json
+
+      - name: Siapkan Playwright
+        working-directory: ${{ env.APP_DIR }}/tests
+        run: |
+          npm ci --no-audit --no-fund
+          npx playwright-core install --with-deps chromium
+
+      - name: E2E UI PostgreSQL (Designer, Clone, Audit)
+        env:
+          ADS_PG: 127.0.0.1:5417
+          BRIDGE_PORT: "1437"
+          SHOTS_DIR: ${{ github.workspace }}/screenshots
+        run: |
+          mkdir -p "$SHOTS_DIR"
+          cd $TAURI_DIR
+          cargo build --example ui_bridge --locked
+          (cargo run -q --example ui_bridge -- 1437 > "$SHOTS_DIR/bridge-pg.log" 2>&1 &)
+          for i in $(seq 1 60); do curl -s -o /dev/null http://127.0.0.1:1437/ && break; sleep 1; done
+          cd ../tests && node pg.ui.test.js && node pg.clone.ui.test.js
+
+      - name: Unggah screenshot E2E PostgreSQL
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: e2e-screenshots-postgres
+          path: screenshots
+          retention-days: 7
+          if-no-files-found: ignore
+
   # ---------------------------------------------------------------- 3. Windows
   windows:
     name: Build & Test Windows

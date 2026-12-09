@@ -16,7 +16,9 @@ const S = process.env.SHOTS_DIR || require('os').tmpdir();
   const step = (m) => console.log('▶ ' + m);
   const toasts = () => page.locator('.toast').allTextContents();
   await page.goto(`http://127.0.0.1:${PORT}/`);
-  await page.evaluate(([h, p, pw]) => window.__TAURI__.core.invoke('call', { cmd: 'save_connection', args: { conn: { id: '', name: 'pg-it', engine: 'postgres', host: h, port: Number(p), user: 'postgres', pass: pw, default_db: '', role: 'dev', env: 'dev' } } }), [PG_HOST, PG_PORT, process.env.ADS_PW || 'testpw']);
+  const saved = await page.evaluate(([h, p, pw]) => window.__TAURI__.core.invoke('call', { cmd: 'save_connection', args: { conn: { id: '', name: 'pg-it', engine: 'postgres', host: h, port: Number(p), user: 'postgres', pass: pw, default_db: '', role: 'dev', env: 'dev' } } }), [PG_HOST, PG_PORT, process.env.ADS_PW || 'testpw']);
+  // Idempoten: bersihkan sisa run sebelumnya (di CI database selalu baru).
+  await page.evaluate((cid) => window.__TAURI__.core.invoke('call', { cmd: 'query_run', args: { spec: { session: 'e2e-clean', conn_id: cid, db: '', sql: 'DROP SCHEMA IF EXISTS ui_it CASCADE', mode: 'auto', max_rows: 1, confirmed: true } } }), saved.id || saved);
   await page.reload();
   await page.click('button.nav[data-view="designer"]');
   await page.waitForFunction(() => [...document.getElementById('ds-conn').options].some((o) => o.text.includes('pg-it')));

@@ -4,6 +4,10 @@ Semua perubahan penting **TautDB** dicatat di sini. Format mengikuti [Keep a Cha
 
 ## [Belum dirilis]
 
+### Diubah
+- **CI**: job baru *Test PostgreSQL* dengan service PostgreSQL 13 dan 17 menjalankan seluruh test integrasi `it_pg*` (13 → 17 dan 17 → 17) serta E2E UI PostgreSQL (Designer, Clone, Audit). Test penjaga `it_pg_env_guard` (`ADS_REQUIRE_PG=1`) mencegah test dilewati diam-diam bila server tidak terjangkau. Test E2E PostgreSQL kini idempoten.
+- Test lama `driver::pg::it_pg_full_flow` diperbarui: Designer, Audit, Monitor, dan Find kini diuji berfungsi untuk PostgreSQL (sebelumnya menegaskan "belum didukung" dan tidak pernah berjalan di CI).
+
 ### Ditambahkan
 - **Audit Upgrade untuk PostgreSQL**: membandingkan server sumber dan tujuan (versi, ekstensi yang belum tersedia di tujuan, encoding/collation), tipe yang dihapus di PostgreSQL 12+ dan tabel `WITH OIDS`, tabel tanpa primary key, pewarisan/UNLOGGED/identity `ALWAYS`, large object, hak akses, serta semua yang tidak disalin Clone (fungsi, trigger, enum/domain, sequence mandiri, partisi). Tombol *Audit Upgrade* dan *Clone Database* kini tampil di detail server PostgreSQL. Test integrasi `it_pg_audit` dan E2E di `tests/pg.clone.ui.test.js`.
 - **Clone Database PostgreSQL → PostgreSQL** (mis. upgrade 13 → 17): menyalin satu schema — tabel, data (verifikasi checksum CRC32 per kolom & baris), constraint unique/check/exclusion dan index sekunder persis seperti sumber (GIN, parsial, berekspresi), foreign key dipasang setelah semua data masuk (termasuk `DEFERRABLE`), kolom *serial* menjadi *identity*, sequence dimajukan, serta view & materialized view sesuai urutan dependensi. Fungsi, trigger, tipe enum/domain, sequence mandiri, tabel partisi, dan hak akses **tidak** disalin dan dilaporkan sebagai peringatan. Opsi khusus MariaDB/MySQL disembunyikan di antarmuka untuk sumber PostgreSQL. Clone lintas engine ditolak dengan pesan yang jelas. Test integrasi `it_pg_clone` dan E2E `tests/pg.clone.ui.test.js` (aktif bila `ADS_PG` diset).

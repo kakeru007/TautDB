@@ -1,6 +1,6 @@
 //! Integration test terhadap PostgreSQL sungguhan (Find & Monitor).
-//! Jalankan:  ADS_IT_PG=127.0.0.1:5499 ADS_PW=testpw cargo test --lib it_pg_ -- --test-threads=1 --nocapture
-//! Tanpa ADS_IT_PG test ini dilewati. User `postgres` dengan password ADS_PW.
+//! Jalankan:  ADS_PG=127.0.0.1:5499 ADS_PW=testpw cargo test --lib it_pg -- --test-threads=1 --nocapture
+//! (`ADS_IT_PG` tetap diterima sebagai nama lama.) Tanpa ADS_PG test ini dilewati. User `postgres` dengan password ADS_PW.
 
 use crate::driver::pg;
 use crate::find::{self, FindReq};
@@ -8,7 +8,7 @@ use crate::monitor::{self, KillReq};
 use crate::store::{ConnConfig, TEST_CONNS};
 
 fn cfg() -> Option<ConnConfig> {
-    let addr = std::env::var("ADS_IT_PG").ok()?;
+    let addr = std::env::var("ADS_PG").or_else(|_| std::env::var("ADS_IT_PG")).ok()?;
     let (host, port) = addr.split_once(':')?;
     Some(ConnConfig {
         id: "pg".into(),
@@ -20,6 +20,24 @@ fn cfg() -> Option<ConnConfig> {
         pass: std::env::var("ADS_PW").unwrap_or_default(),
         ..Default::default()
     })
+}
+
+/// Penjaga CI: dengan ADS_REQUIRE_PG=1, server PostgreSQL WAJIB terjangkau (bukan dilewati diam-diam).
+/// Tanpa variabel itu test integrasi PostgreSQL dilewati seperti biasa.
+#[test]
+fn it_pg_env_guard() {
+    if std::env::var("ADS_REQUIRE_PG").ok().as_deref() != Some("1") {
+        return;
+    }
+    let c = cfg().expect("ADS_REQUIRE_PG=1 tetapi ADS_PG tidak diset");
+    pg::connect(&c).expect("server PostgreSQL (ADS_PG) tidak terjangkau");
+    if let Ok(t) = std::env::var("ADS_PG_TGT") {
+        let (h, p) = t.split_once(':').expect("ADS_PG_TGT harus host:port");
+        let mut tc = c.clone();
+        tc.host = h.into();
+        tc.port = p.parse().expect("port ADS_PG_TGT");
+        pg::connect(&tc).expect("server PostgreSQL tujuan (ADS_PG_TGT) tidak terjangkau");
+    }
 }
 
 fn register(c: &ConnConfig) {
