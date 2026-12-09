@@ -64,6 +64,12 @@ pub struct ExportSpec {
     /// View, function, procedure, trigger & event.
     #[serde(default)]
     pub objects: bool,
+    /// PostgreSQL: tulis perintah pindah owner (hanya berlaku bila role ada di tujuan).
+    #[serde(default)]
+    pub owners: bool,
+    /// PostgreSQL: sertakan semua large object database (isi, owner, hak akses).
+    #[serde(default)]
+    pub large_objects: bool,
     /// Tulis `DROP TABLE IF EXISTS` sebelum CREATE TABLE (import menimpa tabel yang ada).
     #[serde(default)]
     pub drop_tables: bool,
@@ -356,6 +362,8 @@ pub(crate) fn part_path(p: &Path) -> PathBuf {
 /// Spesifikasi clone "netral" agar `adapt_ddl` hanya melepas foreign key tanpa mengubah DDL lain.
 fn neutral_clone_spec() -> CloneSpec {
     CloneSpec {
+        copy_owner: false,
+        copy_large_objects: false,
         src_conn: String::new(),
         src_db: String::new(),
         tgt_conn: String::new(),

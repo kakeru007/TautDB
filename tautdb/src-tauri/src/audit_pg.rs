@@ -103,7 +103,7 @@ pub(crate) fn run(sc: &ConnConfig, tc: Option<&ConnConfig>, dbs: &[String]) -> R
             "warn",
             "large_object",
             "server",
-            format!("{lo} large object (pg_largeobject) — TIDAK disalin Clone/Transfer. Pakai pg_dump --large-objects."),
+            format!("{lo} large object (pg_largeobject) — tidak ikut Transfer. Clone menyalinnya (opsi Large object, OID dipertahankan); file .sql juga bisa memuatnya."),
         ));
     }
 
@@ -188,7 +188,7 @@ pub(crate) fn run(sc: &ConnConfig, tc: Option<&ConnConfig>, dbs: &[String]) -> R
                 "hak_akses",
                 d,
                 format!(
-                    "{acl} objek punya hak akses (GRANT) khusus. Owner & GRANT tidak disalin Clone; buat ulang role dan GRANT di tujuan."
+                    "{acl} objek punya hak akses (GRANT) khusus. Clone menyalin GRANT dan (opsi Owner) owner untuk role yang sudah ada di tujuan; buat role-nya dulu di server tujuan."
                 ),
             ));
         }

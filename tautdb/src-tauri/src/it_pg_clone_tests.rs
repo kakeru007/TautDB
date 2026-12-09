@@ -647,3 +647,99 @@ fn it_pg_clone_grants() {
     );
     assert_eq!(rep.objects.iter().filter(|o| o.verdict == "GRANT" && o.status == "gagal").count(), 0, "{om:?}");
 }
+
+fn two_servers() -> bool {
+    std::env::var("ADS_PG_TGT").is_ok() && std::env::var("ADS_PG").ok() != std::env::var("ADS_PG_TGT").ok()
+}
+
+/// Owner objek dan large object (OID sama, isi diverifikasi) ikut Clone; role yang tidak ada di tujuan dilewati.
+#[test]
+fn it_pg_clone_owner_and_large_objects() {
+    let (Some(src), Some(tgt)) = (cfg("cl_src", "ADS_PG", "ADS_PG"), cfg("cl_tgt", "ADS_PG_TGT", "ADS_PG")) else { return };
+    {
+        let mut reg = TEST_CONNS.lock().unwrap_or_else(|e| e.into_inner());
+        reg.retain(|c| c.id != "cl_src" && c.id != "cl_tgt");
+        reg.push(src.clone());
+        reg.push(tgt.clone());
+    }
+    let mut s = pg::connect(&src).unwrap();
+    let mut t = pg::connect(&tgt).unwrap();
+    t.batch_execute("DROP SCHEMA IF EXISTS cl_tgt CASCADE").unwrap();
+    s.batch_execute("DROP SCHEMA IF EXISTS cl_src CASCADE").unwrap();
+    for c in [&mut s, &mut t] {
+        c.batch_execute("SELECT lo_unlink(oid) FROM pg_largeobject_metadata WHERE oid IN (900001, 900002)").unwrap();
+        c.batch_execute(
+            "DO $$ BEGIN IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname='ads_own') THEN CREATE ROLE ads_own; END IF; END $$",
+        )
+        .unwrap();
+    }
+    if two_servers() {
+        t.batch_execute("DROP ROLE IF EXISTS ads_src_only").unwrap();
+    }
+    s.batch_execute(
+        "DO $$ BEGIN IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname='ads_src_only') THEN CREATE ROLE ads_src_only; END IF; END $$",
+    )
+    .unwrap();
+    s.batch_execute(
+        r#"CREATE SCHEMA cl_src; SET search_path = cl_src, public;
+         CREATE TYPE mood AS ENUM ('a');
+         CREATE TABLE dok (id serial PRIMARY KEY, berkas oid);
+         CREATE TABLE lain (id int PRIMARY KEY);
+         CREATE VIEW v_dok AS SELECT id FROM dok;
+         CREATE FUNCTION dua(x int) RETURNS int LANGUAGE sql AS 'SELECT x * 2';
+         ALTER TABLE dok OWNER TO ads_own; ALTER VIEW v_dok OWNER TO ads_own; ALTER FUNCTION dua(int) OWNER TO ads_own;
+         ALTER TYPE mood OWNER TO ads_own; ALTER TABLE lain OWNER TO ads_src_only;
+         SELECT lo_from_bytea(900001, '\x00ff10abcdef'::bytea);
+         SELECT lo_from_bytea(900002, decode(repeat('ab', 300000), 'hex'));
+         ALTER LARGE OBJECT 900001 OWNER TO ads_own;
+         GRANT SELECT ON LARGE OBJECT 900002 TO ads_own;
+         INSERT INTO dok (berkas) VALUES (900001), (900002);
+         RESET search_path;"#,
+    )
+    .unwrap();
+    let mut sp = spec("skip", false);
+    sp.copy_owner = true;
+    sp.copy_large_objects = true;
+    let rep = clone::run(&sp, "clone", &|_p| {});
+    let om: Vec<String> = rep.objects.iter().map(|o| format!("{}:{}:{}:{}", o.verdict, o.table, o.status, o.message)).collect();
+    assert!(rep.ok, "{} | {om:?}", rep.summary);
+    let own = |c: &ConnConfig, q: &str| scalar(c, q);
+    for (q, want) in [
+        ("SELECT pg_get_userbyid(relowner)::text FROM pg_class WHERE oid = 'cl_tgt.dok'::regclass", "ads_own"),
+        ("SELECT pg_get_userbyid(relowner)::text FROM pg_class WHERE oid = 'cl_tgt.v_dok'::regclass", "ads_own"),
+        ("SELECT pg_get_userbyid(proowner)::text FROM pg_proc WHERE oid = 'cl_tgt.dua(int)'::regprocedure", "ads_own"),
+        ("SELECT pg_get_userbyid(typowner)::text FROM pg_type WHERE oid = 'cl_tgt.mood'::regtype", "ads_own"),
+    ] {
+        assert_eq!(own(&tgt, q), want, "{q} | {om:?}");
+    }
+    // Sequence serial ikut tabelnya (tidak diubah sendiri) dan tidak membuat Clone gagal.
+    assert_eq!(rep.objects.iter().filter(|o| o.verdict == "OWNER" && o.status == "gagal").count(), 0, "{om:?}");
+    if two_servers() {
+        assert!(rep.objects.iter().any(|o| o.verdict == "OWNER" && o.status == "dilewati" && o.message.contains("ads_src_only")), "{om:?}");
+    }
+    // Large object: isi sama (md5), OID sama, kolom oid tetap valid, owner & ACL terbawa.
+    let md = |c: &ConnConfig| {
+        scalar(c, "SELECT string_agg(oid::text || ':' || md5(lo_get(oid)), ',' ORDER BY oid) FROM pg_largeobject_metadata WHERE oid IN (900001, 900002)")
+    };
+    assert_eq!(md(&src), md(&tgt));
+    assert!(md(&tgt).contains("900001") && md(&tgt).contains("900002"));
+    assert_eq!(own(&tgt, "SELECT pg_get_userbyid(lomowner)::text FROM pg_largeobject_metadata WHERE oid = 900001"), "ads_own");
+    assert_eq!(own(&tgt, "SELECT count(*)::text FROM pg_largeobject_metadata m, aclexplode(m.lomacl) a WHERE m.oid = 900002 AND a.grantee = 'ads_own'::regrole AND a.privilege_type = 'SELECT'"), "1");
+    assert_eq!(own(&tgt, "SELECT count(*)::text FROM cl_tgt.dok d JOIN pg_largeobject_metadata m ON m.oid = d.berkas"), "2");
+    assert!(rep.objects.iter().any(|o| o.verdict == "LARGE OBJECT" && o.status == "ok"), "{om:?}");
+
+    // OID yang sudah ada dengan isi BERBEDA tidak ditimpa dan dilaporkan gagal.
+    if two_servers() {
+        t.batch_execute("DROP SCHEMA cl_tgt CASCADE; SELECT lo_unlink(900001); SELECT lo_from_bytea(900001, '\\x01'::bytea)").unwrap();
+        let rep2 = clone::run(&sp, "clone", &|_p| {});
+        assert!(
+            rep2.objects.iter().any(|o| o.verdict == "LARGE OBJECT" && o.status == "gagal" && o.message.contains("900001")),
+            "{:?}",
+            rep2.objects.iter().map(|o| &o.message).collect::<Vec<_>>()
+        );
+        assert_eq!(own(&tgt, "SELECT md5(lo_get(900001))"), own(&tgt, "SELECT md5('\\x01'::bytea)"), "tidak ditimpa");
+    }
+    for c in [&mut s, &mut t] {
+        c.batch_execute("SELECT lo_unlink(oid) FROM pg_largeobject_metadata WHERE oid IN (900001, 900002)").unwrap();
+    }
+}

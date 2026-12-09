@@ -367,3 +367,62 @@ fn it_pg_dump_grants_guarded_by_role() {
         assert_eq!(n(&tgt, "SELECT count(*)::text FROM pg_roles WHERE rolname='ads_dump_only'"), "0");
     }
 }
+
+/// Owner dan large object dalam file `.sql`: dibungkus DO bertameng (role ada, OID belum ada), import tetap atomik.
+#[test]
+fn it_pg_dump_owner_and_large_objects() {
+    let Some((src, tgt)) = register() else { return };
+    let same_server = std::env::var("ADS_PG").ok() == std::env::var("ADS_PG_TGT").ok() || std::env::var("ADS_PG_TGT").is_err();
+    let mut s = pg::connect(&src).unwrap();
+    let mut t = pg::connect(&tgt).unwrap();
+    t.batch_execute("DROP SCHEMA IF EXISTS dm_tgt CASCADE").unwrap();
+    for c in [&mut s, &mut t] {
+        c.batch_execute("SELECT lo_unlink(oid) FROM pg_largeobject_metadata WHERE oid IN (910001, 910002)").unwrap();
+        c.batch_execute(
+            "DO $$ BEGIN IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname='ads_dump_own') THEN CREATE ROLE ads_dump_own; END IF; END $$",
+        )
+        .unwrap();
+    }
+    if !same_server {
+        t.batch_execute("DROP ROLE IF EXISTS ads_dump_srconly").unwrap();
+    }
+    s.batch_execute("DO $$ BEGIN IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname='ads_dump_srconly') THEN CREATE ROLE ads_dump_srconly; END IF; END $$")
+        .unwrap();
+    s.batch_execute(
+        r#"DROP SCHEMA IF EXISTS dm_src CASCADE; CREATE SCHEMA dm_src; SET search_path = dm_src, public;
+         CREATE TABLE a (id serial PRIMARY KEY, berkas oid); CREATE TABLE b (id int PRIMARY KEY);
+         ALTER TABLE a OWNER TO ads_dump_own; ALTER TABLE b OWNER TO ads_dump_srconly;
+         SELECT lo_from_bytea(910001, '\x00ff10'::bytea), lo_from_bytea(910002, decode(repeat('cd', 100000), 'hex'));
+         ALTER LARGE OBJECT 910001 OWNER TO ads_dump_own;
+         GRANT SELECT ON LARGE OBJECT 910002 TO ads_dump_own;
+         INSERT INTO a (berkas) VALUES (910001), (910002);
+         RESET search_path;"#,
+    )
+    .unwrap();
+    let path = tmp("own_lo.sql");
+    let mut sp =
+        serde_json::json!({"conn": "dm_src", "db": "dm_src", "path": path, "overwrite": true, "owners": true, "large_objects": true});
+    let rep = dump::export(&serde_json::from_value(sp.take()).unwrap(), "export", &|_p| {}).unwrap();
+    assert!(rep.ok, "{} {:?}", rep.summary, rep.issues);
+    let want_md = scalar(&src, "SELECT string_agg(oid::text || ':' || md5(lo_get(oid)), ',' ORDER BY oid) FROM pg_largeobject_metadata WHERE oid IN (910001, 910002)");
+    // Hapus di tujuan (server berbeda) supaya import benar-benar membuatnya.
+    if !same_server {
+        assert_eq!(scalar(&tgt, "SELECT count(*)::text FROM pg_largeobject_metadata WHERE oid IN (910001, 910002)"), "0");
+    }
+    let imp = dump::import(&import_spec("dm_tgt", &path, true, false), "import", &|_p| {}).unwrap();
+    let emsgs: Vec<String> = imp.errors.iter().map(|e| format!("{}: {}", e.sql, e.message)).collect();
+    assert!(imp.ok, "{} {emsgs:?}", imp.summary);
+    assert_eq!(scalar(&tgt, "SELECT string_agg(oid::text || ':' || md5(lo_get(oid)), ',' ORDER BY oid) FROM pg_largeobject_metadata WHERE oid IN (910001, 910002)"), want_md);
+    assert_eq!(scalar(&tgt, "SELECT pg_get_userbyid(relowner)::text FROM pg_class WHERE oid = 'dm_tgt.a'::regclass"), "ads_dump_own");
+    assert_eq!(scalar(&tgt, "SELECT pg_get_userbyid(lomowner)::text FROM pg_largeobject_metadata WHERE oid = 910001"), "ads_dump_own");
+    assert_eq!(scalar(&tgt, "SELECT count(*)::text FROM dm_tgt.a x JOIN pg_largeobject_metadata m ON m.oid = x.berkas"), "2");
+    if !same_server {
+        assert_ne!(
+            scalar(&tgt, "SELECT pg_get_userbyid(relowner)::text FROM pg_class WHERE oid = 'dm_tgt.b'::regclass"),
+            "ads_dump_srconly"
+        );
+    }
+    for c in [&mut s, &mut t] {
+        c.batch_execute("SELECT lo_unlink(oid) FROM pg_largeobject_metadata WHERE oid IN (910001, 910002)").unwrap();
+    }
+}

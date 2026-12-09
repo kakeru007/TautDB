@@ -566,6 +566,8 @@ fn run_inner(spec: &MergeSpec, job: &str, progress: &dyn Fn(Progress), rep: &mut
     let prefixes: HashMap<String, String> = spec.sources.iter().map(|s| (s.db.clone(), s.prefix.clone())).collect();
     // adapt_ddl hanya membaca flag penyesuaian DDL.
     let flags = CloneSpec {
+        copy_owner: false,
+        copy_large_objects: false,
         src_conn: spec.src_conn.clone(),
         src_db: String::new(),
         tgt_conn: spec.tgt_conn.clone(),
