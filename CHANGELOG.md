@@ -4,6 +4,8 @@ Semua perubahan penting **TautDB** dicatat di sini. Format mengikuti [Keep a Cha
 
 ## [Belum dirilis]
 
+## [1.1.0] — 2026-12-09
+
 ### Ditambahkan
 - **Pembaruan otomatis** (macOS & Windows, `tauri-plugin-updater`): Pengaturan → *Pembaruan aplikasi* (cek manual, cek otomatis saat buka yang bisa dimatikan, `Pasang & Restart` dengan progres). Artefak diverifikasi minisign dengan public key tertanam. Pemasangan ditolak saat terkunci, ada transaksi SQL terbuka, atau transfer/clone berjalan. Workflow Release menandatangani artefak updater dan menerbitkan `latest.json`; `build-signed.sh` menandatangani ulang `.app.tar.gz` dan memperbarui entri macOS.
 - **Tab Data di DB Designer bisa diedit** (MariaDB/MySQL, PostgreSQL, SQLite): ubah sel, `+ Baris`, hapus baris, dengan WHERE kunci + nilai lama dalam satu transaksi. Sel generated, biner, dan teks lebih dari 20.000 karakter terkunci (nilai besar dipotong di server, tidak diunduh utuh).
