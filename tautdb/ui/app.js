@@ -839,6 +839,10 @@ function renderEnvIndicators() {
 }
 const connEngine = (c) => (c?.engine || 'mariadb').toLowerCase();
 const isMysqlFamily = (c) => ['mariadb', 'mysql'].includes(connEngine(c));
+const isPgConn = (c) => connEngine(c) === 'postgres';
+/* Engine yang punya editor struktur tabel (DB Designer). SQLite masih hanya-baca. */
+const hasDesigner = (c) => isMysqlFamily(c) || isPgConn(c);
+const dsPg = () => isPgConn(connById(ds.conn));
 const ENGINE_LABEL = { mariadb: 'MariaDB', mysql: 'MySQL', postgres: 'PostgreSQL', sqlite: 'SQLite' };
 const engineBadge = (c) => {
   const e = connEngine(c);
@@ -5288,7 +5292,19 @@ const ds = {
 };
 const NUMERIC = ['TINYINT', 'SMALLINT', 'MEDIUMINT', 'INT', 'INTEGER', 'BIGINT', 'DECIMAL', 'NUMERIC', 'FLOAT', 'DOUBLE', 'REAL'];
 const DATETIME = ['TIMESTAMP', 'DATETIME'];
-const getTypeGroups = () => [
+const PG_INT_TYPES = ['SMALLINT', 'INTEGER', 'BIGINT'];
+const PG_LEN_TYPES = ['CHARACTER VARYING', 'CHARACTER', 'NUMERIC'];
+const PG_LEN_DEFAULT = { 'CHARACTER VARYING': '255', CHARACTER: '10', NUMERIC: '12,2' };
+const PG_LEN_HINT = { 'CHARACTER VARYING': '255', CHARACTER: '10', NUMERIC: '12,2', TIMESTAMP: '0–6', 'TIMESTAMP WITH TIME ZONE': '0–6', TIME: '0–6' };
+const getPgTypeGroups = () => [
+  [L('Angka', 'Numeric'), ['SMALLINT', 'INTEGER', 'BIGINT', 'NUMERIC', 'REAL', 'DOUBLE PRECISION', 'MONEY']],
+  [L('Teks', 'Text / String'), ['CHARACTER VARYING', 'CHARACTER', 'TEXT', 'UUID', 'JSON', 'JSONB', 'XML']],
+  [L('Logika', 'Boolean'), ['BOOLEAN']],
+  [L('Tanggal & waktu', 'Date & Time'), ['DATE', 'TIME', 'TIME WITH TIME ZONE', 'TIMESTAMP', 'TIMESTAMP WITH TIME ZONE', 'INTERVAL']],
+  [L('Biner', 'Binary'), ['BYTEA']],
+  [L('Jaringan', 'Network'), ['INET', 'CIDR', 'MACADDR']],
+];
+const getTypeGroups = () => dsPg() ? getPgTypeGroups() : [
   [L('Angka', 'Numeric'), ['INT', 'BIGINT', 'TINYINT', 'SMALLINT', 'MEDIUMINT', 'DECIMAL', 'FLOAT', 'DOUBLE', 'BIT', 'BOOLEAN']],
   [L('Teks', 'Text / String'), ['VARCHAR', 'CHAR', 'TEXT', 'TINYTEXT', 'MEDIUMTEXT', 'LONGTEXT', 'ENUM', 'SET', 'JSON', 'UUID']],
   [L('Tanggal & waktu', 'Date & Time'), ['DATE', 'DATETIME', 'TIMESTAMP', 'TIME', 'YEAR']],
@@ -5298,7 +5314,7 @@ const getTypeGroups = () => [
 const LEN_DEFAULT = { VARCHAR: '255', CHAR: '10', VARBINARY: '255', BINARY: '16', DECIMAL: '12,2', NUMERIC: '12,2', ENUM: "'a','b'", SET: "'a','b'" };
 const LEN_HINT = { VARCHAR: '255', CHAR: '10', DECIMAL: '12,2', ENUM: "'a','b'", SET: "'a','b'", DATETIME: '0–6', TIMESTAMP: '0–6', TIME: '0–6' };
 
-const newCol = (o = {}) => ({ name: '', original: null, data_type: 'VARCHAR', length: '255', unsigned: false, zerofill: false, nullable: true, default_kind: 'null', default_value: '', auto_increment: false, on_update: '', collation: '', comment: '', generated: '', ...o });
+const newCol = (o = {}) => ({ name: '', original: null, data_type: dsPg() ? 'CHARACTER VARYING' : 'VARCHAR', length: '255', unsigned: false, zerofill: false, nullable: true, default_kind: 'null', default_value: '', auto_increment: false, on_update: '', collation: '', comment: '', generated: '', ...o });
 const isDirty = () => ds.obj ? (!ds.obj.ro && ds.obj.sql !== ds.obj.base) : (!!ds.design && (ds.base === null || JSON.stringify(ds.design) !== ds.base));
 const dsDataPending = () => Object.values(ds.dataGrid.edits).reduce((n, r) => n + Object.keys(r).length, 0) + ds.dataGrid.del.size + ds.dataGrid.added.length;
 const dsDataRowsChanged = () => new Set([...Object.keys(ds.dataGrid.edits).filter((r) => Object.keys(ds.dataGrid.edits[r]).length), ...ds.dataGrid.del]).size + ds.dataGrid.added.length;
@@ -5399,13 +5415,14 @@ async function dsConnChanged() {
   ds.dataTx = { active: false, session: 'ds-data', conn: '', db: '', table: '', applied: 0 };
   $('ds-tables').innerHTML = ''; $('ds-tables-head').hidden = true;
   const c = connById(ds.conn);
-  const mysql = !c || isMysqlFamily(c);
+  const mysql = !c || hasDesigner(c);
+  const routines = !c || isMysqlFamily(c);
   const eng = connEngine(c);
   ds.tab = mysql ? 'cols' : 'data';
   if ($('ds-ns-title')) $('ds-ns-title').textContent = eng === 'postgres' ? tt('exp.schema', null, 'Schema') : tt('exp.db', null, 'Database');
   $('ds-new-db').hidden = !mysql;
-  $$('#ds-kind [data-kind="FUNCTION"], #ds-kind [data-kind="PROCEDURE"]').forEach((b) => { b.hidden = !mysql; });
-  if (!mysql && (ds.kind === 'FUNCTION' || ds.kind === 'PROCEDURE')) ds.kind = 'TABLE';
+  $$('#ds-kind [data-kind="FUNCTION"], #ds-kind [data-kind="PROCEDURE"]').forEach((b) => { b.hidden = !routines; });
+  if (!routines && (ds.kind === 'FUNCTION' || ds.kind === 'PROCEDURE')) ds.kind = 'TABLE';
   dsDbPane(false);
   dsEmptyEditor();
   renderEnvIndicators();
@@ -5425,7 +5442,7 @@ async function dsConnChanged() {
 function dsRenderDbs() {
   const qv = $('ds-db-filter').value.toLowerCase();
   const dbs = (cache.dbs[ds.conn] || []).filter((d) => !qv || d.toLowerCase().includes(qv));
-  const mysql = isMysqlFamily(connById(ds.conn));
+  const mysql = hasDesigner(connById(ds.conn));
   $('ds-dbs').innerHTML = dbs.length ? dbs.map((d) => `
     <div class="item ${d === ds.db ? 'active' : ''}" data-db="${esc(d)}">
       <span>🗄</span><div class="grow"><div class="t">${esc(d)}</div></div>
@@ -5485,7 +5502,7 @@ async function dsSelectDb(dbName, force = false) {
 
 function dsRenderTables() {
   dsKindCounts();
-  const mysql = isMysqlFamily(connById(ds.conn));
+  const mysql = hasDesigner(connById(ds.conn));
   $('ds-new-table').hidden = !mysql;
   if (ds.kind !== 'TABLE') return dsRenderObjects();
   const qv = $('ds-table-filter').value.toLowerCase();
@@ -5518,7 +5535,7 @@ async function dsShow() {
 async function dsOpenTable(name, opts = {}) {
   if (!(await dsShow())) return;
   const c = connById(ds.conn);
-  if (!isMysqlFamily(c)) {
+  if (!hasDesigner(c)) {
     if (name === ds.table && ds.roTable && !ds.obj && !opts.keepFilter) return;
     if (name !== ds.table && !(await dsConfirmDiscard())) return;
     if (name === ds.table && opts.keepFilter && !(await dsConfirmDiscardDataEdits())) return;
@@ -5609,7 +5626,7 @@ async function dsRenderRoTable() {
 }
 
 function dsEmptyEditor() {
-  const mysql = !ds.conn || isMysqlFamily(connById(ds.conn));
+  const mysql = !ds.conn || hasDesigner(connById(ds.conn));
   $('ds-editor').innerHTML = `<div class="card empty-state"><div class="big-ico">▦</div>
     <h2>${esc(ds.db ? (mysql ? L('Pilih tabel di kiri, atau buat tabel baru', 'Select a table on the left, or create a new table') : L('Pilih tabel atau view di kiri', 'Select a table or view on the left')) : L('Pilih database/schema di kiri', 'Select a database/schema on the left'))}</h2>
     <p class="muted">${ds.db ? (mysql ? L('Klik <b>+ Tabel</b> untuk membuat tabel baru.', 'Click <b>+ Table</b> to create a new table.') : esc(L('Klik nama tabel untuk melihat data, kolom, dan DDL.', 'Click a table to inspect data, columns, and DDL.'))) : (mysql ? L('Atau klik <b>+ Database</b> untuk membuat database baru.', 'Or click <b>+ Database</b> to create a new database.') : '')}</p></div>`;
@@ -5620,11 +5637,11 @@ $('ds-new-table').onclick = async () => {
   if (ds.kind !== 'TABLE') return dsNewObject(ds.kind).catch(fail);
   if (!(await dsConfirmDiscard())) return;
   ds.obj = null;
-  const engine = ds.meta?.engines.find(([, d]) => d)?.[0] || 'InnoDB';
+  const engine = dsPg() ? 'PostgreSQL' : (ds.meta?.engines.find(([, d]) => d)?.[0] || 'InnoDB');
   ds.table = null;
   ds.design = {
     name: 'tabel_baru', original: null, engine: engine === 'InnoDB' ? 'InnoDB' : engine, collation: '', comment: '',
-    columns: [newCol({ name: 'id', data_type: 'BIGINT', length: '', unsigned: true, nullable: false, default_kind: 'none', auto_increment: true })],
+    columns: [newCol({ name: 'id', data_type: 'BIGINT', length: '', unsigned: !dsPg(), nullable: false, default_kind: 'none', auto_increment: true })],
     indexes: [{ name: 'PRIMARY', original: null, kind: 'PRIMARY', columns: ['id'] }],
     fks: [],
   };
@@ -5636,6 +5653,25 @@ $('ds-new-table').onclick = async () => {
 
 $('ds-new-db').onclick = async () => {
   if (!ds.conn) return fail(L('Pilih koneksi dulu.', 'Select a connection first.'));
+  if (dsPg()) {
+    const okPg = await dialog({
+      title: L('Schema baru', 'New schema'),
+      body: `<label>${esc(L('Nama schema', 'Schema name'))}<input id="nd-name" placeholder="${esc(L('mis. hr', 'e.g. hr'))}" autocomplete="off"></label>`,
+      yes: L('Buat Schema', 'Create Schema'),
+    });
+    if (!okPg) return;
+    const schema = $('nd-name').value.trim();
+    if (!schema) return fail(L('Nama schema wajib diisi.', 'Schema name is required.'));
+    try {
+      await api('create_database', { connId: ds.conn, name: schema, collation: '' });
+      toast(L(`Schema ${schema} dibuat.`, `Schema ${schema} created.`), 'ok');
+      delete cache.dbs[ds.conn];
+      await getDbs(ds.conn, true);
+      dsRenderDbs();
+      await dsSelectDb(schema, true);
+    } catch (e) { fail(e); }
+    return;
+  }
   const colls = ds.meta?.collations || [];
   const pref = ['utf8mb4_unicode_ci', 'utf8mb4_general_ci'].find((c) => colls.some(([n]) => n === c)) || '';
   const ok = await dialog({
@@ -5664,7 +5700,7 @@ async function dsDropDb(name) {
   if (!(await dsEnsureNoDataTx(name))) return;
   const tables = await getTables(ds.conn, name).catch(() => []);
   const ok = await dialog({
-    title: L(`Hapus database ${name}?`, `Drop database ${name}?`),
+    title: dsPg() ? L(`Hapus schema ${name}?`, `Drop schema ${name}?`) : L(`Hapus database ${name}?`, `Drop database ${name}?`),
     body: `<div class="callout err">${L(`⚠ Database <b>${esc(name)}</b> beserta <b>${fmt(tables.length)} tabel/view dan SELURUH datanya</b> akan dihapus permanen. Tidak bisa dibatalkan.`, `⚠ Database <b>${esc(name)}</b> along with <b>${fmt(tables.length)} tables/views and ALL its data</b> will be permanently deleted. This cannot be undone.`)}</div>`,
     typeWord: name, yes: L('Hapus Database', 'Drop Database'), danger: true,
   });
@@ -5745,6 +5781,7 @@ function baseCol(c) {
 function dsRenderCols() {
   const d = ds.design;
   const pk = pkCols();
+  const pgm = dsPg();
   $('ds-tab').innerHTML = `
     <div class="actions tight" style="margin-bottom:10px">
       <button class="btn small primary" id="ds-add-col">${esc(L('+ Kolom', '+ Column'))}</button>
@@ -5753,18 +5790,18 @@ function dsRenderCols() {
     </div>
     <div class="table-wrap">
     <table class="grid-edit">
-      <thead><tr><th></th><th>${esc(L('Nama', 'Name'))}</th><th>${esc(L('Tipe', 'Type'))}</th><th>${esc(L('Panjang / Nilai', 'Length / Values'))}</th><th title="${esc(L('Unsigned (angka tanpa minus)', 'Unsigned (non-negative integers)'))}">Unsigned</th><th title="${esc(L('Boleh NULL (kosong)', 'Allow NULL'))}">Null</th><th>Default</th><th title="Auto increment">AI</th><th title="Primary key">PK</th><th>${esc(L('Komentar', 'Comment'))}</th><th></th></tr></thead>
+      <thead><tr><th></th><th>${esc(L('Nama', 'Name'))}</th><th>${esc(L('Tipe', 'Type'))}</th><th>${esc(L('Panjang / Nilai', 'Length / Values'))}</th>${pgm ? '' : `<th title="${esc(L('Unsigned (angka tanpa minus)', 'Unsigned (non-negative integers)'))}">Unsigned</th>`}<th title="${esc(L('Boleh NULL (kosong)', 'Allow NULL'))}">Null</th><th>Default</th><th title="${pgm ? 'Identity (GENERATED BY DEFAULT AS IDENTITY)' : 'Auto increment'}">AI</th><th title="Primary key">PK</th><th>${esc(L('Komentar', 'Comment'))}</th><th></th></tr></thead>
       <tbody id="ds-cols">${d.columns.map((c, i) => {
         const b = baseCol(c);
         const cls = c.generated ? 'locked' : !c.original ? 'new' : b && JSON.stringify(b) !== JSON.stringify(c) ? 'changed' : '';
         const t = (c.data_type || '').toUpperCase();
         const dis = c.generated ? 'disabled' : '';
         return `<tr data-i="${i}" class="${cls}">
-          <td><div class="move"><button data-a="up" title="${esc(L('Naik', 'Move up'))}" ${dis}>▲</button><button data-a="down" title="${esc(L('Turun', 'Move down'))}" ${dis}>▼</button></div></td>
+          <td>${pgm ? '' : `<div class="move"><button data-a="up" title="${esc(L('Naik', 'Move up'))}" ${dis}>▲</button><button data-a="down" title="${esc(L('Turun', 'Move down'))}" ${dis}>▼</button></div>`}</td>
           <td><input class="nm" data-f="name" value="${esc(c.name)}" placeholder="${esc(L('nama_kolom', 'column_name'))}" ${dis}>${c.generated ? '<div><span class="badge">GENERATED</span></div>' : ''}</td>
           <td><select data-f="data_type" ${dis}>${typeOptions(t)}</select></td>
-          <td><input class="len" data-f="length" value="${esc(c.length)}" placeholder="${esc(LEN_HINT[t] || '')}" ${dis}></td>
-          <td class="c"><input type="checkbox" data-f="unsigned" ${c.unsigned ? 'checked' : ''} ${NUMERIC.includes(t) ? dis : 'disabled'}></td>
+          <td><input class="len" data-f="length" value="${esc(c.length)}" placeholder="${esc((pgm ? PG_LEN_HINT : LEN_HINT)[t] || '')}" ${dis}></td>
+          ${pgm ? '' : `<td class="c"><input type="checkbox" data-f="unsigned" ${c.unsigned ? 'checked' : ''} ${NUMERIC.includes(t) ? dis : 'disabled'}></td>`}
           <td class="c"><input type="checkbox" data-f="nullable" ${c.nullable ? 'checked' : ''} ${pk.includes(c.name) ? `disabled title="${esc(L('Kolom primary key tidak boleh NULL', 'Primary key columns cannot be NULL'))}"` : dis}></td>
           <td><div class="def-cell">
             <select data-f="default_kind" ${dis}>
@@ -5773,10 +5810,10 @@ function dsRenderCols() {
               <option value="value" ${c.default_kind === 'value' ? 'selected' : ''}>${esc(L('Nilai', 'Value'))}</option>
               <option value="expr" ${c.default_kind === 'expr' ? 'selected' : ''}>${esc(L('Ekspresi', 'Expression'))}</option>
             </select>
-            ${c.default_kind === 'value' || c.default_kind === 'expr' ? `<input data-f="default_value" value="${esc(c.default_value)}" placeholder="${c.default_kind === 'expr' ? 'CURRENT_TIMESTAMP' : esc(L('nilai', 'value'))}" ${dis}>` : ''}
-            ${DATETIME.includes(t) ? `<label class="check small" title="ON UPDATE CURRENT_TIMESTAMP"><input type="checkbox" data-f="on_update" ${c.on_update ? 'checked' : ''} ${dis}>on update</label>` : ''}
+            ${c.default_kind === 'value' || c.default_kind === 'expr' ? `<input data-f="default_value" value="${esc(c.default_value)}" placeholder="${c.default_kind === 'expr' ? (pgm ? 'now()' : 'CURRENT_TIMESTAMP') : esc(L('nilai', 'value'))}" ${dis}>` : ''}
+            ${!pgm && DATETIME.includes(t) ? `<label class="check small" title="ON UPDATE CURRENT_TIMESTAMP"><input type="checkbox" data-f="on_update" ${c.on_update ? 'checked' : ''} ${dis}>on update</label>` : ''}
           </div></td>
-          <td class="c"><input type="checkbox" data-f="auto_increment" ${c.auto_increment ? 'checked' : ''} ${NUMERIC.includes(t) && !['DECIMAL', 'NUMERIC', 'FLOAT', 'DOUBLE', 'REAL'].includes(t) ? dis : 'disabled'}></td>
+          <td class="c"><input type="checkbox" data-f="auto_increment" ${c.auto_increment ? 'checked' : ''} ${(pgm ? PG_INT_TYPES.includes(t) : NUMERIC.includes(t) && !['DECIMAL', 'NUMERIC', 'FLOAT', 'DOUBLE', 'REAL'].includes(t)) ? dis : 'disabled'}></td>
           <td class="c"><input type="checkbox" data-f="pk" ${pk.includes(c.name) ? 'checked' : ''} ${dis}></td>
           <td><input data-f="comment" value="${esc(c.comment)}" placeholder="—" ${dis}></td>
           <td><button class="btn icon ghost danger" data-a="del" title="${esc(L('Hapus kolom', 'Delete column'))}">✕</button></td>
@@ -5817,9 +5854,15 @@ function dsRenderCols() {
     else if (f === 'data_type') {
       c.data_type = el.value;
       const t = el.value;
-      c.length = LEN_DEFAULT[t] ?? (['ENUM', 'SET', 'VARCHAR', 'CHAR', 'DECIMAL'].includes(t) ? c.length : '');
-      if (!NUMERIC.includes(t)) { c.unsigned = false; c.auto_increment = false; c.zerofill = false; }
-      if (!DATETIME.includes(t)) c.on_update = '';
+      if (pgm) {
+        c.length = PG_LEN_DEFAULT[t] ?? (PG_LEN_TYPES.includes(t) ? c.length : '');
+        c.unsigned = false; c.zerofill = false; c.on_update = '';
+        if (!PG_INT_TYPES.includes(t)) c.auto_increment = false;
+      } else {
+        c.length = LEN_DEFAULT[t] ?? (['ENUM', 'SET', 'VARCHAR', 'CHAR', 'DECIMAL'].includes(t) ? c.length : '');
+        if (!NUMERIC.includes(t)) { c.unsigned = false; c.auto_increment = false; c.zerofill = false; }
+        if (!DATETIME.includes(t)) c.on_update = '';
+      }
     } else if (f === 'nullable') {
       c.nullable = el.checked;
       if (!c.nullable && c.default_kind === 'null') c.default_kind = 'none';
@@ -5832,9 +5875,9 @@ function dsRenderCols() {
     else if (f === 'auto_increment') {
       c.auto_increment = el.checked;
       if (el.checked) {
-        d.columns.forEach((x) => { if (x !== c) x.auto_increment = false; });
+        if (!pgm) d.columns.forEach((x) => { if (x !== c) x.auto_increment = false; });
         c.nullable = false; c.default_kind = 'none';
-        if (!d.indexes.some((x) => x.columns[0]?.replace(/\(\d+\)$/, '') === c.name)) dsSetPk(c.name, true);
+        if (!pgm && !d.indexes.some((x) => x.columns[0]?.replace(/\(\d+\)$/, '') === c.name)) dsSetPk(c.name, true);
       }
     } else if (f === 'pk') { dsSetPk(c.name, el.checked); if (el.checked) { c.nullable = false; if (c.default_kind === 'null') c.default_kind = 'none'; } }
     else return;
@@ -5889,12 +5932,12 @@ function dsRenderIdx() {
   const d = ds.design;
   $('ds-tab').innerHTML = `
     <div class="actions tight" style="margin-bottom:10px"><button class="btn small primary" id="ds-add-idx">+ Index</button>
-      <span class="hint">${L('Index mempercepat pencarian. UNIQUE menolak nilai kembar. Prefix panjang (mis. <code>nama(20)</code>) dipertahankan dari server.', 'Indexes speed up lookups. UNIQUE rejects duplicates. Prefix lengths (e.g. <code>name(20)</code>) from server are preserved.')}</span></div>
+      <span class="hint">${dsPg() ? L('Index mempercepat pencarian. UNIQUE menolak nilai kembar. Hanya index btree sederhana yang ditampilkan; index ekspresi/parsial/GIN/GiST tidak disentuh.', 'Indexes speed up lookups. UNIQUE rejects duplicates. Only plain btree indexes are shown; expression/partial/GIN/GiST indexes are left untouched.') : L('Index mempercepat pencarian. UNIQUE menolak nilai kembar. Prefix panjang (mis. <code>nama(20)</code>) dipertahankan dari server.', 'Indexes speed up lookups. UNIQUE rejects duplicates. Prefix lengths (e.g. <code>name(20)</code>) from server are preserved.')}</span></div>
     <div class="table-wrap"><table class="grid-edit">
       <thead><tr><th>${esc(L('Nama', 'Name'))}</th><th>${esc(L('Jenis', 'Type'))}</th><th>${esc(L('Kolom (berurutan)', 'Columns (ordered)'))}</th><th></th></tr></thead>
       <tbody id="ds-idx">${d.indexes.map((x, i) => `<tr data-i="${i}" class="${x.original ? '' : 'new'}">
         <td><input class="nm" data-f="name" value="${esc(x.name)}" ${x.kind === 'PRIMARY' ? 'disabled' : ''}></td>
-        <td><select data-f="kind">${['PRIMARY', 'UNIQUE', 'INDEX', 'FULLTEXT', 'SPATIAL'].map((k) => `<option ${k === x.kind ? 'selected' : ''} ${k === 'PRIMARY' && x.kind !== 'PRIMARY' && d.indexes.some((y) => y.kind === 'PRIMARY') ? 'disabled' : ''}>${k}</option>`).join('')}</select></td>
+        <td><select data-f="kind">${(dsPg() ? ['PRIMARY', 'UNIQUE', 'INDEX'] : ['PRIMARY', 'UNIQUE', 'INDEX', 'FULLTEXT', 'SPATIAL']).map((k) => `<option ${k === x.kind ? 'selected' : ''} ${k === 'PRIMARY' && x.kind !== 'PRIMARY' && d.indexes.some((y) => y.kind === 'PRIMARY') ? 'disabled' : ''}>${k}</option>`).join('')}</select></td>
         <td>${colChips(x.columns, i, 'idx')}</td>
         <td><button class="btn icon ghost danger" data-del="${i}" title="${esc(L('Hapus index', 'Delete index'))}">✕</button></td>
       </tr>`).join('') || `<tr><td colspan="4" class="muted">${esc(L('Belum ada index.', 'No indexes yet.'))}</td></tr>`}</tbody>
@@ -5936,7 +5979,9 @@ async function refColumns(table) {
 async function dsRenderFk() {
   const d = ds.design;
   const tables = (cache.tables[ds.conn + '|' + ds.db] || []).filter((t) => t.table_type === 'BASE TABLE').map((t) => t.name);
-  const rules = ['RESTRICT', 'CASCADE', 'SET NULL', 'NO ACTION'];
+  const pgm = dsPg();
+  const rules = pgm ? ['NO ACTION', 'RESTRICT', 'CASCADE', 'SET NULL', 'SET DEFAULT'] : ['RESTRICT', 'CASCADE', 'SET NULL', 'NO ACTION'];
+  const defRule = pgm ? 'NO ACTION' : 'RESTRICT';
   const refs = await Promise.all(d.fks.map((f) => refColumns(f.ref_table).catch(() => [])));
   if (ds.tab !== 'fk') return;
   $('ds-tab').innerHTML = `
@@ -5950,8 +5995,8 @@ async function dsRenderFk() {
         <td><select data-f="ref_table"><option value="">${esc(L('— pilih —', '— choose —'))}</option>${[...new Set([...tables, f.ref_table].filter(Boolean))].map((t) => `<option ${t === f.ref_table ? 'selected' : ''}>${esc(t)}</option>`).join('')}</select></td>
         <td><div class="chips">${f.ref_columns.map((c, j) => `<span class="chip"><span class="ord">${j + 1}.</span>${esc(c)}<button data-rmref="${i}" data-j="${j}">✕</button></span>`).join('')}
           <select data-addref="${i}" style="max-width:150px"><option value="">${esc(L('+ kolom', '+ column'))}</option>${refs[i].map((c) => `<option>${esc(c)}</option>`).join('')}</select></div></td>
-        <td><select data-f="on_delete">${rules.map((r) => `<option ${r === (f.on_delete || 'RESTRICT') ? 'selected' : ''}>${r}</option>`).join('')}</select></td>
-        <td><select data-f="on_update">${rules.map((r) => `<option ${r === (f.on_update || 'RESTRICT') ? 'selected' : ''}>${r}</option>`).join('')}</select></td>
+        <td><select data-f="on_delete">${rules.map((r) => `<option ${r === (f.on_delete || defRule) ? 'selected' : ''}>${r}</option>`).join('')}</select></td>
+        <td><select data-f="on_update">${rules.map((r) => `<option ${r === (f.on_update || defRule) ? 'selected' : ''}>${r}</option>`).join('')}</select></td>
         <td><button class="btn icon ghost danger" data-del="${i}">✕</button></td>
       </tr>`).join('') || `<tr><td colspan="7" class="muted">${esc(L('Belum ada foreign key.', 'No foreign keys yet.'))}</td></tr>`}</tbody>
     </table></div>`;
@@ -5960,7 +6005,7 @@ async function dsRenderFk() {
   $('ds-add-fk').onclick = () => {
     let n = 1;
     while (d.fks.some((f) => f.name === `fk_${d.name}_${n}`)) n++;
-    d.fks.push({ name: `fk_${d.name}_${n}`, original: null, columns: [], ref_table: '', ref_columns: [], on_delete: 'RESTRICT', on_update: 'RESTRICT' });
+    d.fks.push({ name: `fk_${d.name}_${n}`, original: null, columns: [], ref_table: '', ref_columns: [], on_delete: defRule, on_update: defRule });
     dsRender();
   };
   const tb = $('ds-fk');
@@ -5987,6 +6032,14 @@ async function dsRenderFk() {
 /* ---------- Tab Opsi ---------- */
 function dsRenderOpt() {
   const d = ds.design, m = ds.meta || { engines: [], collations: [] };
+  if (dsPg()) {
+    $('ds-tab').innerHTML = `
+      <div class="grid3"><label>${esc(L('Komentar tabel', 'Table comment'))}<input id="ds-comment" value="${esc(d.comment)}" placeholder="${esc(L('keterangan tabel', 'table notes'))}"></label></div>
+      ${ds.meta ? `<p class="hint">Server: ${esc(ds.meta.server.version)}</p>` : ''}
+      <p class="hint">${esc(L('Perubahan struktur dijalankan dalam satu transaksi: bila satu langkah gagal, semuanya dibatalkan. Urutan kolom di server tidak bisa diubah.', 'Structure changes run in a single transaction: if any step fails, everything is rolled back. Column order on the server cannot be changed.'))}</p>`;
+    $('ds-comment').oninput = (e) => { d.comment = e.target.value; dsDirty(); };
+    return;
+  }
   const engines = [...new Set([...m.engines.map(([e]) => e), d.engine].filter(Boolean))];
   $('ds-tab').innerHTML = `
     <div class="grid3">
@@ -6721,7 +6774,7 @@ async function dsSave() {
       title: d.original ? L(`Simpan perubahan ${d.name}?`, `Save changes to ${d.name}?`) : L(`Buat tabel ${d.name}?`, `Create table ${d.name}?`),
       wide: true,
       body: `${p.warnings.length ? `<div class="issues" style="margin-bottom:10px">${p.warnings.map((w) => `<div class="issue ${w.level === 'danger' ? 'error' : w.level}" style="grid-template-columns:24px 1fr"><span>${icon[w.level]}</span><span>${esc(w.message)}</span></div>`).join('')}</div>` : ''}
-        <p class="small muted">${L(`SQL yang akan dijalankan di <b>${esc(ds.db)}</b> (strict mode):`, `SQL to run on <b>${esc(ds.db)}</b> (strict mode):`)}</p>
+        <p class="small muted">${dsPg() ? L(`SQL yang akan dijalankan di schema <b>${esc(ds.db)}</b> (satu transaksi, gagal = dibatalkan):`, `SQL to run on schema <b>${esc(ds.db)}</b> (single transaction, failure = rolled back):`) : L(`SQL yang akan dijalankan di <b>${esc(ds.db)}</b> (strict mode):`, `SQL to run on <b>${esc(ds.db)}</b> (strict mode):`)}</p>
         <pre>${esc(p.statements.join(';\n\n') + ';')}</pre>`,
       ack: p.needs_confirm ? L('Saya paham perubahan ini bisa menghapus/mengubah data dan sudah memiliki backup.', 'I understand these changes may drop or alter data and I have a backup.') : null,
       yes: d.original ? L('Jalankan perubahan', 'Apply changes') : L('Buat tabel', 'Create table'),
@@ -6738,7 +6791,7 @@ async function dsSave() {
           <p class="small"><b>${esc(L('Perintah yang gagal:', 'Failed statement:'))}</b></p><pre>${esc(r.failed_statement || '')}</pre>`,
       });
       if (r.executed.length && d.original) { await getTables(ds.conn, ds.db, true); dsRenderTables(); }
-      if (r.executed.length) { const name = r.executed.some((s) => s.startsWith('RENAME TABLE')) ? d.name : d.original; if (name) { ds.design = null; await dsOpenTable(name); } }
+      if (r.executed.length) { const name = r.executed.some((s) => s.startsWith('RENAME TABLE') || / RENAME TO /.test(s)) ? d.name : d.original; if (name) { ds.design = null; await dsOpenTable(name); } }
       return;
     }
     toast(d.original ? L(`Perubahan ${d.name} tersimpan.`, `Saved changes to ${d.name}.`) : L(`Tabel ${d.name} dibuat.`, `Created table ${d.name}.`), 'ok');
@@ -8667,7 +8720,7 @@ $('ds-tables').addEventListener('contextmenu', (e) => {
   if (!it || !ds.conn || !ds.db) return;
   e.preventDefault();
   const t = it.dataset.table;
-  const mysql = isMysqlFamily(connById(ds.conn));
+  const mysql = hasDesigner(connById(ds.conn));
   const items = [
     { label: L('Buka Struktur', 'Open Structure'), run: () => { ds.tab = 'cols'; return dsOpenTable(t); } },
     { label: L('Lihat Data', 'View Data'), run: () => { ds.tab = 'data'; return dsOpenTable(t); } },
@@ -8690,18 +8743,21 @@ $('ds-dbs').addEventListener('contextmenu', (e) => {
   e.preventDefault();
   const db = it.dataset.db;
   const mysql = isMysqlFamily(connById(ds.conn));
+  const pgx = isPgConn(connById(ds.conn));
   const items = [
     { label: L('Buka', 'Open'), run: () => dsSelectDb(db) },
     { label: L('Buka di SQL Query', 'Open in SQL Query'), run: async () => { await go('query'); await qSetConnDb(ds.conn, db); } },
     { label: L('Lihat Diagram ERD', 'View ERD Diagram'), run: () => erdOpen(ds.conn, db) },
-    ...(mysql ? [
+    ...(mysql || pgx ? [
       { label: L('Cari di Database ini…', 'Find in this Database…'), run: () => findOpenDb(ds.conn, db) },
-      { label: L('Bandingkan Skema…', 'Compare Schema…'), run: () => diffOpenSrc(ds.conn, db) },
       { label: L('Monitor Server…', 'Server Monitor…'), run: () => monOpenConn(ds.conn) },
+    ] : []),
+    ...(mysql ? [
+      { label: L('Bandingkan Skema…', 'Compare Schema…'), run: () => diffOpenSrc(ds.conn, db) },
       { label: L('Export Database (.sql)…', 'Export Database (.sql)…'), run: () => dumpOpenDb(ds.conn, db) },
     ] : []),
     { label: L('Salin Nama', 'Copy Name'), run: () => copyText(db, L(`Disalin: ${db}`, `Copied: ${db}`)) },
-    ...(mysql ? ['-', { label: L('Hapus Database…', 'Drop Database…'), danger: true, run: () => dsDropDb(db) }] : []),
+    ...(mysql || pgx ? ['-', { label: pgx ? L('Hapus Schema…', 'Drop Schema…') : L('Hapus Database…', 'Drop Database…'), danger: true, run: () => dsDropDb(db) }] : []),
   ];
   openCtxMenu(e.clientX, e.clientY, db, items);
 });
