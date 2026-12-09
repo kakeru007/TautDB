@@ -680,11 +680,11 @@ mod tests {
 
     #[test]
     fn private_permissions_and_safe_read_report() {
-        let dir = app_dir();
-        let rep_dir = dir.join("reports");
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
+            let dir = app_dir();
+            let rep_dir = dir.join("reports");
             assert_eq!(fs::metadata(&dir).unwrap().permissions().mode() & 0o777, 0o700);
             assert_eq!(fs::metadata(&rep_dir).unwrap().permissions().mode() & 0o777, 0o700);
         }
