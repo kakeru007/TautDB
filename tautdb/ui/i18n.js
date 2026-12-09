@@ -654,7 +654,7 @@
       'diff.ignore_engine': 'Abaikan perbedaan engine',
       'diff.include_drops': 'Sertakan perintah DROP (hapus tabel/kolom/index yang hanya ada di tujuan)',
 
-      'mon.subtitle_html': 'Pantau koneksi &amp; query aktif (<code>SHOW FULL PROCESSLIST</code>), antrean lock, serta hentikan query yang macet.',
+      'mon.subtitle_html': 'Pantau koneksi &amp; query aktif (<code>SHOW FULL PROCESSLIST</code> / <code>pg_stat_activity</code>), antrean lock, serta hentikan query yang macet.',
       'mon.refresh_btn': '↻ Segarkan',
       'mon.filter_aria': 'Filter proses',
       'mon.tab_active': 'Aktif (non-Sleep)',
@@ -1334,7 +1334,7 @@
       'diff.ignore_engine': 'Ignore engine differences',
       'diff.include_drops': 'Include DROP statements (remove tables/columns/indexes existing only in target)',
 
-      'mon.subtitle_html': 'Monitor active connections &amp; queries (<code>SHOW FULL PROCESSLIST</code>), lock waits, and terminate stuck queries.',
+      'mon.subtitle_html': 'Monitor active connections &amp; queries (<code>SHOW FULL PROCESSLIST</code> / <code>pg_stat_activity</code>), lock waits, and terminate stuck queries.',
       'mon.refresh_btn': '↻ Refresh',
       'mon.filter_aria': 'Filter processes',
       'mon.tab_active': 'Active (non-Sleep)',
