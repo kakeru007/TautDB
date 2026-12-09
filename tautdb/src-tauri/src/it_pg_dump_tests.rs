@@ -426,3 +426,42 @@ fn it_pg_dump_owner_and_large_objects() {
         c.batch_execute("SELECT lo_unlink(oid) FROM pg_largeobject_metadata WHERE oid IN (910001, 910002)").unwrap();
     }
 }
+
+/// Agregat dan tipe dasar buatan ikut file `.sql`; hasil agregat di tujuan sama dengan sumber.
+#[test]
+fn it_pg_dump_aggregates_and_base_types() {
+    let Some((src, tgt)) = register() else { return };
+    let mut s = pg::connect(&src).unwrap();
+    let mut t = pg::connect(&tgt).unwrap();
+    t.batch_execute("DROP SCHEMA IF EXISTS dm_tgt CASCADE").unwrap();
+    s.batch_execute(
+        r#"DROP SCHEMA IF EXISTS dm_src CASCADE; CREATE SCHEMA dm_src; SET search_path = dm_src, public;
+         CREATE TYPE mybase;
+         CREATE FUNCTION mybase_in(cstring) RETURNS mybase LANGUAGE internal IMMUTABLE STRICT AS 'int4in';
+         CREATE FUNCTION mybase_out(mybase) RETURNS cstring LANGUAGE internal IMMUTABLE STRICT AS 'int4out';
+         CREATE TYPE mybase (INPUT = mybase_in, OUTPUT = mybase_out, INTERNALLENGTH = 4, PASSEDBYVALUE, ALIGNMENT = int4);
+         CREATE FUNCTION cat_step(text, text) RETURNS text LANGUAGE sql IMMUTABLE AS $$ SELECT coalesce($1 || ',', '') || $2 $$;
+         CREATE AGGREGATE cat_all(text) (SFUNC = cat_step, STYPE = text);
+         CREATE AGGREGATE cnt(*) (SFUNC = int8inc, STYPE = int8, INITCOND = '0');
+         CREATE TABLE barang (id int PRIMARY KEY, kode mybase, nama text);
+         INSERT INTO barang VALUES (1, '7', 'a'), (2, '9', 'b');
+         RESET search_path;"#,
+    )
+    .unwrap();
+    let path = tmp("agg.sql");
+    let rep = dump::export(&export_spec(&path, true), "export", &|_p| {}).unwrap();
+    assert!(rep.ok, "{} {:?}", rep.summary, rep.issues);
+    let kinds: Vec<&str> = rep.objects.iter().map(|o| o.verdict.as_str()).collect();
+    assert!(kinds.contains(&"BASE TYPE") && kinds.contains(&"AGGREGATE"), "{kinds:?}");
+    let imp = dump::import(&import_spec("dm_tgt", &path, true, false), "import", &|_p| {}).unwrap();
+    let emsgs: Vec<String> = imp.errors.iter().map(|e| format!("{}: {}", e.sql, e.message)).collect();
+    assert!(imp.ok && imp.verified, "{} {emsgs:?} {:?}", imp.summary, imp.issues);
+    let q = |c: &ConnConfig, sc: &str| {
+        scalar(
+            c,
+            &format!("SELECT {sc}.cat_all(nama) || '|' || {sc}.cnt(*) || '|' || string_agg(kode::text, ',' ORDER BY id) FROM {sc}.barang"),
+        )
+    };
+    assert_eq!(q(&src, "dm_src"), q(&tgt, "dm_tgt"));
+    assert_eq!(q(&tgt, "dm_tgt"), "a,b|2|7,9");
+}

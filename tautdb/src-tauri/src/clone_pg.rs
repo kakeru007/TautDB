@@ -7,7 +7,7 @@
 //! Definisi constraint dan index diambil apa adanya dari server (`pg_get_constraintdef`, `pg_get_indexdef`),
 //! sehingga index non-btree/parsial/berekspresi, DEFERRABLE, dan CHECK ikut terbawa persis.
 //! Tipe enum/domain, fungsi/prosedur, dan trigger disalin lewat `clone_pg_objs`. Yang TIDAK disalin dilaporkan
-//! sebagai peringatan (agregat, tipe dasar buatan, large object, owner). Hak akses (GRANT) disalin untuk role yang ada di tujuan.
+//! sebagai peringatan (agregat ordered-set). Hak akses (GRANT) disalin untuk role yang ada di tujuan.
 
 use crate::clone::{emit_table_done, CloneReport, CloneSpec, TableResult};
 use crate::clone_pg_objs;
@@ -295,19 +295,22 @@ pub(crate) fn unsupported(src: &mut Client, schema: &str) -> Vec<Issue> {
         "agregat",
         q(
             src,
-            "SELECT p.proname::text FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace WHERE n.nspname = $1 AND p.prokind = 'a' \
+            "SELECT p.proname::text FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace JOIN pg_aggregate a ON a.aggfnoid = p.oid \
+             WHERE n.nspname = $1 AND a.aggkind <> 'n' \
              AND NOT EXISTS (SELECT 1 FROM pg_depend d WHERE d.objid = p.oid AND d.deptype = 'e') ORDER BY 1",
         ),
-        "Salin manual (pg_dump --schema-only).",
+        "Agregat ordered-set/hypothetical belum didukung. Salin manual (pg_dump --schema-only).",
     );
     add(
-        "tipe dasar",
+        "tipe dasar (bahasa C)",
         q(
             src,
-            "SELECT t.typname::text FROM pg_type t JOIN pg_namespace n ON n.oid = t.typnamespace WHERE n.nspname = $1 AND t.typtype = 'b' \
-             AND t.typelem = 0 AND NOT EXISTS (SELECT 1 FROM pg_depend d WHERE d.objid = t.oid AND d.deptype = 'e') ORDER BY 1",
+            "SELECT t.typname::text FROM pg_type t JOIN pg_namespace n ON n.oid = t.typnamespace \
+             JOIN pg_proc f ON f.oid = t.typinput JOIN pg_language l ON l.oid = f.prolang \
+             WHERE n.nspname = $1 AND t.typtype = 'b' AND t.typcategory <> 'A' AND l.lanname = 'c' \
+             AND NOT EXISTS (SELECT 1 FROM pg_depend d WHERE d.objid = t.oid AND d.deptype = 'e') ORDER BY 1",
         ),
-        "Tipe dasar buatan (butuh fungsi bahasa C) tidak bisa disalin; tabel yang memakainya akan gagal dibuat.",
+        "Tipe ini disalin, tetapi fungsi I/O-nya bahasa C: library-nya harus terpasang di server tujuan, bila tidak pembuatannya gagal.",
     );
     out
 }

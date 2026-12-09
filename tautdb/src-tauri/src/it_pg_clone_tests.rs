@@ -418,11 +418,8 @@ fn it_pg_clone_function_failure_is_isolated() {
     t.batch_execute("DROP SCHEMA IF EXISTS cl_tgt CASCADE").unwrap();
     s.batch_execute(
         "DROP SCHEMA IF EXISTS cl_src CASCADE; CREATE SCHEMA cl_src;
-         CREATE TYPE cl_src.mybase;
-         CREATE FUNCTION cl_src.mybase_in(cstring) RETURNS cl_src.mybase LANGUAGE internal IMMUTABLE STRICT AS 'int4in';
-         CREATE FUNCTION cl_src.mybase_out(cl_src.mybase) RETURNS cstring LANGUAGE internal IMMUTABLE STRICT AS 'int4out';
-         CREATE TYPE cl_src.mybase (INPUT = cl_src.mybase_in, OUTPUT = cl_src.mybase_out, LIKE = int4);
-         CREATE FUNCTION cl_src.f_pair() RETURNS cl_src.mybase LANGUAGE sql AS 'SELECT NULL::cl_src.mybase';
+         CREATE TABLE cl_src.t2 (id int PRIMARY KEY);
+         CREATE FUNCTION cl_src.f_pair() RETURNS cl_src.t2 LANGUAGE sql AS 'SELECT NULL::cl_src.t2';
          CREATE FUNCTION cl_src.f_ok() RETURNS int LANGUAGE sql AS 'SELECT 7';
          CREATE TABLE cl_src.t1 (id int PRIMARY KEY, v text);
          INSERT INTO cl_src.t1 VALUES (1, 'a');
@@ -430,13 +427,15 @@ fn it_pg_clone_function_failure_is_isolated() {
          CREATE TRIGGER trg BEFORE INSERT ON cl_src.t1 FOR EACH ROW EXECUTE FUNCTION cl_src.tg();",
     )
     .unwrap();
-    let rep = clone::run(&spec("skip", false), "clone", &|_p| {});
+    // t2 tidak ikut disalin, jadi fungsi yang membacanya tidak bisa dibuat di tujuan.
+    let mut sp = spec("skip", false);
+    sp.tables = vec!["t1".into()];
+    let rep = clone::run(&sp, "clone", &|_p| {});
     let st = |name: &str| rep.objects.iter().find(|o| o.table.starts_with(name)).map(|o| o.status.clone()).unwrap_or_default();
     assert_eq!(st("f_pair"), "gagal", "{:?}", rep.objects);
     assert_eq!((st("f_ok"), st("tg"), st("t1.trg")), ("ok".into(), "ok".into(), "ok".into()), "{:?}", rep.objects);
     assert!(rep.tables.iter().all(|t| t.status == "ok"), "{:?}", rep.tables);
     assert!(!rep.ok, "kegagalan objek harus tampak di ringkasan");
-    assert!(rep.issues.iter().any(|i| i.object == "tipe dasar"), "{:?}", rep.issues);
     assert_eq!(scalar(&tgt, "SELECT cl_tgt.f_ok()::text"), "7");
     t.batch_execute("DROP SCHEMA cl_tgt CASCADE").unwrap();
     s.batch_execute("DROP SCHEMA cl_src CASCADE").unwrap();
@@ -742,4 +741,63 @@ fn it_pg_clone_owner_and_large_objects() {
     for c in [&mut s, &mut t] {
         c.batch_execute("SELECT lo_unlink(oid) FROM pg_largeobject_metadata WHERE oid IN (900001, 900002)").unwrap();
     }
+}
+
+/// Agregat (biasa, moving, tanpa argumen, dengan SORTOP) dan tipe dasar buatan ikut Clone; hasilnya sama dengan sumber.
+#[test]
+fn it_pg_clone_aggregates_and_base_types() {
+    let (Some(src), Some(tgt)) = (cfg("cl_src", "ADS_PG", "ADS_PG"), cfg("cl_tgt", "ADS_PG_TGT", "ADS_PG")) else { return };
+    {
+        let mut reg = TEST_CONNS.lock().unwrap_or_else(|e| e.into_inner());
+        reg.retain(|c| c.id != "cl_src" && c.id != "cl_tgt");
+        reg.push(src.clone());
+        reg.push(tgt.clone());
+    }
+    let mut s = pg::connect(&src).unwrap();
+    let mut t = pg::connect(&tgt).unwrap();
+    t.batch_execute("DROP SCHEMA IF EXISTS cl_tgt CASCADE").unwrap();
+    s.batch_execute(
+        r#"DROP SCHEMA IF EXISTS cl_src CASCADE; CREATE SCHEMA cl_src; SET search_path = cl_src, public;
+         CREATE TYPE mybase;
+         CREATE FUNCTION mybase_in(cstring) RETURNS mybase LANGUAGE internal IMMUTABLE STRICT AS 'int4in';
+         CREATE FUNCTION mybase_out(mybase) RETURNS cstring LANGUAGE internal IMMUTABLE STRICT AS 'int4out';
+         CREATE TYPE mybase (INPUT = mybase_in, OUTPUT = mybase_out, INTERNALLENGTH = 4, PASSEDBYVALUE, ALIGNMENT = int4, DEFAULT = '42', CATEGORY = 'N');
+         CREATE FUNCTION cat_step(text, text) RETURNS text LANGUAGE sql IMMUTABLE AS $$ SELECT coalesce($1 || ',', '') || $2 $$;
+         CREATE FUNCTION cat_final(text) RETURNS text LANGUAGE sql IMMUTABLE AS $$ SELECT '[' || $1 || ']' $$;
+         CREATE AGGREGATE cat_all(text) (SFUNC = cat_step, STYPE = text, FINALFUNC = cat_final, PARALLEL = SAFE);
+         CREATE AGGREGATE my_sum(int) (SFUNC = int4pl, STYPE = int, INITCOND = '0', COMBINEFUNC = int4pl, PARALLEL = SAFE);
+         CREATE AGGREGATE msum(int) (SFUNC = int4pl, STYPE = int, INITCOND = '0', MSFUNC = int4pl, MINVFUNC = int4mi, MSTYPE = int, MINITCOND = '0');
+         CREATE AGGREGATE cnt(*) (SFUNC = int8inc, STYPE = int8, INITCOND = '0');
+         CREATE AGGREGATE my_max(int) (SFUNC = int4larger, STYPE = int, SORTOP = >);
+         CREATE TABLE barang (id int PRIMARY KEY, kode mybase, nama text, qty int);
+         INSERT INTO barang VALUES (1, '7', 'a', 10), (2, '9', 'b', 20), (3, '11', 'c', 30);
+         RESET search_path;"#,
+    )
+    .unwrap();
+    let rep = clone::run(&spec("skip", false), "clone", &|_p| {});
+    let om: Vec<String> = rep.objects.iter().map(|o| format!("{}:{}:{}:{}", o.verdict, o.table, o.status, o.message)).collect();
+    assert!(rep.ok, "{} | {om:?} | {:?}", rep.summary, rep.issues.iter().map(|i| &i.message).collect::<Vec<_>>());
+    for k in ["BASE TYPE", "AGGREGATE"] {
+        assert!(rep.objects.iter().any(|o| o.verdict == k && o.status == "ok"), "{k}: {om:?}");
+    }
+    let q = |c: &ConnConfig, sc: &str| {
+        scalar(
+            c,
+            &format!(
+                "SELECT {sc}.cat_all(nama)::text || '|' || {sc}.my_sum(qty) || '|' || {sc}.cnt(*) || '|' || {sc}.my_max(qty) || '|' || (SELECT string_agg(kode::text, ',' ORDER BY id) FROM {sc}.barang) || '|' || (SELECT {sc}.msum(qty) OVER (ORDER BY id ROWS BETWEEN 1 PRECEDING AND CURRENT ROW) FROM {sc}.barang ORDER BY id DESC LIMIT 1) FROM {sc}.barang"
+            ),
+        )
+    };
+    assert_eq!(q(&src, "cl_src"), q(&tgt, "cl_tgt"));
+    assert_eq!(q(&tgt, "cl_tgt"), "[a,b,c]|60|3|30|7,9,11|50");
+    assert_eq!(scalar(&tgt, "SELECT typdefault FROM pg_type WHERE oid = 'cl_tgt.mybase'::regtype"), "42");
+    assert_eq!(
+        scalar(&tgt, "SELECT aggsortop::regoperator::text FROM pg_aggregate WHERE aggfnoid = 'cl_tgt.my_max(int)'::regprocedure"),
+        ">(integer,integer)"
+    );
+    // Dijalankan ulang: yang sudah ada dilewati, tidak gagal.
+    let again = clone::run(&spec("skip", false), "clone", &|_p| {});
+    assert!(again.ok, "{:?}", again.objects.iter().map(|o| format!("{}:{}:{}", o.verdict, o.table, o.message)).collect::<Vec<_>>());
+    t.batch_execute("DROP SCHEMA cl_tgt CASCADE").unwrap();
+    s.batch_execute("DROP SCHEMA cl_src CASCADE").unwrap();
 }
