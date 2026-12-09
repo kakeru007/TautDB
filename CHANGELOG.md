@@ -4,6 +4,9 @@ Semua perubahan penting **TautDB** dicatat di sini. Format mengikuti [Keep a Cha
 
 ## [Belum dirilis]
 
+### Ditambahkan
+- **Cari di Database** dan **Monitor Server** kini mendukung **PostgreSQL**: pencarian skema (tabel, view, kolom + komentar, fungsi/prosedur) dan isi data per schema dalam transaksi `READ ONLY`; monitor memakai `pg_stat_activity` (proses, lama berjalan, wait event) dengan tombol *Batalkan Query* (`pg_cancel_backend`) dan *Putuskan Koneksi* (`pg_terminate_backend`). SQLite tetap tidak didukung (tidak ada server).
+
 ## [1.1.1] — 2026-12-09
 
 ### Diubah

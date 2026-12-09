@@ -50,7 +50,8 @@ TautDB supports 4 engines natively and is transparent about which features are c
 | **Side-by-Side LTS Target Provisioner** | ✅ | ✅ | ✅ | — | Docker (Kiri/OrbStack/Docker Desktop), Podman & Native OS; Named Volume, Bind Mount & Ephemeral storage + EOL/LTS catalog. |
 | **Upgrade Readiness Audit** | ✅ | ✅ | ❌ | ❌ | Detects MyISAM/Aria, `0000-00-00` dates, missing PKs, reserved words, orphan `DEFINER`s, legacy charsets, and version downgrade checks. |
 | **Full Database Clone (Upgrade) & Multi-DB Merge (Prefix)** | ✅ | ✅ | ❌ | ❌ | `MariaDB ↔ MySQL`: DDL adaptation (`MyISAM → InnoDB`, `AUTO_INCREMENT` key auto-fix for Error `1075`, `utf8mb4`, `ROW_FORMAT=DYNAMIC`), atomic table copy, deferred Foreign Keys, and views/routines/triggers/events (`DISABLED`). |
-| **Schema Diff & Sync, Visual DB Designer, SQL Dump/Import, Global Find, Server Monitor** | ✅ | ✅ | ❌ | ❌ | Tailored for MariaDB/MySQL `information_schema` & `SHOW FULL PROCESSLIST`. |
+| **Global Find & Server Monitor** | ✅ | ✅ | ✅ | ❌ | PostgreSQL: search per schema (`pg_catalog`), process list from `pg_stat_activity`, cancel (`pg_cancel_backend`) / terminate (`pg_terminate_backend`). SQLite has no server to monitor. |
+| **Schema Diff & Sync, Visual DB Designer, SQL Dump/Import** | ✅ | ✅ | ❌ | ❌ | Tailored for MariaDB/MySQL `information_schema` & DDL. |
 
 > **Cross-Engine Note (`MariaDB / MySQL ↔ PostgreSQL ↔ SQLite`)**: Cross-engine migration uses **Custom Transfer** and **Batch Pipelines** into existing target tables (with preflight validation and canonical CRC32 checksum verification), while automated DDL creation (`Clone Database` / `Merge Databases`) targets `MariaDB ↔ MySQL` upgrades.
 

@@ -13,6 +13,8 @@ pub mod erd;
 pub mod find;
 pub mod grid;
 #[cfg(test)]
+mod it_pg_tests;
+#[cfg(test)]
 mod it_tests;
 pub mod lifecycle;
 pub mod lock;

@@ -9505,7 +9505,7 @@ function monRender() {
     <div class="stat"><div class="k">${L('Koneksi aktif', 'Active connections')}</div><div class="v">${fmt(st.threads_connected)}<span class="small muted"> / ${fmt(st.max_connections)}</span></div></div>
     <div class="stat"><div class="k">${L('Query berjalan', 'Running queries')}</div><div class="v">${fmt(st.threads_running)}</div></div>
     <div class="stat"><div class="k">${L('Antre row lock', 'Row lock waits')}</div><div class="v">${st.row_lock_waits ? `<span class="danger-text">${fmt(st.row_lock_waits)}</span>` : '0'}</div></div>
-    <div class="stat"><div class="k">${L('Slow queries', 'Slow queries')}</div><div class="v">${fmt(st.slow_queries)}</div></div>
+    <div class="stat"><div class="k">${L('Slow queries', 'Slow queries')}</div><div class="v">${connEngine(connById($('mon-conn')?.value)) === 'postgres' ? '—' : fmt(st.slow_queries)}</div></div>
     <div class="stat"><div class="k">Uptime</div><div class="v small">${esc(uptime(st.uptime_s))}</div><div class="small muted">${esc(snap.version)}</div></div>
   </div>`;
 

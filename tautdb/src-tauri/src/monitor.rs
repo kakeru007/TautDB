@@ -80,6 +80,9 @@ fn truncate_sql(s: String, max_chars: usize) -> String {
 
 pub fn snapshot(conn_id: &str) -> Result<MonitorSnapshot, String> {
     let c = store::get(conn_id)?;
+    if c.engine_kind() == crate::driver::Engine::Postgres {
+        return snapshot_pg(&c);
+    }
     crate::driver::require_mysql_family(&c, "Monitor Server")?;
     let mut conn = db::pooled(&c)?;
     let self_id = conn.connection_id() as u64;
@@ -142,6 +145,9 @@ pub fn snapshot(conn_id: &str) -> Result<MonitorSnapshot, String> {
 
 pub fn kill(req: &KillReq) -> Result<String, String> {
     let c = store::get(&req.conn_id)?;
+    if c.engine_kind() == crate::driver::Engine::Postgres {
+        return kill_pg(&c, req);
+    }
     crate::driver::require_mysql_family(&c, "Monitor Server")?;
     let mut conn = db::pooled(&c)?;
     let self_id = conn.connection_id() as u64;
@@ -149,6 +155,120 @@ pub fn kill(req: &KillReq) -> Result<String, String> {
     conn.query_drop(&sql).map_err(db::err)?;
     Ok(match req.mode.as_str() {
         "query" => format!("Query pada proses #{} berhasil dihentikan.", req.process_id),
+        _ => format!("Koneksi proses #{} berhasil diputus.", req.process_id),
+    })
+}
+
+// ------------------------------------------------------------------ PostgreSQL
+
+/// Proses non-klien (autovacuum, WAL writer, dsb.) ditandai sistem agar tidak ikut terhapus tanpa sengaja.
+pub fn is_system_pg_backend(backend_type: &str) -> bool {
+    let b = backend_type.trim();
+    !b.is_empty() && !b.eq_ignore_ascii_case("client backend")
+}
+
+/// Samakan state PostgreSQL dengan kolom "Command" milik tampilan (idle → Sleep agar diurutkan terakhir).
+pub fn pg_command_for_state(state: &str) -> &'static str {
+    match state.trim() {
+        "idle" | "" => "Sleep",
+        _ => "Query",
+    }
+}
+
+pub fn build_pg_kill_sql(process_id: u64, mode: &str, self_id: u64) -> Result<&'static str, String> {
+    if process_id == 0 || process_id > i32::MAX as u64 {
+        return Err("ID proses tidak valid.".into());
+    }
+    if process_id == self_id {
+        return Err("Tidak boleh menghentikan sesi monitor sendiri.".into());
+    }
+    match mode {
+        "query" => Ok("SELECT pg_cancel_backend($1)"),
+        "connection" => Ok("SELECT pg_terminate_backend($1)"),
+        other => Err(format!("Mode penghentian '{other}' tidak dikenal.")),
+    }
+}
+
+fn snapshot_pg(c: &store::ConnConfig) -> Result<MonitorSnapshot, String> {
+    use crate::driver::pg;
+    let mut client = pg::connect(c)?;
+    let self_id: i32 = client.query_one("SELECT pg_backend_pid()", &[]).map_err(pg::pg_err)?.get(0);
+
+    let rows = client
+        .query(
+            "SELECT pid, COALESCE(usename, '')::text, COALESCE(client_addr::text, 'local'), COALESCE(datname, '')::text, \
+             COALESCE(state, '')::text, \
+             COALESCE(EXTRACT(EPOCH FROM (now() - COALESCE(query_start, backend_start)))::bigint, 0), \
+             COALESCE(wait_event_type || ':' || wait_event, '')::text, COALESCE(query, '')::text, \
+             COALESCE(backend_type, '')::text \
+             FROM pg_stat_activity",
+            &[],
+        )
+        .map_err(pg::pg_err)?;
+    let mut processes: Vec<ProcessRow> = rows
+        .iter()
+        .map(|r| {
+            let id: i32 = r.get(0);
+            let state: String = r.get(4);
+            let time: i64 = r.get(5);
+            let wait: String = r.get(6);
+            let backend: String = r.get(8);
+            ProcessRow {
+                id: id.max(0) as u64,
+                user: r.get(1),
+                host: r.get(2),
+                db: r.get(3),
+                command: pg_command_for_state(&state).into(),
+                time: time.max(0) as u64,
+                state: if wait.is_empty() { state } else { format!("{state} ({wait})") },
+                info: truncate_sql(r.get(7), 4000),
+                is_self: id == self_id,
+                is_system: is_system_pg_backend(&backend),
+            }
+        })
+        .collect();
+    processes.sort_by(|a, b| {
+        let a_sleep = a.command == "Sleep";
+        let b_sleep = b.command == "Sleep";
+        a_sleep.cmp(&b_sleep).then_with(|| b.time.cmp(&a.time)).then_with(|| a.id.cmp(&b.id))
+    });
+
+    let m = client
+        .query_one(
+            "SELECT (SELECT count(*) FROM pg_stat_activity WHERE backend_type = 'client backend'), \
+             (SELECT count(*) FROM pg_stat_activity WHERE backend_type = 'client backend' AND state = 'active'), \
+             COALESCE((SELECT sum(xact_commit + xact_rollback) FROM pg_stat_database), 0)::bigint, \
+             COALESCE(EXTRACT(EPOCH FROM now() - pg_postmaster_start_time())::bigint, 0), \
+             (SELECT count(*) FROM pg_stat_activity WHERE wait_event_type = 'Lock'), \
+             current_setting('max_connections')::bigint, version()::text, \
+             to_char(now() AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI:SS')",
+            &[],
+        )
+        .map_err(pg::pg_err)?;
+    let n = |i: usize| m.get::<_, i64>(i).max(0) as u64;
+    let stats = ServerStats {
+        threads_connected: n(0),
+        threads_running: n(1),
+        questions: n(2),
+        slow_queries: 0,
+        uptime_s: n(3),
+        row_lock_waits: n(4),
+        max_connections: n(5),
+    };
+    Ok(MonitorSnapshot { version: m.get(6), server_time: m.get(7), stats, processes })
+}
+
+fn kill_pg(c: &store::ConnConfig, req: &KillReq) -> Result<String, String> {
+    use crate::driver::pg;
+    let mut client = pg::connect(c)?;
+    let self_id: i32 = client.query_one("SELECT pg_backend_pid()", &[]).map_err(pg::pg_err)?.get(0);
+    let sql = build_pg_kill_sql(req.process_id, &req.mode, self_id as u64)?;
+    let ok: bool = client.query_one(sql, &[&(req.process_id as i32)]).map_err(pg::pg_err)?.get(0);
+    if !ok {
+        return Err(format!("Proses #{} tidak ditemukan atau tidak boleh dihentikan oleh user ini.", req.process_id));
+    }
+    Ok(match req.mode.as_str() {
+        "query" => format!("Query pada proses #{} berhasil dibatalkan.", req.process_id),
         _ => format!("Koneksi proses #{} berhasil diputus.", req.process_id),
     })
 }
@@ -164,6 +284,22 @@ mod tests {
         assert!(build_kill_sql(0, "query", 99).is_err());
         assert!(build_kill_sql(99, "query", 99).unwrap_err().contains("monitor sendiri"));
         assert!(build_kill_sql(42, "drop", 99).is_err());
+    }
+
+    #[test]
+    fn postgres_kill_sql_and_state_mapping() {
+        assert_eq!(build_pg_kill_sql(42, "query", 99).unwrap(), "SELECT pg_cancel_backend($1)");
+        assert_eq!(build_pg_kill_sql(42, "connection", 99).unwrap(), "SELECT pg_terminate_backend($1)");
+        assert!(build_pg_kill_sql(0, "query", 99).is_err());
+        assert!(build_pg_kill_sql(u64::MAX, "query", 99).is_err());
+        assert!(build_pg_kill_sql(99, "query", 99).unwrap_err().contains("monitor sendiri"));
+        assert!(build_pg_kill_sql(42, "drop", 99).is_err());
+        assert_eq!(pg_command_for_state("idle"), "Sleep");
+        assert_eq!(pg_command_for_state("active"), "Query");
+        assert_eq!(pg_command_for_state("idle in transaction"), "Query");
+        assert!(is_system_pg_backend("autovacuum worker"));
+        assert!(!is_system_pg_backend("client backend"));
+        assert!(!is_system_pg_backend(""));
     }
 
     #[test]

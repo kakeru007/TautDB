@@ -82,8 +82,8 @@ impl Engine {
             dump: mysql,
             audit: mysql,
             diff: mysql,
-            monitor: mysql,
-            find: mysql,
+            monitor: mysql || self == Engine::Postgres,
+            find: mysql || self == Engine::Postgres,
         }
     }
 
