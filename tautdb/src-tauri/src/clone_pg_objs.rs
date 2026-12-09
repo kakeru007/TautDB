@@ -10,6 +10,7 @@
 use crate::clone::{CloneSpec, TableResult};
 use crate::driver::pg;
 use postgres::Client;
+use std::collections::HashSet;
 
 fn qi(s: &str) -> String {
     format!("\"{}\"", s.replace('"', "\"\""))
@@ -130,30 +131,34 @@ fn filter_existing(tgt: &mut Client, items: Vec<Item>, have: &[String], drop: bo
 
 const NOT_EXT: &str = "NOT EXISTS (SELECT 1 FROM pg_depend d WHERE d.objid = t.oid AND d.deptype = 'e')";
 
-/// Enum dan domain schema sumber, dengan nama schema tujuan `tgt_schema` pada CREATE.
+/// Enum, domain, tipe composite, dan tipe range schema sumber (urut pembuatan = urut dependensi), dengan nama schema
+/// tujuan `tgt_schema` pada CREATE.
 pub(crate) fn types_items(src: &mut Client, src_schema: &str, tgt_schema: &str) -> Result<Vec<Item>, String> {
-    let mut items: Vec<Item> = Vec::new();
+    let mut items: Vec<(u32, Item)> = Vec::new();
     for r in src
         .query(
             &format!(
-                "SELECT t.typname::text, array_agg(e.enumlabel::text ORDER BY e.enumsortorder) FROM pg_type t \
+                "SELECT t.oid, t.typname::text, array_agg(e.enumlabel::text ORDER BY e.enumsortorder) FROM pg_type t \
                  JOIN pg_namespace n ON n.oid = t.typnamespace JOIN pg_enum e ON e.enumtypid = t.oid \
-                 WHERE n.nspname = $1 AND t.typtype = 'e' AND {NOT_EXT} GROUP BY t.oid, t.typname ORDER BY t.oid"
+                 WHERE n.nspname = $1 AND t.typtype = 'e' AND {NOT_EXT} GROUP BY t.oid, t.typname"
             ),
             &[&src_schema],
         )
         .map_err(pg::pg_err)?
     {
-        let (name, labels): (String, Vec<String>) = (r.get(0), r.get(1));
+        let (oid, name, labels): (u32, String, Vec<String>) = (r.get(0), r.get(1), r.get(2));
         let list: Vec<String> = labels.iter().map(|l| ql(l)).collect();
-        items.push(Item {
-            sql: format!("CREATE TYPE {}.{} AS ENUM ({})", qi(tgt_schema), qi(&name), list.join(", ")),
-            drop_sql: format!("DROP TYPE {}.{}", qi(tgt_schema), qi(&name)),
-            name,
-            kind: "ENUM",
-            note: String::new(),
-            late: false,
-        });
+        items.push((
+            oid,
+            Item {
+                sql: format!("CREATE TYPE {}.{} AS ENUM ({})", qi(tgt_schema), qi(&name), list.join(", ")),
+                drop_sql: format!("DROP TYPE {}.{}", qi(tgt_schema), qi(&name)),
+                name,
+                kind: "ENUM",
+                note: String::new(),
+                late: false,
+            },
+        ));
     }
     for r in src
         .query(
@@ -162,7 +167,7 @@ pub(crate) fn types_items(src: &mut Client, src_schema: &str, tgt_schema: &str) 
                    CASE WHEN t.typcollation <> 0 AND t.typcollation IS DISTINCT FROM (SELECT b.typcollation FROM pg_type b WHERE b.oid = t.typbasetype) \
                         THEN (SELECT quote_ident(cn.nspname) || '.' || quote_ident(c.collname) FROM pg_collation c JOIN pg_namespace cn ON cn.oid = c.collnamespace WHERE c.oid = t.typcollation) END \
                  FROM pg_type t JOIN pg_namespace n ON n.oid = t.typnamespace \
-                 WHERE n.nspname = $1 AND t.typtype = 'd' AND {NOT_EXT} ORDER BY t.oid"
+                 WHERE n.nspname = $1 AND t.typtype = 'd' AND {NOT_EXT}"
             ),
             &[&src_schema],
         )
@@ -188,23 +193,153 @@ pub(crate) fn types_items(src: &mut Client, src_schema: &str, tgt_schema: &str) 
             let (cn, def): (String, String) = (c.get(0), c.get(1));
             sql.push_str(&format!(" CONSTRAINT {} {def}", qi(&cn)));
         }
-        items.push(Item {
-            drop_sql: format!("DROP DOMAIN {}.{}", qi(tgt_schema), qi(&name)),
-            name,
-            kind: "DOMAIN",
-            sql,
-            note: String::new(),
-            late: false,
-        });
+        items.push((
+            oid,
+            Item {
+                drop_sql: format!("DROP DOMAIN {}.{}", qi(tgt_schema), qi(&name)),
+                name,
+                kind: "DOMAIN",
+                sql,
+                note: String::new(),
+                late: false,
+            },
+        ));
+    }
+    // Tipe composite (CREATE TYPE … AS (kolom, …)); composite milik tabel (relkind 'r') tidak termasuk.
+    for r in src
+        .query(
+            &format!(
+                "SELECT t.oid, t.typname::text, string_agg(quote_ident(a.attname) || ' ' || format_type(a.atttypid, a.atttypmod) || \
+                        CASE WHEN a.attcollation <> 0 AND a.attcollation IS DISTINCT FROM (SELECT b.typcollation FROM pg_type b WHERE b.oid = a.atttypid) \
+                             THEN ' COLLATE ' || (SELECT quote_ident(cn.nspname) || '.' || quote_ident(c.collname) FROM pg_collation c JOIN pg_namespace cn ON cn.oid = c.collnamespace WHERE c.oid = a.attcollation) \
+                             ELSE '' END, ', ' ORDER BY a.attnum) \
+                 FROM pg_type t JOIN pg_namespace n ON n.oid = t.typnamespace JOIN pg_class k ON k.oid = t.typrelid AND k.relkind = 'c' \
+                 JOIN pg_attribute a ON a.attrelid = k.oid AND a.attnum > 0 AND NOT a.attisdropped \
+                 WHERE n.nspname = $1 AND t.typtype = 'c' AND {NOT_EXT} GROUP BY t.oid, t.typname"
+            ),
+            &[&src_schema],
+        )
+        .map_err(pg::pg_err)?
+    {
+        let (oid, name, cols): (u32, String, String) = (r.get(0), r.get(1), r.get(2));
+        items.push((
+            oid,
+            Item {
+                sql: format!("CREATE TYPE {}.{} AS ({cols})", qi(tgt_schema), qi(&name)),
+                drop_sql: format!("DROP TYPE {}.{}", qi(tgt_schema), qi(&name)),
+                name,
+                kind: "COMPOSITE",
+                note: String::new(),
+                late: false,
+            },
+        ));
+    }
+    // Tipe range: subtipe, opclass/collation bukan bawaan, fungsi canonical/subtype_diff (fungsi bawaan atau yang sudah ada).
+    for r in src
+        .query(
+            &format!(
+                "SELECT t.oid, t.typname::text, format_type(r.rngsubtype, NULL), \
+                        CASE WHEN NOT oc.opcdefault THEN quote_ident(ocn.nspname) || '.' || quote_ident(oc.opcname) END, \
+                        CASE WHEN r.rngcollation <> 0 AND r.rngcollation IS DISTINCT FROM (SELECT b.typcollation FROM pg_type b WHERE b.oid = r.rngsubtype) \
+                             THEN (SELECT quote_ident(cn.nspname) || '.' || quote_ident(c.collname) FROM pg_collation c JOIN pg_namespace cn ON cn.oid = c.collnamespace WHERE c.oid = r.rngcollation) END, \
+                        CASE WHEN r.rngcanonical <> 0 THEN r.rngcanonical::regproc::text END, \
+                        CASE WHEN r.rngsubdiff <> 0 THEN r.rngsubdiff::regproc::text END \
+                 FROM pg_type t JOIN pg_namespace n ON n.oid = t.typnamespace JOIN pg_range r ON r.rngtypid = t.oid \
+                 JOIN pg_opclass oc ON oc.oid = r.rngsubopc JOIN pg_namespace ocn ON ocn.oid = oc.opcnamespace \
+                 WHERE n.nspname = $1 AND {NOT_EXT}"
+            ),
+            &[&src_schema],
+        )
+        .map_err(pg::pg_err)?
+    {
+        let oid: u32 = r.get(0);
+        let name: String = r.get(1);
+        let subtype: String = r.get(2);
+        let (opc, coll, canon, diff): (Option<String>, Option<String>, Option<String>, Option<String>) = (r.get(3), r.get(4), r.get(5), r.get(6));
+        let mut opts = vec![format!("SUBTYPE = {subtype}")];
+        if let Some(v) = opc {
+            opts.push(format!("SUBTYPE_OPCLASS = {v}"));
+        }
+        if let Some(v) = coll {
+            opts.push(format!("COLLATION = {v}"));
+        }
+        if let Some(v) = canon {
+            opts.push(format!("CANONICAL = {v}"));
+        }
+        if let Some(v) = diff {
+            opts.push(format!("SUBTYPE_DIFF = {v}"));
+        }
+        items.push((
+            oid,
+            Item {
+                sql: format!("CREATE TYPE {}.{} AS RANGE ({})", qi(tgt_schema), qi(&name), opts.join(", ")),
+                drop_sql: format!("DROP TYPE {}.{}", qi(tgt_schema), qi(&name)),
+                name,
+                kind: "RANGE",
+                note: String::new(),
+                late: false,
+            },
+        ));
+    }
+    items.sort_by_key(|(oid, _)| *oid);
+    Ok(items.into_iter().map(|(_, it)| it).collect())
+}
+
+/// Sequence mandiri (tidak dimiliki kolom): opsi + posisi terakhir. Dibuat sebelum tabel (DEFAULT nextval(...)).
+pub(crate) fn sequences_items(src: &mut Client, src_schema: &str, tgt_schema: &str) -> Result<Vec<Item>, String> {
+    let rows = src
+        .query(
+            "SELECT c.relname::text, format_type(s.seqtypid, NULL), s.seqincrement, s.seqmin, s.seqmax, s.seqstart, s.seqcache, s.seqcycle, \
+                    pg_sequence_last_value(s.seqrelid) \
+             FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace JOIN pg_sequence s ON s.seqrelid = c.oid \
+             WHERE n.nspname = $1 AND c.relkind = 'S' \
+               AND NOT EXISTS (SELECT 1 FROM pg_depend d WHERE d.objid = c.oid AND d.deptype IN ('a', 'i', 'e')) ORDER BY c.oid",
+            &[&src_schema],
+        )
+        .map_err(pg::pg_err)?;
+    let mut items = Vec::new();
+    for r in rows {
+        let name: String = r.get(0);
+        let ty: String = r.get(1);
+        let (incr, min, max, start, cache): (i64, i64, i64, i64, i64) = (r.get(2), r.get(3), r.get(4), r.get(5), r.get(6));
+        let cycle: bool = r.get(7);
+        let last: Option<i64> = r.get(8);
+        let fq = format!("{}.{}", qi(tgt_schema), qi(&name));
+        let mut sql = format!(
+            "CREATE SEQUENCE {fq} AS {ty} INCREMENT BY {incr} MINVALUE {min} MAXVALUE {max} START WITH {start} CACHE {cache} {}",
+            if cycle { "CYCLE" } else { "NO CYCLE" }
+        );
+        if let Some(l) = last {
+            // Nilai terakhir yang sudah dibagikan sumber: nextval berikutnya di tujuan melanjutkan dari situ.
+            sql.push_str(&format!(";\nSELECT setval({}, {l}, true)", ql(&fq)));
+        }
+        items.push(Item { drop_sql: format!("DROP SEQUENCE {fq}"), name, kind: "SEQUENCE", sql, note: String::new(), late: false });
     }
     Ok(items)
 }
 
-/// Enum dan domain. Selalu disalin (tabel yang memakainya tidak bisa dibuat tanpa tipenya).
+/// Sequence mandiri untuk Clone. Selalu disalin (DEFAULT kolom bisa memakainya).
+pub(crate) fn copy_sequences(src: &mut Client, tgt: &mut Client, spec: &CloneSpec, out: &mut Vec<TableResult>) -> Result<(), String> {
+    let have: Vec<String> = tgt
+        .query(
+            "SELECT c.relname::text FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace WHERE n.nspname = $1 AND c.relkind = 'S'",
+            &[&spec.tgt_db],
+        )
+        .map_err(pg::pg_err)?
+        .into_iter()
+        .map(|r| r.get(0))
+        .collect();
+    let items = sequences_items(src, &spec.src_db, &spec.tgt_db)?;
+    let items = filter_existing(tgt, items, &have, spec.existing == "drop", out);
+    create_all(tgt, items, out, true);
+    Ok(())
+}
+
+/// Enum, domain, composite, dan range. Selalu disalin (tabel yang memakainya tidak bisa dibuat tanpa tipenya).
 pub(crate) fn copy_types(src: &mut Client, tgt: &mut Client, spec: &CloneSpec, out: &mut Vec<TableResult>) -> Result<(), String> {
     let have: Vec<String> = tgt
         .query(
-            "SELECT t.typname::text FROM pg_type t JOIN pg_namespace n ON n.oid = t.typnamespace WHERE n.nspname = $1 AND t.typtype IN ('e', 'd')",
+            "SELECT t.typname::text FROM pg_type t JOIN pg_namespace n ON n.oid = t.typnamespace WHERE n.nspname = $1 AND t.typtype IN ('e', 'd', 'c', 'r')",
             &[&spec.tgt_db],
         )
         .map_err(pg::pg_err)?
@@ -296,7 +431,7 @@ pub(crate) fn triggers_items(
         .query(
             "SELECT c.relname::text, t.tgname::text, pg_get_triggerdef(t.oid, true), t.tgenabled::text \
              FROM pg_trigger t JOIN pg_class c ON c.oid = t.tgrelid JOIN pg_namespace n ON n.oid = c.relnamespace \
-             WHERE n.nspname = $1 AND NOT t.tgisinternal AND c.relkind IN ('r', 'v') AND NOT c.relispartition ORDER BY t.oid",
+             WHERE n.nspname = $1 AND NOT t.tgisinternal AND c.relkind IN ('r', 'p', 'v') AND NOT c.relispartition ORDER BY t.oid",
             &[&src_schema],
         )
         .map_err(pg::pg_err)?;
@@ -350,6 +485,144 @@ pub(crate) fn copy_triggers(
     let items = triggers_items(src, &spec.src_db, &spec.tgt_db, Some(allowed))?;
     let items = filter_existing(tgt, items, &have, spec.existing == "drop", out);
     create_all(tgt, items, out, true);
+    Ok(())
+}
+
+/// Satu perintah GRANT hak akses pada objek schema sumber.
+pub(crate) struct GrantItem {
+    /// Role penerima; `None` = PUBLIC.
+    pub role: Option<String>,
+    /// Deskripsi singkat (`TABLE t → role`).
+    pub what: String,
+    pub sql: String,
+}
+
+/// Hak akses eksplisit pada schema, tabel/view/sequence (juga per kolom), fungsi/prosedur, dan tipe di schema sumber,
+/// ditulis sebagai GRANT untuk schema tujuan. Hak pemilik sendiri dan owner objek tidak ikut (role tidak dibawa).
+pub(crate) fn grant_items(src: &mut Client, src_schema: &str, tgt_schema: &str) -> Result<Vec<GrantItem>, String> {
+    const WHO: &str = "CASE WHEN a.grantee = 0 THEN NULL ELSE pg_get_userbyid(a.grantee) END";
+    let mut out = Vec::new();
+    let tq = qi(tgt_schema);
+    let mut push = |kind: &str, obj: String, role: Option<String>, privs: String, grantable: bool| {
+        let to = role.as_ref().map(|r| qi(r)).unwrap_or_else(|| "PUBLIC".into());
+        out.push(GrantItem {
+            what: format!("{kind} {obj} → {}", role.as_deref().unwrap_or("PUBLIC")),
+            sql: format!("GRANT {privs} ON {kind} {obj} TO {to}{}", if grantable { " WITH GRANT OPTION" } else { "" }),
+            role,
+        });
+    };
+    // Schema
+    for r in src
+        .query(
+            &format!(
+                "SELECT {WHO}, string_agg(a.privilege_type, ', ' ORDER BY a.privilege_type), a.is_grantable \
+                 FROM pg_namespace n CROSS JOIN LATERAL aclexplode(n.nspacl) a WHERE n.nspname = $1 AND a.grantee <> n.nspowner \
+                 GROUP BY a.grantee, a.is_grantable ORDER BY 1, 3"
+            ),
+            &[&src_schema],
+        )
+        .map_err(pg::pg_err)?
+    {
+        push("SCHEMA", tq.clone(), r.get(0), r.get(1), r.get(2));
+    }
+    // Tabel, view, materialized view, sequence
+    for r in src
+        .query(
+            &format!(
+                "SELECT c.relname::text, CASE WHEN c.relkind = 'S' THEN 'SEQUENCE' ELSE 'TABLE' END, {WHO}, \
+                        string_agg(a.privilege_type, ', ' ORDER BY a.privilege_type), a.is_grantable \
+                 FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace CROSS JOIN LATERAL aclexplode(c.relacl) a \
+                 WHERE n.nspname = $1 AND c.relkind IN ('r', 'p', 'v', 'm', 'S') AND a.grantee <> c.relowner \
+                 GROUP BY c.oid, c.relname, c.relkind, a.grantee, a.is_grantable ORDER BY c.relname, 3, 5"
+            ),
+            &[&src_schema],
+        )
+        .map_err(pg::pg_err)?
+    {
+        let name: String = r.get(0);
+        let kind: String = r.get(1);
+        push(&kind, format!("{tq}.{}", qi(&name)), r.get(2), r.get(3), r.get(4));
+    }
+    // Hak per kolom
+    for r in src
+        .query(
+            &format!(
+                "SELECT c.relname::text, {WHO}, string_agg(a.privilege_type || ' (' || quote_ident(t.attname) || ')', ', ' ORDER BY t.attnum, a.privilege_type), a.is_grantable \
+                 FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace JOIN pg_attribute t ON t.attrelid = c.oid AND t.attnum > 0 AND NOT t.attisdropped \
+                 CROSS JOIN LATERAL aclexplode(t.attacl) a \
+                 WHERE n.nspname = $1 AND c.relkind IN ('r', 'p', 'v', 'm') AND a.grantee <> c.relowner \
+                 GROUP BY c.oid, c.relname, a.grantee, a.is_grantable ORDER BY c.relname, 2, 4"
+            ),
+            &[&src_schema],
+        )
+        .map_err(pg::pg_err)?
+    {
+        let name: String = r.get(0);
+        push("TABLE", format!("{tq}.{}", qi(&name)), r.get(1), r.get(2), r.get(3));
+    }
+    // Fungsi & prosedur
+    for r in src
+        .query(
+            &format!(
+                "SELECT p.proname::text, pg_get_function_identity_arguments(p.oid), CASE WHEN p.prokind = 'p' THEN 'PROCEDURE' ELSE 'FUNCTION' END, {WHO}, \
+                        string_agg(a.privilege_type, ', ' ORDER BY a.privilege_type), a.is_grantable \
+                 FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace CROSS JOIN LATERAL aclexplode(p.proacl) a \
+                 WHERE n.nspname = $1 AND p.prokind IN ('f', 'p') AND a.grantee <> p.proowner \
+                   AND NOT EXISTS (SELECT 1 FROM pg_depend d WHERE d.objid = p.oid AND d.deptype = 'e') \
+                 GROUP BY p.oid, p.proname, p.prokind, a.grantee, a.is_grantable ORDER BY p.proname, 4, 6"
+            ),
+            &[&src_schema],
+        )
+        .map_err(pg::pg_err)?
+    {
+        let (name, args, kind): (String, String, String) = (r.get(0), r.get(1), r.get(2));
+        push(&kind, format!("{tq}.{}({args})", qi(&name)), r.get(3), r.get(4), r.get(5));
+    }
+    // Tipe (enum, domain, composite, range)
+    for r in src
+        .query(
+            &format!(
+                "SELECT t.typname::text, CASE WHEN t.typtype = 'd' THEN 'DOMAIN' ELSE 'TYPE' END, {WHO}, \
+                        string_agg(a.privilege_type, ', ' ORDER BY a.privilege_type), a.is_grantable \
+                 FROM pg_type t JOIN pg_namespace n ON n.oid = t.typnamespace CROSS JOIN LATERAL aclexplode(t.typacl) a \
+                 WHERE n.nspname = $1 AND t.typtype IN ('e', 'd', 'c', 'r') AND a.grantee <> t.typowner \
+                   AND NOT EXISTS (SELECT 1 FROM pg_depend d WHERE d.objid = t.oid AND d.deptype = 'e') \
+                 GROUP BY t.oid, t.typname, t.typtype, a.grantee, a.is_grantable ORDER BY t.typname, 3, 5"
+            ),
+            &[&src_schema],
+        )
+        .map_err(pg::pg_err)?
+    {
+        let (name, kind): (String, String) = (r.get(0), r.get(1));
+        push(&kind, format!("{tq}.{}", qi(&name)), r.get(2), r.get(3), r.get(4));
+    }
+    Ok(out)
+}
+
+/// Terapkan GRANT di tujuan. Role yang tidak ada di server tujuan dilewati (dicatat); owner objek tidak dipindahkan.
+pub(crate) fn copy_grants(src: &mut Client, tgt: &mut Client, spec: &CloneSpec, out: &mut Vec<TableResult>) -> Result<(), String> {
+    let roles: HashSet<String> =
+        tgt.query("SELECT rolname::text FROM pg_roles", &[]).map_err(pg::pg_err)?.into_iter().map(|r| r.get(0)).collect();
+    for g in grant_items(src, &spec.src_db, &spec.tgt_db)? {
+        let mut res = TableResult { table: g.what.clone(), verdict: "GRANT".into(), ddl: g.sql.clone(), ..Default::default() };
+        if g.role.as_ref().is_some_and(|r| !roles.contains(r)) {
+            res.status = "dilewati".into();
+            res.message =
+                format!("Role \"{}\" tidak ada di server tujuan — buat role-nya lalu jalankan GRANT ini.", g.role.unwrap_or_default());
+        } else {
+            match tgt.batch_execute(&g.sql) {
+                Ok(_) => {
+                    res.status = "ok".into();
+                    res.message = "Diberikan.".into();
+                }
+                Err(e) => {
+                    res.status = "gagal".into();
+                    res.message = pg::pg_err(e);
+                }
+            }
+        }
+        out.push(res);
+    }
     Ok(())
 }
 
