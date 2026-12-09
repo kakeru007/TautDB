@@ -8,7 +8,6 @@ use chrono::NaiveDate;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::path::PathBuf;
-use std::process::Command;
 use std::sync::{Mutex, OnceLock};
 
 use crate::driver::Engine;
@@ -463,7 +462,7 @@ pub fn validate_url(raw: &str) -> Result<String, String> {
 
 fn fetch_url(url: &str) -> Result<String, String> {
     let clean = validate_url(url)?;
-    let out = Command::new("curl")
+    let out = crate::bg_cmd("curl")
         .args(["-fsSL", "--proto", "=https,http", "--connect-timeout", "5", "--max-time", "12", &clean])
         .output()
         .map_err(|e| format!("Gagal menjalankan curl untuk mengambil data LTS: {e}"))?;

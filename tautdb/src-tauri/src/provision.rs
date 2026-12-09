@@ -6,7 +6,6 @@
 use serde::{Deserialize, Serialize};
 use std::net::TcpListener;
 use std::path::{Component, Path};
-use std::process::Command;
 use std::time::{Duration, Instant};
 
 use rand::distr::{Alphanumeric, SampleString};
@@ -314,6 +313,11 @@ pub fn validate_volume_name(raw: &str) -> Result<String, String> {
     Ok(name.to_string())
 }
 
+fn is_windows_abs(p: &str) -> bool {
+    let b = p.as_bytes();
+    b.len() >= 3 && b[0].is_ascii_alphabetic() && b[1] == b':' && (b[2] == b'\\' || b[2] == b'/')
+}
+
 pub fn validate_bind_path(raw: &str, require_absolute: bool) -> Result<String, String> {
     let p = raw.trim();
     if p.is_empty() {
@@ -322,26 +326,54 @@ pub fn validate_bind_path(raw: &str, require_absolute: bool) -> Result<String, S
     if p.len() > 512 {
         return Err("Path folder host terlalu panjang (maks 512 karakter).".into());
     }
-    if p.chars().any(|c| c.is_control() || matches!(c, ':' | '\0' | '\'' | '"')) {
+    let win_abs = is_windows_abs(p);
+    if p.chars().any(|c| c.is_control() || matches!(c, '\0' | '\'' | '"')) || p.match_indices(':').any(|(i, _)| !(win_abs && i == 1)) {
         return Err("Path folder host tidak boleh mengandung karakter `:`, tanda kutip, atau karakter kontrol.".into());
     }
-    let path_obj = Path::new(p);
-    if path_obj.components().any(|c| matches!(c, Component::ParentDir)) {
+    if Path::new(p).components().any(|c| matches!(c, Component::ParentDir)) || p.split(['/', '\\']).any(|seg| seg == "..") {
         return Err("Path folder host tidak boleh mengandung segmen `..`.".into());
     }
-    let cleaned = if p.len() > 1 { p.trim_end_matches('/').to_string() } else { p.to_string() };
+    let cleaned = if win_abs {
+        let mut s = p.to_string();
+        while s.len() > 3 && (s.ends_with('/') || s.ends_with('\\')) {
+            s.pop();
+        }
+        s
+    } else if p.len() > 1 {
+        p.trim_end_matches('/').to_string()
+    } else {
+        p.to_string()
+    };
     if require_absolute {
-        if !Path::new(&cleaned).is_absolute() {
+        if !Path::new(&cleaned).is_absolute() && !win_abs {
             return Err(
-                "Path folder host harus berupa path absolut (mis. /Volumes/Data/mariadb114 atau /Users/.../db) saat menjalankan container."
+                "Path folder host harus berupa path absolut (mis. /Volumes/Data/mariadb114 atau C:\\data\\mariadb114) saat menjalankan container."
                     .into(),
             );
         }
-        const BLOCKED_EXACT: &[&str] =
-            &["/", "/System", "/usr", "/bin", "/sbin", "/etc", "/var", "/Library", "/Applications", "/private/etc", "/private/var"];
-        const BLOCKED_PREFIX: &[&str] = &["/System/", "/etc/", "/usr/", "/bin/", "/sbin/", "/private/etc/"];
-        if BLOCKED_EXACT.contains(&cleaned.as_str()) || BLOCKED_PREFIX.iter().any(|pref| cleaned.starts_with(pref)) {
-            return Err(format!("Path `{cleaned}` adalah direktori sistem yang dilindungi — pilih folder data khusus."));
+        if win_abs {
+            let norm = cleaned.replace('/', "\\").to_ascii_lowercase();
+            let drive = &norm[..1];
+            let blocked_win_exact = [
+                format!("{drive}:\\"),
+                format!("{drive}:\\windows"),
+                format!("{drive}:\\program files"),
+                format!("{drive}:\\program files (x86)"),
+                format!("{drive}:\\programdata"),
+                format!("{drive}:\\system volume information"),
+            ];
+            let blocked_win_prefix =
+                [format!("{drive}:\\windows\\"), format!("{drive}:\\program files\\"), format!("{drive}:\\program files (x86)\\")];
+            if blocked_win_exact.contains(&norm) || blocked_win_prefix.iter().any(|pref| norm.starts_with(pref)) {
+                return Err(format!("Path `{cleaned}` adalah direktori sistem yang dilindungi — pilih folder data khusus."));
+            }
+        } else {
+            const BLOCKED_EXACT: &[&str] =
+                &["/", "/System", "/usr", "/bin", "/sbin", "/etc", "/var", "/Library", "/Applications", "/private/etc", "/private/var"];
+            const BLOCKED_PREFIX: &[&str] = &["/System/", "/etc/", "/usr/", "/bin/", "/sbin/", "/private/etc/"];
+            if BLOCKED_EXACT.contains(&cleaned.as_str()) || BLOCKED_PREFIX.iter().any(|pref| cleaned.starts_with(pref)) {
+                return Err(format!("Path `{cleaned}` adalah direktori sistem yang dilindungi — pilih folder data khusus."));
+            }
         }
     }
     Ok(cleaned)
@@ -687,9 +719,11 @@ fn runtime_bin(rt: RuntimeKind) -> String {
     if !rt.is_container() {
         return String::new();
     }
-    if let Some(found) = find_in_path(rt.cli_name()) {
+    let lookup_name = if cfg!(windows) { format!("{}.exe", rt.cli_name()) } else { rt.cli_name().to_string() };
+    if let Some(found) = find_in_path(&lookup_name) {
         return found;
     }
+    #[cfg(not(windows))]
     if let Some(home) = dirs::home_dir() {
         let rels: &[&str] = match rt {
             RuntimeKind::Docker => &[".kiri/bin/docker", ".orbstack/bin/docker", ".rd/bin/docker"],
@@ -703,22 +737,39 @@ fn runtime_bin(rt: RuntimeKind) -> String {
             }
         }
     }
-    let candidates: &[&str] = match rt {
-        RuntimeKind::Docker => &[
-            "/Applications/Kiri.app/Contents/Resources/bin/docker",
-            "/opt/homebrew/bin/docker",
-            "/usr/local/bin/docker",
-            "/Applications/Docker.app/Contents/Resources/bin/docker",
-        ],
-        RuntimeKind::Podman => &["/opt/homebrew/bin/podman", "/opt/podman/bin/podman", "/usr/local/bin/podman", "/usr/bin/podman"],
-        RuntimeKind::NativeOs => &[],
-    };
-    for p in candidates {
-        if Path::new(p).is_file() {
-            return (*p).to_string();
+    #[cfg(windows)]
+    {
+        let candidates: &[&str] = match rt {
+            RuntimeKind::Docker => &[r"C:\Program Files\Docker\Docker\resources\bin\docker.exe"],
+            RuntimeKind::Podman => &[r"C:\Program Files\RedHat\Podman\podman.exe"],
+            RuntimeKind::NativeOs => &[],
+        };
+        for p in candidates {
+            if Path::new(p).is_file() {
+                return (*p).to_string();
+            }
         }
+        return lookup_name;
     }
-    rt.cli_name().to_string()
+    #[cfg(not(windows))]
+    {
+        let candidates: &[&str] = match rt {
+            RuntimeKind::Docker => &[
+                "/Applications/Kiri.app/Contents/Resources/bin/docker",
+                "/opt/homebrew/bin/docker",
+                "/usr/local/bin/docker",
+                "/Applications/Docker.app/Contents/Resources/bin/docker",
+            ],
+            RuntimeKind::Podman => &["/opt/homebrew/bin/podman", "/opt/podman/bin/podman", "/usr/local/bin/podman", "/usr/bin/podman"],
+            RuntimeKind::NativeOs => &[],
+        };
+        for p in candidates {
+            if Path::new(p).is_file() {
+                return (*p).to_string();
+            }
+        }
+        rt.cli_name().to_string()
+    }
 }
 
 /// Periksa ketersediaan Docker CLI/daemon lokal beserta container berawalan `ads-lts-`.
@@ -754,7 +805,7 @@ pub fn runtime_status(runtime_opt: Option<&str>) -> DockerStatus {
 
     let bin = runtime_bin(rt);
     let label = rt.label();
-    let ver = Command::new(&bin).args(["version", "--format", "{{.Server.Version}}"]).output();
+    let ver = crate::bg_cmd(&bin).args(["version", "--format", "{{.Server.Version}}"]).output();
     let out = match ver {
         Ok(o) => o,
         Err(e) => {
@@ -786,7 +837,7 @@ pub fn runtime_status(runtime_opt: Option<&str>) -> DockerStatus {
         };
     }
 
-    let ps = Command::new(&bin)
+    let ps = crate::bg_cmd(&bin)
         .args(["ps", "-a", "--filter", "name=ads-lts-", "--format", "{{.Names}}\t{{.Image}}\t{{.Status}}\t{{.Ports}}\t{{.Mounts}}"])
         .output();
     let mut containers = Vec::new();
@@ -830,7 +881,7 @@ fn generate_password() -> String {
 }
 
 fn runtime_cleanup_with_logs(bin: &str, container_name: &str) -> String {
-    let logs = Command::new(bin)
+    let logs = crate::bg_cmd(bin)
         .args(["logs", "--tail", "30", container_name])
         .output()
         .ok()
@@ -840,12 +891,12 @@ fn runtime_cleanup_with_logs(bin: &str, container_name: &str) -> String {
             format!("{stdout}{stderr}").trim().to_string()
         })
         .unwrap_or_default();
-    let _ = Command::new(bin).args(["rm", "-f", container_name]).output();
+    let _ = crate::bg_cmd(bin).args(["rm", "-f", container_name]).output();
     logs
 }
 
 fn container_is_running(bin: &str, container_name: &str) -> bool {
-    Command::new(bin)
+    crate::bg_cmd(bin)
         .args(["inspect", "-f", "{{.State.Running}}", container_name])
         .output()
         .ok()
@@ -907,10 +958,10 @@ pub fn runtime_start(req: &DockerStartReq, emit: &dyn Fn(crate::transfer::Progre
         }
     }
 
-    let has_img = Command::new(&bin).args(["image", "inspect", &s.image]).output().map(|o| o.status.success()).unwrap_or(false);
+    let has_img = crate::bg_cmd(&bin).args(["image", "inspect", &s.image]).output().map(|o| o.status.success()).unwrap_or(false);
     if !has_img {
         report(0, 0, format!("Mengunduh image {rt_label} {} (pertama kali ±400–600 MB, mohon tunggu)…", s.image));
-        let pull = Command::new(&bin).args(["pull", &s.image]).output().map_err(|e| format!("Gagal mengunduh image {}: {e}", s.image))?;
+        let pull = crate::bg_cmd(&bin).args(["pull", &s.image]).output().map_err(|e| format!("Gagal mengunduh image {}: {e}", s.image))?;
         if !pull.status.success() {
             let stderr = String::from_utf8_lossy(&pull.stderr).trim().to_string();
             return Err(format!("Gagal mengunduh image `{}`: {stderr}", s.image));
@@ -945,7 +996,7 @@ pub fn runtime_start(req: &DockerStartReq, emit: &dyn Fn(crate::transfer::Progre
     args.push(s.image.clone());
     args.extend(staging_engine_args(s.eng).iter().map(|flag| (*flag).to_string()));
 
-    let run = Command::new(&bin).args(&args).output().map_err(|e| format!("Gagal menjalankan {} run: {e}", s.runtime.cli_name()))?;
+    let run = crate::bg_cmd(&bin).args(&args).output().map_err(|e| format!("Gagal menjalankan {} run: {e}", s.runtime.cli_name()))?;
     if !run.status.success() {
         let stderr = String::from_utf8_lossy(&run.stderr).trim().to_string();
         return Err(format!("Gagal memulai container `{}`: {stderr}", s.container_name));
@@ -1042,7 +1093,8 @@ pub fn runtime_stop(container_name: &str, runtime_opt: Option<&str>) -> Result<S
         return Err("Mode Native OS tidak mengelola container.".into());
     }
     let bin = runtime_bin(rt);
-    let out = Command::new(&bin).args(["rm", "-f", &clean]).output().map_err(|e| format!("Gagal menjalankan {} rm: {e}", rt.cli_name()))?;
+    let out =
+        crate::bg_cmd(&bin).args(["rm", "-f", &clean]).output().map_err(|e| format!("Gagal menjalankan {} rm: {e}", rt.cli_name()))?;
     if !out.status.success() {
         let stderr = String::from_utf8_lossy(&out.stderr).trim().to_string();
         return Err(format!("Gagal menghentikan container `{clean}`: {stderr}"));
@@ -1053,6 +1105,7 @@ pub fn runtime_stop(container_name: &str, runtime_opt: Option<&str>) -> Result<S
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::process::Command;
 
     #[test]
     fn generates_plans_for_supported_engines() {
@@ -1148,6 +1201,13 @@ mod tests {
         assert!(validate_bind_path("/etc", true).is_err());
         assert!(validate_bind_path("/System/Library", true).is_err());
         assert_eq!(validate_bind_path("/Volumes/Data/db/", true).unwrap(), "/Volumes/Data/db");
+        assert_eq!(validate_bind_path(r"C:\data\mariadb", true).unwrap(), r"C:\data\mariadb");
+        assert_eq!(validate_bind_path("D:/tautdb/pg/", true).unwrap(), "D:/tautdb/pg");
+        assert!(validate_bind_path(r"C:\data:ro", true).is_err());
+        assert!(validate_bind_path(r"C:\data\..\secret", true).is_err());
+        assert!(validate_bind_path(r"C:\", true).is_err());
+        assert!(validate_bind_path(r"C:\Windows\System32", true).is_err());
+        assert!(validate_bind_path(r"C:\Program Files\db", true).is_err());
 
         assert!(validate_db_name("123bad").is_err());
         assert!(validate_db_name("db;drop").is_err());

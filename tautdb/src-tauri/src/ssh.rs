@@ -8,7 +8,7 @@ use std::fs;
 use std::io::Read;
 use std::net::{TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, Stdio};
+use std::process::{Child, Stdio};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::thread::{self, JoinHandle};
@@ -163,22 +163,43 @@ pub fn build_ssh_args(c: &ConnConfig, local_port: u16) -> Result<Vec<String>, St
 }
 
 fn ssh_binary() -> &'static str {
-    if Path::new("/usr/bin/ssh").is_file() {
-        "/usr/bin/ssh"
-    } else {
-        "ssh"
+    #[cfg(windows)]
+    {
+        if Path::new(r"C:\Windows\System32\OpenSSH\ssh.exe").is_file() {
+            r"C:\Windows\System32\OpenSSH\ssh.exe"
+        } else {
+            "ssh.exe"
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        if Path::new("/usr/bin/ssh").is_file() {
+            "/usr/bin/ssh"
+        } else {
+            "ssh"
+        }
     }
 }
 
 fn create_askpass_script() -> Result<AskpassFile, String> {
     static SEQ: AtomicU64 = AtomicU64::new(0);
     let n = SEQ.fetch_add(1, Ordering::Relaxed);
+    #[cfg(windows)]
+    let path = std::env::temp_dir().join(format!("tautdb_askpass_{}_{n}.cmd", std::process::id()));
+    #[cfg(not(windows))]
     let path = std::env::temp_dir().join(format!("tautdb_askpass_{}_{n}.sh", std::process::id()));
-    fs::write(&path, "#!/bin/sh\nprintf '%s\\n' \"$TAUTDB_SSH_SECRET\"\n").map_err(|e| format!("Gagal membuat helper SSH_ASKPASS: {e}"))?;
-    #[cfg(unix)]
+
+    #[cfg(windows)]
+    fs::write(&path, "@echo off\r\necho %TAUTDB_SSH_SECRET%\r\n").map_err(|e| format!("Gagal membuat helper SSH_ASKPASS: {e}"))?;
+    #[cfg(not(windows))]
     {
-        use std::os::unix::fs::PermissionsExt;
-        fs::set_permissions(&path, fs::Permissions::from_mode(0o700)).map_err(|e| format!("Gagal mengatur izin SSH_ASKPASS: {e}"))?;
+        fs::write(&path, "#!/bin/sh\nprintf '%s\\n' \"$TAUTDB_SSH_SECRET\"\n")
+            .map_err(|e| format!("Gagal membuat helper SSH_ASKPASS: {e}"))?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            fs::set_permissions(&path, fs::Permissions::from_mode(0o700)).map_err(|e| format!("Gagal mengatur izin SSH_ASKPASS: {e}"))?;
+        }
     }
     Ok(AskpassFile(path))
 }
@@ -204,7 +225,7 @@ fn spawn_tunnel(c: &ConnConfig, fp: String) -> Result<ActiveTunnel, String> {
     drop(listener);
 
     let args = build_ssh_args(c, local_port)?;
-    let mut cmd = Command::new(ssh_binary());
+    let mut cmd = crate::bg_cmd(ssh_binary());
     cmd.args(&args).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::piped());
 
     let needs_askpass = !c.ssh_pass.is_empty() && matches!(c.ssh_effective_auth(), "password" | "key");

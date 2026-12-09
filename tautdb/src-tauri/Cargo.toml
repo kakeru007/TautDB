@@ -24,7 +24,7 @@ native-tls = "0.2"
 rusqlite = { version = "0.32", features = ["bundled"] }
 chrono = "0.4"
 dirs = "7"
-keyring = { version = "3", features = ["apple-native"] }
+keyring = { version = "3", features = ["apple-native", "windows-native"] }
 pbkdf2 = "0.13"
 sha2 = "0.11"
 rand = "0.9"

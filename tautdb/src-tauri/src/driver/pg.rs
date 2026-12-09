@@ -66,8 +66,12 @@ pub fn build_tls(c: &ConnConfig) -> Result<Option<MakeTlsConnector>, String> {
 
 pub fn pg_error(c: &ConnConfig, msg: String) -> String {
     let hint = if msg.contains("os error 65") || msg.contains("No route to host") {
-        "\n\nKemungkinan besar diblokir izin macOS \"Local Network\". Buka System Settings → Privacy & Security → \
-         Local Network, aktifkan \"TautDB\", lalu tutup & buka ulang aplikasi."
+        if cfg!(target_os = "macos") {
+            "\n\nKemungkinan besar diblokir izin macOS \"Local Network\". Buka System Settings → Privacy & Security → \
+             Local Network, aktifkan \"TautDB\", lalu tutup & buka ulang aplikasi."
+        } else {
+            "\n\nPastikan alamat IP/port benar dan tidak diblokir firewall (Windows Firewall / antivirus) atau VPN."
+        }
     } else if msg.contains("os error 61") || msg.contains("Connection refused") {
         "\n\nServer terjangkau tetapi port ditolak: pastikan PostgreSQL berjalan di port tersebut dan `listen_addresses` tidak hanya localhost."
     } else if msg.contains("password authentication failed") || msg.contains("authentication failed") {
