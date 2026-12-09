@@ -6,10 +6,11 @@
 //!
 //! Definisi constraint dan index diambil apa adanya dari server (`pg_get_constraintdef`, `pg_get_indexdef`),
 //! sehingga index non-btree/parsial/berekspresi, DEFERRABLE, dan CHECK ikut terbawa persis.
-//! Yang TIDAK disalin dilaporkan sebagai peringatan (fungsi, trigger, tipe enum/domain, sequence mandiri,
-//! tabel partisi, hak akses/owner).
+//! Tipe enum/domain, fungsi/prosedur, dan trigger disalin lewat `clone_pg_objs`. Yang TIDAK disalin dilaporkan
+//! sebagai peringatan (agregat, tipe composite/range, sequence mandiri, tabel partisi, hak akses/owner).
 
 use crate::clone::{emit_table_done, CloneReport, CloneSpec, TableResult};
+use crate::clone_pg_objs;
 use crate::designer_pg;
 use crate::driver::pg;
 use crate::store::ConnConfig;
@@ -220,28 +221,20 @@ pub(crate) fn unsupported(src: &mut Client, schema: &str) -> Vec<Issue> {
         c.query(sql, &[&schema]).map(|rows| rows.into_iter().map(|r| r.get::<_, String>(0)).collect()).unwrap_or_default()
     };
     add(
-        "fungsi/prosedur",
+        "agregat",
         q(
             src,
-            "SELECT p.proname::text FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace WHERE n.nspname = $1 \
+            "SELECT p.proname::text FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace WHERE n.nspname = $1 AND p.prokind = 'a' \
              AND NOT EXISTS (SELECT 1 FROM pg_depend d WHERE d.objid = p.oid AND d.deptype = 'e') ORDER BY 1",
         ),
         "Salin manual (pg_dump --schema-only).",
     );
     add(
-        "trigger",
+        "tipe composite/range",
         q(
             src,
-            "SELECT t.tgname::text FROM pg_trigger t JOIN pg_class c ON c.oid = t.tgrelid JOIN pg_namespace n ON n.oid = c.relnamespace \
-             WHERE n.nspname = $1 AND NOT t.tgisinternal ORDER BY 1",
-        ),
-        "Salin manual.",
-    );
-    add(
-        "tipe enum/domain",
-        q(
-            src,
-            "SELECT t.typname::text FROM pg_type t JOIN pg_namespace n ON n.oid = t.typnamespace WHERE n.nspname = $1 AND t.typtype IN ('e', 'd') ORDER BY 1",
+            "SELECT t.typname::text FROM pg_type t JOIN pg_namespace n ON n.oid = t.typnamespace \
+             WHERE n.nspname = $1 AND (t.typtype = 'r' OR (t.typtype = 'c' AND EXISTS (SELECT 1 FROM pg_class c WHERE c.oid = t.typrelid AND c.relkind = 'c'))) ORDER BY 1",
         ),
         "Tabel yang memakai tipe ini akan gagal dibuat; buat tipenya di tujuan terlebih dulu.",
     );
@@ -290,7 +283,33 @@ pub(crate) fn run_inner(
     src.batch_execute(&format!("SET search_path = {}, public", qi(&spec.src_db))).map_err(pg::pg_err)?;
     tgt.batch_execute(&format!("SET search_path = {}, public", qi(&spec.tgt_db))).map_err(pg::pg_err)?;
 
+    // Isi fungsi SQL boleh merujuk tabel yang belum ada saat fungsi dibuat (tabel menyusul).
+    tgt.batch_execute("SET check_function_bodies = off").map_err(pg::pg_err)?;
     rep.issues.extend(unsupported(&mut src, &spec.src_db));
+    if !spec.copy_objects {
+        rep.issues.push(Issue::new(
+            "warn",
+            "tidak_disalin",
+            "fungsi/trigger",
+            "Fungsi, prosedur, dan trigger tidak disalin karena opsi salin objek dimatikan; DEFAULT/CHECK yang memakai fungsi akan gagal.",
+        ));
+    }
+    // Tipe enum/domain selalu disalin: kolom yang memakainya tidak bisa dibuat tanpa tipenya.
+    clone_pg_objs::copy_types(&mut src, &mut tgt, spec, &mut rep.objects)?;
+    // Fungsi dibuat sebelum tabel agar DEFAULT/CHECK/index yang memakainya bisa dipasang; yang gagal diulang setelah tabel ada.
+    let mut late_funcs = Vec::new();
+    if spec.copy_objects {
+        let (items, refs) = clone_pg_objs::collect_functions(&mut src, &mut tgt, spec, &mut rep.objects)?;
+        if !refs.is_empty() {
+            rep.issues.push(Issue::new(
+                "warn",
+                "tidak_disalin",
+                "fungsi",
+                format!("Isi fungsi merujuk schema sumber \"{}\" dan tidak diubah: {}.", spec.src_db, refs.join(", ")),
+            ));
+        }
+        late_funcs = clone_pg_objs::create_all(&mut tgt, items, &mut rep.objects, false);
+    }
 
     let list: Vec<String> = src
         .query(
@@ -375,7 +394,10 @@ pub(crate) fn run_inner(
             }
         };
         res.ddl = plan.statements.join(";\n");
-        let applied = designer_pg::exec_transaction(tc, &plan.statements)?;
+        // Koneksi transaksi baru tidak mewarisi search_path sesi ini; tipe enum/domain schema tujuan harus bisa ditemukan.
+        let mut stmts = vec![format!("SET LOCAL search_path = {}, public", qi(&spec.tgt_db))];
+        stmts.extend(plan.statements.iter().cloned());
+        let applied = designer_pg::exec_transaction(tc, &stmts)?;
         if let Some(e) = applied.error {
             res.status = "gagal".into();
             res.message.push_str(&format!("CREATE TABLE gagal: {e}"));
@@ -518,7 +540,12 @@ pub(crate) fn run_inner(
         if transfer::CANCEL.load(Ordering::SeqCst) {
             return Err("Dibatalkan oleh pengguna.".into());
         }
-        rep.objects = copy_views(&mut src, &mut tgt, spec, job, progress)?;
+        let views = copy_views(&mut src, &mut tgt, spec, job, progress)?;
+        let mut allowed = copied.clone();
+        allowed.extend(views.iter().filter(|v| v.status == "ok").map(|v| v.table.clone()));
+        rep.objects.extend(views);
+        clone_pg_objs::create_all(&mut tgt, late_funcs, &mut rep.objects, true);
+        clone_pg_objs::copy_triggers(&mut src, &mut tgt, spec, &allowed, &mut rep.objects)?;
     }
     progress(Progress { job: job.into(), stage: "selesai".into(), done: total, total, message: "Selesai".into() });
     Ok(())
