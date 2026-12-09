@@ -2507,6 +2507,7 @@ $('clone-run').onclick = async () => {
     row_format_dynamic: $('clone-dynamic').checked, to_utf8mb4: $('clone-utf8mb4').checked,
     existing: $('clone-existing').value, confirm_drop: false,
     copy_objects: $('clone-objects').checked,
+    copy_owner: !!$('clone-owner')?.checked, copy_large_objects: !!$('clone-lo')?.checked,
   };
   if (!spec.src_conn || !spec.src_db) return fail(L('Pilih koneksi & database sumber.', 'Select source connection & database.'));
   if (!spec.tgt_conn || !spec.tgt_db) return fail(L('Pilih koneksi tujuan & isi nama database tujuan.', 'Select target connection & enter target database name.'));
@@ -2520,6 +2521,8 @@ $('clone-run').onclick = async () => {
       <li>${esc(L('Ke', 'To'))} <b>${esc(tgt.name)}</b> · <span class="mono">${esc(spec.tgt_db)}</span></li>
       <li>${spec.tables.length ? fmt(spec.tables.length) : L('Semua', 'All')} ${esc(L('tabel · tiap tabel 1 transaksi + verifikasi checksum', 'tables · 1 transaction per table + checksum verification'))}</li>
       ${spec.copy_objects ? `<li>${esc(isPgConn(src) ? L('Tipe enum/domain & fungsi dibuat sebelum tabel; view, materialized view & trigger dibuat setelah data selesai (trigger tidak aktif saat data disalin). Tipe composite/range, sequence mandiri, tabel berpartisi & hak akses (GRANT, hanya untuk role yang ada di tujuan) ikut disalin; agregat & tipe dasar buatan TIDAK (dilaporkan sebagai peringatan)', 'Enum/domain types & functions are created before tables; views, materialized views & triggers after the data completes (triggers do not fire while data is copied). Composite/range types, standalone sequences, partitioned tables & privileges (GRANTs, only for roles that exist on the target) are copied; aggregates & user-defined base types are NOT (reported as warnings)') : L('View, routine, trigger & event disalin setelah data selesai (event dibuat nonaktif)', 'Views, routines, triggers & events copied after data completes (events disabled)'))}</li>` : ''}
+      ${spec.copy_owner && isPgConn(src) ? `<li>${esc(L('Owner objek dipindahkan ke role yang sama dengan sumber (hanya role yang ada di tujuan)', 'Object owners are moved to the same roles as the source (only roles that exist on the target)'))}</li>` : ''}
+      ${spec.copy_large_objects && isPgConn(src) ? `<li>${esc(L('SEMUA large object database sumber disalin dengan OID yang sama (milik seluruh database, bukan hanya schema ini); OID yang sudah ada dengan isi berbeda tidak ditimpa', 'ALL large objects of the source database are copied with the same OID (database-wide, not just this schema); an existing OID with different content is not overwritten'))}</li>` : ''}
       ${drop ? `<li class="danger-text"><b>${esc(L('Tabel bernama sama di tujuan akan di-DROP (dihapus permanen).', 'Existing target tables with matching names will be DROPPED permanently.'))}</b></li>` : `<li>${esc(L('Tabel yang sudah ada di tujuan dilewati.', 'Existing target tables will be skipped.'))}</li>`}
     </ul>`,
     ack: drop ? L(`Saya paham tabel di ${spec.tgt_db} yang bernama sama akan dihapus permanen.`, `I understand matching tables in ${spec.tgt_db} will be permanently dropped.`) : null,
@@ -5103,6 +5106,7 @@ $('dump-ex-run').onclick = safe(async () => {
     conn: $('dump-ex-conn').value, db: $('dump-ex-db').value, path: $('dump-ex-path').value.trim(),
     tables: $('dump-ex-tables')._cl?.values() || [],
     structure: $('dump-ex-structure').checked, data: $('dump-ex-data').checked, objects: $('dump-ex-objects').checked,
+    owners: !!$('dump-ex-owner')?.checked, large_objects: !!$('dump-ex-lo')?.checked,
     verify: $('dump-ex-verify').checked, drop_tables: $('dump-ex-drop').checked, overwrite: false,
   };
   if (!spec.conn || !spec.db) return fail(L('Pilih koneksi & database sumber.', 'Select source connection & database.'));

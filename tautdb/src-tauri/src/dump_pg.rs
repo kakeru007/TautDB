@@ -477,19 +477,50 @@ pub(crate) fn export_inner(
             out.w("--\n-- Hak akses (hanya untuk role yang ada di server tujuan)\n--\n")?;
             for g in &grants {
                 let sql = unqualify(&g.sql);
-                let stmt = match &g.role {
-                    Some(r) => format!(
-                        "DO $ads$ BEGIN IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = '{}') THEN EXECUTE {}; END IF; END $ads$",
-                        r.replace('\'', "''"),
-                        quote_literal(&sql)
-                    ),
-                    None => format!("DO $ads$ BEGIN EXECUTE {}; END $ads$", quote_literal(&sql)),
-                };
+                let stmt = guarded(g.role.as_deref(), &sql, false);
                 out.stmt(&stmt)?;
                 rep.objects.push(obj_ok("GRANT", &g.what, &sql, ""));
             }
             out.w("\n")?;
         }
+    }
+    if spec.owners {
+        let owners: Vec<_> =
+            objs::owner_items(&mut src, &spec.db, PLACEHOLDER)?.into_iter().filter(|g| !g.sql.starts_with("ALTER SCHEMA")).collect();
+        if !owners.is_empty() {
+            out.w("--\n-- Owner (hanya untuk role yang ada di server tujuan dan bila wewenang cukup)\n--\n")?;
+            for g in &owners {
+                let sql = unqualify(&g.sql);
+                let stmt = guarded(g.role.as_deref(), &sql, true);
+                out.stmt(&stmt)?;
+                rep.objects.push(obj_ok("OWNER", &g.what, &sql, ""));
+            }
+            out.w("\n")?;
+        }
+    }
+    if spec.large_objects {
+        let los = objs::large_objects(&mut src)?;
+        out.w(&format!("--\n-- Large object ({}; OID dipertahankan, dilewati bila OID sudah ada)\n--\n", los.len()))?;
+        let mut bytes = 0usize;
+        for lo in &los {
+            let data = objs::large_object_bytes(&mut src, lo.oid)?;
+            bytes += data.len();
+            let hex: String = data.iter().map(|b| format!("{b:02x}")).collect();
+            out.stmt(&format!(
+                "DO $ads$ BEGIN IF NOT EXISTS (SELECT 1 FROM pg_largeobject_metadata WHERE oid = {0}) THEN PERFORM lo_from_bytea({0}, '\\x{hex}'::bytea); END IF; END $ads$",
+                lo.oid
+            ))?;
+            if spec.owners {
+                out.stmt(&guarded(Some(&lo.owner), &format!("ALTER LARGE OBJECT {} OWNER TO {}", lo.oid, qi(&lo.owner)), true))?;
+            }
+            for (role, privs, grantable) in &lo.acl {
+                let to = role.as_ref().map(|r| qi(r)).unwrap_or_else(|| "PUBLIC".into());
+                let sql = format!("GRANT {privs} ON LARGE OBJECT {} TO {to}{}", lo.oid, if *grantable { " WITH GRANT OPTION" } else { "" });
+                out.stmt(&guarded(role.as_deref(), &sql, false))?;
+            }
+        }
+        out.w("\n")?;
+        rep.objects.push(obj_ok("LARGE OBJECT", &format!("{} objek", los.len()), "", &format!("{bytes} byte")));
     }
 
     let _ = src.batch_execute("COMMIT");
@@ -932,6 +963,17 @@ fn head_words(stmt: &str, n: usize) -> Vec<String> {
         .take(n)
         .map(|w| w.to_uppercase())
         .collect()
+}
+
+/// Bungkus perintah dalam blok DO: hanya jalan bila role ada di tujuan (None = selalu); `swallow` menelan error kurang wewenang.
+fn guarded(role: Option<&str>, sql: &str, swallow: bool) -> String {
+    let body = format!("EXECUTE {}", quote_literal(sql));
+    let body = match role {
+        Some(r) => format!("IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = {}) THEN {body}; END IF;", quote_literal(r)),
+        None => format!("{body};"),
+    };
+    let exc = if swallow { " EXCEPTION WHEN insufficient_privilege THEN NULL;" } else { "" };
+    format!("DO $ads$ BEGIN {body}{exc} END $ads$")
 }
 
 fn quote_literal(s: &str) -> String {

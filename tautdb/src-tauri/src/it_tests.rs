@@ -103,6 +103,8 @@ fn setup() -> (mysql::Conn, mysql::Conn) {
 
 fn clone_spec() -> CloneSpec {
     CloneSpec {
+        copy_owner: false,
+        copy_large_objects: false,
         src_conn: "src".into(),
         src_db: "legacy".into(),
         tgt_conn: "tgt".into(),
@@ -1922,6 +1924,8 @@ fn it_server_detail() {
 
 fn export_spec(path: &std::path::Path) -> crate::dump::ExportSpec {
     crate::dump::ExportSpec {
+        owners: false,
+        large_objects: false,
         conn: "src".into(),
         db: "legacy".into(),
         path: path.to_string_lossy().into_owned(),

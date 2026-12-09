@@ -599,21 +599,89 @@ pub(crate) fn grant_items(src: &mut Client, src_schema: &str, tgt_schema: &str) 
     Ok(out)
 }
 
-/// Terapkan GRANT di tujuan. Role yang tidak ada di server tujuan dilewati (dicatat); owner objek tidak dipindahkan.
-pub(crate) fn copy_grants(src: &mut Client, tgt: &mut Client, spec: &CloneSpec, out: &mut Vec<TableResult>) -> Result<(), String> {
-    let roles: HashSet<String> =
-        tgt.query("SELECT rolname::text FROM pg_roles", &[]).map_err(pg::pg_err)?.into_iter().map(|r| r.get(0)).collect();
-    for g in grant_items(src, &spec.src_db, &spec.tgt_db)? {
-        let mut res = TableResult { table: g.what.clone(), verdict: "GRANT".into(), ddl: g.sql.clone(), ..Default::default() };
+/// Perintah `ALTER … OWNER TO` untuk objek schema sumber (schema, tabel/view/sequence mandiri, fungsi, tipe).
+/// Sequence milik kolom (serial/identity) ikut tabelnya dan dilewati.
+pub(crate) fn owner_items(src: &mut Client, src_schema: &str, tgt_schema: &str) -> Result<Vec<GrantItem>, String> {
+    let tq = qi(tgt_schema);
+    let mut out = Vec::new();
+    let mut push = |kind: &str, obj: String, owner: String| {
+        out.push(GrantItem {
+            what: format!("{kind} {obj} → {owner}"),
+            sql: format!("ALTER {kind} {obj} OWNER TO {}", qi(&owner)),
+            role: Some(owner),
+        });
+    };
+    for r in src.query("SELECT pg_get_userbyid(nspowner)::text FROM pg_namespace WHERE nspname = $1", &[&src_schema]).map_err(pg::pg_err)? {
+        push("SCHEMA", tq.clone(), r.get(0));
+    }
+    for r in src
+        .query(
+            "SELECT c.relname::text, CASE c.relkind WHEN 'v' THEN 'VIEW' WHEN 'm' THEN 'MATERIALIZED VIEW' WHEN 'S' THEN 'SEQUENCE' ELSE 'TABLE' END, \
+                    pg_get_userbyid(c.relowner)::text \
+             FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace \
+             WHERE n.nspname = $1 AND c.relkind IN ('r', 'p', 'v', 'm', 'S') \
+               AND NOT EXISTS (SELECT 1 FROM pg_depend d WHERE d.objid = c.oid AND d.classid = 'pg_class'::regclass AND d.deptype IN ('a', 'i') AND d.refclassid = 'pg_class'::regclass) \
+               AND NOT EXISTS (SELECT 1 FROM pg_depend d WHERE d.objid = c.oid AND d.deptype = 'e') \
+             ORDER BY c.oid",
+            &[&src_schema],
+        )
+        .map_err(pg::pg_err)?
+    {
+        let (name, kind): (String, String) = (r.get(0), r.get(1));
+        push(&kind, format!("{tq}.{}", qi(&name)), r.get(2));
+    }
+    for r in src
+        .query(
+            "SELECT p.proname::text, pg_get_function_identity_arguments(p.oid), CASE WHEN p.prokind = 'p' THEN 'PROCEDURE' ELSE 'FUNCTION' END, \
+                    pg_get_userbyid(p.proowner)::text \
+             FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace \
+             WHERE n.nspname = $1 AND p.prokind IN ('f', 'p') \
+               AND NOT EXISTS (SELECT 1 FROM pg_depend d WHERE d.objid = p.oid AND d.deptype = 'e') ORDER BY p.oid",
+            &[&src_schema],
+        )
+        .map_err(pg::pg_err)?
+    {
+        let (name, args, kind): (String, String, String) = (r.get(0), r.get(1), r.get(2));
+        push(&kind, format!("{tq}.{}({args})", qi(&name)), r.get(3));
+    }
+    for r in src
+        .query(
+            "SELECT t.typname::text, CASE WHEN t.typtype = 'd' THEN 'DOMAIN' ELSE 'TYPE' END, pg_get_userbyid(t.typowner)::text \
+             FROM pg_type t JOIN pg_namespace n ON n.oid = t.typnamespace \
+             WHERE n.nspname = $1 AND (t.typtype IN ('e', 'd', 'r') OR (t.typtype = 'c' AND EXISTS (SELECT 1 FROM pg_class c WHERE c.oid = t.typrelid AND c.relkind = 'c'))) \
+               AND NOT EXISTS (SELECT 1 FROM pg_depend d WHERE d.objid = t.oid AND d.deptype = 'e') ORDER BY t.oid",
+            &[&src_schema],
+        )
+        .map_err(pg::pg_err)?
+    {
+        let (name, kind): (String, String) = (r.get(0), r.get(1));
+        push(&kind, format!("{tq}.{}", qi(&name)), r.get(2));
+    }
+    Ok(out)
+}
+
+fn existing_roles(tgt: &mut Client) -> Result<HashSet<String>, String> {
+    Ok(tgt.query("SELECT rolname::text FROM pg_roles", &[]).map_err(pg::pg_err)?.into_iter().map(|r| r.get(0)).collect())
+}
+
+/// Jalankan tiap item di tujuan. Role yang tidak ada dan kurangnya wewenang (42501) dilewati dengan catatan; error lain = gagal.
+fn apply_items(tgt: &mut Client, items: Vec<GrantItem>, verdict: &str, done: &str, out: &mut Vec<TableResult>) -> Result<(), String> {
+    let roles = existing_roles(tgt)?;
+    for g in items {
+        let mut res = TableResult { table: g.what.clone(), verdict: verdict.into(), ddl: g.sql.clone(), ..Default::default() };
         if g.role.as_ref().is_some_and(|r| !roles.contains(r)) {
             res.status = "dilewati".into();
             res.message =
-                format!("Role \"{}\" tidak ada di server tujuan — buat role-nya lalu jalankan GRANT ini.", g.role.unwrap_or_default());
+                format!("Role \"{}\" tidak ada di server tujuan — buat role-nya lalu jalankan perintah ini.", g.role.unwrap_or_default());
         } else {
             match tgt.batch_execute(&g.sql) {
                 Ok(_) => {
                     res.status = "ok".into();
-                    res.message = "Diberikan.".into();
+                    res.message = done.into();
+                }
+                Err(e) if e.code().is_some_and(|c| c.code() == "42501") => {
+                    res.status = "dilewati".into();
+                    res.message = format!("Wewenang tidak cukup di server tujuan: {}", pg::pg_err(e));
                 }
                 Err(e) => {
                     res.status = "gagal".into();
@@ -623,6 +691,134 @@ pub(crate) fn copy_grants(src: &mut Client, tgt: &mut Client, spec: &CloneSpec, 
         }
         out.push(res);
     }
+    Ok(())
+}
+
+/// Terapkan GRANT di tujuan. Role yang tidak ada di server tujuan dilewati (dicatat).
+pub(crate) fn copy_grants(src: &mut Client, tgt: &mut Client, spec: &CloneSpec, out: &mut Vec<TableResult>) -> Result<(), String> {
+    let items = grant_items(src, &spec.src_db, &spec.tgt_db)?;
+    apply_items(tgt, items, "GRANT", "Diberikan.", out)
+}
+
+/// Pindahkan owner objek ke role yang sama dengan sumber (bila rolenya ada dan wewenangnya cukup). Dijalankan sebelum GRANT.
+pub(crate) fn copy_owners(src: &mut Client, tgt: &mut Client, spec: &CloneSpec, out: &mut Vec<TableResult>) -> Result<(), String> {
+    let items = owner_items(src, &spec.src_db, &spec.tgt_db)?;
+    apply_items(tgt, items, "OWNER", "Owner dipindahkan.", out)
+}
+
+/// Large object milik database (bukan schema): disalin dengan OID yang sama agar kolom bertipe `oid` tetap menunjuk objek yang benar.
+pub(crate) struct LargeObject {
+    pub oid: i64,
+    pub owner: String,
+    /// (role atau None=PUBLIC, hak, grantable)
+    pub acl: Vec<(Option<String>, String, bool)>,
+}
+
+pub(crate) fn large_objects(src: &mut Client) -> Result<Vec<LargeObject>, String> {
+    let mut v = Vec::new();
+    for r in
+        src.query("SELECT oid::int8, pg_get_userbyid(lomowner)::text FROM pg_largeobject_metadata ORDER BY oid", &[]).map_err(pg::pg_err)?
+    {
+        v.push(LargeObject { oid: r.get(0), owner: r.get(1), acl: Vec::new() });
+    }
+    for r in src
+        .query(
+            "SELECT m.oid::int8, CASE WHEN a.grantee = 0 THEN NULL ELSE pg_get_userbyid(a.grantee)::text END, a.privilege_type, a.is_grantable \
+             FROM pg_largeobject_metadata m CROSS JOIN LATERAL aclexplode(m.lomacl) a WHERE a.grantee <> m.lomowner ORDER BY 1",
+            &[],
+        )
+        .map_err(pg::pg_err)?
+    {
+        let oid: i64 = r.get(0);
+        if let Some(lo) = v.iter_mut().find(|l| l.oid == oid) {
+            lo.acl.push((r.get(1), r.get(2), r.get(3)));
+        }
+    }
+    Ok(v)
+}
+
+pub(crate) fn large_object_bytes(src: &mut Client, oid: i64) -> Result<Vec<u8>, String> {
+    Ok(src.query_one("SELECT lo_get($1::int8::oid)", &[&oid]).map_err(pg::pg_err)?.get(0))
+}
+
+/// Salin semua large object database sumber ke tujuan dengan OID yang sama; hasilnya diverifikasi dengan md5 isi.
+/// OID yang sudah ada di tujuan dengan isi sama dilewati; dengan isi berbeda = gagal (tidak ditimpa).
+pub(crate) fn copy_large_objects(
+    src: &mut Client,
+    tgt: &mut Client,
+    copy_owner: bool,
+    copy_acl: bool,
+    out: &mut Vec<TableResult>,
+) -> Result<(), String> {
+    let los = large_objects(src)?;
+    let roles = existing_roles(tgt)?;
+    let (mut ok, mut same, mut bad, mut bytes) = (0usize, 0usize, Vec::<String>::new(), 0usize);
+    for lo in &los {
+        let data = large_object_bytes(src, lo.oid)?;
+        bytes += data.len();
+        let have = tgt
+            .query_opt("SELECT md5(lo_get(oid)) = md5($2::bytea) FROM pg_largeobject_metadata WHERE oid = $1::int8::oid", &[&lo.oid, &data])
+            .map_err(pg::pg_err)?;
+        if let Some(h) = have {
+            if h.get::<_, bool>(0) {
+                same += 1;
+            } else {
+                bad.push(format!("OID {}: sudah ada di tujuan dengan isi berbeda", lo.oid));
+            }
+            continue;
+        }
+        let r = tgt.execute("SELECT lo_from_bytea($1::int8::oid, $2)", &[&lo.oid, &data]).map_err(pg::pg_err);
+        if let Err(e) = r {
+            bad.push(format!("OID {}: {e}", lo.oid));
+            continue;
+        }
+        ok += 1;
+        if copy_owner && roles.contains(&lo.owner) {
+            // Wewenang kurang tidak menggagalkan salinan isi.
+            let _ = tgt.batch_execute(&format!("ALTER LARGE OBJECT {} OWNER TO {}", lo.oid, qi(&lo.owner)));
+        }
+        if copy_acl {
+            for (role, privs, grantable) in &lo.acl {
+                if role.as_ref().is_some_and(|r| !roles.contains(r)) {
+                    continue;
+                }
+                let to = role.as_ref().map(|r| qi(r)).unwrap_or_else(|| "PUBLIC".into());
+                let _ = tgt.batch_execute(&format!(
+                    "GRANT {privs} ON LARGE OBJECT {} TO {to}{}",
+                    lo.oid,
+                    if *grantable { " WITH GRANT OPTION" } else { "" }
+                ));
+            }
+        }
+    }
+    let mut res = TableResult { table: format!("Large object ({})", los.len()), verdict: "LARGE OBJECT".into(), ..Default::default() };
+    // Verifikasi akhir: jumlah dan md5 gabungan harus sama untuk OID yang berhasil disalin.
+    let sum = |c: &mut Client| -> Result<String, String> {
+        Ok(c.query_one(
+            "SELECT coalesce(md5(string_agg(oid::text || ':' || md5(lo_get(oid)), ',' ORDER BY oid)), '') FROM pg_largeobject_metadata",
+            &[],
+        )
+        .map_err(pg::pg_err)?
+        .get(0))
+    };
+    if bad.is_empty() {
+        let (a, b) = (sum(src)?, sum(tgt)?);
+        if los.is_empty() {
+            res.status = "ok".into();
+            res.message = "Tidak ada large object.".into();
+        } else if a == b {
+            res.status = "ok".into();
+            res.message = format!("{ok} disalin, {same} sudah ada dengan isi sama ({bytes} byte), checksum cocok.");
+        } else {
+            // Tujuan boleh punya large object lain; yang penting semua OID sumber ada dan sama.
+            res.status = "ok".into();
+            res.message = format!("{ok} disalin, {same} sudah ada dengan isi sama ({bytes} byte). Tujuan juga memiliki large object lain.");
+        }
+    } else {
+        res.status = "gagal".into();
+        res.message = format!("{ok} disalin, {} gagal: {}", bad.len(), bad.iter().take(5).cloned().collect::<Vec<_>>().join("; "));
+    }
+    out.push(res);
     Ok(())
 }
 

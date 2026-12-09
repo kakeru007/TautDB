@@ -4173,6 +4173,8 @@ mod tests {
         assert_eq!(audit_ma_my.databases.len(), 1);
         let clone_ma_my = crate::clone::run(
             &crate::clone::CloneSpec {
+                copy_owner: false,
+                copy_large_objects: false,
                 src_conn: ma_cfg.id.clone(),
                 src_db: "sim_ma".into(),
                 tgt_conn: my_cfg.id.clone(),
@@ -4222,6 +4224,8 @@ mod tests {
         // 4. MySQL 8.4 -> MariaDB 11 (Clone + Transfer)
         let clone_my_ma = crate::clone::run(
             &crate::clone::CloneSpec {
+                copy_owner: false,
+                copy_large_objects: false,
                 src_conn: my_cfg.id.clone(),
                 src_db: "sim_my".into(),
                 tgt_conn: ma_cfg.id.clone(),
@@ -4462,6 +4466,8 @@ mod tests {
             let t0 = Instant::now();
             let c1 = crate::clone::run(
                 &crate::clone::CloneSpec {
+                    copy_owner: false,
+                    copy_large_objects: false,
                     src_conn: ma_cfg.id.clone(),
                     src_db: "bench_ma".into(),
                     tgt_conn: my_cfg.id.clone(),
@@ -4491,6 +4497,8 @@ mod tests {
             let t0 = Instant::now();
             let c2 = crate::clone::run(
                 &crate::clone::CloneSpec {
+                    copy_owner: false,
+                    copy_large_objects: false,
                     src_conn: my_cfg.id.clone(),
                     src_db: "bench_my".into(),
                     tgt_conn: ma_cfg.id.clone(),

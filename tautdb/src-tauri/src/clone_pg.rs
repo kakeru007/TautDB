@@ -605,8 +605,15 @@ pub(crate) fn run_inner(
         rep.objects.extend(views);
         clone_pg_objs::create_all(&mut tgt, late_funcs, &mut rep.objects, true);
         clone_pg_objs::copy_triggers(&mut src, &mut tgt, spec, &allowed, &mut rep.objects)?;
+        // Owner dipindahkan sebelum GRANT (mengganti owner menulis ulang ACL).
+        if spec.copy_owner {
+            clone_pg_objs::copy_owners(&mut src, &mut tgt, spec, &mut rep.objects)?;
+        }
         // Hak akses (GRANT) paling akhir: semua objeknya sudah ada. Role yang tidak ada di tujuan dilewati.
         clone_pg_objs::copy_grants(&mut src, &mut tgt, spec, &mut rep.objects)?;
+    }
+    if spec.copy_large_objects {
+        clone_pg_objs::copy_large_objects(&mut src, &mut tgt, spec.copy_owner, spec.copy_objects, &mut rep.objects)?;
     }
     progress(Progress { job: job.into(), stage: "selesai".into(), done: total, total, message: "Selesai".into() });
     Ok(())

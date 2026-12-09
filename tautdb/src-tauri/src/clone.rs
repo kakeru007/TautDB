@@ -40,6 +40,12 @@ pub struct CloneSpec {
     /// Salin juga view, function, procedure, trigger, dan event (setelah data & FK selesai).
     #[serde(default)]
     pub copy_objects: bool,
+    /// PostgreSQL: pindahkan owner objek ke role yang sama dengan sumber (role harus ada di tujuan).
+    #[serde(default)]
+    pub copy_owner: bool,
+    /// PostgreSQL: salin semua large object database sumber dengan OID yang sama.
+    #[serde(default)]
+    pub copy_large_objects: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Default)]
@@ -489,6 +495,8 @@ mod tests {
 
     fn spec() -> CloneSpec {
         CloneSpec {
+            copy_owner: false,
+            copy_large_objects: false,
             src_conn: String::new(),
             src_db: String::new(),
             tgt_conn: String::new(),
