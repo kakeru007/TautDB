@@ -4,6 +4,8 @@ Semua perubahan penting **TautDB** dicatat di sini. Format mengikuti [Keep a Cha
 
 ## [Belum dirilis]
 
+## [1.2.0] — 2026-12-10
+
 ### Diubah
 - **CI**: job baru *Test PostgreSQL* dengan service PostgreSQL 13 dan 17 menjalankan seluruh test integrasi `it_pg*` (13 → 17 dan 17 → 17) serta E2E UI PostgreSQL (Designer, Clone, Audit). Test penjaga `it_pg_env_guard` (`ADS_REQUIRE_PG=1`) mencegah test dilewati diam-diam bila server tidak terjangkau. Test E2E PostgreSQL kini idempoten.
 - Panduan: paragraf dukungan engine diperbarui (sebelumnya masih menyebut Audit, Clone, Monitor, dan Designer khusus MariaDB/MySQL).
