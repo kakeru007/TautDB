@@ -517,6 +517,8 @@
       'clone.existing_drop': 'DROP lalu buat ulang',
       'clone.pick_db_first': 'Pilih database sumber dulu.',
       'merge.dbs_lbl': '3 · Database sumber & prefix',
+      'merge.dbs_lbl_pg': '3 · Schema sumber & prefix',
+      'merge.opt_objects_pg': 'Salin fungsi, view, trigger & hak akses',
       'merge.dbs_hint': '— prefix terisi otomatis, bisa diubah; kosong = nama tetap',
       'merge.pick_src_first': 'Pilih koneksi sumber dulu.',
 
@@ -1209,6 +1211,8 @@
       'clone.existing_drop': 'DROP and recreate',
       'clone.pick_db_first': 'Select a source database first.',
       'merge.dbs_lbl': '3 · Source databases & prefix',
+      'merge.dbs_lbl_pg': '3 · Source schemas & prefix',
+      'merge.opt_objects_pg': 'Copy functions, views, triggers & privileges',
       'merge.dbs_hint': '— prefixes auto-filled, editable; blank = keep original names',
       'merge.pick_src_first': 'Select a source connection first.',
 

@@ -696,10 +696,13 @@ fn copy_views(
             break;
         }
     }
-    for (name, _, def) in pending {
+    for (name, kind, def) in pending {
         if let Some(r) = out.iter_mut().find(|r| r.table == name) {
+            let kw = if kind == "m" { "MATERIALIZED VIEW" } else { "VIEW" };
+            let tail = if kind == "m" { " WITH DATA" } else { "" };
             r.status = "gagal".into();
-            r.ddl = def;
+            // Statement lengkap: bisa dijalankan ulang (Gabung mencobanya lagi setelah semua schema tersalin).
+            r.ddl = format!("CREATE {kw} {}.{} AS\n{def}{tail}", qi(&spec.tgt_db), qi(&name));
             r.message = last_err.get(&name).cloned().unwrap_or_default();
         }
     }
