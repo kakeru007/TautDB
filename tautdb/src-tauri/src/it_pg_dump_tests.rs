@@ -465,3 +465,27 @@ fn it_pg_dump_aggregates_and_base_types() {
     assert_eq!(q(&src, "dm_src"), q(&tgt, "dm_tgt"));
     assert_eq!(q(&tgt, "dm_tgt"), "a,b|2|7,9");
 }
+
+/// Komentar objek ikut file `.sql` (kecuali schema) dan kembali identik setelah import ke schema lain.
+#[test]
+fn it_pg_dump_object_comments() {
+    let Some((src, tgt)) = register() else { return };
+    let mut s = pg::connect(&src).unwrap();
+    let mut t = pg::connect(&tgt).unwrap();
+    t.batch_execute("DROP SCHEMA IF EXISTS dm_tgt CASCADE").unwrap();
+    s.batch_execute("DROP SCHEMA IF EXISTS dm_src CASCADE; CREATE SCHEMA dm_src").unwrap();
+    s.batch_execute(&crate::it_pg_clone_tests::COMMENT_SETUP.replace("@SCH@", "dm_src")).unwrap();
+    let path = tmp("cmt.sql");
+    let rep = dump::export(&export_spec(&path, true), "export", &|_p| {}).unwrap();
+    assert!(rep.ok, "{} {:?}", rep.summary, rep.issues);
+    let imp = dump::import(&import_spec("dm_tgt", &path, true, false), "import", &|_p| {}).unwrap();
+    let emsgs: Vec<String> = imp.errors.iter().map(|e| format!("{}: {}", e.sql, e.message)).collect();
+    assert!(imp.ok && imp.verified, "{} {emsgs:?} {:?}", imp.summary, imp.issues);
+    let norm = |v: Vec<String>, from: &str| {
+        v.into_iter().filter(|x| !x.starts_with("COMMENT ON SCHEMA")).map(|x| x.replace(from, "X")).collect::<Vec<_>>()
+    };
+    let a = norm(crate::it_pg_clone_tests::comment_sqls(&src, "dm_src", "dm_src"), "dm_src");
+    let b = norm(crate::it_pg_clone_tests::comment_sqls(&tgt, "dm_tgt", "dm_tgt"), "dm_tgt");
+    assert!(a.len() >= 18, "{a:?}");
+    assert_eq!(a, b);
+}

@@ -801,3 +801,86 @@ fn it_pg_clone_aggregates_and_base_types() {
     t.batch_execute("DROP SCHEMA cl_tgt CASCADE").unwrap();
     s.batch_execute("DROP SCHEMA cl_src CASCADE").unwrap();
 }
+
+pub(crate) const COMMENT_SETUP: &str = r#"SET search_path = @SCH@, public;
+         CREATE TYPE mood AS ENUM ('a', 'b');
+         CREATE DOMAIN posint AS int CHECK (VALUE > 0);
+         CREATE TYPE alamat AS (jalan text, no int);
+         CREATE TYPE frange AS RANGE (subtype = float8, subtype_diff = float8mi);
+         CREATE SEQUENCE kode_seq;
+         CREATE TABLE induk (id int PRIMARY KEY, nama text CONSTRAINT nama_ok CHECK (nama <> 'x'));
+         CREATE TABLE anak (id serial PRIMARY KEY, induk_id int CONSTRAINT fk_induk REFERENCES induk (id), qty posint);
+         CREATE INDEX ix_anak_qty ON anak (qty);
+         CREATE VIEW v_anak AS SELECT id, qty FROM anak;
+         CREATE MATERIALIZED VIEW mv_anak AS SELECT id FROM anak;
+         CREATE FUNCTION dua(x int) RETURNS int LANGUAGE sql AS 'SELECT x * 2';
+         CREATE PROCEDURE proc1(x int) LANGUAGE sql AS 'SELECT 1';
+         CREATE AGGREGATE my_sum(int) (SFUNC = int4pl, STYPE = int, INITCOND = '0');
+         CREATE AGGREGATE cnt(*) (SFUNC = int8inc, STYPE = int8, INITCOND = '0');
+         CREATE FUNCTION tg() RETURNS trigger LANGUAGE plpgsql AS 'BEGIN RETURN NEW; END';
+         CREATE TRIGGER trg_anak BEFORE INSERT ON anak FOR EACH ROW EXECUTE FUNCTION tg();
+         COMMENT ON SCHEMA @SCH@ IS 'skema uji; ''kutip'' dan \backslash';
+         COMMENT ON TABLE anak IS 'tabel anak'; COMMENT ON COLUMN anak.qty IS 'jumlah';
+         COMMENT ON VIEW v_anak IS 'view anak'; COMMENT ON COLUMN v_anak.qty IS 'kolom view';
+         COMMENT ON MATERIALIZED VIEW mv_anak IS 'matview anak';
+         COMMENT ON SEQUENCE kode_seq IS 'urutan kode'; COMMENT ON INDEX ix_anak_qty IS 'index qty';
+         COMMENT ON TYPE mood IS 'suasana'; COMMENT ON DOMAIN posint IS 'bilangan positif';
+         COMMENT ON TYPE alamat IS 'alamat lengkap'; COMMENT ON COLUMN alamat.jalan IS 'nama jalan';
+         COMMENT ON TYPE frange IS 'rentang float';
+         COMMENT ON FUNCTION dua(int) IS 'kali dua'; COMMENT ON PROCEDURE proc1(int) IS 'prosedur satu';
+         COMMENT ON AGGREGATE my_sum(int) IS 'jumlah int'; COMMENT ON AGGREGATE cnt(*) IS 'hitung semua';
+         COMMENT ON TRIGGER trg_anak ON anak IS 'pemicu anak';
+         COMMENT ON CONSTRAINT fk_induk ON anak IS 'fk ke induk'; COMMENT ON CONSTRAINT nama_ok ON induk IS 'cek nama';
+         COMMENT ON CONSTRAINT induk_pkey ON induk IS 'pk induk';
+         RESET search_path;"#;
+
+pub(crate) fn comment_sqls(c: &ConnConfig, src_schema: &str, tgt_schema: &str) -> Vec<String> {
+    let mut cl = pg::connect(c).unwrap();
+    cl.batch_execute(&format!("SET search_path = {src_schema}, public")).unwrap();
+    let mut v: Vec<String> =
+        crate::clone_pg_objs::comment_items(&mut cl, src_schema, tgt_schema).unwrap().into_iter().map(|i| i.sql).collect();
+    v.iter_mut().for_each(|x| *x = x.replace("(IN ", "("));
+    v.sort();
+    v
+}
+
+/// Komentar view/matview/kolom view, sequence, index, tipe (+ atribut), fungsi/prosedur/agregat, trigger, constraint, dan schema ikut Clone.
+#[test]
+fn it_pg_clone_object_comments() {
+    let (Some(src), Some(tgt)) = (cfg("cl_src", "ADS_PG", "ADS_PG"), cfg("cl_tgt", "ADS_PG_TGT", "ADS_PG")) else { return };
+    {
+        let mut reg = TEST_CONNS.lock().unwrap_or_else(|e| e.into_inner());
+        reg.retain(|c| c.id != "cl_src" && c.id != "cl_tgt");
+        reg.push(src.clone());
+        reg.push(tgt.clone());
+    }
+    let mut s = pg::connect(&src).unwrap();
+    let mut t = pg::connect(&tgt).unwrap();
+    t.batch_execute("DROP SCHEMA IF EXISTS cl_tgt CASCADE").unwrap();
+    s.batch_execute("DROP SCHEMA IF EXISTS cl_src CASCADE; CREATE SCHEMA cl_src").unwrap();
+    s.batch_execute(&COMMENT_SETUP.replace("@SCH@", "cl_src")).unwrap();
+    let rep = clone::run(&spec("skip", false), "clone", &|_p| {});
+    let om: Vec<String> = rep.objects.iter().map(|o| format!("{}:{}:{}:{}", o.verdict, o.table, o.status, o.message)).collect();
+    assert!(rep.ok, "{} | {om:?}", rep.summary);
+    let from_src = comment_sqls(&src, "cl_src", "cl_tgt");
+    assert!(from_src.len() >= 19, "{from_src:?}");
+    assert_eq!(from_src, comment_sqls(&tgt, "cl_tgt", "cl_tgt"), "{om:?}");
+    assert!(rep.objects.iter().any(|o| o.verdict == "COMMENT" && o.status == "ok"), "{om:?}");
+    // Tabel dan kolom tabel tetap dibawa Designer.
+    assert_eq!(scalar(&tgt, "SELECT obj_description('cl_tgt.anak'::regclass, 'pg_class')"), "tabel anak");
+    // Hanya sebagian tabel: komentar objek milik tabel yang tidak disalin (trigger, constraint, index) dilewati, bukan gagal
+    // (view yang bergantung pada tabel lain memang gagal dibuat; itu bukan urusan komentar).
+    t.batch_execute("DROP SCHEMA cl_tgt CASCADE").unwrap();
+    let mut sp = spec("skip", false);
+    sp.tables = vec!["induk".into()];
+    let part = clone::run(&sp, "clone", &|_p| {});
+    let c = part.objects.iter().find(|o| o.verdict == "COMMENT").expect("ringkasan komentar");
+    assert_eq!(c.status, "ok", "{}", c.message);
+    assert!(c.message.contains("dilewati"), "{}", c.message);
+    assert_eq!(
+        scalar(&tgt, "SELECT count(*)::text FROM pg_constraint WHERE conname = 'fk_induk' AND connamespace = 'cl_tgt'::regnamespace"),
+        "0"
+    );
+    t.batch_execute("DROP SCHEMA cl_tgt CASCADE").unwrap();
+    s.batch_execute("DROP SCHEMA cl_src CASCADE").unwrap();
+}

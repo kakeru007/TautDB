@@ -459,7 +459,7 @@ pub(crate) fn export_inner(
         }
         // Trigger paling akhir: tidak menyala saat data dimuat.
         let mut allowed = written_tables.clone();
-        allowed.extend(view_names);
+        allowed.extend(view_names.iter().cloned());
         let trigs = objs::triggers_items(&mut src, &spec.db, PLACEHOLDER, Some(&allowed))?;
         if !trigs.is_empty() {
             out.w("--\n-- Trigger (dipasang setelah data: tidak menyala saat import)\n--\n")?;
@@ -469,6 +469,22 @@ pub(crate) fn export_inner(
                 rep.objects.push(obj_ok(it.kind, &it.name, &sql, ""));
             }
             out.w("\n")?;
+        }
+        // Komentar objek (tabel/kolom sudah ada di CREATE TABLE lewat Designer): hanya untuk objek yang ikut tertulis.
+        let mut have = written_tables.clone();
+        have.extend(view_names.iter().cloned());
+        let comments: Vec<_> = objs::comment_items(&mut src, &spec.db, PLACEHOLDER)?
+            .into_iter()
+            .filter(|c| c.what != "SCHEMA" && c.rel.as_ref().is_none_or(|r| have.contains(r)))
+            .collect();
+        if !comments.is_empty() {
+            out.w("--\n-- Komentar objek\n--\n")?;
+            for c in &comments {
+                let sql = unqualify(&c.sql);
+                out.stmt(&sql)?;
+            }
+            out.w("\n")?;
+            rep.objects.push(obj_ok("COMMENT", "Komentar objek", "", &format!("{} komentar", comments.len())));
         }
         // Hak akses: dibungkus DO agar hanya berlaku bila role-nya ada di server tujuan (import tidak gagal karena role).
         let grants: Vec<_> =
