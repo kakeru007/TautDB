@@ -95,6 +95,17 @@ const S = process.env.SHOTS_DIR || require('os').tmpdir();
   await page.waitForFunction(() => /42/.test(document.getElementById('rt-out')?.textContent || ''), null, { timeout: 15000 });
   step('fungsi dijalankan: fn_baru(21) = 42');
   await page.locator('#ds-kind [data-kind="TABLE"]').click();
+  // Menu klik-kanan schema: Bandingkan Skema & Export (.sql) juga untuk PostgreSQL.
+  if (!(await page.locator('#ds-db-pane').isVisible())) await page.click('#ds-db-current');
+  await page.locator('#ds-dbs [data-db="ui_it"]').click({ button: 'right' });
+  const menu = await page.locator('#ctx-menu .ctx-item').allTextContents();
+  console.log('  menu schema:', JSON.stringify(menu));
+  if (!menu.some((m) => /Bandingkan Skema|Compare Schema/.test(m))) throw new Error('menu Bandingkan Skema tidak ada untuk PostgreSQL');
+  const exp = menu.findIndex((m) => /Export Schema \(\.sql\)/.test(m));
+  if (exp < 0) throw new Error('menu Export Schema (.sql) tidak ada untuk PostgreSQL');
+  await page.locator('#ctx-menu .ctx-item').nth(exp).click();
+  await page.waitForFunction(() => document.getElementById('dump-ex-db')?.value === 'ui_it', null, { timeout: 15000 });
+  step('menu schema → Export Schema (.sql) membuka Export dengan schema terpilih');
   console.log('errors:', JSON.stringify(errs));
   await browser.close();
   if (errs.length) process.exit(2);

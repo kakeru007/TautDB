@@ -8809,10 +8809,8 @@ $('ds-dbs').addEventListener('contextmenu', (e) => {
     ...(mysql || pgx ? [
       { label: L('Cari di Database ini…', 'Find in this Database…'), run: () => findOpenDb(ds.conn, db) },
       { label: L('Monitor Server…', 'Server Monitor…'), run: () => monOpenConn(ds.conn) },
-    ] : []),
-    ...(mysql ? [
       { label: L('Bandingkan Skema…', 'Compare Schema…'), run: () => diffOpenSrc(ds.conn, db) },
-      { label: L('Export Database (.sql)…', 'Export Database (.sql)…'), run: () => dumpOpenDb(ds.conn, db) },
+      { label: pgx ? L('Export Schema (.sql)…', 'Export Schema (.sql)…') : L('Export Database (.sql)…', 'Export Database (.sql)…'), run: () => dumpOpenDb(ds.conn, db) },
     ] : []),
     { label: L('Salin Nama', 'Copy Name'), run: () => copyText(db, L(`Disalin: ${db}`, `Copied: ${db}`)) },
     ...(mysql || pgx ? ['-', { label: pgx ? L('Hapus Schema…', 'Drop Schema…') : L('Hapus Database…', 'Drop Database…'), danger: true, run: () => dsDropDb(db) }] : []),
