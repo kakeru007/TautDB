@@ -19,9 +19,10 @@ const $$ = (sel, root = document) => [...root.querySelectorAll(sel)];
 
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const isEn = () => (typeof window.isEn === 'function' ? window.isEn() : false);
-const L = (id, en) => (isEn() ? en : id);
-const tt = (k, vars, fb) => (typeof window.t === 'function' ? window.t(k, vars) : fb);
-const IS_MAC = /Mac|iPhone|iPad|iPod/i.test(navigator.platform || navigator.userAgent || '');
+const K = (s) => (typeof window.adaptPlatformText === 'function' ? window.adaptPlatformText(s) : s);
+const L = (id, en) => K(isEn() ? en : id);
+const tt = (k, vars, fb) => K(typeof window.t === 'function' ? window.t(k, vars) : fb);
+const IS_MAC = window.IS_MAC ?? /Mac|iPhone|iPad|iPod/i.test(navigator.platform || navigator.userAgent || '');
 const isMod = (e) => e.metaKey || (!IS_MAC && e.ctrlKey);
 const joinPath = (dir, name) => (dir ? dir.replace(/[\/\\]+$/, '') + (dir.includes('\\') ? '\\' : '/') : '') + name;
 const fmt = (n) => Number(n || 0).toLocaleString(isEn() ? 'en-US' : 'id-ID');
@@ -432,7 +433,7 @@ function explorerSync() {
   const on = explorerShown();
   const b = $('explorer-toggle');
   b.setAttribute('aria-pressed', String(on));
-  b.title = (on ? 'Sembunyikan' : 'Tampilkan') + ' explorer database (⌘B)';
+  b.title = K((on ? L('Sembunyikan', 'Hide') : L('Tampilkan', 'Show')) + ' explorer database (⌘B)');
 }
 function explorerToggle() {
   const app = document.querySelector('.app');
@@ -5775,7 +5776,7 @@ function dsRender() {
         <span class="spacer"></span>
         <button class="btn" id="ds-revert" title="${esc(L('Kembalikan ke struktur di server', 'Revert to server schema'))}">${esc(L('↺ Batalkan perubahan', '↺ Discard changes'))}</button>
         ${isNew ? '' : `<button class="btn ghost" id="ds-query" title="${esc(L('Buka SELECT tabel ini di SQL Query', 'Open SELECT in SQL Query'))}">⌨ Query</button><button class="btn danger ghost" id="ds-drop">${esc(L('Hapus tabel', 'Drop table'))}</button>`}
-        <button class="btn primary" id="ds-save">${esc(tt('common.save', null, 'Simpan'))} <kbd>⌘S</kbd></button>
+        <button class="btn primary" id="ds-save">${esc(tt('common.save', null, 'Simpan'))} <kbd>${esc(K('⌘S'))}</kbd></button>
       </div>
       <div class="tabs">
         ${[['cols', L('Kolom', 'Columns'), d.columns.length], ['idx', L('Index', 'Indexes'), nIdx], ['fk', 'Foreign Key', nFk], ['opt', L('Opsi', 'Options')], ['ddl', 'DDL'], ['data', 'Data']]
@@ -7341,7 +7342,7 @@ function dsRenderObj() {
         <span class="spacer"></span>
         ${ro || pgo ? '' : `<label class="check small" title="${esc(L('Hapus klausa DEFINER=… sehingga objek dimiliki user koneksi Anda. Centang bila muncul error hak akses (SUPER/SET USER).', 'Strip DEFINER=… clause so the current user owns the object. Check this if you get privilege errors (SUPER/SET USER).'))}"><input type="checkbox" id="obj-strip" ${o.strip ? 'checked' : ''}> ${esc(L('Hapus DEFINER', 'Strip DEFINER'))}</label>`}
         ${isNew ? '' : `<button class="btn ghost" id="obj-query" title="${esc(L('Buka pemanggilan objek ini di SQL Query', 'Open call statement in SQL Query'))}">⌨ Query</button>${ro ? '' : `<button class="btn danger ghost" id="obj-drop">${esc(tt('common.delete', null, 'Hapus'))}</button>`}`}
-        ${ro ? '' : `<button class="btn primary" id="obj-save">${esc(isNew ? L('Buat', 'Create') : tt('common.save', null, 'Simpan'))} <kbd>⌘S</kbd></button>`}
+        ${ro ? '' : `<button class="btn primary" id="obj-save">${esc(isNew ? L('Buat', 'Create') : tt('common.save', null, 'Simpan'))} <kbd>${esc(K('⌘S'))}</kbd></button>`}
       </div>
       ${i ? `<div class="obj-meta">${i.detail ? `<span>${esc(i.detail)}</span>` : ''}${i.definer ? `<span>${pgo ? 'Owner' : 'DEFINER'} ${esc(i.definer)}</span>` : ''}${i.modified ? `<span>${esc(L('Diubah', 'Modified'))} ${esc(i.modified)}</span>` : ''}${i.comment ? `<span>${esc(i.comment)}</span>` : ''}</div>` : ''}
       ${!isNew ? `<div class="tabs"><button class="tab ${o.tab === 'def' ? 'active' : ''}" data-otab="def">${esc(L('Definisi', 'Definition'))}</button>${o.kind === 'VIEW'
@@ -7445,7 +7446,7 @@ async function rtRender(o) {
         <select id="rt-max" class="slim-select">${[100, 1000, 5000].map((n) => `<option ${n === (o.rtMax || 1000) ? 'selected' : ''}>${n}</option>`).join('')}</select></label>
       <span class="spacer"></span>
       <button class="btn small ghost" id="rt-cancel" hidden>■ ${esc(L('Hentikan', 'Stop'))}</button>
-      <button class="btn primary" id="rt-run">${esc(tt('q.run', null, '▶ Jalankan'))} <kbd>⌘↵</kbd></button>
+      <button class="btn primary" id="rt-run">${esc(tt('q.run', null, '▶ Jalankan'))} <kbd>${esc(K('⌘↵'))}</kbd></button>
     </div>
     <div id="rt-out"></div>`;
   $$('[data-rt-arg]', body).forEach((el) => el.oninput = () => { o.args[el.dataset.rtArg].v = el.value; });
@@ -7557,7 +7558,7 @@ async function dsObjDrop() {
    SQL Query
    ===================================================================== */
 const Q_SESSION = 'ui-' + Math.random().toString(36).slice(2);
-const Q_STARTER = '-- Tulis query di sini, lalu tekan ⌘↵\nSELECT 1;';
+const Q_STARTER = K('-- Tulis query di sini, lalu tekan ⌘↵\nSELECT 1;');
 // Daftar query tersimpan/riwayat dipakai bersama; editor, koneksi, mode, sesi & hasil milik tiap tab.
 const qg = { side: 'saved', saved: [], history: [], tabs: [], seq: 0 };
 let qs = null;   // tab aktif
@@ -8654,7 +8655,8 @@ let renderHelpLang = null;
   renderHelpLang = (lang) => {
     const body = $('help-body');
     if (!body) return;
-    body.innerHTML = lang === 'en' && window.HELP_EN_HTML ? window.HELP_EN_HTML : HELP_ID_HTML;
+    body.innerHTML = K(lang === 'en' && window.HELP_EN_HTML ? window.HELP_EN_HTML : HELP_ID_HTML);
+    window.adaptPlatformDom?.(body);
     const sections = $$('#help-body section');
     $('help-toc').innerHTML = sections.map((s) => `<a data-sec="${s.dataset.help}">${esc(s.querySelector('h2').textContent)}</a>`).join('');
     $$('#help-toc a').forEach((a) => (a.onclick = () => gotoHelp(a.dataset.sec)));
@@ -8863,7 +8865,7 @@ function cmdkBuildItems(query) {
   const out = [];
   for (const [view, title, sub, kbd] of getCmdkViews()) {
     if (!qv || title.toLowerCase().includes(qv) || sub.toLowerCase().includes(qv) || view.includes(qv)) {
-      out.push({ group: L('Menu', 'Views'), icon: `ico-${view === 'tabular' ? 'sheet' : view}`, title, sub, kbd, run: () => go(view) });
+      out.push({ group: L('Menu', 'Views'), icon: `ico-${view === 'tabular' ? 'sheet' : view}`, title, sub, kbd: K(kbd), run: () => go(view) });
     }
   }
   if (ds.conn && ds.db) {

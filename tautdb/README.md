@@ -1,33 +1,44 @@
-# TautDB
+<div align="center">
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="../.github/tautdb-logo-dark.svg">
+  <source media="(prefers-color-scheme: light)" srcset="../.github/tautdb-logo.svg">
+  <img src="../.github/tautdb-logo.svg" width="220" alt="TautDB — Open Source">
+</picture>
+
+![CI](https://github.com/kakeru007/TautDB/actions/workflows/ci.yml/badge.svg)
 ![License: Apache-2.0](https://img.shields.io/badge/License-Apache--2.0-2E9E48.svg)
 ![Built with: Rust & Tauri 2](https://img.shields.io/badge/Built%20with-Rust%20%26%20Tauri%202-EE7D1F.svg)
-![Platform: macOS](https://img.shields.io/badge/Platform-macOS-111111.svg)
+![Platform: macOS & Windows](https://img.shields.io/badge/Platform-macOS%20%C2%B7%20Windows%20x64-111111.svg)
 ![Engines: MariaDB | MySQL | PostgreSQL | SQLite](https://img.shields.io/badge/Engines-MariaDB%20%C2%B7%20MySQL%20%C2%B7%20PostgreSQL%20%C2%B7%20SQLite-0a66d8.svg)
+![Built with AI: Google Antigravity & Claude](https://img.shields.io/badge/Built%20with%20AI-Google%20Antigravity%20%26%20Claude-3b5b8c.svg)
 
-**TautDB** is an open-source macOS desktop database studio and **lossless migration toolkit** built with **Rust + Tauri 2** for **MariaDB**, **MySQL**, **PostgreSQL**, and **SQLite**.
+</div>
 
-It combines everyday GUI administration (multi-tab SQL editor, autocomplete, SQL formatter, inline grid editing, JSON/Value Inspector, SSH tunnel, Keychain + Touch ID lock) with a strict, transaction-safe migration engine that verifies every transferred column and row using **CRC32 checksums**.
+**TautDB** is an open-source **macOS & Windows** desktop database studio and **lossless migration toolkit** built with **Rust + Tauri 2** for **MariaDB**, **MySQL**, **PostgreSQL**, and **SQLite**.
+
+It combines everyday GUI administration (multi-tab SQL editor, autocomplete, SQL formatter, inline grid editing in both SQL Query and DB Designer Data tab, Value/JSON Inspector, OpenSSH tunnel, Keychain/Credential Manager + Touch ID lock, signed in-app Auto-Updater) with a strict, transaction-safe migration engine that verifies every transferred column and row using **CRC32 checksums**.
 
 ---
 
 ## Why TautDB?
 
-Most lightweight GUIs stop at ad-hoc queries, while bulk migration tools silently truncate strings, shift `TIMESTAMP` timezones, or leave partial rows behind on error. TautDB is built around **strict verification + zero silent data loss**:
+Most lightweight GUIs stop at ad-hoc queries, while bulk migration tools silently truncate strings, shift `TIMESTAMP` timezones, break `IDENTITY`/`AUTO_INCREMENT` sequences, or leave partial rows behind on error. TautDB is built around **strict verification + zero silent data loss**:
 
 - **Lossless Migration Engine**: Reads sources inside a consistent `READ ONLY` snapshot, runs full preflight content validation (`NULL` into `NOT NULL`, length overflow, invalid `0000-00-00` dates, non-numeric text into numeric columns), writes with `STRICT_ALL_TABLES` + `time_zone='+00:00'` inside an atomic transaction (automatic `ROLLBACK` on any failure), and verifies every column and row via canonical **CRC32 checksums** (`TERVERIFIKASI`).
 - **Fast & Resilient Half-Duplex Streaming**: Uses O(N) keyset chunked reads (`chunk_size_for_col_kinds`) and capped batch packets (`≤ 2,000` parameters / `≤ 2 MB`) with `TCP keepalive` and automatic session reconnection — avoiding virtual-socket/VM backpressure stalls (verified on Kiri `v0.3.0`) while reaching up to **116,803 rows/s** *with full atomic transactions and CRC32 checksum verification enabled*.
-- **Native macOS Studio Footprint**: Pure Rust backend + zero-bundler HTML/CSS/JS frontend (`Tauri 2`), no Electron runtime overhead.
+- **Native Desktop Footprint (`macOS` & `Windows x64`)**: Pure Rust backend + zero-bundler HTML/CSS/JS frontend (`Tauri 2`), no Electron runtime overhead, OS-adaptive shortcut labels (`⌘` on macOS, `Ctrl`/`Alt`/`Shift` on Windows), and platform-native app icons (`icon.icns` + transparent `icon.ico`).
+- **Signed In-App Auto-Updater**: Checks GitHub Releases (or a configurable update feed), verifies **Minisign** signatures before installation, and blocks restart while any SQL transaction or transfer/clone/dump job is active.
 - **Security First**:
-  - Database passwords & SSH passphrases stored in **macOS Keychain** (never plaintext JSON).
-  - App lock via **macOS Touch ID / LocalAuthentication** (plus optional PBKDF2 fallback password with tiered lockout).
-  - Built-in **OpenSSH Tunnel** (`Private Key`, `Password via SSH_ASKPASS`, or `ssh-agent` / `~/.ssh/config`).
-  - **Backend-enforced Read-Only mode** (`store::require_writable`) on production/replica profiles.
+  - Database passwords & SSH passphrases stored in **macOS Keychain** or **Windows Credential Manager** (never plaintext JSON; private files created atomically with `0600` permissions in `0700` directories).
+  - App lock via **macOS Touch ID / LocalAuthentication** and PBKDF2-HMAC-SHA256 fallback password (210,000 iterations with tiered lockout), enforced at the backend `dispatch()` gate.
+  - Built-in **OpenSSH Tunnel** (`Private Key`, `Password via SSH_ASKPASS`, or `ssh-agent` / `~/.ssh/config`) using injection-safe PowerShell askpass on Windows and `/bin/sh` on Unix.
+  - **Backend-enforced Read-Only mode** (`store::require_writable` + DB `READ ONLY` enforcement even for `WITH … DELETE` or `EXPLAIN ANALYZE DELETE` queries).
   - Explicit confirmation gates enforced on the backend for destructive actions (`DROP`, `TRUNCATE`, overwrite, risky SQL imports).
 - **Thoughtful Daily UX**:
   - Navicat-style **Connection Groups**, marker colors, tags, and pointer drag-and-drop.
   - Side-by-side **LTS Target Provisioner** supporting **Docker** (auto-detecting **Kiri**, OrbStack, Rancher Desktop, and Docker Desktop), **Podman**, and **Native OS** (`apt` / `dnf` / Homebrew), with selectable **Named Volume**, **Bind Mount (Host Folder)** via native folder picker, or **Ephemeral** storage — plus **1-click upgrade workflow shortcuts** across Provision → Audit → Clone → Schema Diff.
-  - Multi-tab **SQL Editor** with schema autocomplete (`⌃Space`), **SQL Formatter** (`⇧⌘F`), multi-statement & `DELIMITER` support.
+  - Multi-tab **SQL Editor** with schema autocomplete (`⌃Space` / `Ctrl+Space`), **SQL Formatter** (`⇧⌘F` / `Ctrl+Shift+F`), multi-statement & `DELIMITER` / `$$` dollar-quote support.
   - Inline **Data Grid Editor** with old-value optimistic concurrency checks + **Value / JSON Inspector** drawer — in SQL Query results and in the DB Designer **Data tab**, with optional manual transactions (**Start Transaction → Commit / Rollback**).
   - **ERD Diagram preview** for all 4 engines: auto-layout by FK dependency, crow's foot notation (dashed = nullable FK), click-to-highlight relations, drag & saved positions, keys-only view, and **SVG export**.
   - Instant **Bilingual UI (`EN | ID`)** and **2-bar progress overlay** (overall + per-table progress, step pills, live stopwatch, and server heartbeat).
@@ -36,26 +47,26 @@ Most lightweight GUIs stop at ad-hoc queries, while bulk migration tools silentl
 
 ## Engine Feature Matrix
 
-TautDB supports 4 engines natively and is transparent about which features are cross-engine vs. MariaDB/MySQL-specific (`Engine::capabilities()`):
+TautDB supports 4 engines natively and exposes exact engine capabilities via `Engine::capabilities()`:
 
 | Feature | MariaDB | MySQL | PostgreSQL | SQLite | Notes |
 | :--- | :---: | :---: | :---: | :---: | :--- |
-| **Connections, Groups, Colors, Tags & Read-Only Lock** | ✅ | ✅ | ✅ | ✅ (local) | Keychain secret storage & backend write guardrails. |
+| **Connections, Groups, Colors, Tags & Read-Only Lock** | ✅ | ✅ | ✅ | ✅ (local) | Keychain / Credential Manager secret storage & backend `READ ONLY` guardrails. |
 | **TLS Modes & Native OpenSSH Tunnel** | ✅ | ✅ | ✅ | — | Full verify (`CA + host`), CA-only, insecure warning, or off. |
-| **Explorer, Table Data Browser & Inline Grid Edit** | ✅ | ✅ | ✅ | ✅ | Includes PK-checked updates, `+ Row`, `Delete`, and **Value/JSON Inspector**. |
-| **Multi-Tab SQL Query, Autocomplete & Formatter (`⇧⌘F`)** | ✅ | ✅ | ✅ | ✅ | Safe **Read-Only**, manual **Transaction**, or **Auto-Commit** modes. |
+| **Explorer, Table Data Browser & Inline Grid Edit** | ✅ | ✅ | ✅ | ✅ | PK-checked updates, `+ Row`, `Delete`, manual Tx (`Commit`/`Rollback`), and **Value/JSON Inspector**. |
+| **Multi-Tab SQL Query, Autocomplete & Formatter** | ✅ | ✅ | ✅ | ✅ | Safe **Read-Only**, manual **Transaction**, or **Auto-Commit** modes. |
 | **Custom Transfer & Batch Pipelines (6-Way Cross-Engine)** | ✅ | ✅ | ✅ | ✅ | `1:1`, multi-column concat, SQL expressions, `LEFT JOIN`, 1–2 hop **Lookup**, **ValueMap**, **First-Filled**, transforms (`0000-00-00 → NULL`, bool text → `1/0`), `INSERT` / `INSERT IGNORE` / `UPSERT`, canonical CRC32 verification. |
 | **CSV & Excel (`.xlsx`) Export / Import** | ✅ | ✅ | ✅ | ✅ | Column mapping import & streaming export. |
 | **ERD Diagram Preview & SVG Export** | ✅ | ✅ | ✅ | ✅ | Read-only metadata (tables, PK, FK incl. composite & self-references); PostgreSQL per schema. |
 | **Side-by-Side LTS Target Provisioner** | ✅ | ✅ | ✅ | — | Docker (Kiri/OrbStack/Docker Desktop), Podman & Native OS; Named Volume, Bind Mount & Ephemeral storage + EOL/LTS catalog. |
-| **Upgrade Readiness Audit** | ✅ | ✅ | ✅ | ❌ | PostgreSQL: version direction, extensions missing on target, encoding/collation drift, removed types (`abstime`, `WITH OIDS`), missing PKs, inheritance/UNLOGGED/identity, large objects, and everything Clone won't copy. MariaDB/MySQL: detects MyISAM/Aria, `0000-00-00` dates, missing PKs, reserved words, orphan `DEFINER`s, legacy charsets, and version downgrade checks. |
-| **Full Database Clone (Upgrade) & Multi-DB Merge (Prefix)** | ✅ | ✅ | ✅ | ❌ | PostgreSQL Merge: several schemas → one schema with prefixes (each schema cloned into a temporary schema, then prefixed and moved in one transaction; FKs/views follow by OID). PostgreSQL → PostgreSQL Clone (e.g. 13 → 17): exact constraints/indexes (btree, GIN, partial, expression, `CHECK`, `DEFERRABLE` FK), serial → identity, sequences advanced, views/materialized views; functions/triggers/enum types are reported as warnings, not copied. `MariaDB ↔ MySQL`: DDL adaptation (`MyISAM → InnoDB`, `AUTO_INCREMENT` key auto-fix for Error `1075`, `utf8mb4`, `ROW_FORMAT=DYNAMIC`), atomic table copy, deferred Foreign Keys, and views/routines/triggers/events (`DISABLED`). |
+| **Upgrade Readiness Audit** | ✅ | ✅ | ✅ | ❌ | PostgreSQL: version direction, extensions missing on target, encoding/collation drift, removed types (`abstime`, `WITH OIDS`), missing PKs, inheritance/UNLOGGED/identity, large objects, C-language base types. MariaDB/MySQL: MyISAM/Aria, `0000-00-00` dates, missing PKs, reserved words, orphan `DEFINER`s, charsets, downgrade checks. |
+| **Full Database Clone (Upgrade) & Multi-DB/Schema Merge** | ✅ | ✅ | ✅ | ❌ | PostgreSQL → PostgreSQL Clone: tables, checksummed data, constraints/indexes (btree, GIN, partial, expression, `CHECK`, `DEFERRABLE` FK), `serial → identity`, sequences, views/matviews, functions/triggers, enum/domain/composite/range/base types, aggregates (`normal`, `moving`, `ordered-set`, `hypothetical`), standalone sequences, partitions + partition comments, grants, owners & large objects. Merge: multi-schema → 1 schema in one transaction. |
 | **Global Find & Server Monitor** | ✅ | ✅ | ✅ | ❌ | PostgreSQL: search per schema (`pg_catalog`), process list from `pg_stat_activity`, cancel (`pg_cancel_backend`) / terminate (`pg_terminate_backend`). SQLite has no server to monitor. |
-| **Visual DB Designer** | ✅ | ✅ | ✅ | ❌ | PostgreSQL: columns (identity, defaults, comments), indexes (btree, hash, GIN, GiST, SP-GiST, BRIN; expression, partial, `INCLUDE`, `WITH`, opclass/`DESC`), foreign keys, create/drop schema & table; changes run in a single transaction (all-or-nothing). View / function / procedure editor (overloads listed by signature; save in one transaction, recreate with comment/privileges/owner kept when columns or return type change; run read-only via `BEGIN READ ONLY` + rollback). |
-| **Schema Diff & Sync** | ✅ | ✅ | ✅ | ❌ | PostgreSQL → PostgreSQL: tables, columns, btree indexes, foreign keys; new tables created in FK order, `serial` → identity, partitions skipped, all changes in **one transaction** (all-or-nothing). GIN/partial/expression indexes and `CHECK` are reported, not synced (copied fully on new tables). |
-| **SQL Dump/Import** | ✅ | ✅ | ✅ | ❌ | PostgreSQL per schema: schema-agnostic file, atomic single-transaction import, plain `pg_dump` files incl. `COPY`. |
+| **Visual DB Designer & Object Editor** | ✅ | ✅ | ✅ | ❌ | PostgreSQL: columns (identity, defaults, comments), indexes (btree, hash, GIN, GiST, SP-GiST, BRIN; expression, partial, `INCLUDE`, `WITH`, opclass/`DESC`), **non-blocking `CONCURRENTLY` index create/drop**, foreign keys, View/MatView/Function/Procedure editor (`▶ Run` with `OUT`/`INOUT` & **`RAISE NOTICE`** output). |
+| **Schema Diff & Sync** | ✅ | ✅ | ✅ | ❌ | PostgreSQL → PostgreSQL: tables, columns, btree indexes, foreign keys; new tables in FK order, `serial → identity`, single transaction. |
+| **SQL Export / Import (`.sql` / `.sql.gz`)** | ✅ | ✅ | ✅ | ❌ | PostgreSQL per schema: schema-agnostic file, atomic single-transaction import, plain `pg_dump` files incl. `COPY`, aggregates & partition comments. |
 
-> **Cross-Engine Note (`MariaDB / MySQL ↔ PostgreSQL ↔ SQLite`)**: Cross-engine migration uses **Custom Transfer** and **Batch Pipelines** into existing target tables (with preflight validation and canonical CRC32 checksum verification), while automated DDL creation (`Clone Database` / `Merge Databases`) targets `MariaDB ↔ MySQL` upgrades and, for Clone only, `PostgreSQL → PostgreSQL` upgrades.
+> **Cross-Engine Note (`MariaDB / MySQL ↔ PostgreSQL ↔ SQLite`)**: Cross-engine migration uses **Custom Transfer** and **Batch Pipelines** into existing target tables (with preflight validation and canonical CRC32 checksum verification), while automated DDL cloning/merging targets `MariaDB ↔ MySQL` and `PostgreSQL → PostgreSQL`.
 
 ---
 
@@ -122,20 +133,21 @@ BENCH_SIZES="10000 50000 100000" ./scripts/benchmark-6way.sh
 2. **Content Analysis (`READ ONLY` Snapshot)**: Scans for `NULL` → `NOT NULL` violations, string truncation overflows, `0000-00-00` dates, and non-numeric strings into numeric targets. Any `error`-level finding blocks execution with 1-click fixes (`Perbaiki ▾`).
 3. **Strict Transactional Writes**: Forces strict SQL mode, `foreign_key_checks=1`, and UTC (`+00:00`) session timezone; any batch error triggers a full `ROLLBACK`.
 4. **Canonical Checksum Verification**: Compares row counts and per-column / per-row CRC32 checksums across identical snapshots (`TERVERIFIKASI`, `TERVERIFIKASI_KONVERSI`, `JUMLAH_SAJA`, or `TIDAK_COCOK`).
-5. **Audit Reports**: Every audit, clone, merge, transfer, export, and import saves a structured JSON report under `~/Library/Application Support/TautDB/reports/`.
-
-*(Note: Server users and `GRANT` privileges are intentionally not copied during upgrade cloning; MyISAM source tables do not support MVCC snapshots and warn users to pause writes during transfer.)*
+5. **Audit Reports**: Every audit, clone, merge, transfer, export, and import saves a structured JSON report under `~/Library/Application Support/TautDB/reports/` (macOS) or `%APPDATA%\TautDB\reports\` (Windows) with `0600` file permissions.
 
 ---
 
-## Build & Run
+## Build, Install & Auto-Update
 
-Requires **Rust** (`rustup`) and **Tauri CLI v2** (`cargo install tauri-cli --version "^2" --locked`). The frontend in `ui/` uses plain HTML/CSS/JS with no build step.
+Requires **Rust** (`rustup`) and **Tauri CLI v2** (`cargo install tauri-cli --version "^2" --locked`). The frontend in `ui/` uses plain HTML/CSS/JS with no bundler step.
+
+- **Pre-built Installers**: Download macOS `.dmg` or Windows `.exe` (NSIS) / `.msi` from [GitHub Releases](https://github.com/kakeru007/TautDB/releases/latest).
+- **In-App Updates**: Open **Settings → App Updates → Check for Updates** to download, verify signature, and restart in place.
 
 ```bash
 cd src-tauri
 cargo tauri dev              # Run in development mode
-cargo tauri build            # Build .app and .dmg in target/release/bundle/macos/
+cargo tauri build            # Build macOS (.app/.dmg) or Windows (.exe/.msi) installers
 ../scripts/build-signed.sh   # Signed macOS release build (keeps Keychain & Local Network identity)
 ```
 
@@ -155,38 +167,49 @@ docker run -d --name ads_test_src101 -e MYSQL_ROOT_PASSWORD=testpw -p 127.0.0.1:
 docker run -d --name ads_test_tgt114 -e MARIADB_ROOT_PASSWORD=testpw -p 127.0.0.1:3392:3306 mariadb:11.4
 ADS_IT=1 ADS_SRC=127.0.0.1:3391 ADS_TGT=127.0.0.1:3392 ADS_PW=testpw cargo test -- --test-threads=1 --nocapture
 
+# PostgreSQL 13 -> 17 integration suite (it_pg_*)
+docker run -d --name pg13 -e POSTGRES_PASSWORD=testpw -p 127.0.0.1:5813:5432 postgres:13-alpine
+docker run -d --name pg17 -e POSTGRES_PASSWORD=testpw -p 127.0.0.1:5817:5432 postgres:17-alpine
+ADS_PG=127.0.0.1:5813 ADS_PG_TGT=127.0.0.1:5817 ADS_PW=testpw ADS_REQUIRE_PG=1 cargo test --lib --locked it_pg -- --test-threads=1
+
 # Live container provisioning integration test (Named Volume, Bind Mount, Ephemeral)
 TAUTDB_PROVISION_IT=1 cargo test --offline --lib --locked provision::tests::it_provision_live_storage_modes -- --nocapture
 
 # End-to-end UI tests (Playwright against examples/ui_bridge.rs)
 cd src-tauri && cargo run --example ui_bridge -- 1430 &
-PLAYWRIGHT_CORE=/path/to/node_modules/playwright-core CHROME_PATH=/path/to/chrome node ../tests/ui.test.js
+node ../tests/ui.test.js
+ADS_PG=127.0.0.1:5817 ADS_PW=testpw BRIDGE_PORT=1430 node ../tests/pg.ui.test.js
 ```
+
+---
+
+## Built with AI
+
+TautDB is developed with AI-assisted engineering powered by **Google Antigravity (Gemini)** and **Claude** — combining rapid cross-engine Rust + UI development with independent AI security/completeness reviews and strict CI gates (`fmt`, `clippy -D warnings`, 196+ unit tests, live MariaDB 10.1→11.4 & PostgreSQL 13→17 integration tests, Windows CI, and Playwright E2E suites).
 
 ---
 
 ## Project Structure (`src-tauri/src/`)
 
 - `lib.rs` — Unified Tauri + test-bridge command `dispatch()`, progress event bus, and exclusive write-job guard.
+- `updater.rs` — Signature-verified in-app Auto-Updater with transaction/transfer safety locks.
 - `driver/` — Engine dialect & capability abstraction (`mod.rs`), PostgreSQL driver (`pg.rs`), SQLite driver (`sqlite.rs`).
 - `db.rs` — MariaDB/MySQL connection pooling, session keepalive/timeouts, metadata inspection, and strict mode.
-- `ssh.rs` — Native OpenSSH tunnel manager (`LocalForward`, `SSH_ASKPASS`, key/agent auth, cleanup on exit).
-- `store.rs` — Connection profiles (groups, marker colors, tags, `read_only`), macOS Keychain storage, and JSON reports.
+- `ssh.rs` — Native OpenSSH tunnel manager (`LocalForward`, injection-safe `SSH_ASKPASS`, key/agent auth, cleanup on exit).
+- `store.rs` — Connection profiles (groups, marker colors, tags, `read_only`), Keychain / Credential Manager secret storage, `0600` atomic writes, and JSON reports.
 - `lock.rs` — macOS Touch ID (`LocalAuthentication`), PBKDF2 app password, idle auto-lock.
 - `transfer.rs` — MySQL/MariaDB fast path with O(N) half-duplex keyset chunking, preflight analysis, `Prepared` SQL expressions, and CRC32 verification.
 - `xtransfer.rs` — 6-way cross-engine streaming (`MariaDB ↔ MySQL ↔ PostgreSQL ↔ SQLite`) & canonical CRC32 checksum engine.
-- `diff_pg.rs` — PostgreSQL schema diff/sync (FK-ordered new tables, special indexes/CHECK reporting, single-transaction apply) on top of the shared `diff::diff_designs`.
-- `audit_pg.rs` — PostgreSQL upgrade audit (version, extensions, encoding/collation, removed types, what Clone skips).
-- `clone_pg.rs` — PostgreSQL → PostgreSQL schema clone (data, exact constraints/indexes via `pg_get_constraintdef`/`pg_get_indexdef`, deferred FKs, views).
-- `clone.rs` & `merge.rs` — DDL adaptation, MyISAM → InnoDB, `ERROR 1075` auto-increment fix, deferred FK attachment, and prefix-based database consolidation.
-- `audit.rs` & `lifecycle.rs` — Upgrade compatibility scanner & LTS/EOL catalog (`endoflife.date` + offline fallback).
+- `diff.rs` / `diff_pg.rs` — Schema diff/sync for MariaDB/MySQL and PostgreSQL.
+- `audit.rs` / `audit_pg.rs` & `lifecycle.rs` — Upgrade compatibility scanners & LTS/EOL catalog (`endoflife.date` + offline fallback).
+- `clone.rs`, `clone_pg.rs`, `clone_pg_objs.rs`, `merge.rs`, `merge_pg.rs` — Database clone & multi-DB/schema merge across MariaDB/MySQL and PostgreSQL.
 - `provision.rs` — Side-by-side LTS staging generator & container manager across Docker (Kiri/OrbStack/Docker Desktop), Podman, and Native OS with Named Volume, Bind Mount, and Ephemeral storage modes.
-- `query.rs`, `grid.rs`, `designer.rs`, `objects.rs`, `objcopy.rs` — SQL editor/execution, safe inline grid edits, visual table designer, views/routines/triggers/events.
+- `query.rs`, `grid.rs`, `designer.rs`, `designer_pg.rs`, `objects.rs`, `objects_pg.rs`, `objcopy.rs` — SQL editor/execution, safe inline grid edits, visual table/routine designers (`CONCURRENTLY` + `RAISE NOTICE`), views/routines/triggers/events.
 - `erd.rs` — ERD diagram metadata (tables, columns, PK, FK for all 4 engines in bulk queries) and SVG export.
-- `diff.rs`, `find.rs`, `monitor.rs`, `dump.rs`/`dump_pg.rs`, `tabular.rs`, `pipeline.rs`, `serverinfo.rs` — Schema diff/sync, cross-table search, process monitor, `.sql`/`.sql.gz` dump/import, CSV/Excel `.xlsx`, and batch pipelines.
+- `find.rs`, `monitor.rs`, `dump.rs`, `dump_pg.rs`, `tabular.rs`, `pipeline.rs`, `serverinfo.rs` — Global find, process monitor, `.sql`/`.sql.gz` dump/import, CSV/Excel `.xlsx`, server detail, and batch pipelines.
 
 ---
 
 ## License
 
-Licensed under the **Apache License, Version 2.0** — see [LICENSE](./LICENSE).
+Licensed under the **Apache License, Version 2.0** — see [LICENSE](../LICENSE).
