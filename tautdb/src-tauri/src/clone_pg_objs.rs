@@ -476,7 +476,7 @@ pub(crate) fn base_type_items(src: &mut Client, src_schema: &str, tgt_schema: &s
     Ok(items)
 }
 
-/// Agregat biasa (`aggkind = 'n'`), termasuk varian moving-aggregate dan parallel. Agregat ordered-set/hypothetical tidak didukung.
+/// Agregat (biasa `aggkind = 'n'`, ordered-set `'o'`, dan hypothetical-set `'h'`), termasuk moving-aggregate, parallel, dan HYPOTHETICAL.
 pub(crate) fn aggregate_items(src: &mut Client, src_schema: &str, tgt_schema: &str) -> Result<Vec<Item>, String> {
     let rows = src
         .query(
@@ -490,9 +490,10 @@ pub(crate) fn aggregate_items(src: &mut Client, src_schema: &str, tgt_schema: &s
                     CASE WHEN a.aggminvtransfn = 0 THEN NULL ELSE a.aggminvtransfn::regproc::text END, \
                     CASE WHEN a.aggmtranstype = 0 THEN NULL ELSE a.aggmtranstype::regtype::text END, a.aggmtransspace, \
                     CASE WHEN a.aggmfinalfn = 0 THEN NULL ELSE a.aggmfinalfn::regproc::text END, a.aggmfinalextra, a.aggmfinalmodify::text, \
-                    a.aggminitval, CASE WHEN a.aggsortop = 0 THEN NULL ELSE a.aggsortop::regoperator::text END, p.proparallel::text \
+                    a.aggminitval, CASE WHEN a.aggsortop = 0 THEN NULL ELSE a.aggsortop::regoperator::text END, p.proparallel::text, \
+                    a.aggkind::text \
              FROM pg_aggregate a JOIN pg_proc p ON p.oid = a.aggfnoid JOIN pg_namespace n ON n.oid = p.pronamespace \
-             WHERE n.nspname = $1 AND a.aggkind = 'n' \
+             WHERE n.nspname = $1 AND a.aggkind IN ('n', 'o', 'h') \
                AND NOT EXISTS (SELECT 1 FROM pg_depend d WHERE d.objid = p.oid AND d.deptype = 'e') ORDER BY p.oid",
             &[&src_schema],
         )
@@ -551,6 +552,9 @@ pub(crate) fn aggregate_items(src: &mut Client, src_schema: &str, tgt_schema: &s
             // regoperator → OPERATOR(schema.op) tidak perlu; bentuk "<(integer,integer)" dipangkas menjadi nama operatornya.
             let opname = op.split('(').next().unwrap_or("").to_string();
             o.push(format!("SORTOP = OPERATOR(pg_catalog.{opname})"));
+        }
+        if r.get::<_, String>(23) == "h" {
+            o.push("HYPOTHETICAL".into());
         }
         o.push(format!(
             "PARALLEL = {}",
@@ -879,20 +883,27 @@ pub(crate) struct CommentItem {
     pub rel: Option<String>,
 }
 
-/// Komentar objek schema sumber selain tabel dan kolom tabel biasa (itu sudah dibawa Designer): schema, view/matview (+ kolom),
-/// sequence, index, tipe (+ atribut composite), fungsi/prosedur/agregat, trigger, dan constraint. Nama schema tujuan = `tgt_schema`.
+/// Komentar objek schema sumber selain tabel induk dan kolomnya (itu sudah dibawa Designer): schema, view/matview (+ kolom),
+/// tabel partisi (+ kolom partisi), sequence, index, tipe (+ atribut composite), fungsi/prosedur/agregat, trigger, dan constraint. Nama schema tujuan = `tgt_schema`.
 pub(crate) fn comment_items(src: &mut Client, src_schema: &str, tgt_schema: &str) -> Result<Vec<CommentItem>, String> {
     let rows = src
         .query(
-            "SELECT what, stmt, rel FROM ( \
+            "WITH RECURSIVE root_rel(oid, root_oid) AS ( \
+               SELECT c.oid, c.oid FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace \
+               WHERE n.nspname = $1 AND NOT c.relispartition \
+               UNION ALL \
+               SELECT i.inhrelid, r.root_oid FROM pg_inherits i JOIN pg_class ic ON ic.oid = i.inhrelid JOIN root_rel r ON r.oid = i.inhparent \
+               WHERE ic.relispartition \
+             ) \
+             SELECT what, stmt, rel FROM ( \
                SELECT 0 AS o, 'SCHEMA' AS what, format('COMMENT ON SCHEMA %I IS %L', $2::text, d.description) AS stmt, NULL::text AS rel \
                  FROM pg_namespace n JOIN pg_description d ON d.objoid = n.oid AND d.classoid = 'pg_namespace'::regclass AND d.objsubid = 0 \
                  WHERE n.nspname = $1 \
                UNION ALL \
                SELECT 1, k.kw || ' ' || c.relname, format('COMMENT ON %s %I.%I IS %L', k.kw, $2::text, c.relname, d.description), \
-                      CASE WHEN c.relkind IN ('r', 'p', 'v', 'm') THEN c.relname::text \
-                           WHEN c.relkind IN ('i', 'I') THEN (SELECT t.relname::text FROM pg_index x JOIN pg_class t ON t.oid = x.indrelid WHERE x.indexrelid = c.oid) \
-                           ELSE (SELECT t.relname::text FROM pg_depend dp JOIN pg_class t ON t.oid = dp.refobjid \
+                      CASE WHEN c.relkind IN ('r', 'p', 'v', 'm') THEN COALESCE((SELECT rt.relname::text FROM root_rel rr JOIN pg_class rt ON rt.oid = rr.root_oid WHERE rr.oid = c.oid LIMIT 1), c.relname::text) \
+                           WHEN c.relkind IN ('i', 'I') THEN (SELECT COALESCE((SELECT rt.relname::text FROM root_rel rr JOIN pg_class rt ON rt.oid = rr.root_oid WHERE rr.oid = x.indrelid LIMIT 1), t.relname::text) FROM pg_index x JOIN pg_class t ON t.oid = x.indrelid WHERE x.indexrelid = c.oid) \
+                           ELSE (SELECT COALESCE((SELECT rt.relname::text FROM root_rel rr JOIN pg_class rt ON rt.oid = rr.root_oid WHERE rr.oid = dp.refobjid LIMIT 1), t.relname::text) FROM pg_depend dp JOIN pg_class t ON t.oid = dp.refobjid \
                                  WHERE dp.objid = c.oid AND dp.classid = 'pg_class'::regclass AND dp.refclassid = 'pg_class'::regclass \
                                    AND dp.deptype IN ('a', 'i') LIMIT 1) END \
                  FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace \
@@ -902,10 +913,11 @@ pub(crate) fn comment_items(src: &mut Client, src_schema: &str, tgt_schema: &str
                  WHERE n.nspname = $1 AND (c.relkind IN ('v', 'm', 'S', 'i', 'I') OR (c.relkind IN ('r', 'p') AND c.relispartition)) \
                UNION ALL \
                SELECT 2, 'COLUMN ' || c.relname || '.' || a.attname, format('COMMENT ON COLUMN %I.%I.%I IS %L', $2::text, c.relname, a.attname, d.description), \
-                      CASE WHEN c.relkind IN ('v', 'm') THEN c.relname::text END \
+                      CASE WHEN c.relkind IN ('v', 'm') THEN c.relname::text \
+                           WHEN c.relkind IN ('r', 'p') AND c.relispartition THEN (SELECT rt.relname::text FROM root_rel rr JOIN pg_class rt ON rt.oid = rr.root_oid WHERE rr.oid = c.oid LIMIT 1) END \
                  FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace JOIN pg_attribute a ON a.attrelid = c.oid AND a.attnum > 0 AND NOT a.attisdropped \
                  JOIN pg_description d ON d.objoid = c.oid AND d.classoid = 'pg_class'::regclass AND d.objsubid = a.attnum \
-                 WHERE n.nspname = $1 AND c.relkind IN ('v', 'm', 'c') \
+                 WHERE n.nspname = $1 AND (c.relkind IN ('v', 'm', 'c') OR (c.relkind IN ('r', 'p') AND c.relispartition)) \
                UNION ALL \
                SELECT 3, k.kw || ' ' || p.proname, format('COMMENT ON %s %I.%I(%s) IS %L', k.kw, $2::text, p.proname, \
                       CASE WHEN p.prokind = 'a' AND pg_get_function_identity_arguments(p.oid) = '' THEN '*' ELSE pg_get_function_identity_arguments(p.oid) END, d.description), NULL \
@@ -922,12 +934,14 @@ pub(crate) fn comment_items(src: &mut Client, src_schema: &str, tgt_schema: &str
                    AND (t.typtype IN ('e', 'd', 'r', 'b') OR (t.typtype = 'c' AND EXISTS (SELECT 1 FROM pg_class c WHERE c.oid = t.typrelid AND c.relkind = 'c'))) \
                    AND NOT EXISTS (SELECT 1 FROM pg_depend e WHERE e.objid = t.oid AND e.deptype = 'e') \
                UNION ALL \
-               SELECT 5, 'TRIGGER ' || c.relname || '.' || g.tgname, format('COMMENT ON TRIGGER %I ON %I.%I IS %L', g.tgname, $2::text, c.relname, d.description), c.relname::text \
+               SELECT 5, 'TRIGGER ' || c.relname || '.' || g.tgname, format('COMMENT ON TRIGGER %I ON %I.%I IS %L', g.tgname, $2::text, c.relname, d.description), \
+                      COALESCE((SELECT rt.relname::text FROM root_rel rr JOIN pg_class rt ON rt.oid = rr.root_oid WHERE rr.oid = c.oid LIMIT 1), c.relname::text) \
                  FROM pg_trigger g JOIN pg_class c ON c.oid = g.tgrelid JOIN pg_namespace n ON n.oid = c.relnamespace \
                  JOIN pg_description d ON d.objoid = g.oid AND d.classoid = 'pg_trigger'::regclass AND d.objsubid = 0 \
                  WHERE n.nspname = $1 AND NOT g.tgisinternal \
                UNION ALL \
-               SELECT 6, 'CONSTRAINT ' || c.relname || '.' || k.conname, format('COMMENT ON CONSTRAINT %I ON %I.%I IS %L', k.conname, $2::text, c.relname, d.description), c.relname::text \
+               SELECT 6, 'CONSTRAINT ' || c.relname || '.' || k.conname, format('COMMENT ON CONSTRAINT %I ON %I.%I IS %L', k.conname, $2::text, c.relname, d.description), \
+                      COALESCE((SELECT rt.relname::text FROM root_rel rr JOIN pg_class rt ON rt.oid = rr.root_oid WHERE rr.oid = c.oid LIMIT 1), c.relname::text) \
                  FROM pg_constraint k JOIN pg_class c ON c.oid = k.conrelid JOIN pg_namespace n ON n.oid = c.relnamespace \
                  JOIN pg_description d ON d.objoid = k.oid AND d.classoid = 'pg_constraint'::regclass AND d.objsubid = 0 \
                  WHERE n.nspname = $1 AND k.conparentid = 0 \

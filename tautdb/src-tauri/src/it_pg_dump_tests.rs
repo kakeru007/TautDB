@@ -270,6 +270,9 @@ fn it_pg_dump_partitions_types_sequences() {
          CREATE TABLE jual_lama PARTITION OF jual DEFAULT;
          CREATE INDEX idx_jual_wil ON jual (wilayah);
          CREATE INDEX idx_jual_2023_khusus ON jual_2023 (jarak) WHERE kode > 100;
+         COMMENT ON TABLE jual_2023 IS 'partisi 2023';
+         COMMENT ON TABLE jual_2024_jkt IS 'sub-partisi jkt';
+         COMMENT ON COLUMN jual_2023.kode IS 'kode 2023';
          INSERT INTO jual (tgl, wilayah, lokasi, jarak)
            SELECT date '2022-06-01' + (g * 7), CASE WHEN g % 3 = 0 THEN 'jkt' WHEN g % 3 = 1 THEN 'bdg' ELSE 'sby' END,
                   ROW('Jl. ' || g, g)::alamat, frange(g, g + 1.5) FROM generate_series(1, 200) g;
@@ -309,6 +312,12 @@ fn it_pg_dump_partitions_types_sequences() {
         )
     };
     assert_eq!(idx(&src, "dm_src"), idx(&tgt, "dm_tgt"));
+    assert_eq!(scalar(&tgt, "SELECT obj_description('dm_tgt.jual_2023'::regclass, 'pg_class')"), "partisi 2023");
+    assert_eq!(scalar(&tgt, "SELECT obj_description('dm_tgt.jual_2024_jkt'::regclass, 'pg_class')"), "sub-partisi jkt");
+    assert_eq!(
+        scalar(&tgt, "SELECT col_description('dm_tgt.jual_2023'::regclass, (SELECT attnum FROM pg_attribute WHERE attrelid = 'dm_tgt.jual_2023'::regclass AND attname = 'kode'))"),
+        "kode 2023"
+    );
     // Sequence mandiri: sumber memberi 100, 110, lalu 200 baris tabel 120..2110 → berikutnya 2120 di kedua sisi.
     assert_eq!(scalar(&src, "SELECT nextval('dm_src.kode_seq')::text"), scalar(&tgt, "SELECT nextval('dm_tgt.kode_seq')::text"));
     assert_eq!(scalar(&tgt, "INSERT INTO dm_tgt.jual (tgl, wilayah) VALUES ('2024-03-03', 'jkt') RETURNING id::text"), "201");
@@ -443,8 +452,13 @@ fn it_pg_dump_aggregates_and_base_types() {
          CREATE FUNCTION cat_step(text, text) RETURNS text LANGUAGE sql IMMUTABLE AS $$ SELECT coalesce($1 || ',', '') || $2 $$;
          CREATE AGGREGATE cat_all(text) (SFUNC = cat_step, STYPE = text);
          CREATE AGGREGATE cnt(*) (SFUNC = int8inc, STYPE = int8, INITCOND = '0');
-         CREATE TABLE barang (id int PRIMARY KEY, kode mybase, nama text);
-         INSERT INTO barang VALUES (1, '7', 'a'), (2, '9', 'b');
+         CREATE FUNCTION os_step(int[], int) RETURNS int[] LANGUAGE sql IMMUTABLE AS $$ SELECT coalesce($1, '{}'::int[]) || $2 $$;
+         CREATE FUNCTION os_final(int[], int) RETURNS int LANGUAGE sql IMMUTABLE AS $$ SELECT $1[$2] $$;
+         CREATE AGGREGATE pick_nth(int ORDER BY int) (SFUNC = os_step, STYPE = int[], FINALFUNC = os_final);
+         CREATE FUNCTION hyp_final(int[], int, int) RETURNS int LANGUAGE sql IMMUTABLE AS $$ SELECT count(*)::int + 1 FROM unnest($1) u WHERE u < $2 $$;
+         CREATE AGGREGATE hyp_rank(int ORDER BY int) (SFUNC = os_step, STYPE = int[], FINALFUNC = hyp_final, FINALFUNC_EXTRA, HYPOTHETICAL);
+         CREATE TABLE barang (id int PRIMARY KEY, kode mybase, nama text, qty int);
+         INSERT INTO barang VALUES (1, '7', 'a', 10), (2, '9', 'b', 20);
          RESET search_path;"#,
     )
     .unwrap();
@@ -459,11 +473,13 @@ fn it_pg_dump_aggregates_and_base_types() {
     let q = |c: &ConnConfig, sc: &str| {
         scalar(
             c,
-            &format!("SELECT {sc}.cat_all(nama) || '|' || {sc}.cnt(*) || '|' || string_agg(kode::text, ',' ORDER BY id) FROM {sc}.barang"),
+            &format!(
+                "SELECT {sc}.cat_all(nama) || '|' || {sc}.cnt(*) || '|' || {sc}.pick_nth(2) WITHIN GROUP (ORDER BY qty) || '|' || {sc}.hyp_rank(15) WITHIN GROUP (ORDER BY qty) || '|' || string_agg(kode::text, ',' ORDER BY id) FROM {sc}.barang"
+            ),
         )
     };
     assert_eq!(q(&src, "dm_src"), q(&tgt, "dm_tgt"));
-    assert_eq!(q(&tgt, "dm_tgt"), "a,b|2|7,9");
+    assert_eq!(q(&tgt, "dm_tgt"), "a,b|2|20|2|7,9");
 }
 
 /// Komentar objek ikut file `.sql` (kecuali schema) dan kembali identik setelah import ke schema lain.

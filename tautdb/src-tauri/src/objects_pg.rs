@@ -528,7 +528,8 @@ fn collect(msgs: Vec<SimpleQueryMessage>, max_rows: usize, r: &mut crate::query:
 }
 
 pub fn run(c: &ConnConfig, spec: &RoutineRunSpec, kind: &str) -> Result<RoutineRunResult, String> {
-    let mut cl = pg::connect(c)?;
+    let notices = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    let mut cl = pg::connect_with_notices(c, notices.clone())?;
     let m = meta(&mut cl, &spec.db, kind, &spec.name)?;
     let call = build_call(&spec.db, &m.r.name, m.r.is_proc, m.record_scalar, &m.params, &spec.args)?;
     let mut out = RoutineRunResult { sql: format!("{call};"), ..Default::default() };
@@ -553,6 +554,7 @@ pub fn run(c: &ConnConfig, spec: &RoutineRunSpec, kind: &str) -> Result<RoutineR
         edit_reason: Some("Hanya baca: hasil function/procedure tidak bisa diedit langsung.".into()),
         ..Default::default()
     };
+    notices.lock().unwrap_or_else(|e| e.into_inner()).clear();
     let t0 = std::time::Instant::now();
     match cl.simple_query(&call) {
         Ok(msgs) => collect(msgs, max_rows, &mut r),
@@ -562,6 +564,7 @@ pub fn run(c: &ConnConfig, spec: &RoutineRunSpec, kind: &str) -> Result<RoutineR
     if read {
         let _ = cl.batch_execute("ROLLBACK");
     }
+    out.notices = std::mem::take(&mut *notices.lock().unwrap_or_else(|e| e.into_inner()));
     out.ms = r.ms;
     // CALL mengembalikan satu baris berisi nilai INOUT/OUT.
     if m.r.is_proc && r.error.is_none() && r.rows.len() == 1 && !r.columns.is_empty() {

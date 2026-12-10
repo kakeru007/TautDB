@@ -158,5 +158,45 @@ fn it_pg_designer_special_indexes() {
     assert!(r.error.is_none(), "{:?} {:?}", r.error, r.failed_statement);
     let created: i64 = cl.query_one("SELECT count(*) FROM pg_indexes WHERE schemaname = 'ds_s' AND tablename = 'baru' AND (indexdef LIKE '%USING gin (tags)%' OR indexdef LIKE '%lower(nama)%WHERE%')", &[]).unwrap().get(0);
     assert_eq!(created, 2);
+
+    // CONCURRENTLY: tambah/hapus index sekaligus perubahan kolom, dan error duplikat memberi catatan INVALID.
+    cl.batch_execute("INSERT INTO ds_s.baru (nama, kode, qty) VALUES ('a', 'DUP', 1), ('b', 'DUP', 2)").unwrap();
+    let mut b = designer::load("ds_pg", "ds_s", "baru").unwrap();
+    b.index_concurrently = true;
+    b.indexes.retain(|i| i.name != "ix_b_low");
+    b.indexes.push(IndexDef { name: "ix_b_qty".into(), kind: "INDEX".into(), columns: vec!["qty".into()], ..Default::default() });
+    b.columns.push(designer::ColumnDef {
+        name: "ket".into(),
+        data_type: "text".into(),
+        nullable: true,
+        default_kind: "null".into(),
+        ..Default::default()
+    });
+    let bp = designer::plan("ds_pg", "ds_s", &b).unwrap();
+    assert!(bp.statements.iter().any(|s| s == "DROP INDEX CONCURRENTLY \"ds_s\".\"ix_b_low\""), "{:?}", bp.statements);
+    assert!(bp.statements.iter().any(|s| s.contains("CREATE INDEX CONCURRENTLY \"ix_b_qty\"")), "{:?}", bp.statements);
+    let r = designer::apply("ds_pg", "ds_s", &b, &bp.statements, true).unwrap();
+    assert!(r.error.is_none(), "{:?} {:?}", r.error, r.failed_statement);
+    assert_eq!(
+        cl.query_one("SELECT count(*) FROM pg_indexes WHERE schemaname = 'ds_s' AND tablename = 'baru' AND indexname = 'ix_b_qty'", &[])
+            .unwrap()
+            .get::<_, i64>(0),
+        1
+    );
+    assert_eq!(
+        cl.query_one("SELECT count(*) FROM pg_indexes WHERE schemaname = 'ds_s' AND tablename = 'baru' AND indexname = 'ix_b_low'", &[])
+            .unwrap()
+            .get::<_, i64>(0),
+        0
+    );
+
+    // Duplikat pada CREATE UNIQUE INDEX CONCURRENTLY gagal dan menyebut status INVALID.
+    let mut bad_u = designer::load("ds_pg", "ds_s", "baru").unwrap();
+    bad_u.index_concurrently = true;
+    bad_u.indexes.push(IndexDef { name: "uq_b_kode".into(), kind: "UNIQUE".into(), columns: vec!["kode".into()], ..Default::default() });
+    let up = designer::plan("ds_pg", "ds_s", &bad_u).unwrap();
+    let ur = designer::apply("ds_pg", "ds_s", &bad_u, &up.statements, true).unwrap();
+    assert!(ur.error.as_deref().unwrap_or("").contains("INVALID"), "{:?}", ur.error);
+
     cl.batch_execute("DROP SCHEMA ds_s CASCADE").unwrap();
 }

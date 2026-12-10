@@ -2239,6 +2239,7 @@ fn it_mysql8_flow() {
             ..Default::default()
         }],
         fks: vec![],
+        index_concurrently: false,
     };
     let plan = crate::designer::plan(&cfg.id, "ads_mysql_it", &d).unwrap();
     crate::designer::apply(&cfg.id, "ads_mysql_it", &d, &plan.statements, plan.needs_confirm).unwrap();

@@ -525,6 +525,10 @@ fn it_pg_clone_partitioned_tables() {
          CREATE TABLE jual_lama PARTITION OF jual DEFAULT;
          CREATE INDEX idx_jual_wil ON jual (wilayah);
          CREATE INDEX idx_jual_2023_khusus ON jual_2023 (jumlah) WHERE jumlah > 100;
+         COMMENT ON TABLE jual_2023 IS 'partisi penjualan 2023';
+         COMMENT ON TABLE jual_2024_jkt IS 'sub-partisi jakarta';
+         COMMENT ON COLUMN jual_2023.jumlah IS 'total per baris 2023';
+         COMMENT ON INDEX idx_jual_2023_khusus IS 'index parsial 2023';
          CREATE TABLE hasan (k int, v text) PARTITION BY HASH (k);
          CREATE TABLE hasan_0 PARTITION OF hasan FOR VALUES WITH (MODULUS 2, REMAINDER 0);
          CREATE TABLE hasan_1 PARTITION OF hasan FOR VALUES WITH (MODULUS 2, REMAINDER 1);
@@ -564,6 +568,13 @@ fn it_pg_clone_partitioned_tables() {
     };
     assert_eq!(idx(&src, "cl_src"), idx(&tgt, "cl_tgt"));
     assert!(idx(&tgt, "cl_tgt").contains("idx_jual_2023_khusus"), "{}", idx(&tgt, "cl_tgt"));
+    assert_eq!(scalar(&tgt, "SELECT obj_description('cl_tgt.jual_2023'::regclass, 'pg_class')"), "partisi penjualan 2023");
+    assert_eq!(scalar(&tgt, "SELECT obj_description('cl_tgt.jual_2024_jkt'::regclass, 'pg_class')"), "sub-partisi jakarta");
+    assert_eq!(
+        scalar(&tgt, "SELECT col_description('cl_tgt.jual_2023'::regclass, (SELECT attnum FROM pg_attribute WHERE attrelid = 'cl_tgt.jual_2023'::regclass AND attname = 'jumlah'))"),
+        "total per baris 2023"
+    );
+    assert_eq!(scalar(&tgt, "SELECT obj_description('cl_tgt.idx_jual_2023_khusus'::regclass, 'pg_class')"), "index parsial 2023");
     // FK dari tabel berpartisi, trigger pada induk, identity berlanjut, INSERT diarahkan ke partisi yang benar.
     assert_eq!(scalar(&tgt, "SELECT count(*)::text FROM pg_constraint WHERE conrelid = 'cl_tgt.jual'::regclass AND contype = 'f'"), "1");
     assert_eq!(scalar(&tgt, "INSERT INTO cl_tgt.jual (tgl, wilayah, toko_id) VALUES ('2024-05-05', 'jkt', 1) RETURNING id::text"), "301");
@@ -769,6 +780,11 @@ fn it_pg_clone_aggregates_and_base_types() {
          CREATE AGGREGATE msum(int) (SFUNC = int4pl, STYPE = int, INITCOND = '0', MSFUNC = int4pl, MINVFUNC = int4mi, MSTYPE = int, MINITCOND = '0');
          CREATE AGGREGATE cnt(*) (SFUNC = int8inc, STYPE = int8, INITCOND = '0');
          CREATE AGGREGATE my_max(int) (SFUNC = int4larger, STYPE = int, SORTOP = >);
+         CREATE FUNCTION os_step(int[], int) RETURNS int[] LANGUAGE sql IMMUTABLE AS $$ SELECT coalesce($1, '{}'::int[]) || $2 $$;
+         CREATE FUNCTION os_final(int[], int) RETURNS int LANGUAGE sql IMMUTABLE AS $$ SELECT $1[$2] $$;
+         CREATE AGGREGATE pick_nth(int ORDER BY int) (SFUNC = os_step, STYPE = int[], FINALFUNC = os_final);
+         CREATE FUNCTION hyp_final(int[], int, int) RETURNS int LANGUAGE sql IMMUTABLE AS $$ SELECT count(*)::int + 1 FROM unnest($1) u WHERE u < $2 $$;
+         CREATE AGGREGATE hyp_rank(int ORDER BY int) (SFUNC = os_step, STYPE = int[], FINALFUNC = hyp_final, FINALFUNC_EXTRA, HYPOTHETICAL);
          CREATE TABLE barang (id int PRIMARY KEY, kode mybase, nama text, qty int);
          INSERT INTO barang VALUES (1, '7', 'a', 10), (2, '9', 'b', 20), (3, '11', 'c', 30);
          RESET search_path;"#,
@@ -777,6 +793,7 @@ fn it_pg_clone_aggregates_and_base_types() {
     let rep = clone::run(&spec("skip", false), "clone", &|_p| {});
     let om: Vec<String> = rep.objects.iter().map(|o| format!("{}:{}:{}:{}", o.verdict, o.table, o.status, o.message)).collect();
     assert!(rep.ok, "{} | {om:?} | {:?}", rep.summary, rep.issues.iter().map(|i| &i.message).collect::<Vec<_>>());
+    assert!(!rep.issues.iter().any(|i| i.category == "tidak_disalin" && i.object == "agregat"), "{:?}", rep.issues);
     for k in ["BASE TYPE", "AGGREGATE"] {
         assert!(rep.objects.iter().any(|o| o.verdict == k && o.status == "ok"), "{k}: {om:?}");
     }
@@ -784,12 +801,12 @@ fn it_pg_clone_aggregates_and_base_types() {
         scalar(
             c,
             &format!(
-                "SELECT {sc}.cat_all(nama)::text || '|' || {sc}.my_sum(qty) || '|' || {sc}.cnt(*) || '|' || {sc}.my_max(qty) || '|' || (SELECT string_agg(kode::text, ',' ORDER BY id) FROM {sc}.barang) || '|' || (SELECT {sc}.msum(qty) OVER (ORDER BY id ROWS BETWEEN 1 PRECEDING AND CURRENT ROW) FROM {sc}.barang ORDER BY id DESC LIMIT 1) FROM {sc}.barang"
+                "SELECT {sc}.cat_all(nama)::text || '|' || {sc}.my_sum(qty) || '|' || {sc}.cnt(*) || '|' || {sc}.my_max(qty) || '|' || {sc}.pick_nth(2) WITHIN GROUP (ORDER BY qty) || '|' || {sc}.hyp_rank(25) WITHIN GROUP (ORDER BY qty) || '|' || (SELECT string_agg(kode::text, ',' ORDER BY id) FROM {sc}.barang) || '|' || (SELECT {sc}.msum(qty) OVER (ORDER BY id ROWS BETWEEN 1 PRECEDING AND CURRENT ROW) FROM {sc}.barang ORDER BY id DESC LIMIT 1) FROM {sc}.barang"
             ),
         )
     };
     assert_eq!(q(&src, "cl_src"), q(&tgt, "cl_tgt"));
-    assert_eq!(q(&tgt, "cl_tgt"), "[a,b,c]|60|3|30|7,9,11|50");
+    assert_eq!(q(&tgt, "cl_tgt"), "[a,b,c]|60|3|30|20|3|7,9,11|50");
     assert_eq!(scalar(&tgt, "SELECT typdefault FROM pg_type WHERE oid = 'cl_tgt.mybase'::regtype"), "42");
     assert_eq!(
         scalar(&tgt, "SELECT aggsortop::regoperator::text FROM pg_aggregate WHERE aggfnoid = 'cl_tgt.my_max(int)'::regprocedure"),
