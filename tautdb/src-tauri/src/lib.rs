@@ -29,6 +29,8 @@ mod it_pg_diff_tests;
 #[cfg(test)]
 mod it_pg_dump_tests;
 #[cfg(test)]
+mod it_pg_merge_tests;
+#[cfg(test)]
 mod it_pg_objects_tests;
 #[cfg(test)]
 mod it_pg_seq_tests;
@@ -39,6 +41,7 @@ mod it_tests;
 pub mod lifecycle;
 pub mod lock;
 pub mod merge;
+pub mod merge_pg;
 pub mod monitor;
 pub mod objcopy;
 pub mod objects;

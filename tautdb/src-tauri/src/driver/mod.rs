@@ -78,7 +78,7 @@ impl Engine {
             designer: mysql || self == Engine::Postgres,
             routines: mysql || self == Engine::Postgres,
             transfer: true,
-            clone_merge: mysql,
+            clone_merge: mysql || self == Engine::Postgres,
             dump: mysql || self == Engine::Postgres,
             audit: mysql || self == Engine::Postgres,
             diff: mysql || self == Engine::Postgres,

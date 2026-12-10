@@ -2683,6 +2683,15 @@ $('merge-dbs').addEventListener('input', (e) => {
   $('merge-plan').innerHTML = '';
 });
 
+// Opsi khusus MariaDB/MySQL disembunyikan untuk PostgreSQL (schema digabung ke satu schema).
+function mergeApplyEngine() {
+  const pg = isPgConn(connById($('merge-src').value));
+  document.querySelectorAll('#view-merge [data-mysql-only]').forEach((el) => { el.hidden = pg; });
+  document.querySelectorAll('#view-merge [data-pg-only]').forEach((el) => { el.hidden = !pg; });
+  $('merge-tgt-db').placeholder = pg ? L('schema tujuan — dibuat otomatis bila belum ada', 'target schema — created automatically if missing') : tt('clone.tgt_db_ph', null, 'dibuat otomatis bila belum ada');
+}
+$('merge-src').addEventListener('change', mergeApplyEngine);
+
 $('merge-src').addEventListener('change', safe(async () => {
   mg.dbs = [];
   mg.rows = {};
@@ -2756,6 +2765,7 @@ $('merge-run').onclick = async () => {
   if (!plan.ok) return fail(L('Ada bentrok nama atau nama terlalu panjang — lihat pratinjau, lalu ubah prefix.', 'Name conflicts or overly long names detected — check preview and adjust prefixes.'));
   const src = conns.find((c) => c.id === spec.src_conn), tgt = conns.find((c) => c.id === spec.tgt_conn);
   const drop = spec.existing === 'drop';
+  const pgm = isPgConn(src);
   const tables = plan.items.filter((i) => i.kind === 'TABLE');
   const ok = await dialog({
     title: L('Mulai gabung database?', 'Start merging databases?'),
@@ -2763,7 +2773,8 @@ $('merge-run').onclick = async () => {
       <li>${esc(L('Dari', 'From'))} <b>${esc(src.name)}</b> · ${spec.sources.map((s) => `<span class="mono">${esc(s.db)}</span> → <span class="mono">${esc(s.prefix || L('(tanpa prefix)', '(no prefix)'))}</span>`).join(', ')} <span class="badge ok">${esc(L('hanya dibaca', 'read-only'))}</span></li>
       <li>${esc(L('Ke', 'To'))} <b>${esc(tgt.name)}</b> · <span class="mono">${esc(spec.tgt_db)}</span></li>
       <li>${fmt(tables.length)} ${esc(L('tabel · tiap tabel 1 transaksi + verifikasi checksum · FK dipasang setelah semua data masuk', 'tables · 1 transaction per table + checksum verification · FKs attached last'))}</li>
-      ${spec.copy_objects ? `<li>${esc(L('View, routine, trigger & event diberi prefix dan disalin setelah data selesai (event dibuat nonaktif)', 'Views, routines, triggers & events prefixed and copied after data completes (events disabled)'))}</li>` : ''}
+      ${pgm ? `<li>${esc(L('Tiap schema disalin dulu ke schema sementara di database tujuan, lalu SEMUA objek diberi prefix dan dipindah ke schema tujuan dalam satu transaksi (gagal = tidak ada yang berubah). Isi fungsi tidak ditulis ulang.', 'Each schema is first cloned into a temporary schema in the target database, then ALL objects are prefixed and moved into the target schema in one transaction (failure = nothing changes). Function bodies are not rewritten.'))}</li>`
+        : (spec.copy_objects ? `<li>${esc(L('View, routine, trigger & event diberi prefix dan disalin setelah data selesai (event dibuat nonaktif)', 'Views, routines, triggers & events prefixed and copied after data completes (events disabled)'))}</li>` : '')}
       ${drop ? `<li class="danger-text"><b>${esc(L('Tabel bernama sama di tujuan akan di-DROP (dihapus permanen).', 'Existing target tables with matching names will be DROPPED permanently.'))}</b></li>` : `<li>${esc(L('Tabel yang sudah ada di tujuan dilewati.', 'Existing target tables will be skipped.'))}</li>`}
     </ul>`,
     ack: drop ? L(`Saya paham tabel di ${spec.tgt_db} yang bernama sama akan dihapus permanen.`, `I understand matching tables in ${spec.tgt_db} will be permanently dropped.`) : null,

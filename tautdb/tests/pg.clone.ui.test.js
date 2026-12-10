@@ -103,7 +103,32 @@ const { chromium } = require(process.env.PLAYWRIGHT_CORE || 'playwright-core');
   const back = await call('query_run', { spec: { session: 'e2e5', conn_id: cid, db: '', sql: "SELECT count(*)::text FROM information_schema.columns WHERE table_schema='clui_tgt' AND table_name='ord' AND column_name='total'", mode: 'read', max_rows: 3 } });
   if (!JSON.stringify(back).includes('"1"')) throw new Error('kolom total tidak kembali setelah sinkronisasi: ' + JSON.stringify(back).slice(0, 300));
   step('sinkronisasi dijalankan dan kolom kembali');
-  await call('query_run', { spec: { session: 'e2e3', conn_id: cid, db: '', sql: 'DROP SCHEMA clui_src CASCADE; DROP SCHEMA clui_tgt CASCADE;', mode: 'auto', max_rows: 1, confirmed: true } });
+  // Gabung Database PostgreSQL: dua schema → satu schema dengan prefix.
+  await call('query_run', { spec: { session: 'e2e6', conn_id: cid, db: '', sql: 'DROP SCHEMA IF EXISTS clui_mrg CASCADE', mode: 'auto', max_rows: 1, confirmed: true } });
+  await page.evaluate(() => document.querySelector('button.nav[data-view="merge"]').click());
+  await page.waitForSelector('#view-merge.active, #view-merge:not([hidden])', { timeout: 10000 });
+  for (const sel of ['merge-src', 'merge-tgt']) {
+    await page.evaluate(([s, id]) => { const e = document.getElementById(s); e.value = id; e.dispatchEvent(new Event('change', { bubbles: true })); }, [sel, cid]);
+  }
+  await page.waitForSelector('#merge-dbs .merge-row[data-db="clui_tgt"]', { timeout: 15000 });
+  if (await page.locator('#merge-innodb').isVisible()) throw new Error('opsi InnoDB seharusnya tersembunyi untuk Gabung PostgreSQL');
+  if (!(await page.locator('[data-i18n="merge.dbs_lbl_pg"]').isVisible())) throw new Error('label schema sumber PostgreSQL tidak tampil');
+  for (const [db, pre] of [['clui_src', 'a_'], ['clui_tgt', 'b_']]) {
+    await page.locator(`#merge-dbs .merge-row[data-db="${db}"] input[type=checkbox]`).check();
+    await page.locator(`#merge-dbs .merge-row[data-db="${db}"] .merge-prefix`).fill(pre);
+  }
+  await page.fill('#merge-tgt-db', 'clui_mrg');
+  await page.click('#merge-run');
+  await page.locator('#dialog-yes').waitFor({ state: 'visible' });
+  if (!/schema sementara/i.test(await page.locator('#dialog-box').textContent())) throw new Error('teks konfirmasi Gabung bukan versi PostgreSQL');
+  await page.click('#dialog-yes');
+  await page.waitForSelector('#merge-result .verdict', { timeout: 60000 });
+  const mv = await page.locator('#merge-result .verdict').textContent();
+  if (/masalah/i.test(mv)) throw new Error('gabung tidak bersih: ' + (await page.locator('#merge-result').textContent()).replace(/\s+/g, ' ').slice(0, 600));
+  const m = await call('query_run', { spec: { session: 'e2e7', conn_id: cid, db: '', sql: `SELECT (SELECT count(*) FROM clui_mrg.a_pel)::text || ',' || (SELECT count(*) FROM clui_mrg.b_ord)::text || ',' || (SELECT count(*) FROM clui_mrg.a_v_pel)::text`, mode: 'read', max_rows: 5 } });
+  if (!JSON.stringify(m).includes('200,400,200')) throw new Error('jumlah baris hasil gabung salah: ' + JSON.stringify(m).slice(0, 300));
+  step('Gabung PostgreSQL: clui_src (a_) + clui_tgt (b_) → clui_mrg, 200/400/200');
+  await call('query_run', { spec: { session: 'e2e3', conn_id: cid, db: '', sql: 'DROP SCHEMA clui_src CASCADE; DROP SCHEMA clui_tgt CASCADE; DROP SCHEMA clui_mrg CASCADE;', mode: 'auto', max_rows: 1, confirmed: true } });
   if (errs.length) throw new Error('error di konsol: ' + errs.join(' | '));
   console.log('✔ semua langkah lulus');
   await browser.close();
