@@ -5452,7 +5452,7 @@ async function dsConnChanged() {
   $('ds-tables').innerHTML = ''; $('ds-tables-head').hidden = true;
   const c = connById(ds.conn);
   const mysql = !c || hasDesigner(c);
-  const routines = !c || isMysqlFamily(c);
+  const routines = !c || isMysqlFamily(c) || isPgConn(c);
   const eng = connEngine(c);
   ds.tab = mysql ? 'cols' : 'data';
   if ($('ds-ns-title')) $('ds-ns-title').textContent = eng === 'postgres' ? tt('exp.schema', null, 'Schema') : tt('exp.db', null, 'Database');
@@ -7235,6 +7235,12 @@ const OBJ_TEMPLATE = {
   FUNCTION: () => 'CREATE FUNCTION `fn_baru`(p_nilai INT)\nRETURNS INT\nDETERMINISTIC\nBEGIN\n  -- tulis logika di sini\n  RETURN p_nilai * 2;\nEND',
   PROCEDURE: () => 'CREATE PROCEDURE `sp_baru`(IN p_id INT)\nBEGIN\n  -- tulis logika di sini\n  SELECT p_id;\nEND',
 };
+/* PostgreSQL: badan fungsi di antara $$ … $$ (plpgsql). Nama tanpa schema → dibuat di schema terpilih. */
+const OBJ_TEMPLATE_PG = {
+  VIEW: (t) => `CREATE VIEW v_baru AS\nSELECT\n  *\nFROM ${t ? '"' + t.replace(/"/g, '""') + '"' : 'nama_tabel'}`,
+  FUNCTION: () => 'CREATE FUNCTION fn_baru(p_nilai integer)\nRETURNS integer\nLANGUAGE plpgsql\nAS $$\nBEGIN\n  -- tulis logika di sini\n  RETURN p_nilai * 2;\nEND;\n$$',
+  PROCEDURE: () => "CREATE PROCEDURE sp_baru(p_id integer)\nLANGUAGE plpgsql\nAS $$\nBEGIN\n  -- tulis logika di sini\n  RAISE NOTICE 'id = %', p_id;\nEND;\n$$",
+};
 
 async function getObjs(connId, dbName, force = false) {
   if (!connId || !dbName) return [];
@@ -7274,7 +7280,7 @@ function dsRenderObjects() {
   const list = (cache.objs[ds.conn + '|' + ds.db] || []).filter((o) => o.kind === ds.kind && (!qv || o.name.toLowerCase().includes(qv)));
   const icon = { VIEW: '◫', FUNCTION: 'ƒ', PROCEDURE: '⚙' }[ds.kind];
   const cur = ds.obj && ds.obj.kind === ds.kind ? ds.obj.original : null;
-  const mysql = isMysqlFamily(connById(ds.conn));
+  const mysql = hasDesigner(connById(ds.conn));
   $('ds-tables').innerHTML = list.length ? list.map((o) => `
     <div class="item ${o.name === cur ? 'active' : ''}" data-obj="${esc(o.name)}" data-kind="${o.kind}" title="${esc([o.detail, o.definer && 'DEFINER ' + o.definer, o.comment].filter(Boolean).join(' · '))}">
       <span>${icon}</span><div class="grow"><div class="t">${esc(o.name)}</div></div>
@@ -7288,7 +7294,7 @@ async function dsOpenObject(kind, name) {
   $('ds-editor').innerHTML = `<div class="card muted">${esc(L('Memuat definisi…', 'Loading definition…'))}</div>`;
   const sql = await api('object_ddl', { connId: ds.conn, dbName: ds.db, kind, name });
   const info = (cache.objs[ds.conn + '|' + ds.db] || []).find((o) => o.kind === kind && o.name === name);
-  const ro = !isMysqlFamily(connById(ds.conn));
+  const ro = !hasDesigner(connById(ds.conn));
   ds.design = null; ds.roTable = null; ds.base = null; ds.table = null; ds.dataOffset = 0;
   ds.obj = { kind, original: name, sql, base: sql, strip: false, info, tab: ro ? 'data' : 'def', ro };
   dsRenderTables();
@@ -7298,7 +7304,7 @@ async function dsOpenObject(kind, name) {
 async function dsNewObject(kind) {
   if (!(await dsConfirmDiscard())) return;
   const firstTable = (cache.tables[ds.conn + '|' + ds.db] || []).find((t) => t.table_type === 'BASE TABLE')?.name;
-  const sql = OBJ_TEMPLATE[kind](firstTable);
+  const sql = (dsPg() ? OBJ_TEMPLATE_PG : OBJ_TEMPLATE)[kind](firstTable);
   ds.design = null; ds.roTable = null; ds.base = null; ds.table = null;
   ds.obj = { kind, original: '', sql, base: null, strip: false, info: null, tab: 'def', ro: false };
   dsRenderTables();
@@ -7309,6 +7315,7 @@ function dsRenderObj() {
   const o = ds.obj, isNew = !o.original;
   const i = o.info;
   const ro = !!o.ro;
+  const pgo = dsPg();
   $('ds-editor').innerHTML = `
     <div class="card">
       <div class="ds-toolbar">
@@ -7318,28 +7325,29 @@ function dsRenderObj() {
         ${ro ? `<span class="badge">${esc(tt('conn.ro_badge', null, 'HANYA BACA'))}</span>` : ''}
         <span class="dirty-dot" id="ds-dirty"></span>
         <span class="spacer"></span>
-        ${ro ? '' : `<label class="check small" title="${esc(L('Hapus klausa DEFINER=… sehingga objek dimiliki user koneksi Anda. Centang bila muncul error hak akses (SUPER/SET USER).', 'Strip DEFINER=… clause so the current user owns the object. Check this if you get privilege errors (SUPER/SET USER).'))}"><input type="checkbox" id="obj-strip" ${o.strip ? 'checked' : ''}> ${esc(L('Hapus DEFINER', 'Strip DEFINER'))}</label>`}
+        ${ro || pgo ? '' : `<label class="check small" title="${esc(L('Hapus klausa DEFINER=… sehingga objek dimiliki user koneksi Anda. Centang bila muncul error hak akses (SUPER/SET USER).', 'Strip DEFINER=… clause so the current user owns the object. Check this if you get privilege errors (SUPER/SET USER).'))}"><input type="checkbox" id="obj-strip" ${o.strip ? 'checked' : ''}> ${esc(L('Hapus DEFINER', 'Strip DEFINER'))}</label>`}
         ${isNew ? '' : `<button class="btn ghost" id="obj-query" title="${esc(L('Buka pemanggilan objek ini di SQL Query', 'Open call statement in SQL Query'))}">⌨ Query</button>${ro ? '' : `<button class="btn danger ghost" id="obj-drop">${esc(tt('common.delete', null, 'Hapus'))}</button>`}`}
         ${ro ? '' : `<button class="btn primary" id="obj-save">${esc(isNew ? L('Buat', 'Create') : tt('common.save', null, 'Simpan'))} <kbd>⌘S</kbd></button>`}
       </div>
-      ${i ? `<div class="obj-meta">${i.detail ? `<span>${esc(i.detail)}</span>` : ''}${i.definer ? `<span>DEFINER ${esc(i.definer)}</span>` : ''}${i.modified ? `<span>${esc(L('Diubah', 'Modified'))} ${esc(i.modified)}</span>` : ''}${i.comment ? `<span>${esc(i.comment)}</span>` : ''}</div>` : ''}
+      ${i ? `<div class="obj-meta">${i.detail ? `<span>${esc(i.detail)}</span>` : ''}${i.definer ? `<span>${pgo ? 'Owner' : 'DEFINER'} ${esc(i.definer)}</span>` : ''}${i.modified ? `<span>${esc(L('Diubah', 'Modified'))} ${esc(i.modified)}</span>` : ''}${i.comment ? `<span>${esc(i.comment)}</span>` : ''}</div>` : ''}
       ${!isNew ? `<div class="tabs"><button class="tab ${o.tab === 'def' ? 'active' : ''}" data-otab="def">${esc(L('Definisi', 'Definition'))}</button>${o.kind === 'VIEW'
         ? `<button class="tab ${o.tab === 'data' ? 'active' : ''}" data-otab="data">Data</button>`
         : `<button class="tab ${o.tab === 'run' ? 'active' : ''}" data-otab="run" id="obj-tab-run">${esc(L('▶ Jalankan', '▶ Run'))}</button>`}</div>` : ''}
       <div id="obj-body"></div>
       <div id="obj-msg"></div>
-      ${o.tab === 'def' && !ro ? `<p class="hint" style="margin-top:8px">${L(`Tulis definisi lengkap <code>CREATE ${o.kind} …</code> — tanpa DELIMITER. Disimpan dengan <code>CREATE OR REPLACE</code>: bila definisi salah, objek lama tetap utuh.`, `Write the full <code>CREATE ${o.kind} …</code> statement — without DELIMITER. Saved via <code>CREATE OR REPLACE</code> so existing objects stay safe on syntax errors.`)}</p>` : ''}
+      ${o.tab === 'def' && !ro && pgo ? `<p class="hint" style="margin-top:8px">${L(`Tulis tepat satu <code>CREATE ${o.kind === 'VIEW' ? 'VIEW / MATERIALIZED VIEW' : o.kind} …</code>. Disimpan dalam <b>satu transaksi</b> dengan <code>CREATE OR REPLACE</code>; bila kolom view atau tipe kembalian berubah, objek dibuat ulang (DROP + CREATE) dengan komentar, hak akses, dan owner dibawa. Bila gagal atau menimpa objek lain, tidak ada yang berubah.`, `Write exactly one <code>CREATE ${o.kind === 'VIEW' ? 'VIEW / MATERIALIZED VIEW' : o.kind} …</code>. Saved in <b>one transaction</b> using <code>CREATE OR REPLACE</code>; if view columns or the return type change, the object is recreated (DROP + CREATE) keeping its comment, privileges and owner. If it fails or would overwrite another object, nothing changes.`)}</p>` : ''}
+      ${o.tab === 'def' && !ro && !pgo ? `<p class="hint" style="margin-top:8px">${L(`Tulis definisi lengkap <code>CREATE ${o.kind} …</code> — tanpa DELIMITER. Disimpan dengan <code>CREATE OR REPLACE</code>: bila definisi salah, objek lama tetap utuh.`, `Write the full <code>CREATE ${o.kind} …</code> statement — without DELIMITER. Saved via <code>CREATE OR REPLACE</code> so existing objects stay safe on syntax errors.`)}</p>` : ''}
     </div>`;
   $$('[data-otab]', $('ds-editor')).forEach((b) => b.onclick = () => { o.tab = b.dataset.otab; dsRenderObj(); });
-  if (!ro) {
+  if (!ro && !pgo) {
     $('obj-strip').onchange = (e) => { o.strip = e.target.checked; };
-    $('obj-save').onclick = () => dsObjSave();
   }
+  if (!ro) $('obj-save').onclick = () => dsObjSave();
   if (!isNew) {
     if (!ro) $('obj-drop').onclick = () => dsObjDrop().catch(fail);
     $('obj-query').onclick = () => {
-      const qn = qidFor(o.original, ds.conn);
-      const call = { VIEW: `SELECT *\nFROM ${qn}\nLIMIT 100;`, FUNCTION: `SELECT ${qn}(/* ${L('argumen', 'args')} */);`, PROCEDURE: `CALL ${qn}(/* ${L('argumen', 'args')} */);` }[o.kind];
+      const qn = qidFor(pgo && o.kind !== 'VIEW' ? objBareName(o.original) : o.original, ds.conn);
+      const call = { VIEW: `SELECT *\nFROM ${qn}\nLIMIT 100;`, FUNCTION: `SELECT ${pgo ? '* FROM ' : ''}${qn}(/* ${L('argumen', 'args')} */);`, PROCEDURE: `CALL ${qn}(/* ${L('argumen', 'args')} */);` }[o.kind];
       qOpenWith(ds.conn, ds.db, call).catch(fail);
     };
   }
@@ -7370,7 +7378,7 @@ async function dsObjSave() {
     ds.obj = null;
     await dsOpenObject(o.kind, r.name);
   } catch (e) {
-    $('obj-msg').innerHTML = `<div class="callout err" style="white-space:pre-wrap"><b>${esc(L('Tidak disimpan.', 'Not saved.'))}</b> ${esc(e)}${/DEFINER|SUPER|SET USER|denied/i.test(String(e)) ? L('\n\nTips: centang "Hapus DEFINER" lalu simpan lagi.', '\n\nTip: check "Strip DEFINER" and save again.') : ''}</div>`;
+    $('obj-msg').innerHTML = `<div class="callout err" style="white-space:pre-wrap"><b>${esc(L('Tidak disimpan.', 'Not saved.'))}</b> ${esc(e)}${!dsPg() && /DEFINER|SUPER|SET USER|denied/i.test(String(e)) ? L('\n\nTips: centang "Hapus DEFINER" lalu simpan lagi.', '\n\nTip: check "Strip DEFINER" and save again.') : ''}</div>`;
   } finally { if (btn.isConnected) { btn.disabled = false; btn.classList.remove('busy'); } }
 }
 
@@ -7508,15 +7516,19 @@ function rtPaintOut(o) {
   });
 }
 
+/* Nama function/procedure PostgreSQL tanpa daftar argumen: "hitung(a integer)" → "hitung". */
+const objBareName = (n) => String(n).replace(/\(.*$/s, '');
+
 async function dsObjDrop() {
   const o = ds.obj;
+  const word = dsPg() ? objBareName(o.original) : o.original;
   const ok = await dialog({
     title: L(`Hapus ${getKindLabel(o.kind).toLowerCase()} ${o.original}?`, `Drop ${getKindLabel(o.kind).toLowerCase()} ${o.original}?`),
     body: `<div class="callout err">${L(`⚠ ${esc(getKindLabel(o.kind))} <b>${esc(ds.db)}.${esc(o.original)}</b> akan dihapus permanen. Aplikasi/view/routine lain yang memakainya akan error.`, `⚠ ${esc(getKindLabel(o.kind))} <b>${esc(ds.db)}.${esc(o.original)}</b> will be permanently dropped. Apps/views/routines referencing it will fail.`)}</div>`,
-    typeWord: o.original, yes: tt('common.delete', null, 'Hapus'), danger: true,
+    typeWord: word, yes: tt('common.delete', null, 'Hapus'), danger: true,
   });
   if (!ok) return;
-  await api('object_drop', { connId: ds.conn, dbName: ds.db, kind: o.kind, name: o.original, confirm: o.original });
+  await api('object_drop', { connId: ds.conn, dbName: ds.db, kind: o.kind, name: o.original, confirm: word });
   toast(L(`${getKindLabel(o.kind)} ${o.original} dihapus.`, `Dropped ${getKindLabel(o.kind).toLowerCase()} ${o.original}.`), 'ok');
   ds.obj = null;
   await getObjs(ds.conn, ds.db, true);

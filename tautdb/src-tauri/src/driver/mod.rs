@@ -76,7 +76,7 @@ impl Engine {
             browse: true,
             views: true,
             designer: mysql || self == Engine::Postgres,
-            routines: mysql,
+            routines: mysql || self == Engine::Postgres,
             transfer: true,
             clone_merge: mysql,
             dump: mysql || self == Engine::Postgres,
@@ -282,7 +282,7 @@ pub fn show_create(c: &ConnConfig, db_name: &str, table: &str) -> Result<String,
 pub fn objects_list(c: &ConnConfig, db_name: &str) -> Result<Vec<ObjectInfo>, String> {
     match c.engine_kind() {
         Engine::MariaDb | Engine::MySql => unreachable!("MariaDB/MySQL memakai jalur objects.rs langsung"),
-        Engine::Postgres => pg::objects_list(&mut pg::connect(c)?, db_name),
+        Engine::Postgres => crate::objects_pg::list(&mut pg::connect(c)?, db_name),
         Engine::Sqlite => sqlite::objects_list(&sqlite::connect(c)?, db_name),
     }
 }
@@ -290,7 +290,7 @@ pub fn objects_list(c: &ConnConfig, db_name: &str) -> Result<Vec<ObjectInfo>, St
 pub fn object_ddl(c: &ConnConfig, db_name: &str, kind: &str, name: &str) -> Result<String, String> {
     match c.engine_kind() {
         Engine::MariaDb | Engine::MySql => unreachable!("MariaDB/MySQL memakai jalur objects.rs langsung"),
-        Engine::Postgres => pg::object_ddl(&mut pg::connect(c)?, db_name, kind, name),
+        Engine::Postgres => crate::objects_pg::ddl(&mut pg::connect(c)?, db_name, kind, name),
         Engine::Sqlite => sqlite::object_ddl(&sqlite::connect(c)?, db_name, kind, name),
     }
 }

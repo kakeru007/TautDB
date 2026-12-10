@@ -283,6 +283,9 @@ pub fn prepare_sql(spec: &SaveSpec, mariadb: bool) -> Result<(String, Header), S
 
 pub fn save(spec: &SaveSpec) -> Result<SaveResult, String> {
     let c = store::get(&spec.conn_id)?;
+    if c.engine_kind() == crate::driver::Engine::Postgres {
+        return crate::objects_pg::save(&c, spec, check_kind(&spec.kind)?);
+    }
     crate::driver::require_mysql_family(&c, "Editor View/Routine")?;
     let mut conn = db::pooled(&c)?;
     let info = db::server_info(&mut conn)?;
@@ -348,10 +351,13 @@ pub fn save(spec: &SaveSpec) -> Result<SaveResult, String> {
 
 pub fn drop(conn_id: &str, db_name: &str, kind: &str, name: &str, confirm: &str) -> Result<String, String> {
     let kind = check_kind(kind)?;
+    let c = store::get(conn_id)?;
+    if c.engine_kind() == crate::driver::Engine::Postgres {
+        return crate::objects_pg::drop(&c, db_name, kind, name, confirm);
+    }
     if name != confirm {
         return Err(format!("Konfirmasi tidak cocok: ketik '{name}' persis untuk melanjutkan."));
     }
-    let c = store::get(conn_id)?;
     crate::driver::require_mysql_family(&c, "Hapus View/Routine")?;
     let mut conn = db::pooled(&c)?;
     let sql = format!("DROP {kind} {}", db::fq(db_name, name));
@@ -376,6 +382,9 @@ pub struct Param {
 pub fn params(conn_id: &str, db_name: &str, kind: &str, name: &str) -> Result<Vec<Param>, String> {
     let kind = check_routine(kind)?;
     let c = store::get(conn_id)?;
+    if c.engine_kind() == crate::driver::Engine::Postgres {
+        return crate::objects_pg::params(&c, db_name, kind, name);
+    }
     crate::driver::require_mysql_family(&c, "Parameter Routine")?;
     let mut conn = db::pooled(&c)?;
     read_params(&mut conn, db_name, kind, name)
@@ -618,6 +627,9 @@ pub fn run(spec: &RoutineRunSpec) -> Result<RoutineRunResult, String> {
         return Err(format!("Mode '{mode}' tidak dikenal."));
     }
     let cfg = store::get(&spec.conn_id)?;
+    if cfg.engine_kind() == crate::driver::Engine::Postgres {
+        return crate::objects_pg::run(&cfg, spec, kind);
+    }
     crate::driver::require_mysql_family(&cfg, "Eksekusi Routine")?;
     let params = {
         let mut pc = db::pooled(&cfg)?;

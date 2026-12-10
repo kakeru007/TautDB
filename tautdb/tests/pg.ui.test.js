@@ -81,6 +81,20 @@ const S = process.env.SHOTS_DIR || require('os').tmpdir();
   if (kinds.includes('FULLTEXT')) throw new Error('FULLTEXT tidak boleh ada');
   await page.screenshot({ path: S + '/pg_designer_idx.png' });
   step('tab Index/FK/Opsi/DDL/Data OK');
+  // Editor Fungsi PostgreSQL: buat dari template, lalu jalankan (mode baca saja).
+  await page.locator('#ds-kind [data-kind="FUNCTION"]').click();
+  await page.click('#ds-new-table');
+  await page.waitForSelector('#obj-save');
+  if (await page.locator('#obj-strip').count()) throw new Error('opsi Hapus DEFINER tidak boleh tampil untuk PostgreSQL');
+  await page.click('#obj-save');
+  await page.locator('#ds-tables .item[data-obj="fn_baru(p_nilai integer)"]').waitFor({ timeout: 15000 });
+  step('fungsi dibuat dari template PostgreSQL');
+  await page.click('[data-otab="run"]');
+  await page.fill('[data-rt-arg="0"]', '21');
+  await page.click('#rt-run');
+  await page.waitForFunction(() => /42/.test(document.getElementById('rt-out')?.textContent || ''), null, { timeout: 15000 });
+  step('fungsi dijalankan: fn_baru(21) = 42');
+  await page.locator('#ds-kind [data-kind="TABLE"]').click();
   // Menu klik-kanan schema: Bandingkan Skema & Export (.sql) juga untuk PostgreSQL.
   if (!(await page.locator('#ds-db-pane').isVisible())) await page.click('#ds-db-current');
   await page.locator('#ds-dbs [data-db="ui_it"]').click({ button: 'right' });

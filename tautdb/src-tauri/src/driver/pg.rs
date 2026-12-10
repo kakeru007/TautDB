@@ -5,7 +5,6 @@ use crate::designer::{build_data_clauses_for, DataPage, TableDataReq};
 use crate::driver::Engine;
 use crate::grid::{ColMeta, EditCol, EditInfo, GridResult, GridSpec};
 use crate::lifecycle;
-use crate::objects::ObjectInfo;
 use crate::query::{self, ResultSet, RunResult, RunSpec, StmtResult};
 use crate::serverinfo::{DbStat, ServerDetail};
 use crate::store::ConnConfig;
@@ -415,36 +414,6 @@ pub fn show_create(client: &mut Client, schema: &str, table: &str) -> Result<Str
     Ok(ddl)
 }
 
-pub fn objects_list(client: &mut Client, schema: &str) -> Result<Vec<ObjectInfo>, String> {
-    let rows = client
-        .query(
-            "SELECT c.relname::text, CASE WHEN c.relkind = 'm' THEN 'Materialized View' ELSE 'View' END, \
-             pg_get_userbyid(c.relowner)::text, COALESCE(obj_description(c.oid, 'pg_class'), '') \
-             FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace \
-             WHERE n.nspname = $1 AND c.relkind IN ('v', 'm') ORDER BY c.relname",
-            &[&schema],
-        )
-        .map_err(pg_err)?;
-    Ok(rows
-        .into_iter()
-        .map(|r| ObjectInfo {
-            name: r.get(0),
-            kind: "VIEW".into(),
-            detail: r.get(1),
-            definer: r.get(2),
-            modified: String::new(),
-            comment: r.get(3),
-        })
-        .collect())
-}
-
-pub fn object_ddl(client: &mut Client, schema: &str, kind: &str, name: &str) -> Result<String, String> {
-    if !kind.eq_ignore_ascii_case("VIEW") {
-        return Err("Hanya VIEW yang didukung untuk pembacaan definisi PostgreSQL saat ini.".into());
-    }
-    show_create(client, schema, name)
-}
-
 pub(crate) fn count_rows(client: &mut Client, schema: &str, table: &str) -> Result<u64, String> {
     let sql = format!("SELECT COUNT(*)::bigint FROM {}", Engine::Postgres.fq(schema, table));
     let n: i64 = client.query_one(&sql, &[]).map_err(pg_err)?.get(0);
@@ -651,7 +620,7 @@ pub fn server_detail(c: &ConnConfig) -> Result<ServerDetail, String> {
     })
 }
 
-fn format_pg_cell(raw: Option<&str>, max_chars: usize) -> (Option<String>, bool) {
+pub(crate) fn format_pg_cell(raw: Option<&str>, max_chars: usize) -> (Option<String>, bool) {
     let Some(s) = raw else { return (None, true) };
     let count = s.chars().count();
     if count > max_chars {
@@ -1584,7 +1553,7 @@ mod tests {
         let objs = crate::objects::list(&cfg.id, "public").unwrap();
         assert!(objs.iter().any(|o| o.name == "v_items" && o.kind == "VIEW"));
         let v_ddl = crate::objects::ddl(&cfg.id, "public", "VIEW", "v_items").unwrap();
-        assert!(v_ddl.contains("CREATE VIEW"));
+        assert!(v_ddl.contains("CREATE OR REPLACE VIEW \"public\".\"v_items\""), "{v_ddl}");
 
         let detail = server_detail(&cfg).unwrap();
         assert!(detail.lifecycle.is_some());
