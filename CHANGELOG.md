@@ -10,6 +10,10 @@ Semua perubahan penting **TautDB** dicatat di sini. Format mengikuti [Keep a Cha
 - Test lama `driver::pg::it_pg_full_flow` diperbarui: Designer, Audit, Monitor, dan Find kini diuji berfungsi untuk PostgreSQL (sebelumnya menegaskan "belum didukung" dan tidak pernah berjalan di CI).
 
 ### Ditambahkan
+- **Ikon & adaptasi UI Windows vs macOS**:
+  - Ikon Windows baru [icon.ico](tautdb/src-tauri/icons/icon.ico) berlatar transparan (6 ukuran `16`–`256 px`, tanpa kotak putih macOS) beserta logo resmi `.github/tautdb-logo.svg`.
+  - Label pintasan keyboard dan teks sistem di antarmuka & Panduan (`i18n.js` / `app.js`) kini otomatis beradaptasi: menampilkan `⌘` / Keychain / Touch ID di macOS dan `Ctrl` / `Alt` / `Shift` / Windows Credential Manager di Windows.
+- **Dokumentasi & halaman awal GitHub**: memperbarui `.github/README.md` dan `tautdb/README.md` dengan logo TautDB, matriks fitur lengkap PostgreSQL/MariaDB/MySQL/SQLite, benchmark 6 arah hingga 116.803 baris/detik, panduan instalasi + auto-updater, dan kredit pengembangan AI (*Google Antigravity & Claude*).
 - **DB Designer PostgreSQL (`CONCURRENTLY`)**: opsi **Tanpa kunci tulis (CONCURRENTLY)** pada tab *Index* tabel yang sudah ada untuk menjalankan `CREATE / DROP INDEX CONCURRENTLY` di luar transaksi (pernyataan lain di sekitar langkah tetap dijalankan dalam blok transaksi dengan peringatan eksplisit bila ada kegagalan atau index `INVALID`). Tes `designer_pg::tests::alter_concurrently_indexes_and_constraints` & `it_pg_designer_special_indexes`.
 - **Pesan `RAISE NOTICE` PostgreSQL** pada tab **▶ Jalankan** fungsi/prosedur di DB Designer (`connect_with_notices` + `RoutineRunResult.notices`). Tes `it_pg_objects_editor`.
 - **Clone, Export/Import `.sql`, dan Audit PostgreSQL**: kini mendukung agregat *ordered-set* dan *hypothetical-set* (`WITHIN GROUP`, `HYPOTHETICAL`) serta komentar tabel/kolom/index partisi (ditautkan ke tabel induknya). Tes `it_pg_clone_aggregates_and_base_types`, `it_pg_clone_partitioned_tables`, `it_pg_dump_aggregates_and_base_types`, `it_pg_dump_partitions_types_sequences`.

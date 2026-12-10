@@ -5,6 +5,75 @@
    Instant language switcher with localStorage persistence ('ads.lang').
    ===================================================================== */
 (function () {
+  const IS_MAC = typeof navigator !== 'undefined' && /Mac|iPhone|iPad|iPod/i.test(navigator.platform || navigator.userAgent || '');
+
+  function adaptPlatformText(str, forceNonMac = false) {
+    if ((IS_MAC && !forceNonMac) || typeof str !== 'string' || !str) return str;
+    return str
+      .replace(/⌘↵\s*\/\s*Ctrl↵/g, 'Ctrl+Enter')
+      .replace(/⌃⌘L/g, 'Ctrl+Alt+L')
+      .replace(/⇧⌘↵/g, 'Ctrl+Shift+Enter')
+      .replace(/⇧↵/g, 'Shift+Enter')
+      .replace(/⇧⌘\[/g, 'Ctrl+Shift+[')
+      .replace(/⇧⌘\]/g, 'Ctrl+Shift+]')
+      .replace(/⇧⌘([A-Za-z0-9])/g, 'Ctrl+Shift+$1')
+      .replace(/⌘⇧([A-Za-z0-9])/g, 'Ctrl+Shift+$1')
+      .replace(/⌘↵/g, 'Ctrl+Enter')
+      .replace(/⌃Space/g, 'Ctrl+Space')
+      .replace(/⌥Esc/g, 'Alt+Esc')
+      .replace(/⌘([A-Za-z0-9,/])/g, 'Ctrl+$1')
+      .replace(/⌘/g, 'Ctrl')
+      .replace(/⌥([A-Za-z0-9]+)/g, 'Alt+$1')
+      .replace(/⌃([A-Za-z0-9]+)/g, 'Ctrl+$1')
+      .replace(/⇧([A-Za-z0-9]+)/g, 'Shift+$1')
+      .replace(/<kbd>Ctrl<\/kbd>\s*\/\s*<kbd>Ctrl<\/kbd>/g, '<kbd>Ctrl</kbd>')
+      .replace(/macOS Keychain|Keychain macOS/g, 'Windows Credential Manager')
+      .replace(/password Keychain/g, 'password Credential Manager')
+      .replace(/Keychain passwords/g, 'Credential Manager passwords')
+      .replace(/Keychain password/g, 'Credential Manager password')
+      .replace(/di Keychain/g, 'di Credential Manager')
+      .replace(/in Keychain/g, 'in Credential Manager')
+      .replace(/OpenSSH macOS|macOS OpenSSH/g, 'OpenSSH')
+      .replace(/ssh-agent macOS|macOS ssh-agent/g, 'ssh-agent')
+      .replace(/dialog simpan macOS/g, 'dialog simpan Windows')
+      .replace(/System Settings → Appearance/g, 'Windows Settings → Personalization')
+      .replace(/macOS Appearance/g, 'system theme')
+      .replace(/Ikuti sistem macOS/g, 'Ikuti sistem')
+      .replace(/Follow macOS system/g, 'Follow system')
+      .replace(/pengaturan macOS/g, 'pengaturan sistem')
+      .replace(/macOS settings/g, 'system settings')
+      .replace(/bila macOS berganti/g, 'bila sistem berganti')
+      .replace(/Menunggu verifikasi macOS…/g, 'Menunggu verifikasi…')
+      .replace(/Waiting for macOS verification…/g, 'Waiting for verification…')
+      .replace(/di Mac ini|dari Mac ini/g, (m) => m.replace('Mac', 'komputer'))
+      .replace(/on this Mac|from this Mac/g, (m) => m.replace('Mac', 'computer'))
+      .replace(/di Mac lain/g, 'di komputer lain')
+      .replace(/on another Mac/g, 'on another computer')
+      .replace(/IP Mac ini/g, 'IP komputer ini')
+      .replace(/5\. Kunci aplikasi \(Touch ID\)/g, '5. Kunci aplikasi')
+      .replace(/5\. App Lock \(Touch ID &amp; Password\)|5\. App Lock \(Touch ID & Password\)/g, '5. App Lock (Password)')
+      .replace(/Alternatif bila Touch ID tidak bisa dipakai \(mis\. memakai keyboard eksternal tanpa Touch ID\)\. /g, 'Digunakan untuk mengunci & membuka aplikasi. ')
+      .replace(/Fallback when Touch ID is unavailable \(e\.g\. external keyboard without Touch ID\)\. /g, 'Used to lock and unlock the app. ')
+      .replace(/Touch ID \/ password Mac/g, 'password aplikasi')
+      .replace(/Touch ID \/ Mac password/g, 'application password')
+      .replace(/password login Mac|password Mac/g, 'password sistem')
+      .replace(/Mac login password|Mac password|macOS login password/g, 'system password')
+      .replace(/~\/Library\/Application Support\/TautDB/g, '%APPDATA%\\TautDB');
+  }
+
+  function adaptPlatformDom(root = typeof document !== 'undefined' ? document : null) {
+    if (IS_MAC || !root || !root.querySelectorAll) return;
+    root.querySelectorAll('kbd').forEach((el) => {
+      if (!el.children.length) el.textContent = adaptPlatformText(el.textContent);
+    });
+    root.querySelectorAll('[title]').forEach((el) => {
+      el.setAttribute('title', adaptPlatformText(el.getAttribute('title')));
+    });
+    root.querySelectorAll('[placeholder]').forEach((el) => {
+      el.setAttribute('placeholder', adaptPlatformText(el.getAttribute('placeholder')));
+    });
+  }
+
   const DICT = {
     id: {
       'lang.label': 'Bahasa',
@@ -1413,7 +1482,7 @@
         str = str.replaceAll(`{${k}}`, String(v ?? ''));
       }
     }
-    return str;
+    return adaptPlatformText(str);
   }
 
   function applyLang(lang, save = true) {
@@ -1440,13 +1509,17 @@
     document.querySelectorAll('[data-i18n-aria]').forEach((el) => {
       el.setAttribute('aria-label', t(el.dataset.i18nAria));
     });
+    adaptPlatformDom(document);
     if (typeof window.onLangChange === 'function') window.onLangChange(l);
   }
 
   window.TautI18n = DICT;
+  window.IS_MAC = IS_MAC;
+  window.adaptPlatformText = adaptPlatformText;
+  window.adaptPlatformDom = adaptPlatformDom;
   window.currentLang = currentLang;
   window.isEn = () => currentLang() === 'en';
-  window.L = (id, en) => (currentLang() === 'en' ? en : id);
+  window.L = (id, en) => adaptPlatformText(currentLang() === 'en' ? en : id);
   window.t = t;
   window.applyLang = applyLang;
 })();
