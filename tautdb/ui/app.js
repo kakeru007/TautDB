@@ -5930,7 +5930,7 @@ function dsRenderCols() {
       if (d.columns.length === 1) return toast(L('Tabel butuh minimal 1 kolom.', 'Table requires at least 1 column.'), 'err');
       d.columns.splice(i, 1);
       const before = d.indexes.length + d.fks.length;
-      d.indexes.forEach((x) => (x.columns = x.columns.filter((n) => n.replace(/\(\d+\)$/, '') !== c.name)));
+      d.indexes.forEach((x) => { x.columns = x.columns.filter((n) => n.replace(/\(\d+\)$/, '') !== c.name); if (x.include) x.include = x.include.filter((n) => n !== c.name); });
       d.indexes = d.indexes.filter((x) => x.columns.length);
       d.fks = d.fks.filter((fk) => !fk.columns.includes(c.name));
       if (c.original) toast(L(`Kolom ${c.name} akan dihapus saat disimpan${before !== d.indexes.length + d.fks.length ? ' (index/FK terkait ikut dilepas)' : ''}.`, `Column ${c.name} will be dropped on save${before !== d.indexes.length + d.fks.length ? ' (related index/FK removed)' : ''}.`));
@@ -5968,13 +5968,15 @@ function dsRenderIdx() {
   const d = ds.design;
   $('ds-tab').innerHTML = `
     <div class="actions tight" style="margin-bottom:10px"><button class="btn small primary" id="ds-add-idx">+ Index</button>
-      <span class="hint">${dsPg() ? L('Index mempercepat pencarian. UNIQUE menolak nilai kembar. Hanya index btree sederhana yang ditampilkan; index ekspresi/parsial/GIN/GiST tidak disentuh.', 'Indexes speed up lookups. UNIQUE rejects duplicates. Only plain btree indexes are shown; expression/partial/GIN/GiST indexes are left untouched.') : L('Index mempercepat pencarian. UNIQUE menolak nilai kembar. Prefix panjang (mis. <code>nama(20)</code>) dipertahankan dari server.', 'Indexes speed up lookups. UNIQUE rejects duplicates. Prefix lengths (e.g. <code>name(20)</code>) from server are preserved.')}</span></div>
+      <span class="hint">${dsPg() ? L('Index mempercepat pencarian. UNIQUE menolak nilai kembar. Metode: btree, hash, GIN, GiST, SP-GiST, BRIN. Kolom bisa berupa ekspresi (mis. lower(nama)) atau memakai opclass/DESC (ketik di kotak lalu Enter). INCLUDE = kolom tambahan (covering), WHERE = index parsial, WITH = parameter (mis. fillfactor=70). Constraint EXCLUDE tidak ditampilkan.', 'Indexes speed up lookups. UNIQUE rejects duplicates. Method: btree, hash, GIN, GiST, SP-GiST, BRIN. A key can be an expression (e.g. lower(name)) or use an opclass/DESC (type it in the box and press Enter). INCLUDE = extra covering columns, WHERE = partial index, WITH = parameters (e.g. fillfactor=70). EXCLUDE constraints are not shown.') : L('Index mempercepat pencarian. UNIQUE menolak nilai kembar. Prefix panjang (mis. <code>nama(20)</code>) dipertahankan dari server.', 'Indexes speed up lookups. UNIQUE rejects duplicates. Prefix lengths (e.g. <code>name(20)</code>) from server are preserved.')}</span></div>
     <div class="table-wrap"><table class="grid-edit">
-      <thead><tr><th>${esc(L('Nama', 'Name'))}</th><th>${esc(L('Jenis', 'Type'))}</th><th>${esc(L('Kolom (berurutan)', 'Columns (ordered)'))}</th><th></th></tr></thead>
+      <thead><tr><th>${esc(L('Nama', 'Name'))}</th><th>${esc(L('Jenis', 'Type'))}</th>${dsPg() ? `<th>${esc(L('Metode', 'Method'))}</th>` : ''}<th>${esc(L('Kolom (berurutan)', 'Columns (ordered)'))}</th>${dsPg() ? `<th>INCLUDE</th><th>WHERE</th><th>WITH</th>` : ''}<th></th></tr></thead>
       <tbody id="ds-idx">${d.indexes.map((x, i) => `<tr data-i="${i}" class="${x.original ? '' : 'new'}">
         <td><input class="nm" data-f="name" value="${esc(x.name)}" ${x.kind === 'PRIMARY' ? 'disabled' : ''}></td>
         <td><select data-f="kind">${(dsPg() ? ['PRIMARY', 'UNIQUE', 'INDEX'] : ['PRIMARY', 'UNIQUE', 'INDEX', 'FULLTEXT', 'SPATIAL']).map((k) => `<option ${k === x.kind ? 'selected' : ''} ${k === 'PRIMARY' && x.kind !== 'PRIMARY' && d.indexes.some((y) => y.kind === 'PRIMARY') ? 'disabled' : ''}>${k}</option>`).join('')}</select></td>
-        <td>${colChips(x.columns, i, 'idx')}</td>
+        ${dsPg() ? `<td><select data-f="method" ${x.kind === 'PRIMARY' || x.kind === 'UNIQUE' || x.constraint ? 'disabled' : ''}>${['btree', 'hash', 'gin', 'gist', 'spgist', 'brin'].concat(x.method && !['btree', 'hash', 'gin', 'gist', 'spgist', 'brin'].includes(x.method) ? [x.method] : []).map((m) => `<option ${m === (x.method || 'btree') ? 'selected' : ''}>${m}</option>`).join('')}</select></td>` : ''}
+        <td>${colChips(x.columns, i, 'idx')}${dsPg() && x.kind !== 'PRIMARY' ? `<input class="mono" data-raw="idx" data-o="${i}" placeholder="${esc(L('ekspresi / opclass + Enter', 'expression / opclass + Enter'))}" style="width:170px;margin-left:4px">` : ''}</td>
+        ${dsPg() ? `<td><input class="mono" data-f="include" value="${esc((x.include || []).join(', '))}" style="width:110px" ${x.kind === 'PRIMARY' || x.constraint ? 'disabled' : ''}></td><td><input class="mono" data-f="predicate" value="${esc(x.predicate || '')}" style="width:150px" ${x.kind === 'PRIMARY' || x.constraint ? 'disabled' : ''}></td><td><input class="mono" data-f="options" value="${esc(x.options || '')}" style="width:110px" ${x.kind === 'PRIMARY' || x.constraint ? 'disabled' : ''}></td>` : ''}
         <td><button class="btn icon ghost danger" data-del="${i}" title="${esc(L('Hapus index', 'Delete index'))}">✕</button></td>
       </tr>`).join('') || `<tr><td colspan="4" class="muted">${esc(L('Belum ada index.', 'No indexes yet.'))}</td></tr>`}</tbody>
     </table></div>`;
@@ -5990,9 +5992,17 @@ function dsRenderIdx() {
     const el = e.target, row = el.closest('tr'), i = Number(row?.dataset.i);
     if (el.dataset.add === 'idx' && el.value) d.indexes[el.dataset.o].columns.push(el.value);
     else if (el.dataset.f === 'name') d.indexes[i].name = el.value.trim();
-    else if (el.dataset.f === 'kind') { d.indexes[i].kind = el.value; if (el.value === 'PRIMARY') d.indexes[i].name = 'PRIMARY'; else if (d.indexes[i].name === 'PRIMARY') d.indexes[i].name = `idx_${d.name}`; }
+    else if (el.dataset.f === 'method') { d.indexes[i].method = el.value === 'btree' ? '' : el.value; if (el.value !== 'btree' && d.indexes[i].kind === 'UNIQUE') d.indexes[i].kind = 'INDEX'; }
+    else if (el.dataset.f === 'include') d.indexes[i].include = el.value.split(',').map((v) => v.trim()).filter(Boolean);
+    else if (el.dataset.f === 'predicate') d.indexes[i].predicate = el.value.trim();
+    else if (el.dataset.f === 'options') d.indexes[i].options = el.value.trim();
+    else if (el.dataset.f === 'kind') { d.indexes[i].kind = el.value; if (el.value === 'UNIQUE' || el.value === 'PRIMARY') d.indexes[i].method = ''; if (el.value === 'PRIMARY') d.indexes[i].name = 'PRIMARY'; else if (d.indexes[i].name === 'PRIMARY') d.indexes[i].name = `idx_${d.name}`; }
     else return;
     dsRender();
+  });
+  tb.addEventListener('keydown', (e) => {
+    const el = e.target;
+    if (el.dataset?.raw === 'idx' && e.key === 'Enter' && el.value.trim()) { e.preventDefault(); d.indexes[el.dataset.o].columns.push(el.value.trim()); dsRender(); }
   });
   tb.addEventListener('click', (e) => {
     const rm = e.target.closest('[data-rm]');

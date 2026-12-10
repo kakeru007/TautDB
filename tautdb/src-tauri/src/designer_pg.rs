@@ -2,8 +2,10 @@
 //! dan terapkan dalam SATU transaksi (DDL PostgreSQL transaksional: gagal di tengah = tidak ada yang berubah).
 //! Model data memakai struct yang sama dengan jalur MariaDB/MySQL (`designer::TableDesign`).
 //!
-//! Batasan yang disengaja: index non-btree / berekspresi / parsial tidak ditampilkan dan tidak pernah disentuh;
-//! urutan kolom tidak bisa diubah (PostgreSQL tidak mendukung); generated column hanya bisa dihapus.
+//! Index: Designer menampilkan dan mengedit semua index biasa (btree, hash, GIN, GiST, SP-GiST, BRIN, berekspresi, parsial,
+//! `INCLUDE`, `WITH (...)`). Index penopang constraint hanya yang sederhana; constraint EXCLUDE dan index `NULLS NOT DISTINCT`
+//! tidak ditampilkan dan tidak pernah disentuh. Jalur Clone/Diff memakai `load_table` (tanpa index khusus; dibawa lewat
+//! definisi persis server). Urutan kolom tidak bisa diubah (PostgreSQL tidak mendukung); generated column hanya bisa dihapus.
 
 use crate::designer::{ApplyResult, ColumnDef, FkDef, IndexDef, Plan, TableDesign, Warning};
 use crate::driver::{pg, Engine};
@@ -259,6 +261,131 @@ fn key_cols(cols: &[String]) -> Result<String, String> {
     Ok(cols.iter().map(|c| qi(c)).collect::<Vec<_>>().join(", "))
 }
 
+/// Teks mentah (ekspresi, kondisi, opsi) tidak boleh menyelipkan perintah lain atau komentar.
+fn check_raw(what: &str, s: &str) -> Result<(), String> {
+    if s.contains(';') || s.contains("--") || s.contains("/*") || s.contains("*/") || s.contains('\0') {
+        return Err(format!("{what} tidak boleh memuat ';' atau komentar SQL."));
+    }
+    let (mut depth, mut q1, mut q2) = (0i32, false, false);
+    for ch in s.chars() {
+        match ch {
+            '\'' if !q2 => q1 = !q1,
+            '"' if !q1 => q2 = !q2,
+            '(' if !q1 && !q2 => depth += 1,
+            ')' if !q1 && !q2 => {
+                depth -= 1;
+                if depth < 0 {
+                    return Err(format!("{what}: tanda kurung tidak seimbang."));
+                }
+            }
+            _ => {}
+        }
+    }
+    if depth != 0 || q1 || q2 {
+        return Err(format!("{what}: tanda kurung atau kutip tidak seimbang."));
+    }
+    Ok(())
+}
+
+fn index_method(i: &IndexDef) -> &str {
+    if i.method.trim().is_empty() {
+        "btree"
+    } else {
+        i.method.trim()
+    }
+}
+
+fn validate_index_extras(i: &IndexDef) -> Result<(), String> {
+    let m = index_method(i).to_lowercase();
+    if !m.chars().next().is_some_and(|c| c.is_ascii_lowercase())
+        || !m.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_')
+    {
+        return Err(format!("Index '{}': metode '{}' tidak valid.", i.name, i.method));
+    }
+    let plain = m == "btree" && i.include.is_empty() && i.predicate.trim().is_empty() && i.options.trim().is_empty();
+    if i.kind == "PRIMARY" && !plain {
+        return Err("PRIMARY KEY hanya bisa berupa btree biasa (tanpa INCLUDE, WHERE, atau opsi).".into());
+    }
+    if i.kind == "UNIQUE" && m != "btree" {
+        return Err(format!("Index UNIQUE '{}' hanya bisa memakai metode btree.", i.name));
+    }
+    if i.constraint && !plain {
+        return Err(format!("Index '{}' menopang constraint dan hanya bisa berupa btree biasa.", i.name));
+    }
+    check_raw(&format!("Index '{}': kondisi WHERE", i.name), &i.predicate)?;
+    check_raw(&format!("Index '{}': opsi WITH", i.name), &i.options)?;
+    Ok(())
+}
+
+/// Pisahkan token pertama (nama kolom, boleh berkutip) dari sisanya (opclass, ASC/DESC, NULLS …).
+fn split_first_token(item: &str) -> (String, &str) {
+    let t = item.trim();
+    if let Some(rest) = t.strip_prefix('"') {
+        if let Some(end) = rest.find('"') {
+            return (rest[..end].replace("\"\"", "\""), rest[end + 1..].trim_start());
+        }
+    }
+    match t.find(char::is_whitespace) {
+        Some(p) => (t[..p].to_string(), t[p..].trim_start()),
+        None => (t.to_string(), ""),
+    }
+}
+
+/// Satu item kunci index: nama kolom polos (+ opclass/ASC/DESC/NULLS) atau ekspresi mentah (`lower(nama)`, `(a + b)`).
+fn render_key_item(item: &str, has_col: &dyn Fn(&str) -> bool, idx: &str) -> Result<String, String> {
+    let t = item.trim();
+    if t.is_empty() {
+        return Err(format!("Index '{idx}': ada kunci kosong."));
+    }
+    check_raw(&format!("Index '{idx}': kunci '{t}'"), t)?;
+    if let Some(open) = t.find('(') {
+        let inner = &t[open + 1..];
+        if t.ends_with(')') && inner.len() > 1 && inner[..inner.len() - 1].chars().all(|c| c.is_ascii_digit()) && has_col(&t[..open]) {
+            return Err(format!("Kolom '{t}': panjang prefix tidak didukung di PostgreSQL."));
+        }
+    }
+    if has_col(t) {
+        return Ok(qi(t));
+    }
+    let (first, rest) = split_first_token(t);
+    if !t.starts_with('(') && has_col(&first) {
+        return Ok(if rest.is_empty() { qi(&first) } else { format!("{} {rest}", qi(&first)) });
+    }
+    if t.contains('(') {
+        return Ok(t.to_string());
+    }
+    Err(format!("Index '{idx}' memakai kolom '{first}' yang tidak ada."))
+}
+
+fn render_keys(cols: &[String], has_col: &dyn Fn(&str) -> bool, idx: &str) -> Result<String, String> {
+    if cols.is_empty() {
+        return Err(format!("Index '{idx}' belum punya kolom."));
+    }
+    Ok(cols.iter().map(|c| render_key_item(c, has_col, idx)).collect::<Result<Vec<_>, _>>()?.join(", "))
+}
+
+/// `CREATE [UNIQUE] INDEX nama ON tabel [USING metode] (kunci) [INCLUDE (…)] [WITH (…)] [WHERE …]`.
+fn index_stmt(table: &str, i: &IndexDef, d: &TableDesign) -> Result<String, String> {
+    let has_col = |n: &str| d.columns.iter().any(|c| c.name == n);
+    let keys = render_keys(&i.columns, &has_col, &i.name)?;
+    let mut s = format!("CREATE {}INDEX {} ON {table}", if i.kind == "UNIQUE" { "UNIQUE " } else { "" }, qi(&i.name));
+    let m = index_method(i).to_lowercase();
+    if m != "btree" {
+        s.push_str(&format!(" USING {m}"));
+    }
+    s.push_str(&format!(" ({keys})"));
+    if !i.include.is_empty() {
+        s.push_str(&format!(" INCLUDE ({})", i.include.iter().map(|c| qi(c)).collect::<Vec<_>>().join(", ")));
+    }
+    if !i.options.trim().is_empty() {
+        s.push_str(&format!(" WITH ({})", i.options.trim()));
+    }
+    if !i.predicate.trim().is_empty() {
+        s.push_str(&format!(" WHERE {}", i.predicate.trim()));
+    }
+    Ok(s)
+}
+
 const FK_RULES: &[&str] = &["RESTRICT", "CASCADE", "SET NULL", "NO ACTION", "SET DEFAULT"];
 
 fn render_fk(schema: &str, f: &FkDef) -> Result<String, String> {
@@ -321,10 +448,11 @@ fn validate(d: &TableDesign) -> Result<Vec<Warning>, String> {
         if !matches!(i.kind.as_str(), "PRIMARY" | "UNIQUE" | "INDEX") {
             return Err(format!("Jenis index '{}' tidak didukung di PostgreSQL (hanya PRIMARY, UNIQUE, INDEX).", i.kind));
         }
-        key_cols(&i.columns)?;
-        for c in &i.columns {
+        validate_index_extras(i)?;
+        render_keys(&i.columns, &has_col, &i.name)?;
+        for c in &i.include {
             if !has_col(c) {
-                return Err(format!("Index '{}' memakai kolom '{c}' yang tidak ada.", i.name));
+                return Err(format!("Index '{}': kolom INCLUDE '{c}' tidak ada.", i.name));
             }
         }
     }
@@ -369,11 +497,10 @@ pub(crate) fn plan_create_opts(schema: &str, d: &TableDesign, allow_generated: b
     }
     let mut after: Vec<String> = Vec::new();
     for i in &d.indexes {
-        let cols = key_cols(&i.columns)?;
-        match i.kind.as_str() {
-            "PRIMARY" => parts.push(format!("  CONSTRAINT {} PRIMARY KEY ({cols})", qi(&pk_name(&d.name, i)))),
-            "UNIQUE" => after.push(format!("CREATE UNIQUE INDEX {} ON {table} ({cols})", qi(&i.name))),
-            _ => after.push(format!("CREATE INDEX {} ON {table} ({cols})", qi(&i.name))),
+        if i.kind == "PRIMARY" {
+            parts.push(format!("  CONSTRAINT {} PRIMARY KEY ({})", qi(&pk_name(&d.name, i)), key_cols(&i.columns)?));
+        } else {
+            after.push(index_stmt(&table, i, d)?);
         }
     }
     for f in &d.fks {
@@ -407,7 +534,13 @@ pub fn plan_alter(schema: &str, old: &TableDesign, d: &TableDesign) -> Result<Pl
         d.columns.iter().find(|c| c.original.as_deref() == Some(old_col)).map(|c| c.name.clone()).unwrap_or_else(|| old_col.to_string())
     };
     let same_idx = |oi: &IndexDef, ni: &IndexDef| {
-        ni.kind == oi.kind && ni.name == oi.name && ni.columns == oi.columns.iter().map(|c| renamed(c)).collect::<Vec<_>>()
+        ni.kind == oi.kind
+            && ni.name == oi.name
+            && ni.columns == oi.columns.iter().map(|c| renamed(c)).collect::<Vec<_>>()
+            && index_method(ni).eq_ignore_ascii_case(index_method(oi))
+            && ni.include == oi.include.iter().map(|c| renamed(c)).collect::<Vec<_>>()
+            && ni.predicate.trim() == oi.predicate.trim()
+            && ni.options.trim() == oi.options.trim()
     };
     let same_fk_renamed = |of: &FkDef, nf: &FkDef| {
         let mut o = of.clone();
@@ -558,11 +691,14 @@ pub fn plan_alter(schema: &str, old: &TableDesign, d: &TableDesign) -> Result<Pl
         if unchanged {
             continue;
         }
-        let cols = key_cols(&ni.columns)?;
-        match ni.kind.as_str() {
-            "PRIMARY" => st.push(format!("ALTER TABLE {target} ADD CONSTRAINT {} PRIMARY KEY ({cols})", qi(&pk_name(&table_name, ni)))),
-            "UNIQUE" => st.push(format!("CREATE UNIQUE INDEX {} ON {target} ({cols})", qi(&ni.name))),
-            _ => st.push(format!("CREATE INDEX {} ON {target} ({cols})", qi(&ni.name))),
+        if ni.kind == "PRIMARY" {
+            st.push(format!(
+                "ALTER TABLE {target} ADD CONSTRAINT {} PRIMARY KEY ({})",
+                qi(&pk_name(&table_name, ni)),
+                key_cols(&ni.columns)?
+            ));
+        } else {
+            st.push(index_stmt(&target, ni, d)?);
         }
         if ni.kind != "INDEX" {
             warnings.push(w("info", format!("{} {} akan gagal bila sudah ada data duplikat — data tidak akan diubah.", ni.kind, ni.name)));
@@ -593,7 +729,115 @@ pub fn plan_alter(schema: &str, old: &TableDesign, d: &TableDesign) -> Result<Pl
 // Membaca struktur dari server
 // --------------------------------------------------------------------------
 
+/// Untuk Clone/Diff: index khusus (non-btree, ekspresi, parsial, INCLUDE) tidak dimuat karena dibawa lewat definisi persis server.
 pub fn load_table(client: &mut Client, schema: &str, table: &str) -> Result<TableDesign, String> {
+    load_table_opts(client, schema, table, false)
+}
+
+/// Untuk Designer: semua index biasa dimuat (lihat catatan di kepala berkas).
+pub fn load_table_full(client: &mut Client, schema: &str, table: &str) -> Result<TableDesign, String> {
+    load_table_opts(client, schema, table, true)
+}
+
+/// Hasil urai `pg_get_indexdef`.
+#[derive(Debug, PartialEq)]
+pub(crate) struct ParsedIndex {
+    pub method: String,
+    pub keys: Vec<String>,
+    pub include: Vec<String>,
+    pub options: String,
+    pub predicate: String,
+}
+
+/// Bagi teks pada koma tingkat teratas (di luar kurung dan kutip).
+fn split_top(s: &str) -> Vec<String> {
+    let (mut out, mut cur, mut depth, mut q1, mut q2) = (Vec::new(), String::new(), 0i32, false, false);
+    for ch in s.chars() {
+        match ch {
+            '\'' if !q2 => q1 = !q1,
+            '"' if !q1 => q2 = !q2,
+            '(' if !q1 && !q2 => depth += 1,
+            ')' if !q1 && !q2 => depth -= 1,
+            ',' if depth == 0 && !q1 && !q2 => {
+                out.push(cur.trim().to_string());
+                cur.clear();
+                continue;
+            }
+            _ => {}
+        }
+        cur.push(ch);
+    }
+    if !cur.trim().is_empty() {
+        out.push(cur.trim().to_string());
+    }
+    out
+}
+
+/// Ambil isi kurung seimbang yang dimulai tepat di awal `s` (setelah spasi); kembalikan (isi, sisa).
+fn take_parens(s: &str) -> Option<(&str, &str)> {
+    let s = s.trim_start();
+    if !s.starts_with('(') {
+        return None;
+    }
+    let (mut depth, mut q1, mut q2) = (0i32, false, false);
+    for (i, ch) in s.char_indices() {
+        match ch {
+            '\'' if !q2 => q1 = !q1,
+            '"' if !q1 => q2 = !q2,
+            '(' if !q1 && !q2 => depth += 1,
+            ')' if !q1 && !q2 => {
+                depth -= 1;
+                if depth == 0 {
+                    return Some((&s[1..i], &s[i + 1..]));
+                }
+            }
+            _ => {}
+        }
+    }
+    None
+}
+
+/// `CREATE [UNIQUE] INDEX n ON t USING m (keys) [INCLUDE (..)] [NULLS NOT DISTINCT] [WITH (..)] [TABLESPACE x] [WHERE ..]`.
+/// None bila bentuknya tidak dikenali atau memakai fitur yang belum didukung (NULLS NOT DISTINCT).
+pub(crate) fn parse_indexdef(def: &str) -> Option<ParsedIndex> {
+    let pos = def.find(" USING ")?;
+    let after = &def[pos + 7..];
+    let (method, rest) = after.split_once(' ')?;
+    let (keys, mut rest) = take_parens(rest)?;
+    let mut p = ParsedIndex {
+        method: method.to_string(),
+        keys: split_top(keys),
+        include: Vec::new(),
+        options: String::new(),
+        predicate: String::new(),
+    };
+    loop {
+        let r = rest.trim_start();
+        if r.is_empty() {
+            break;
+        }
+        if let Some(x) = r.strip_prefix("INCLUDE ") {
+            let (inner, tail) = take_parens(x)?;
+            p.include = split_top(inner).into_iter().map(|c| c.trim_matches('"').to_string()).collect();
+            rest = tail;
+        } else if let Some(x) = r.strip_prefix("WITH ") {
+            let (inner, tail) = take_parens(x)?;
+            p.options = inner.trim().to_string();
+            rest = tail;
+        } else if let Some(x) = r.strip_prefix("TABLESPACE ") {
+            rest = x.split_once(' ').map(|(_, t)| t).unwrap_or("");
+        } else {
+            p.predicate = r.strip_prefix("WHERE ")?.trim().to_string();
+            rest = "";
+        }
+    }
+    if p.keys.is_empty() {
+        return None;
+    }
+    Some(p)
+}
+
+fn load_table_opts(client: &mut Client, schema: &str, table: &str, special: bool) -> Result<TableDesign, String> {
     let trow = client
         .query_opt(
             "SELECT COALESCE(obj_description(c.oid, 'pg_class'), '') FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace \
@@ -651,6 +895,7 @@ pub fn load_table(client: &mut Client, schema: &str, table: &str) -> Result<Tabl
         });
     }
 
+    let col_names: Vec<String> = columns.iter().map(|c| c.name.clone()).collect();
     let idx_rows = client
         .query(
             "SELECT ic.relname::text, i.indisprimary, i.indisunique, am.amname::text, \
@@ -659,7 +904,8 @@ pub fn load_table(client: &mut Client, schema: &str, table: &str) -> Result<Tabl
              ARRAY(SELECT a.attname::text FROM unnest(i.indkey::int2[]) WITH ORDINALITY AS u(attnum, ord) \
                    JOIN pg_attribute a ON a.attrelid = i.indrelid AND a.attnum = u.attnum \
                    WHERE u.ord <= i.indnkeyatts ORDER BY u.ord), \
-             i.indnkeyatts::int \
+             i.indnkeyatts::int, pg_get_indexdef(i.indexrelid), \
+             EXISTS (SELECT 1 FROM pg_constraint k WHERE k.conindid = i.indexrelid AND k.contype = 'x'), i.indisvalid \
              FROM pg_index i JOIN pg_class ic ON ic.oid = i.indexrelid JOIN pg_class t ON t.oid = i.indrelid \
              JOIN pg_namespace n ON n.oid = t.relnamespace JOIN pg_am am ON am.oid = ic.relam \
              WHERE n.nspname = $1 AND t.relname = $2 ORDER BY i.indisprimary DESC, ic.relname",
@@ -672,9 +918,30 @@ pub fn load_table(client: &mut Client, schema: &str, table: &str) -> Result<Tabl
             (r.get(0), r.get(1), r.get(2), r.get(3), r.get(4), r.get(5));
         let cols: Vec<String> = r.get(6);
         let nkey: i32 = r.get(7);
-        // Index berekspresi/parsial/non-btree tidak bisa diwakili model designer: biarkan apa adanya.
-        if complex || method != "btree" || cols.len() != nkey as usize {
-            continue;
+        let (def, is_exclude, valid): (String, bool, bool) = (r.get(8), r.get(9), r.get(10));
+        let simple = !(complex || method != "btree" || cols.len() != nkey as usize) && !(special && !is_constraint);
+        let (mut cols, mut extra) =
+            (cols, ParsedIndex { method: String::new(), keys: vec![], include: vec![], options: String::new(), predicate: String::new() });
+        if !simple {
+            // Index penopang constraint tetap hanya yang sederhana; EXCLUDE dan index tidak valid tidak disentuh.
+            if !special || is_constraint || is_exclude || !valid {
+                continue;
+            }
+            let Some(parsed) = parse_indexdef(&def) else { continue };
+            let names: Vec<&str> = col_names.iter().map(String::as_str).collect();
+            cols = parsed
+                .keys
+                .iter()
+                .map(|k| {
+                    let (first, rest) = split_first_token(k);
+                    if rest.is_empty() && names.contains(&first.as_str()) {
+                        first
+                    } else {
+                        k.clone()
+                    }
+                })
+                .collect();
+            extra = parsed;
         }
         let kind = if primary {
             "PRIMARY"
@@ -683,7 +950,18 @@ pub fn load_table(client: &mut Client, schema: &str, table: &str) -> Result<Tabl
         } else {
             "INDEX"
         };
-        indexes.push(IndexDef { original: Some(name.clone()), name, kind: kind.into(), columns: cols, constraint: is_constraint });
+        let method = if extra.method.is_empty() || extra.method == "btree" { String::new() } else { extra.method };
+        indexes.push(IndexDef {
+            original: Some(name.clone()),
+            name,
+            kind: kind.into(),
+            columns: cols,
+            constraint: is_constraint,
+            method,
+            include: extra.include,
+            predicate: extra.predicate,
+            options: extra.options,
+        });
     }
 
     let fk_rows = client
@@ -1015,5 +1293,33 @@ mod tests {
         assert!(drop_schema_sql("pg_toast").is_err());
         assert_eq!(drop_schema_sql("hr\"; DROP").unwrap(), "DROP SCHEMA \"hr\"\"; DROP\"");
         assert_eq!(drop_table_sql("hr", "t"), "DROP TABLE \"hr\".\"t\"");
+    }
+}
+
+#[cfg(test)]
+mod index_parse_tests {
+    use super::*;
+
+    #[test]
+    fn parses_special_indexdefs() {
+        let p = parse_indexdef("CREATE INDEX ix ON public.dok USING gin (nama gin_trgm_ops, lower((kode)::text)) INCLUDE (qty) WITH (fastupdate='off') WHERE (aktif AND (qty > 0))").unwrap();
+        assert_eq!(p.method, "gin");
+        assert_eq!(p.keys, vec!["nama gin_trgm_ops", "lower((kode)::text)"]);
+        assert_eq!(p.include, vec!["qty"]);
+        assert_eq!(p.options, "fastupdate='off'");
+        assert_eq!(p.predicate, "(aktif AND (qty > 0))");
+        let q = parse_indexdef("CREATE UNIQUE INDEX u ON s.t USING btree (a, \"B,c\" DESC NULLS LAST) TABLESPACE pg_default").unwrap();
+        assert_eq!(q.keys, vec!["a", "\"B,c\" DESC NULLS LAST"]);
+        assert!(parse_indexdef("CREATE UNIQUE INDEX u ON s.t USING btree (a) NULLS NOT DISTINCT").is_none());
+        assert!(parse_indexdef("garbage").is_none());
+    }
+
+    #[test]
+    fn raw_text_is_checked() {
+        assert!(check_raw("x", "a > 1").is_ok());
+        assert!(check_raw("x", "a; DROP TABLE t").is_err());
+        assert!(check_raw("x", "a -- komentar").is_err());
+        assert!(check_raw("x", "(a").is_err());
+        assert!(check_raw("x", "a = ')'").is_ok());
     }
 }

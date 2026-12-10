@@ -23,6 +23,8 @@ mod it_pg_audit_tests;
 #[cfg(test)]
 mod it_pg_clone_tests;
 #[cfg(test)]
+mod it_pg_designer_tests;
+#[cfg(test)]
 mod it_pg_diff_tests;
 #[cfg(test)]
 mod it_pg_dump_tests;

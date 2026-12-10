@@ -438,6 +438,7 @@ fn designer_roundtrip(conn_id: &str, label: &str) {
         kind: "INDEX".into(),
         columns: vec!["email".into()],
         constraint: false,
+        ..Default::default()
     });
     let pa = designer::plan(conn_id, "dsg", &alt).unwrap();
     let ra = designer::apply(conn_id, "dsg", &alt, &pa.statements, pa.needs_confirm).unwrap();
@@ -2235,6 +2236,7 @@ fn it_mysql8_flow() {
             kind: "PRIMARY".into(),
             columns: vec!["id".into()],
             constraint: false,
+            ..Default::default()
         }],
         fks: vec![],
     };

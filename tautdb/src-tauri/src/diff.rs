@@ -597,6 +597,7 @@ mod tests {
                 kind: "PRIMARY".into(),
                 columns: vec!["id".into()],
                 constraint: false,
+                ..Default::default()
             }],
             ..Default::default()
         }

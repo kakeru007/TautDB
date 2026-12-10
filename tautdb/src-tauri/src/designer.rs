@@ -60,6 +60,18 @@ pub struct IndexDef {
     /// PostgreSQL: index ini ditopang constraint (PRIMARY KEY/UNIQUE) sehingga dihapus lewat `DROP CONSTRAINT`.
     #[serde(default)]
     pub constraint: bool,
+    /// PostgreSQL: metode akses (`btree` bila kosong, `hash`, `gin`, `gist`, `spgist`, `brin`, atau dari ekstensi).
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub method: String,
+    /// PostgreSQL: kolom `INCLUDE (...)` (covering index).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub include: Vec<String>,
+    /// PostgreSQL: kondisi index parsial (`WHERE ...`).
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub predicate: String,
+    /// PostgreSQL: parameter penyimpanan, isi `WITH (...)` (mis. `fillfactor=70`).
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub options: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq)]
@@ -811,9 +823,14 @@ pub fn load_table(conn: &mut impl Queryable, db_name: &str, table: &str) -> Resu
         };
         match indexes.iter_mut().find(|i| i.name == key) {
             Some(i) => i.columns.push(col),
-            None => {
-                indexes.push(IndexDef { original: Some(key.clone()), name: key, kind: kind.into(), columns: vec![col], constraint: false })
-            }
+            None => indexes.push(IndexDef {
+                original: Some(key.clone()),
+                name: key,
+                kind: kind.into(),
+                columns: vec![col],
+                constraint: false,
+                ..Default::default()
+            }),
         }
     }
 
@@ -920,7 +937,7 @@ pub fn meta(conn_id: &str) -> Result<Meta, String> {
 pub fn load(conn_id: &str, db_name: &str, table: &str) -> Result<TableDesign, String> {
     let c = store::get(conn_id)?;
     if c.engine_kind() == crate::driver::Engine::Postgres {
-        return crate::designer_pg::load_table(&mut crate::driver::pg::connect(&c)?, db_name, table);
+        return crate::designer_pg::load_table_full(&mut crate::driver::pg::connect(&c)?, db_name, table);
     }
     crate::driver::require_mysql_family(&c, "DB Designer")?;
     let mut conn = db::pooled(&c)?;
@@ -933,7 +950,7 @@ pub fn plan(conn_id: &str, db_name: &str, d: &TableDesign) -> Result<Plan, Strin
         return match &d.original {
             None => crate::designer_pg::plan_create(db_name, d),
             Some(orig) => {
-                let old = crate::designer_pg::load_table(&mut crate::driver::pg::connect(&c)?, db_name, orig)?;
+                let old = crate::designer_pg::load_table_full(&mut crate::driver::pg::connect(&c)?, db_name, orig)?;
                 crate::designer_pg::plan_alter(db_name, &old, d)
             }
         };
@@ -1432,6 +1449,7 @@ mod tests {
                 kind: "PRIMARY".into(),
                 columns: vec!["id".into()],
                 constraint: false,
+                ..Default::default()
             }],
             fks: vec![],
         }
@@ -1483,6 +1501,7 @@ mod tests {
             kind: "UNIQUE".into(),
             columns: vec!["kode".into()],
             constraint: false,
+            ..Default::default()
         });
         let p = plan_alter("app", &old, &new).unwrap();
         assert!(p.needs_confirm, "drop column butuh konfirmasi");
