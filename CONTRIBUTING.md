@@ -1,133 +1,132 @@
-# Panduan Kontribusi
+# Contributing Guide
 
-Terima kasih ingin membantu TautDB. Aplikasi ini mengubah data database produksi, jadi alur kerjanya mengutamakan **review** dan **test otomatis** sebelum kode masuk ke `main`.
+Thank you for helping improve **TautDB**. Because TautDB connects to and modifies production databases, our workflow prioritizes **code review** and **automated testing** before any code lands on `main`.
 
-## Alur kerja singkat (GitHub Flow)
+## Workflow (GitHub Flow)
 
+```text
+issue  →  branch  →  commit  →  Pull Request  →  green CI + review  →  squash merge to main  →  release tag
 ```
-issue  →  branch  →  commit  →  Pull Request  →  CI hijau + review  →  squash merge ke main  →  tag rilis
-```
 
-1. **Mulai dari issue.** Cari atau buat issue (template *Laporan bug* / *Usulan fitur*). Untuk perubahan besar, diskusikan desainnya di issue dulu.
-2. **Buat branch dari `main` terbaru**, satu branch untuk satu topik:
+1. **Start from an issue.** Search existing issues or open a new one (*Bug report* / *Feature request*). For larger changes, discuss the design first.
+2. **Branch from latest `main`**, keeping one focused topic per branch:
 
-   | Awalan | Untuk | Contoh |
+   | Prefix | Purpose | Example |
    | :--- | :--- | :--- |
-   | `feat/` | fitur baru | `feat/export-csv` |
-   | `fix/` | perbaikan bug | `fix/grid-null-decimal` |
-   | `docs/` | dokumentasi | `docs/panduan-tls` |
-   | `refactor/`, `chore/` | perapian, CI, dependensi | `chore/update-tauri` |
+   | `feat/` | New feature | `feat/export-csv` |
+   | `fix/` | Bug fix | `fix/grid-null-decimal` |
+   | `docs/` | Documentation | `docs/tls-guide` |
+   | `refactor/`, `chore/` | Cleanup, CI, dependencies | `chore/update-tauri` |
 
    ```bash
    git switch main && git pull
    git switch -c feat/export-csv
    ```
-3. **Commit kecil dan jelas.** Kalimat pertama ≤ 72 karakter, kata kerja di awal, bahasa Indonesia atau Inggris konsisten dalam satu PR:
-   `Tambah ekspor hasil query ke CSV` · `Perbaiki NULL pada kolom DECIMAL di grid`
-4. **Jalankan pemeriksaan lokal** (lihat di bawah) sebelum push.
-5. **Buka Pull Request ke `main`** dan isi template PR. Tandai *Draft* bila belum siap di-review.
-6. **CI harus hijau** dan **minimal 1 approval** (perubahan di jalur tulis data wajib di-review pemilik kode, lihat `.github/CODEOWNERS`).
-7. **Squash merge.** Branch otomatis terhapus setelah merge.
-8. **Rilis** dibuat dengan tag versi (bagian *Rilis* di bawah).
 
-> `main` selalu dalam keadaan bisa dirilis. Jangan push langsung ke `main`.
+3. **Keep commits small and clear.** First line ≤ 72 characters, imperative verb first, consistent language per PR:
+   `Add CSV export for query results` · `Fix NULL handling on DECIMAL grid edits`
+4. **Run local checks** (below) before pushing.
+5. **Open a Pull Request to `main`** and fill out the PR checklist. Mark as *Draft* while work is still in progress.
+6. **CI must pass** and **at least 1 approval** is required (changes on write paths must be reviewed by a code owner — see `.github/CODEOWNERS`).
+7. **Squash merge.** Feature branches are deleted automatically after merge.
+8. **Releases** are created via version tags (see *Releasing* below).
 
-## Menyiapkan lingkungan
+> `main` must always remain in a releasable state. Never push directly to `main`.
 
-Kebutuhan: macOS, [Rust](https://rustup.rs) (stable), Node.js 20+, Docker.
+## Development Environment
+
+Prerequisites: **macOS** or **Windows x64**, [Rust](https://rustup.rs) (stable), Node.js 20+, and Docker (for database integration suites).
 
 ```bash
 cd tautdb/src-tauri
-cargo install tauri-cli --version "^2" --locked   # sekali saja
-cargo tauri dev                                  # jalankan aplikasi
+cargo install tauri-cli --version "^2" --locked   # once
+cargo tauri dev                                  # run desktop app in dev mode
 ```
 
-## Pemeriksaan sebelum push
+## Checks Before Pushing
 
-Semua ini juga dijalankan CI (`.github/workflows/ci.yml`) di setiap PR.
+All of these checks run in CI (`.github/workflows/ci.yml`) on every Pull Request:
 
 ```bash
 cd tautdb/src-tauri
-cargo fmt                                   # rapikan format
-cargo clippy --all-targets -- -D warnings   # lint, warning = error
-cargo test --lib                            # unit test
+cargo fmt                                              # format Rust code
+cargo clippy --all-targets --locked -- -D warnings     # warnings = errors
+cargo test --lib --locked -- --test-threads=1          # unit tests
 
-# Integration test terhadap MariaDB sungguhan (10.1 sumber, 11.4 tujuan)
+# MariaDB integration tests (10.1 source -> 11.4 target)
 docker run -d --name ads_test_src101 -e MYSQL_ROOT_PASSWORD=testpw -p 127.0.0.1:3391:3306 mariadb:10.1.38
 docker run -d --name ads_test_tgt114 -e MARIADB_ROOT_PASSWORD=testpw -p 127.0.0.1:3392:3306 mariadb:11.4
-ADS_IT=1 ADS_SRC=127.0.0.1:3391 ADS_TGT=127.0.0.1:3392 ADS_PW=testpw cargo test --lib -- --test-threads=1
+ADS_IT=1 ADS_SRC=127.0.0.1:3391 ADS_TGT=127.0.0.1:3392 ADS_PW=testpw cargo test --lib --locked -- --test-threads=1
 
-# Test UI end-to-end (setelah integration test di atas)
+# MariaDB End-to-End UI tests (after starting the test containers above)
 cargo run --example ui_bridge -- 1430 &
 cd ../tests && npm ci && npx playwright-core install chromium && npm test
 
-# Integration test PostgreSQL (13 sumber, 17 tujuan; CI menjalankannya sebagai job "Test PostgreSQL")
+# PostgreSQL integration tests (13 source -> 17 target; CI runs this as "Test PostgreSQL")
 docker run -d --name ads_pg13 -e POSTGRES_PASSWORD=testpw -e POSTGRES_DB=appdb -p 127.0.0.1:5413:5432 postgres:13-alpine
 docker run -d --name ads_pg17 -e POSTGRES_PASSWORD=testpw -e POSTGRES_DB=appdb -p 127.0.0.1:5417:5432 postgres:17-alpine
-ADS_REQUIRE_PG=1 ADS_PG=127.0.0.1:5413 ADS_PG_TGT=127.0.0.1:5417 ADS_PW=testpw cargo test --lib it_pg -- --test-threads=1   # 13 → 17
-ADS_REQUIRE_PG=1 ADS_PG=127.0.0.1:5417 ADS_PW=testpw cargo test --lib it_pg -- --test-threads=1                              # 17 → 17
-# E2E UI PostgreSQL (Designer, Clone, Audit); pastikan tidak ada ui_bridge lama di port itu (`lsof -ti tcp:1437`)
+ADS_REQUIRE_PG=1 ADS_PG=127.0.0.1:5413 ADS_PG_TGT=127.0.0.1:5417 ADS_PW=testpw cargo test --lib --locked it_pg -- --test-threads=1   # 13 -> 17
+ADS_REQUIRE_PG=1 ADS_PG=127.0.0.1:5417 ADS_PW=testpw cargo test --lib --locked it_pg -- --test-threads=1                              # 17 -> 17
+
+# PostgreSQL End-to-End UI tests (Designer, Clone, Audit, Export/Import); ensure port 1437 is free first
 cargo run --example ui_bridge -- 1437 &
-cd ../tests && ADS_PG=127.0.0.1:5417 ADS_PW=testpw BRIDGE_PORT=1437 node pg.ui.test.js && ADS_PG=127.0.0.1:5417 ADS_PW=testpw BRIDGE_PORT=1437 node pg.clone.ui.test.js
+cd ../tests && ADS_PG=127.0.0.1:5417 ADS_PW=testpw BRIDGE_PORT=1437 node pg.ui.test.js && \
+  ADS_PG=127.0.0.1:5417 ADS_PW=testpw BRIDGE_PORT=1437 node pg.clone.ui.test.js && \
+  ADS_PG=127.0.0.1:5417 ADS_PW=testpw BRIDGE_PORT=1437 node pg.dump.ui.test.js
 ```
 
-Tanpa `ADS_PG` test PostgreSQL dilewati. `ADS_REQUIRE_PG=1` membuat test penjaga gagal bila server tidak terjangkau, agar tidak ada test yang dilewati diam-diam.
+Without `ADS_PG`, PostgreSQL integration tests are skipped. Setting `ADS_REQUIRE_PG=1` makes the guard test fail if the server is unreachable so tests are never silently skipped in CI.
 
-## Aturan keamanan data (wajib untuk perubahan di jalur tulis)
+## Data Safety Rules (Mandatory for Write Paths)
 
-File `transfer.rs`, `clone.rs`, `designer.rs`, `grid.rs`, `query.rs`, dan `lock.rs` menjaga data produksi. Perubahan di sana **tidak boleh melemahkan** jaminan berikut, dan harus disertai test:
+Modules including `transfer.rs`, `xtransfer.rs`, `clone.rs`, `clone_pg.rs`, `merge.rs`, `merge_pg.rs`, `designer.rs`, `designer_pg.rs`, `grid.rs`, `query.rs`, `objects.rs`, `objects_pg.rs`, `dump.rs`, `dump_pg.rs`, and `lock.rs` guard production data. Changes here **must preserve** these guarantees and include tests:
 
-- Data sumber hanya dibaca, dalam transaksi `READ ONLY` / snapshot konsisten.
-- Sesi tulis selalu `STRICT_ALL_TABLES` dan `foreign_key_checks=1` — data tidak valid ditolak, bukan dipotong.
-- Perubahan data atomik: gagal di tengah → `ROLLBACK`; hasil transfer diverifikasi checksum.
-- Aksi destruktif (DROP, TRUNCATE, DELETE tanpa WHERE, hapus kolom) butuh konfirmasi eksplisit **yang dicek di backend**, bukan hanya di UI.
-- SQL dari pengguna/desain dibangun dengan identifier ber-quote dan nilai sebagai parameter; input yang masuk ke SQL divalidasi.
-- Saat aplikasi terkunci, `dispatch` menolak semua perintah kecuali buka kunci.
-- Password hanya di macOS Keychain; tidak pernah ditulis ke file, log, laporan, atau test.
+- Source reads run inside `READ ONLY` transactions / consistent snapshots.
+- Target write sessions enforce strict SQL mode and `foreign_key_checks=1` — invalid values are rejected, never silently truncated.
+- Data modifications are atomic: failures trigger `ROLLBACK`, and migrations verify results via checksums.
+- Destructive actions (`DROP`, `TRUNCATE`, `DELETE`/`UPDATE` without `WHERE`, dropping columns) require explicit confirmation **checked in the backend**, not only in the UI.
+- SQL generated from user input or visual designers must quote all identifiers cleanly, bind values cleanly, and validate expressions.
+- When locked (`lock::is_locked()`), `dispatch()` rejects all commands except lock status & unlock.
+- Passwords live exclusively in OS credential storage (**macOS Keychain** / **Windows Credential Manager**) and are never written to JSON files, logs, reports, or tests.
 
-## Data & rahasia
+## Data & Secrets
 
-- Jangan commit file `.env`, dump SQL, backup database, password, atau IP/hostname produksi. `.gitignore` memakai pola whitelist: file baru di root repo tidak ikut git kecuali didaftarkan di sana.
-- Gunakan data contoh buatan di test. Samarkan data sensitif di screenshot dan lampiran issue.
-- Temukan celah keamanan? Ikuti [SECURITY.md](SECURITY.md), jangan buka issue publik.
+- Never commit `.env` files, SQL dumps, database backups, credentials, or production hostnames/IPs. The root `.gitignore` uses a whitelist pattern so local scratch files are never accidentally staged.
+- Use synthetic fixture data in tests. Redact sensitive info from screenshots and issue attachments.
+- Found a security issue? Follow [SECURITY.md](SECURITY.md) instead of opening a public issue.
 
-## Rilis (maintainer)
+## Releasing (Maintainers)
 
-Versi mengikuti [SemVer](https://semver.org): `MAJOR.MINOR.PATCH`.
+Versions follow [SemVer](https://semver.org): `MAJOR.MINOR.PATCH`.
 
-1. Buat PR `chore/release-x.y.z` yang:
-   - menaikkan `version` di `tautdb/src-tauri/Cargo.toml` **dan** `tauri.conf.json`,
-   - memindahkan isi *Belum dirilis* di `CHANGELOG.md` ke bagian versi baru.
-2. Setelah merge: `git tag vX.Y.Z && git push origin vX.Y.Z`.
-3. Workflow *Release* membuat draf GitHub Release berisi `.dmg` (tanda tangan ad-hoc).
-4. Di Mac maintainer: `tautdb/scripts/build-signed.sh --upload vX.Y.Z`. Script ini mem-build ulang dengan sertifikat tanda tangan lokal, memverifikasinya, lalu mengganti `.dmg` & `.app.tar.gz` di draf. Periksa draf, lalu klik *Publish*.
+1. Open a `chore/release-x.y.z` PR that:
+   - bumps `version` in `tautdb/src-tauri/Cargo.toml`, `tautdb/src-tauri/Cargo.lock`, and `tautdb/src-tauri/tauri.conf.json`,
+   - moves entries from `## [Belum dirilis]` in `CHANGELOG.md` under the new version heading.
+2. After the PR is merged: `git tag vX.Y.Z && git push origin vX.Y.Z`.
+3. The **Release** workflow builds macOS (`.app`, `.dmg`, `.app.tar.gz`) and Windows x64 (`.exe`, `.msi`), signs updater artifacts with Minisign, generates `latest.json`, and creates a Draft GitHub Release.
+4. *(Optional, for stable macOS Keychain identity)* On the maintainer's Mac: `tautdb/scripts/build-signed.sh --upload vX.Y.Z`. This rebuilds with the local self-signed code-signing certificate, re-signs `.app.tar.gz` for the updater, updates `latest.json`, and replaces the macOS assets in the draft. Review the draft and click **Publish release**.
 
-### Tanda tangan lokal
+### Local macOS Signing
 
-Build ad-hoc (`signingIdentity: "-"`) punya identitas yang berubah setiap build, sehingga macOS menanyakan izin Keychain (*"…wants to use your confidential information stored in dev.tautdb.studio"*) lagi di setiap versi baru. Rilis ditandatangani sertifikat self-signed yang tetap. Pengguna cukup memilih **Always Allow** sekali; versi berikutnya yang ditandatangani sertifikat yang sama tidak ditanya lagi.
+Ad-hoc builds (`signingIdentity: "-"`) receive a new identity on every build, causing macOS to re-prompt for Keychain access on updates. Signing locally with a fixed self-signed certificate lets **Always Allow** persist across future versions.
 
-Buat sertifikat **sekali** di Mac maintainer:
+Create the certificate **once** on the maintainer's Mac:
 
-1. Buka **Keychain Access** → menu *Keychain Access* → *Certificate Assistant* → *Create a Certificate…*
+1. Open **Keychain Access** → *Certificate Assistant* → *Create a Certificate…*
 2. Name: `TautDB` · Identity Type: *Self Signed Root* · Certificate Type: *Code Signing* → *Create*.
-3. Bila `codesign` menolak sertifikat yang belum dipercaya: klik dua kali sertifikat itu → *Trust* → *Code Signing: Always Trust*.
-4. Cek: `security find-identity -p codesigning` menampilkan `"TautDB"`.
+3. Double-click the certificate → *Trust* → *Code Signing: Always Trust*.
+4. Verify: `security find-identity -p codesigning` lists `"TautDB"`.
 
-Aturan keamanan untuk private key sertifikat ini:
+Keep this private key **strictly local** (never export or upload it to CI). Note that a self-signed certificate preserves Keychain identity across upgrades, while first-run macOS Gatekeeper still prompts until signed with an Apple Developer ID.
 
-- **Jangan diekspor dan jangan diunggah** ke GitHub Secrets atau CI. Siapa pun yang memegang key ini bisa membuat aplikasi yang membaca password koneksi pengguna tanpa dialog Keychain. Karena itu penandatanganan hanya dilakukan di Mac maintainer, bukan di workflow.
-- Bila key bocor atau Mac hilang: hapus sertifikat, buat sertifikat baru, rilis ulang, dan umumkan agar pengguna mencabut izin lama. Caranya: Keychain Access → item `dev.tautdb.studio` → *Access Control* → hapus aplikasi lama.
-- Sertifikat ini tidak menggantikan Apple Developer ID: Gatekeeper tetap memperingatkan saat aplikasi pertama kali dibuka.
+### Auto-Updater Keys
 
-### Pembaruan otomatis
+TautDB checks `latest.json` from the latest published GitHub Release and verifies downloaded installers using the public key embedded in `tautdb/src-tauri/tauri.conf.json` (`plugins.updater.pubkey`). This is separate from macOS code signing:
 
-Aplikasi membaca `latest.json` dari GitHub Release terbaru dan memverifikasi artefak dengan public key di `tauri.conf.json` (`plugins.updater.pubkey`). Ini **kunci berbeda** dari sertifikat code signing di atas.
+- Generate once via `cargo tauri signer generate -w ~/.tauri/tautdb.key` (never commit the private key).
+- Store in GitHub Actions secrets as `TAURI_SIGNING_PRIVATE_KEY` (and optional `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`).
+- The repository must remain **public** so `releases/latest/download/latest.json` is reachable without authentication tokens.
 
-- Kunci dibuat sekali: `cargo tauri signer generate -w ~/.tauri/tautdb.key`. Private key tidak pernah di-commit; kehilangannya berarti pengguna lama tidak bisa diperbarui otomatis.
-- Simpan di GitHub Actions secrets `TAURI_SIGNING_PRIVATE_KEY` (isi file) dan `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` (kosong bila tanpa password).
-- `build-signed.sh` memakai `~/.tauri/tautdb.key` (atau `TAURI_SIGNING_PRIVATE_KEY_PATH`) untuk menandatangani ulang `.app.tar.gz` dan memperbarui entri `darwin-*` di `latest.json` pada draf. Draf harus dipublikasikan agar `releases/latest/download/latest.json` melayaninya.
-- Repo harus public agar endpoint tanpa token bisa diakses.
+## Code Review Expectations
 
-## Review
-
-Reviewer memeriksa: kebenaran, keamanan data (checklist di template PR), test yang memadai, kejelasan UI & pesan error (bahasa Indonesia), dan dokumentasi/Panduan ikut diperbarui. Beri komentar yang spesifik dan usulkan perbaikannya.
+Reviewers check correctness, data safety guarantees (PR template checklist), adequate test coverage, clear bilingual UI/error messages (`ID | EN`), and matching documentation/Guide updates.

@@ -50,23 +50,26 @@ jobs:
           tagName: ${{ github.ref_name }}
           releaseName: "TautDB ${{ github.ref_name }}"
           releaseBody: |
-            ## Instalasi macOS
-            1. Unduh file `.dmg` di bawah, buka, lalu seret **TautDB** ke folder **Applications**.
-            2. Buka aplikasinya. Karena belum ditandatangani Apple Developer ID, macOS akan memblokir dengan pesan *"Apple could not verify…"* — klik **Done**.
-            3. Buka **System Settings → Privacy & Security**, gulir ke bawah, klik **Open Anyway**, lalu masukkan password Mac. Langkah ini hanya sekali.
-            4. Saat pertama terhubung ke server di jaringan lokal, pilih **Allow** pada dialog izin *Local Network*.
-            5. Bila macOS meminta izin Keychain (*"…wants to use your confidential information stored in dev.tautdb.studio"*), isi password login Mac lalu pilih **Always Allow**. Versi berikutnya yang ditandatangani sertifikat yang sama tidak menanyakan ini lagi.
+            ## macOS Installation
+            1. Download the `.dmg` file below, open it, and drag **TautDB** into **Applications**.
+            2. Launch the app. Because it is not yet signed with an Apple Developer ID, macOS Gatekeeper may block the first launch (*"Apple could not verify…"*) — click **Done**.
+            3. Open **System Settings → Privacy & Security**, scroll down, click **Open Anyway**, and enter your Mac password (one-time step).
+            4. When connecting to a database on your local network for the first time, click **Allow** on the *Local Network* permission prompt.
+            5. If macOS prompts for Keychain access (*"…wants to use your confidential information stored in dev.tautdb.studio"*), enter your Mac password and click **Always Allow**. Future builds signed with the same certificate will not prompt again.
 
-            **Kebutuhan macOS:** Mac Apple Silicon (M1 atau lebih baru), macOS 11+.
+            **Requirements:** Apple Silicon Mac (M1 or newer), macOS 11+.
 
-            ## Instalasi Windows
-            1. Unduh installer `.exe` (NSIS) atau `.msi` di bawah lalu jalankan.
-            2. Jika Windows Defender SmartScreen menampilkan *"Windows protected your PC"*, klik **More info → Run anyway** (langkah ini hanya saat instalasi pertama karena installer belum ditandatangani sertifikat Authenticode).
-            3. Jika Windows Firewall menanyakan izin jaringan saat menghubungkan ke server lokal/LAN, izinkan akses jaringan.
+            ## Windows Installation
+            1. Download and run either the `.exe` (NSIS user-level installer) or `.msi` installer below.
+            2. If Windows Defender SmartScreen shows *"Windows protected your PC"*, click **More info → Run anyway** (only needed on first install until signed with an Authenticode certificate).
+            3. Allow network access if Windows Firewall prompts when connecting to local or LAN servers.
 
-            **Kebutuhan Windows:** Windows 10 / 11 (64-bit, x64) dengan Microsoft Edge WebView2 Runtime (otomatis terpasang oleh installer).
+            **Requirements:** Windows 10 / 11 (64-bit, x64) with Microsoft Edge WebView2 Runtime (installed automatically if missing).
 
-            Daftar perubahan lengkap ada di CHANGELOG.md.
+            ## Auto-Update
+            If you already have TautDB `v1.1.0+` installed (in `/Applications` on macOS or via NSIS on Windows), open **Settings → App Updates → Check for Updates** to download, verify, and install `${{ github.ref_name }}` automatically without losing any connections or credentials.
+
+            Full changelog: [CHANGELOG.md](CHANGELOG.md).
           releaseDraft: true
           prerelease: false
 

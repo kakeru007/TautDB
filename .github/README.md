@@ -9,6 +9,8 @@
 **Native Desktop SQL Studio & Lossless Cross-Engine Migration Toolkit**
 Built with **Rust + Tauri 2** for **MariaDB · MySQL · PostgreSQL · SQLite**
 
+**English** · [Bahasa Indonesia](./README.id.md)
+
 [![CI](https://github.com/kakeru007/TautDB/actions/workflows/ci.yml/badge.svg)](https://github.com/kakeru007/TautDB/actions/workflows/ci.yml)
 [![Release](https://img.shields.io/github/v/release/kakeru007/TautDB?color=2E9E48&label=Release)](https://github.com/kakeru007/TautDB/releases/latest)
 [![License: Apache-2.0](https://img.shields.io/badge/License-Apache--2.0-2E9E48.svg)](../LICENSE)

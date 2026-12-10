@@ -1,32 +1,31 @@
-# Kebijakan Keamanan
+# Security Policy
 
-TautDB terhubung ke database produksi dan menyimpan kredensial, jadi laporan keamanan diperlakukan sebagai prioritas.
+TautDB connects to production databases and manages credentials, so security reports are treated with top priority.
 
-## Melaporkan celah
+## Reporting a Vulnerability
 
-**Jangan buka issue publik.** Laporkan secara privat lewat
-[GitHub → Security → Report a vulnerability](https://github.com/adhisuranto/TautDB/security/advisories/new).
+**Do not open a public GitHub issue.** Report vulnerabilities privately via
+[GitHub → Security → Report a vulnerability](https://github.com/kakeru007/TautDB/security/advisories/new).
 
-Sertakan: versi aplikasi, langkah untuk mengulang, dampak (mis. data bisa berubah tanpa konfirmasi, kredensial terbaca), dan usulan perbaikan bila ada. Jangan sertakan data produksi asli.
+Please include: application version, steps to reproduce, impact (for example, unauthorized data modification or credential exposure), and any suggested remediation. Never include real production data.
 
-Target respons: konfirmasi diterima dalam 3 hari kerja, penilaian awal dalam 7 hari kerja.
+Response targets: acknowledgement within 3 business days and initial assessment within 7 business days.
 
-## Cakupan
+## Scope
 
-Termasuk: aplikasi desktop (`tautdb/`) dan workflow GitHub Actions.
+In scope: the TautDB desktop application (`tautdb/`) and GitHub Actions workflows (`.github/workflows/`).
 
-Contoh yang dianggap celah:
-- Data berubah/terhapus tanpa konfirmasi atau di luar transaksi yang dijanjikan
-- Kunci aplikasi bisa dilewati, atau perintah database tetap jalan saat terkunci
-- Password terbaca dari file, log, laporan, atau memori yang dibagikan
-- SQL injection lewat input designer, pemetaan transfer, atau edit grid
-- Verifikasi sertifikat TLS bisa dilewati pada mode "verifikasi penuh"
+Examples of in-scope vulnerabilities:
+- Data modified or deleted without confirmation, or outside the promised atomic transaction
+- Bypassing App Lock or executing database commands while locked
+- Credentials or SSH passphrases exposed in files, logs, reports, or shared state
+- SQL injection through the visual designer, transfer mappings, filters, or grid edits
+- Bypassing TLS certificate verification under *Full Verify* mode or updater signature checks
 
-## Praktik keamanan yang sudah diterapkan
+## Security Controls Implemented
 
-- Password database & password aplikasi di macOS Keychain (password aplikasi sebagai hash PBKDF2).
-- Kunci aplikasi dengan Touch ID / password Mac (LocalAuthentication), ditegakkan di backend.
-- TLS dengan verifikasi sertifikat (CA internal didukung).
-- Sesi tulis strict mode, transaksi, konfirmasi aksi destruktif yang dicek backend.
-- File lokal ditulis dengan izin `0600`.
-- DMG rilis ditandatangani sertifikat code signing yang private key-nya hanya ada di Mac maintainer (tidak di CI), sehingga izin Keychain "Always Allow" hanya berlaku untuk build dari maintainer.
+- **OS Credential Vault**: Database passwords and SSH passphrases live in **macOS Keychain** or **Windows Credential Manager**; app lock passwords use PBKDF2-HMAC-SHA256 (210,000 iterations, random salt, tiered lockout).
+- **Least-Privilege Local Storage**: App directories use `0700` and configuration/report files are written atomically with `0600` permissions.
+- **App Lock**: macOS Touch ID / login password (`LocalAuthentication`) and PBKDF2 password enforcement checked at the backend `dispatch()` layer.
+- **Backend Read-Only & Guardrails**: Read-Only profiles force database-level `READ ONLY` transactions (blocking `WITH … DELETE`, `EXPLAIN ANALYZE DELETE`, and writing functions); destructive actions require explicit backend-verified confirmation.
+- **Verified TLS & Signed Updates**: Configurable TLS verification (including custom internal CA certificates) and Minisign-verified auto-updates.
