@@ -4,6 +4,9 @@ Semua perubahan penting **TautDB** dicatat di sini. Format mengikuti [Keep a Cha
 
 ## [Belum dirilis]
 
+### Ditambahkan
+- **Donasi via Trakteer & SociaBuzz**: tombol *Sponsor* di repo GitHub (`.github/FUNDING.yml`) dan bagian *Dukung TautDB* / *Support TautDB* di README ID & EN yang menautkan ke [trakteer.id/tautDB](https://trakteer.id/tautDB) (Indonesia) dan [sociabuzz.com/tautdb/tribe](https://sociabuzz.com/tautdb/tribe) (luar negeri).
+
 ## [1.2.0] — 2026-12-10
 
 ### Diubah
