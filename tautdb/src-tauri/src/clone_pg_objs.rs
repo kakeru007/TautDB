@@ -43,7 +43,7 @@ pub(crate) const PLACEHOLDER: &str = "__ads_schema__";
 
 /// Buang kualifikasi schema sementara sehingga SQL bisa dijalankan di schema tujuan mana pun (search_path).
 pub(crate) fn unqualify(sql: &str) -> String {
-    sql.replace(&format!("\"{PLACEHOLDER}\"."), "")
+    sql.replace(&format!("\"{PLACEHOLDER}\"."), "").replace(&format!("{PLACEHOLDER}."), "")
 }
 
 /// Jalankan semua item; yang gagal diulang selama masih ada kemajuan (urutan dependensi tidak diketahui).
@@ -869,6 +869,113 @@ fn apply_items(tgt: &mut Client, items: Vec<GrantItem>, verdict: &str, done: &st
         }
         out.push(res);
     }
+    Ok(())
+}
+
+/// Satu `COMMENT ON …`. `rel` = tabel/view tempat objek itu bergantung (None = berdiri sendiri).
+pub(crate) struct CommentItem {
+    pub what: String,
+    pub sql: String,
+    pub rel: Option<String>,
+}
+
+/// Komentar objek schema sumber selain tabel dan kolom tabel biasa (itu sudah dibawa Designer): schema, view/matview (+ kolom),
+/// sequence, index, tipe (+ atribut composite), fungsi/prosedur/agregat, trigger, dan constraint. Nama schema tujuan = `tgt_schema`.
+pub(crate) fn comment_items(src: &mut Client, src_schema: &str, tgt_schema: &str) -> Result<Vec<CommentItem>, String> {
+    let rows = src
+        .query(
+            "SELECT what, stmt, rel FROM ( \
+               SELECT 0 AS o, 'SCHEMA' AS what, format('COMMENT ON SCHEMA %I IS %L', $2::text, d.description) AS stmt, NULL::text AS rel \
+                 FROM pg_namespace n JOIN pg_description d ON d.objoid = n.oid AND d.classoid = 'pg_namespace'::regclass AND d.objsubid = 0 \
+                 WHERE n.nspname = $1 \
+               UNION ALL \
+               SELECT 1, k.kw || ' ' || c.relname, format('COMMENT ON %s %I.%I IS %L', k.kw, $2::text, c.relname, d.description), \
+                      CASE WHEN c.relkind IN ('r', 'p', 'v', 'm') THEN c.relname::text \
+                           WHEN c.relkind IN ('i', 'I') THEN (SELECT t.relname::text FROM pg_index x JOIN pg_class t ON t.oid = x.indrelid WHERE x.indexrelid = c.oid) \
+                           ELSE (SELECT t.relname::text FROM pg_depend dp JOIN pg_class t ON t.oid = dp.refobjid \
+                                 WHERE dp.objid = c.oid AND dp.classid = 'pg_class'::regclass AND dp.refclassid = 'pg_class'::regclass \
+                                   AND dp.deptype IN ('a', 'i') LIMIT 1) END \
+                 FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace \
+                 JOIN pg_description d ON d.objoid = c.oid AND d.classoid = 'pg_class'::regclass AND d.objsubid = 0 \
+                 CROSS JOIN LATERAL (SELECT CASE c.relkind WHEN 'v' THEN 'VIEW' WHEN 'm' THEN 'MATERIALIZED VIEW' WHEN 'S' THEN 'SEQUENCE' \
+                                                           WHEN 'i' THEN 'INDEX' WHEN 'I' THEN 'INDEX' ELSE 'TABLE' END) k(kw) \
+                 WHERE n.nspname = $1 AND (c.relkind IN ('v', 'm', 'S', 'i', 'I') OR (c.relkind IN ('r', 'p') AND c.relispartition)) \
+               UNION ALL \
+               SELECT 2, 'COLUMN ' || c.relname || '.' || a.attname, format('COMMENT ON COLUMN %I.%I.%I IS %L', $2::text, c.relname, a.attname, d.description), \
+                      CASE WHEN c.relkind IN ('v', 'm') THEN c.relname::text END \
+                 FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace JOIN pg_attribute a ON a.attrelid = c.oid AND a.attnum > 0 AND NOT a.attisdropped \
+                 JOIN pg_description d ON d.objoid = c.oid AND d.classoid = 'pg_class'::regclass AND d.objsubid = a.attnum \
+                 WHERE n.nspname = $1 AND c.relkind IN ('v', 'm', 'c') \
+               UNION ALL \
+               SELECT 3, k.kw || ' ' || p.proname, format('COMMENT ON %s %I.%I(%s) IS %L', k.kw, $2::text, p.proname, \
+                      CASE WHEN p.prokind = 'a' AND pg_get_function_identity_arguments(p.oid) = '' THEN '*' ELSE pg_get_function_identity_arguments(p.oid) END, d.description), NULL \
+                 FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace \
+                 JOIN pg_description d ON d.objoid = p.oid AND d.classoid = 'pg_proc'::regclass AND d.objsubid = 0 \
+                 CROSS JOIN LATERAL (SELECT CASE p.prokind WHEN 'p' THEN 'PROCEDURE' WHEN 'a' THEN 'AGGREGATE' ELSE 'FUNCTION' END) k(kw) \
+                 WHERE n.nspname = $1 AND NOT EXISTS (SELECT 1 FROM pg_depend e WHERE e.objid = p.oid AND e.deptype = 'e') \
+               UNION ALL \
+               SELECT 4, k.kw || ' ' || t.typname, format('COMMENT ON %s %I.%I IS %L', k.kw, $2::text, t.typname, d.description), NULL \
+                 FROM pg_type t JOIN pg_namespace n ON n.oid = t.typnamespace \
+                 JOIN pg_description d ON d.objoid = t.oid AND d.classoid = 'pg_type'::regclass AND d.objsubid = 0 \
+                 CROSS JOIN LATERAL (SELECT CASE WHEN t.typtype = 'd' THEN 'DOMAIN' ELSE 'TYPE' END) k(kw) \
+                 WHERE n.nspname = $1 AND t.typcategory <> 'A' \
+                   AND (t.typtype IN ('e', 'd', 'r', 'b') OR (t.typtype = 'c' AND EXISTS (SELECT 1 FROM pg_class c WHERE c.oid = t.typrelid AND c.relkind = 'c'))) \
+                   AND NOT EXISTS (SELECT 1 FROM pg_depend e WHERE e.objid = t.oid AND e.deptype = 'e') \
+               UNION ALL \
+               SELECT 5, 'TRIGGER ' || c.relname || '.' || g.tgname, format('COMMENT ON TRIGGER %I ON %I.%I IS %L', g.tgname, $2::text, c.relname, d.description), c.relname::text \
+                 FROM pg_trigger g JOIN pg_class c ON c.oid = g.tgrelid JOIN pg_namespace n ON n.oid = c.relnamespace \
+                 JOIN pg_description d ON d.objoid = g.oid AND d.classoid = 'pg_trigger'::regclass AND d.objsubid = 0 \
+                 WHERE n.nspname = $1 AND NOT g.tgisinternal \
+               UNION ALL \
+               SELECT 6, 'CONSTRAINT ' || c.relname || '.' || k.conname, format('COMMENT ON CONSTRAINT %I ON %I.%I IS %L', k.conname, $2::text, c.relname, d.description), c.relname::text \
+                 FROM pg_constraint k JOIN pg_class c ON c.oid = k.conrelid JOIN pg_namespace n ON n.oid = c.relnamespace \
+                 JOIN pg_description d ON d.objoid = k.oid AND d.classoid = 'pg_constraint'::regclass AND d.objsubid = 0 \
+                 WHERE n.nspname = $1 AND k.conparentid = 0 \
+             ) u ORDER BY o, what",
+            &[&src_schema, &tgt_schema],
+        )
+        .map_err(pg::pg_err)?;
+    Ok(rows.into_iter().map(|r| CommentItem { what: r.get(0), sql: r.get(1), rel: r.get(2) }).collect())
+}
+
+/// Terapkan komentar di tujuan. Hanya untuk objek yang bergantung pada tabel/view di `allowed` (yang benar-benar disalin).
+/// Objek yang tidak ada di tujuan (mis. fungsi tidak disalin) dilewati; satu ringkasan dicatat, kegagalan lain dirinci.
+pub(crate) fn copy_comments(
+    src: &mut Client,
+    tgt: &mut Client,
+    spec: &CloneSpec,
+    allowed: &[String],
+    out: &mut Vec<TableResult>,
+) -> Result<(), String> {
+    let items = comment_items(src, &spec.src_db, &spec.tgt_db)?;
+    if items.is_empty() {
+        return Ok(());
+    }
+    let (mut ok, mut skipped) = (0usize, 0usize);
+    let mut failed = Vec::new();
+    for it in items {
+        if it.rel.as_ref().is_some_and(|r| !allowed.contains(r)) {
+            skipped += 1;
+            continue;
+        }
+        match tgt.batch_execute(&it.sql) {
+            Ok(_) => ok += 1,
+            Err(e) if e.code().is_some_and(|c| ["42704", "42883", "42P01", "42703", "3F000"].contains(&c.code())) => skipped += 1,
+            Err(e) => failed.push(format!("{}: {}", it.what, pg::pg_err(e))),
+        }
+    }
+    let mut res = TableResult { table: "Komentar objek".into(), verdict: "COMMENT".into(), ..Default::default() };
+    if failed.is_empty() {
+        res.status = "ok".into();
+        res.message = format!(
+            "{ok} komentar disalin{}.",
+            if skipped > 0 { format!(", {skipped} dilewati (objeknya tidak disalin)") } else { String::new() }
+        );
+    } else {
+        res.status = "gagal".into();
+        res.message = format!("{ok} disalin, {} gagal: {}", failed.len(), failed.iter().take(5).cloned().collect::<Vec<_>>().join("; "));
+    }
+    out.push(res);
     Ok(())
 }
 

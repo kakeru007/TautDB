@@ -598,16 +598,20 @@ pub(crate) fn run_inner(
         });
     }
 
+    let mut allowed = copied.clone();
     if spec.copy_objects {
         if transfer::CANCEL.load(Ordering::SeqCst) {
             return Err("Dibatalkan oleh pengguna.".into());
         }
         let views = copy_views(&mut src, &mut tgt, spec, job, progress)?;
-        let mut allowed = copied.clone();
         allowed.extend(views.iter().filter(|v| v.status == "ok").map(|v| v.table.clone()));
         rep.objects.extend(views);
         clone_pg_objs::create_all(&mut tgt, late_funcs, &mut rep.objects, true);
         clone_pg_objs::copy_triggers(&mut src, &mut tgt, spec, &allowed, &mut rep.objects)?;
+    }
+    // Komentar objek (view, fungsi, tipe, sequence, index, constraint, trigger, …); tabel dan kolom dibawa Designer.
+    clone_pg_objs::copy_comments(&mut src, &mut tgt, spec, &allowed, &mut rep.objects)?;
+    if spec.copy_objects {
         // Owner dipindahkan sebelum GRANT (mengganti owner menulis ulang ACL).
         if spec.copy_owner {
             clone_pg_objs::copy_owners(&mut src, &mut tgt, spec, &mut rep.objects)?;
