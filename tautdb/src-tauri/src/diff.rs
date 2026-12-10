@@ -357,6 +357,7 @@ pub(crate) fn diff_designs(
         columns: desired_cols,
         indexes: desired_indexes,
         fks: desired_fks,
+        index_concurrently: false,
     };
 
     let plan = if pgx { designer_pg::plan_alter(tgt_db, tgt, &desired)? } else { designer::plan_alter(tgt_db, tgt, &desired)? };

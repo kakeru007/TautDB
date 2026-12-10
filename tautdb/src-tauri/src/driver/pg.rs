@@ -93,8 +93,36 @@ pub fn pg_error(c: &ConnConfig, msg: String) -> String {
 }
 
 pub fn connect(c: &ConnConfig) -> Result<Client, String> {
+    connect_inner(c, None)
+}
+
+pub fn connect_with_notices(c: &ConnConfig, notices: std::sync::Arc<std::sync::Mutex<Vec<String>>>) -> Result<Client, String> {
+    connect_inner(c, Some(notices))
+}
+
+fn connect_inner(c: &ConnConfig, notices: Option<std::sync::Arc<std::sync::Mutex<Vec<String>>>>) -> Result<Client, String> {
     let eff = crate::ssh::resolve_endpoint(c)?;
-    let cfg = build_pg_config(&eff);
+    let mut cfg = build_pg_config(&eff);
+    if let Some(buf) = notices {
+        cfg.notice_callback(move |n| {
+            const MAX: usize = 500;
+            let mut list = buf.lock().unwrap_or_else(|e| e.into_inner());
+            if list.len() >= MAX {
+                if list.len() == MAX {
+                    list.push(format!("… (pesan server melebihi {MAX}; sisanya dipotong)"));
+                }
+                return;
+            }
+            let mut msg = format!("{}: {}", n.severity(), n.message());
+            if let Some(d) = n.detail().filter(|s| !s.is_empty()) {
+                msg.push_str(&format!("\n  DETAIL: {d}"));
+            }
+            if let Some(h) = n.hint().filter(|s| !s.is_empty()) {
+                msg.push_str(&format!("\n  HINT: {h}"));
+            }
+            list.push(msg);
+        });
+    }
     let mut client = match build_tls(&eff)? {
         Some(tls) => cfg.connect(tls),
         None => cfg.connect(NoTls),

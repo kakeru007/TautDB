@@ -617,6 +617,9 @@ pub struct RoutineRunResult {
     pub result: Option<crate::query::StmtResult>,
     /// Nilai parameter OUT/INOUT setelah CALL: (nama, nilai).
     pub outs: Vec<(String, Option<String>)>,
+    /// Pesan server (mis. `RAISE NOTICE` di PostgreSQL).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub notices: Vec<String>,
     pub ms: u128,
 }
 

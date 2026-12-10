@@ -190,6 +190,17 @@ fn it_pg_objects_editor() {
     assert_eq!(r.outs, vec![("p_harga".to_string(), Some("5500.00".to_string()))]);
     assert_eq!(one(&c, "SELECT harga::text FROM obj_s.barang WHERE id = 1").as_deref(), Some("5500.00"));
 
+    // RAISE NOTICE tertangkap saat menjalankan function.
+    save(
+        "FUNCTION",
+        "",
+        "CREATE FUNCTION sapa(nama text) RETURNS text LANGUAGE plpgsql AS $$ BEGIN RAISE NOTICE 'halo %', nama; RETURN 'ok ' || nama; END $$",
+    )
+    .unwrap();
+    let r = run("sapa(nama text)", "FUNCTION", vec![Some("Dunia".into())], "read", false);
+    assert!(r.result.as_ref().unwrap().error.is_none(), "{:?}", r.result);
+    assert!(r.notices.iter().any(|n| n.contains("NOTICE") && n.contains("halo Dunia")), "{:?}", r.notices);
+
     // Hapus: konfirmasi nama tanpa argumen; overload lain tetap ada.
     assert!(objects::drop(ID, S, "FUNCTION", "harga_x(p_nama text)", "salah").is_err());
     let sql = objects::drop(ID, S, "FUNCTION", "harga_x(p_nama text)", "harga_x").unwrap();

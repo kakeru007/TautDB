@@ -105,6 +105,9 @@ pub struct TableDesign {
     pub indexes: Vec<IndexDef>,
     #[serde(default)]
     pub fks: Vec<FkDef>,
+    /// PostgreSQL: jalankan CREATE/DROP INDEX dengan `CONCURRENTLY` di luar transaksi agar tidak mengunci tulis.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub index_concurrently: bool,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -880,6 +883,7 @@ pub fn load_table(conn: &mut impl Queryable, db_name: &str, table: &str) -> Resu
         columns,
         indexes,
         fks,
+        index_concurrently: false,
     })
 }
 
@@ -1452,6 +1456,7 @@ mod tests {
                 ..Default::default()
             }],
             fks: vec![],
+            index_concurrently: false,
         }
     }
 

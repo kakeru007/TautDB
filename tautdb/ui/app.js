@@ -5628,7 +5628,7 @@ async function dsRenderRoTable() {
       <div class="ds-toolbar">
         <b class="mono">${esc(t.name)}</b>
         ${engineBadge(c)}
-        <span class="badge" title="${esc(L('Edit struktur tabel via DB Designer saat ini khusus MariaDB/MySQL; edit data baris tersedia lewat SQL Query', 'Schema editing in DB Designer is currently for MariaDB/MySQL; edit rows via SQL Query'))}">${esc(L('STRUKTUR HANYA BACA', 'READ-ONLY SCHEMA'))}</span>
+        <span class="badge" title="${esc(L('Edit struktur tabel via DB Designer mendukung MariaDB, MySQL, dan PostgreSQL; untuk koneksi ini gunakan SQL Query untuk edit data baris', 'Schema editing in DB Designer supports MariaDB, MySQL, and PostgreSQL; for this connection edit rows via SQL Query'))}">${esc(L('STRUKTUR HANYA BACA', 'READ-ONLY SCHEMA'))}</span>
         <span class="spacer"></span>
         <button class="btn ghost" id="ds-query" title="${esc(L('Buka SELECT tabel ini di SQL Query (bisa edit grid langsung)', 'Open SELECT in SQL Query (live grid editing supported)'))}">${esc(L('⌨ Buka di SQL Query', '⌨ Open in SQL Query'))}</button>
       </div>
@@ -5979,6 +5979,7 @@ function dsRenderIdx() {
   const d = ds.design;
   $('ds-tab').innerHTML = `
     <div class="actions tight" style="margin-bottom:10px"><button class="btn small primary" id="ds-add-idx">+ Index</button>
+      ${dsPg() && d.original ? `<label class="check small" title="${esc(L('Jalankan CREATE/DROP INDEX CONCURRENTLY di luar transaksi agar tidak mengunci penulisan tabel besar', 'Run CREATE/DROP INDEX CONCURRENTLY outside a transaction to avoid blocking writes on large tables'))}"><input type="checkbox" id="ds-idx-conc" ${d.index_concurrently ? 'checked' : ''}> ${esc(L('Tanpa kunci tulis (CONCURRENTLY)', 'Non-blocking (CONCURRENTLY)'))}</label>` : ''}
       <span class="hint">${dsPg() ? L('Index mempercepat pencarian. UNIQUE menolak nilai kembar. Metode: btree, hash, GIN, GiST, SP-GiST, BRIN. Kolom bisa berupa ekspresi (mis. lower(nama)) atau memakai opclass/DESC (ketik di kotak lalu Enter). INCLUDE = kolom tambahan (covering), WHERE = index parsial, WITH = parameter (mis. fillfactor=70). Constraint EXCLUDE tidak ditampilkan.', 'Indexes speed up lookups. UNIQUE rejects duplicates. Method: btree, hash, GIN, GiST, SP-GiST, BRIN. A key can be an expression (e.g. lower(name)) or use an opclass/DESC (type it in the box and press Enter). INCLUDE = extra covering columns, WHERE = partial index, WITH = parameters (e.g. fillfactor=70). EXCLUDE constraints are not shown.') : L('Index mempercepat pencarian. UNIQUE menolak nilai kembar. Prefix panjang (mis. <code>nama(20)</code>) dipertahankan dari server.', 'Indexes speed up lookups. UNIQUE rejects duplicates. Prefix lengths (e.g. <code>name(20)</code>) from server are preserved.')}</span></div>
     <div class="table-wrap"><table class="grid-edit">
       <thead><tr><th>${esc(L('Nama', 'Name'))}</th><th>${esc(L('Jenis', 'Type'))}</th>${dsPg() ? `<th>${esc(L('Metode', 'Method'))}</th>` : ''}<th>${esc(L('Kolom (berurutan)', 'Columns (ordered)'))}</th>${dsPg() ? `<th>INCLUDE</th><th>WHERE</th><th>WITH</th>` : ''}<th></th></tr></thead>
@@ -5992,6 +5993,8 @@ function dsRenderIdx() {
       </tr>`).join('') || `<tr><td colspan="4" class="muted">${esc(L('Belum ada index.', 'No indexes yet.'))}</td></tr>`}</tbody>
     </table></div>`;
   enhanceNames($('ds-idx'), 'select[data-add]', 150);
+  const concEl = $('ds-idx-conc');
+  if (concEl) concEl.onchange = () => { d.index_concurrently = concEl.checked; };
   $('ds-add-idx').onclick = () => {
     let n = 1;
     while (d.indexes.some((x) => x.name === `idx_${d.name}_${n}`)) n++;
@@ -7504,6 +7507,7 @@ function rtPaintOut(o) {
   const meta = [`<span>${dur(r.ms)}</span>`];
   if (!x.error && !sets.length) meta.push(`<span><b>${fmt(x.affected)}</b> ${esc(L('baris terpengaruh', 'row(s) affected'))}</span>`);
   if (x.warnings) meta.push(`<span class="badge warn">${x.warnings} warning</span>`);
+  if (r.notices?.length) meta.push(`<span class="badge info">${r.notices.length} notice</span>`);
   if (x.sets_omitted) meta.push(`<span class="badge warn">${x.sets_omitted} ${esc(L('result set lain tidak ditampilkan', 'additional result set(s) omitted'))}</span>`);
   box.innerHTML = `
     <div class="res-sql" title="${esc(r.sql)}">${esc(r.sql)}</div>
@@ -7513,10 +7517,11 @@ function rtPaintOut(o) {
       <button class="btn small" id="rt-open-query" title="${esc(L('Buka pemanggilan ini di SQL Query', 'Open this call in SQL Query'))}">${esc(L('⌨ Buka di SQL Query', '⌨ Open in SQL Query'))}</button>
       ${cur ? `<button class="btn small" id="rt-copy">${esc(L('Salin hasil', 'Copy result'))}</button>` : ''}</div>
     ${x.error ? `<div class="callout err" style="white-space:pre-wrap">${esc(x.error)}</div>` : ''}
+    ${r.notices?.length ? `<div class="callout info" style="white-space:pre-wrap;margin-top:8px"><b>${esc(L('Pesan server (NOTICE)', 'Server messages (NOTICE)'))}</b>\n${r.notices.map(esc).join('\n')}</div>` : ''}
     ${r.outs.length ? `<div class="small" style="margin:10px 0 4px"><b>${esc(L('Parameter keluaran', 'Output parameters'))}</b></div>${roTable(r.outs.map(([n]) => n), [r.outs.map(([, v]) => v)])}` : ''}
     ${sets.length > 1 ? `<div class="tabs res-tabs">${sets.map((s, i) => `<button class="tab ${i === out.set ? 'active' : ''}" data-rtset="${i}">Result ${i + 1}<span class="cnt">${fmt(s.total_rows)}</span></button>`).join('')}</div>` : ''}
     ${cur ? `<div class="res-meta small"><span><b>${fmt(cur.total_rows)}</b> ${esc(L('baris', 'rows'))}${cur.truncated ? ` <span class="badge warn">${esc(L(`ditampilkan ${fmt(cur.rows.length)} pertama`, `showing first ${fmt(cur.rows.length)}`))}</span>` : ''}</span></div>${roTable(cur.columns, cur.rows)}` : ''}
-    ${!x.error && !sets.length && !r.outs.length ? `<div class="muted">${esc(L('Selesai — routine tidak mengembalikan data.', 'Done — routine returned no rows.'))}</div>` : ''}`;
+    ${!x.error && !sets.length && !r.outs.length && !(r.notices && r.notices.length) ? `<div class="muted">${esc(L('Selesai — routine tidak mengembalikan data.', 'Done — routine returned no rows.'))}</div>` : ''}`;
   $$('[data-rtset]', box).forEach((b) => b.onclick = () => { out.set = Number(b.dataset.rtset); rtPaintOut(o); });
   $('rt-copy-sql').onclick = () => navigator.clipboard.writeText(r.sql).then(() => toast(L('SQL disalin.', 'SQL copied.')), () => fail(L('Gagal menyalin.', 'Copy failed.')));
   $('rt-open-query').onclick = () => qOpenWith(ds.conn, ds.db, r.sql).catch(fail);

@@ -364,11 +364,16 @@ fn render_keys(cols: &[String], has_col: &dyn Fn(&str) -> bool, idx: &str) -> Re
     Ok(cols.iter().map(|c| render_key_item(c, has_col, idx)).collect::<Result<Vec<_>, _>>()?.join(", "))
 }
 
-/// `CREATE [UNIQUE] INDEX nama ON tabel [USING metode] (kunci) [INCLUDE (…)] [WITH (…)] [WHERE …]`.
+/// `CREATE [UNIQUE] INDEX [CONCURRENTLY] nama ON tabel [USING metode] (kunci) [INCLUDE (…)] [WITH (…)] [WHERE …]`.
 fn index_stmt(table: &str, i: &IndexDef, d: &TableDesign) -> Result<String, String> {
+    index_stmt_opts(table, i, d, false)
+}
+
+fn index_stmt_opts(table: &str, i: &IndexDef, d: &TableDesign, concurrently: bool) -> Result<String, String> {
     let has_col = |n: &str| d.columns.iter().any(|c| c.name == n);
     let keys = render_keys(&i.columns, &has_col, &i.name)?;
-    let mut s = format!("CREATE {}INDEX {} ON {table}", if i.kind == "UNIQUE" { "UNIQUE " } else { "" }, qi(&i.name));
+    let conc = if concurrently && i.kind != "PRIMARY" && !i.constraint { "CONCURRENTLY " } else { "" };
+    let mut s = format!("CREATE {}INDEX {conc}{} ON {table}", if i.kind == "UNIQUE" { "UNIQUE " } else { "" }, qi(&i.name));
     let m = index_method(i).to_lowercase();
     if m != "btree" {
         s.push_str(&format!(" USING {m}"));
@@ -560,15 +565,26 @@ pub fn plan_alter(schema: &str, old: &TableDesign, d: &TableDesign) -> Result<Pl
             }
         }
     }
+    let mut used_concurrently = false;
+    let mut skipped_conc_for_constraint = false;
     for oi in &old.indexes {
         let ni = d.indexes.iter().find(|i| i.original.as_deref() == Some(&oi.name));
         if ni.map(|ni| same_idx(oi, ni)).unwrap_or(false) {
             continue;
         }
         if oi.kind == "PRIMARY" || oi.constraint {
+            if d.index_concurrently {
+                skipped_conc_for_constraint = true;
+            }
             st.push(format!("ALTER TABLE {target} DROP CONSTRAINT {}", qi(&oi.name)));
         } else {
-            st.push(format!("DROP INDEX {}", PG.fq(schema, &oi.name)));
+            let conc = if d.index_concurrently {
+                used_concurrently = true;
+                "CONCURRENTLY "
+            } else {
+                ""
+            };
+            st.push(format!("DROP INDEX {conc}{}", PG.fq(schema, &oi.name)));
         }
         if oi.kind == "PRIMARY" {
             warnings.push(w("danger", "PRIMARY KEY diubah/dihapus."));
@@ -692,13 +708,23 @@ pub fn plan_alter(schema: &str, old: &TableDesign, d: &TableDesign) -> Result<Pl
             continue;
         }
         if ni.kind == "PRIMARY" {
+            if d.index_concurrently {
+                skipped_conc_for_constraint = true;
+            }
             st.push(format!(
                 "ALTER TABLE {target} ADD CONSTRAINT {} PRIMARY KEY ({})",
                 qi(&pk_name(&table_name, ni)),
                 key_cols(&ni.columns)?
             ));
         } else {
-            st.push(index_stmt(&target, ni, d)?);
+            if d.index_concurrently {
+                if ni.constraint {
+                    skipped_conc_for_constraint = true;
+                } else {
+                    used_concurrently = true;
+                }
+            }
+            st.push(index_stmt_opts(&target, ni, d, d.index_concurrently)?);
         }
         if ni.kind != "INDEX" {
             warnings.push(w("info", format!("{} {} akan gagal bila sudah ada data duplikat — data tidak akan diubah.", ni.kind, ni.name)));
@@ -719,6 +745,18 @@ pub fn plan_alter(schema: &str, old: &TableDesign, d: &TableDesign) -> Result<Pl
     }
     st.extend(col_comments);
 
+    if used_concurrently {
+        warnings.push(w(
+            "warn",
+            "Mode CONCURRENTLY menjalankan CREATE/DROP INDEX di luar transaksi agar tidak mengunci penulisan tabel besar. Langkah ini tidak otomatis di-ROLLBACK bila langkah lain gagal, dan CREATE INDEX CONCURRENTLY yang gagal dapat meninggalkan index berstatus INVALID.",
+        ));
+    }
+    if skipped_conc_for_constraint {
+        warnings.push(w(
+            "info",
+            "PRIMARY KEY / index bertopang constraint tetap dijalankan di dalam transaksi (PostgreSQL tidak mendukung CONCURRENTLY untuk constraint).",
+        ));
+    }
     if st.is_empty() {
         warnings.push(w("info", "Tidak ada perubahan."));
     }
@@ -1013,6 +1051,7 @@ fn load_table_opts(client: &mut Client, schema: &str, table: &str, special: bool
         columns,
         indexes,
         fks,
+        index_concurrently: false,
     })
 }
 
@@ -1020,23 +1059,84 @@ fn load_table_opts(client: &mut Client, schema: &str, table: &str, special: bool
 // Terapkan & operasi skema
 // --------------------------------------------------------------------------
 
-/// Jalankan semua statement dalam satu transaksi. Gagal di mana pun → ROLLBACK, tidak ada yang berubah.
+pub(crate) fn is_concurrent_index_stmt(sql: &str) -> bool {
+    let u = sql.trim_start().to_ascii_uppercase();
+    u.starts_with("CREATE INDEX CONCURRENTLY ")
+        || u.starts_with("CREATE UNIQUE INDEX CONCURRENTLY ")
+        || u.starts_with("DROP INDEX CONCURRENTLY ")
+}
+
+/// Jalankan semua statement dalam satu transaksi. Statement `INDEX CONCURRENTLY` dijalankan di luar blok transaksi.
 pub fn exec_transaction(c: &ConnConfig, statements: &[String]) -> Result<ApplyResult, String> {
     let mut client = pg::connect(c)?;
     let mut res = ApplyResult { executed: Vec::new(), error: None, failed_statement: None };
-    client.batch_execute("BEGIN").map_err(pg::pg_err)?;
-    // Jangan menggantung selamanya menunggu lock tabel yang sedang dipakai sesi lain.
-    let _ = client.batch_execute("SET LOCAL lock_timeout = '15s'");
-    for s in statements {
-        if let Err(e) = client.batch_execute(s) {
-            let _ = client.batch_execute("ROLLBACK");
-            res.error = Some(format!("{} — semua perubahan dibatalkan (ROLLBACK).", pg::pg_err(e)));
-            res.failed_statement = Some(s.clone());
-            return Ok(res);
+    if !statements.iter().any(|s| is_concurrent_index_stmt(s)) {
+        client.batch_execute("BEGIN").map_err(pg::pg_err)?;
+        // Jangan menggantung selamanya menunggu lock tabel yang sedang dipakai sesi lain.
+        let _ = client.batch_execute("SET LOCAL lock_timeout = '15s'");
+        for s in statements {
+            if let Err(e) = client.batch_execute(s) {
+                let _ = client.batch_execute("ROLLBACK");
+                res.error = Some(format!("{} — semua perubahan dibatalkan (ROLLBACK).", pg::pg_err(e)));
+                res.failed_statement = Some(s.clone());
+                return Ok(res);
+            }
+        }
+        client.batch_execute("COMMIT").map_err(pg::pg_err)?;
+        res.executed = statements.to_vec();
+        return Ok(res);
+    }
+
+    let mut i = 0;
+    while i < statements.len() {
+        if is_concurrent_index_stmt(&statements[i]) {
+            let s = &statements[i];
+            if let Err(e) = client.batch_execute(s) {
+                let is_create = s.trim_start().to_ascii_uppercase().starts_with("CREATE ");
+                let hint = if is_create {
+                    "\nCatatan: CREATE INDEX CONCURRENTLY yang gagal dapat meninggalkan index berstatus INVALID — hapus index tersebut sebelum mencoba lagi."
+                } else {
+                    ""
+                };
+                let prefix = if res.executed.is_empty() {
+                    String::new()
+                } else {
+                    format!(" ({} statement sebelumnya sudah dijalankan)", res.executed.len())
+                };
+                res.error = Some(format!("{}{prefix}.{hint}", pg::pg_err(e)));
+                res.failed_statement = Some(s.clone());
+                return Ok(res);
+            }
+            res.executed.push(s.clone());
+            i += 1;
+        } else {
+            let start = i;
+            while i < statements.len() && !is_concurrent_index_stmt(&statements[i]) {
+                i += 1;
+            }
+            let chunk = &statements[start..i];
+            client.batch_execute("BEGIN").map_err(pg::pg_err)?;
+            let _ = client.batch_execute("SET LOCAL lock_timeout = '15s'");
+            for s in chunk {
+                if let Err(e) = client.batch_execute(s) {
+                    let _ = client.batch_execute("ROLLBACK");
+                    let prefix = if res.executed.is_empty() {
+                        String::new()
+                    } else {
+                        format!(
+                            "Catatan: {} statement sebelumnya sudah dieksekusi di luar blok transaksi ini dan tidak dibatalkan. ",
+                            res.executed.len()
+                        )
+                    };
+                    res.error = Some(format!("{}{} — blok transaksi ini dibatalkan (ROLLBACK).", prefix, pg::pg_err(e)));
+                    res.failed_statement = Some(s.clone());
+                    return Ok(res);
+                }
+            }
+            client.batch_execute("COMMIT").map_err(pg::pg_err)?;
+            res.executed.extend(chunk.iter().cloned());
         }
     }
-    client.batch_execute("COMMIT").map_err(pg::pg_err)?;
-    res.executed = statements.to_vec();
     Ok(res)
 }
 
@@ -1293,6 +1393,39 @@ mod tests {
         assert!(drop_schema_sql("pg_toast").is_err());
         assert_eq!(drop_schema_sql("hr\"; DROP").unwrap(), "DROP SCHEMA \"hr\"\"; DROP\"");
         assert_eq!(drop_table_sql("hr", "t"), "DROP TABLE \"hr\".\"t\"");
+    }
+
+    #[test]
+    fn alter_concurrently_indexes_and_constraints() {
+        let old = as_loaded(design());
+        let mut d = old.clone();
+        d.index_concurrently = true;
+        // Tabel baru tidak pernah memakai CONCURRENTLY.
+        let mut create_d = design();
+        create_d.index_concurrently = true;
+        assert!(!plan_create("hr", &create_d).unwrap().statements.iter().any(|s| is_concurrent_index_stmt(s)));
+
+        // Hapus index lama, tambah index baru & UNIQUE, plus tambah kolom biasa.
+        d.indexes.retain(|i| i.name != "idx_nama");
+        d.indexes.push(IndexDef { name: "ix_status".into(), kind: "UNIQUE".into(), columns: vec!["status".into()], ..Default::default() });
+        d.columns.push(col("catatan", "TEXT"));
+        let p = plan_alter("hr", &old, &d).unwrap();
+        assert_eq!(p.statements[0], "DROP INDEX CONCURRENTLY \"hr\".\"idx_nama\"");
+        assert!(p.statements.iter().any(|s| s == "ALTER TABLE \"hr\".\"pegawai\" ADD COLUMN \"catatan\" TEXT"), "{:?}", p.statements);
+        assert!(
+            p.statements.iter().any(|s| s == "CREATE UNIQUE INDEX CONCURRENTLY \"ix_status\" ON \"hr\".\"pegawai\" (\"status\")"),
+            "{:?}",
+            p.statements
+        );
+        assert!(p.warnings.iter().any(|w| w.level == "warn" && w.message.contains("CONCURRENTLY")), "{:?}", p.warnings);
+
+        // PRIMARY KEY / constraint-backed index tetap non-concurrent + beri info.
+        let mut d_pk = old.clone();
+        d_pk.index_concurrently = true;
+        d_pk.indexes[0].columns.push("nama".into());
+        let p_pk = plan_alter("hr", &old, &d_pk).unwrap();
+        assert!(p_pk.statements.iter().any(|s| s.contains("ADD CONSTRAINT \"pegawai_pkey\" PRIMARY KEY")));
+        assert!(p_pk.warnings.iter().any(|w| w.level == "info" && w.message.contains("constraint")));
     }
 }
 

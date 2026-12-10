@@ -6,8 +6,8 @@
 //!
 //! Definisi constraint dan index diambil apa adanya dari server (`pg_get_constraintdef`, `pg_get_indexdef`),
 //! sehingga index non-btree/parsial/berekspresi, DEFERRABLE, dan CHECK ikut terbawa persis.
-//! Tipe enum/domain, fungsi/prosedur, dan trigger disalin lewat `clone_pg_objs`. Yang TIDAK disalin dilaporkan
-//! sebagai peringatan (agregat ordered-set). Hak akses (GRANT) disalin untuk role yang ada di tujuan.
+//! Tipe enum/domain, fungsi/prosedur, agregat, dan trigger disalin lewat `clone_pg_objs`. Hak akses (GRANT)
+//! disalin untuk role yang ada di tujuan.
 
 use crate::clone::{emit_table_done, CloneReport, CloneSpec, TableResult};
 use crate::clone_pg_objs;
@@ -291,16 +291,6 @@ pub(crate) fn unsupported(src: &mut Client, schema: &str) -> Vec<Issue> {
     let q = |c: &mut Client, sql: &str| -> Vec<String> {
         c.query(sql, &[&schema]).map(|rows| rows.into_iter().map(|r| r.get::<_, String>(0)).collect()).unwrap_or_default()
     };
-    add(
-        "agregat",
-        q(
-            src,
-            "SELECT p.proname::text FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace JOIN pg_aggregate a ON a.aggfnoid = p.oid \
-             WHERE n.nspname = $1 AND a.aggkind <> 'n' \
-             AND NOT EXISTS (SELECT 1 FROM pg_depend d WHERE d.objid = p.oid AND d.deptype = 'e') ORDER BY 1",
-        ),
-        "Agregat ordered-set/hypothetical belum didukung. Salin manual (pg_dump --schema-only).",
-    );
     add(
         "tipe dasar (bahasa C)",
         q(

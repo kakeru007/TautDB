@@ -2,7 +2,7 @@
 //!
 //! Memeriksa: arah versi, ekstensi yang belum ada di tujuan, encoding/collation (index teks bisa rusak bila
 //! collation berubah), tipe yang dihapus di versi baru, tabel tanpa primary key, tabel warisan/partisi/UNLOGGED,
-//! large object, dan semua yang TIDAK disalin Clone (agregat ordered-set).
+//! large object, dan objek yang perlu perhatian saat Clone (tipe dasar bahasa C).
 
 use crate::audit::{finish, AuditReport, DbSummary};
 use crate::clone_pg;
