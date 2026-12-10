@@ -18,6 +18,7 @@ Built with **Rust + Tauri 2** for **MariaDB · MySQL · PostgreSQL · SQLite**
 [![Platform: macOS & Windows](https://img.shields.io/badge/Platform-macOS%20%C2%B7%20Windows%20x64-111111.svg)](https://github.com/kakeru007/TautDB/releases/latest)
 [![Built with AI: Google Antigravity & Claude](https://img.shields.io/badge/Built%20with%20AI-Google%20Antigravity%20%26%20Claude-3b5b8c.svg)](#built-with-ai)
 [![Support on Trakteer](https://img.shields.io/badge/Support-Trakteer-BE1E2D.svg)](https://trakteer.id/tautDB)
+[![Support on SociaBuzz](https://img.shields.io/badge/Support-SociaBuzz-6BB536.svg)](https://sociabuzz.com/tautdb/tribe)
 
 [Download Latest Release](https://github.com/kakeru007/TautDB/releases/latest) · [Feature Matrix](#engine-feature-matrix) · [6-Way Benchmarks](#reproducible-6-way-live-benchmarks) · [Built with AI](#built-with-ai) · [Full Technical README](../tautdb/README.md) · [Support TautDB](#support-tautdb)
 
@@ -129,9 +130,12 @@ Every AI-assisted change in this repository is held to strict automated gates be
 
 ## Support TautDB
 
-TautDB is free and open source. If it saves you time, you can support its development on [**Trakteer**](https://trakteer.id/tautDB) (QRIS, e-wallets, bank transfer).
+TautDB is free and open source. If it saves you time, you can support its development:
 
-The current goal is an **Apple Developer ID** so macOS builds can be notarized and install without the *Open Anyway* step. Next is a **Windows code-signing certificate** to remove the SmartScreen warning. Progress is shown on the Trakteer page.
+- [**Trakteer**](https://trakteer.id/tautDB) — QRIS, e-wallets, bank transfer (Indonesia).
+- [**SociaBuzz**](https://sociabuzz.com/tautdb/tribe) — for supporters outside Indonesia; available payment methods are shown at checkout.
+
+The current goal is an **Apple Developer ID** so macOS builds can be notarized and install without the *Open Anyway* step. Next is a **Windows code-signing certificate** to remove the SmartScreen warning. Progress is shown on the donation pages.
 
 ---
 
