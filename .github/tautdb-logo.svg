@@ -1,9 +1,9 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 148" fill="none" role="img" aria-label="TautDB Logo">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 280 218" fill="none" role="img" aria-label="TautDB Open Source Logo">
   <defs>
     <clipPath id="tautdb-left"><rect x="0" y="0" width="60" height="140"/></clipPath>
     <clipPath id="tautdb-right"><rect x="60" y="0" width="60" height="140"/></clipPath>
   </defs>
-  <g transform="translate(4 4)">
+  <g transform="translate(89 6) scale(0.85)">
     <circle cx="60" cy="13" r="11" fill="#2E9E48"/>
     <g clip-path="url(#tautdb-left)" fill="#2E9E48">
       <path d="M8 40 A52 12 0 0 0 112 40 V64 A52 12 0 0 1 8 64 Z"/>
@@ -18,4 +18,6 @@
       <ellipse cx="60" cy="40" rx="52" ry="12" fill="#F7BF90"/>
     </g>
   </g>
+  <text x="140" y="152" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="14" font-weight="700" letter-spacing="3.5" fill="#5f6360">OPEN SOURCE</text>
+  <text x="140" y="200" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="48" font-weight="800" letter-spacing="-0.5"><tspan fill="#111111">Taut </tspan><tspan fill="#2E9E48">DB</tspan></text>
 </svg>

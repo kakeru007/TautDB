@@ -1,8 +1,10 @@
 <div align="center">
 
-<img src="../.github/tautdb-logo.svg" width="88" height="102" alt="TautDB Logo">
-
-# TautDB
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="../.github/tautdb-logo-dark.svg">
+  <source media="(prefers-color-scheme: light)" srcset="../.github/tautdb-logo.svg">
+  <img src="../.github/tautdb-logo.svg" width="220" alt="TautDB — Open Source">
+</picture>
 
 ![CI](https://github.com/kakeru007/TautDB/actions/workflows/ci.yml/badge.svg)
 ![License: Apache-2.0](https://img.shields.io/badge/License-Apache--2.0-2E9E48.svg)

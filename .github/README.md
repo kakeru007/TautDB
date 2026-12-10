@@ -1,8 +1,10 @@
 <div align="center">
 
-<img src="./tautdb-logo.svg" width="96" height="111" alt="TautDB Logo">
-
-# TautDB
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="./tautdb-logo-dark.svg">
+  <source media="(prefers-color-scheme: light)" srcset="./tautdb-logo.svg">
+  <img src="./tautdb-logo.svg" width="240" alt="TautDB — Open Source">
+</picture>
 
 **Native Desktop SQL Studio & Lossless Cross-Engine Migration Toolkit**
 Built with **Rust + Tauri 2** for **MariaDB · MySQL · PostgreSQL · SQLite**
