@@ -29,6 +29,7 @@ mod it_pg_diff_tests;
 #[cfg(test)]
 mod it_pg_dump_tests;
 #[cfg(test)]
+mod it_pg_objects_tests;
 #[cfg(test)]
 mod it_pg_seq_tests;
 #[cfg(test)]
@@ -41,6 +42,7 @@ pub mod merge;
 pub mod monitor;
 pub mod objcopy;
 pub mod objects;
+pub mod objects_pg;
 pub mod pipeline;
 pub mod provision;
 pub mod query;

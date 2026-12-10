@@ -446,6 +446,11 @@ pub(crate) fn track(session: &str, cfg: &ConnConfig, conn_id: u32) {
     running().lock().unwrap_or_else(|e| e.into_inner()).insert(session.to_string(), RunningCancel::MySql(cfg.clone(), conn_id));
 }
 
+/// Seperti `track`, untuk koneksi PostgreSQL (dibatalkan lewat cancel token).
+pub(crate) fn track_pg(session: &str, cfg: &ConnConfig, token: postgres::CancelToken) {
+    running().lock().unwrap_or_else(|e| e.into_inner()).insert(session.to_string(), RunningCancel::Postgres(token, cfg.clone()));
+}
+
 fn fingerprint(c: &ConnConfig) -> String {
     format!(
         "{}|{}|{}|{}|{}|{}|{}|{}|{}",
