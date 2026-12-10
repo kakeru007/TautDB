@@ -81,6 +81,17 @@ const S = process.env.SHOTS_DIR || require('os').tmpdir();
   if (kinds.includes('FULLTEXT')) throw new Error('FULLTEXT tidak boleh ada');
   await page.screenshot({ path: S + '/pg_designer_idx.png' });
   step('tab Index/FK/Opsi/DDL/Data OK');
+  // Menu klik-kanan schema: Bandingkan Skema & Export (.sql) juga untuk PostgreSQL.
+  if (!(await page.locator('#ds-db-pane').isVisible())) await page.click('#ds-db-current');
+  await page.locator('#ds-dbs [data-db="ui_it"]').click({ button: 'right' });
+  const menu = await page.locator('#ctx-menu .ctx-item').allTextContents();
+  console.log('  menu schema:', JSON.stringify(menu));
+  if (!menu.some((m) => /Bandingkan Skema|Compare Schema/.test(m))) throw new Error('menu Bandingkan Skema tidak ada untuk PostgreSQL');
+  const exp = menu.findIndex((m) => /Export Schema \(\.sql\)/.test(m));
+  if (exp < 0) throw new Error('menu Export Schema (.sql) tidak ada untuk PostgreSQL');
+  await page.locator('#ctx-menu .ctx-item').nth(exp).click();
+  await page.waitForFunction(() => document.getElementById('dump-ex-db')?.value === 'ui_it', null, { timeout: 15000 });
+  step('menu schema → Export Schema (.sql) membuka Export dengan schema terpilih');
   console.log('errors:', JSON.stringify(errs));
   await browser.close();
   if (errs.length) process.exit(2);
