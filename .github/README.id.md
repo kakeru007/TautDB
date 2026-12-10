@@ -17,8 +17,9 @@ Dibangun dengan **Rust + Tauri 2** untuk **MariaDB · MySQL · PostgreSQL · SQL
 [![Built with: Rust & Tauri 2](https://img.shields.io/badge/Built%20with-Rust%20%26%20Tauri%202-EE7D1F.svg)](https://v2.tauri.app/)
 [![Platform: macOS & Windows](https://img.shields.io/badge/Platform-macOS%20%C2%B7%20Windows%20x64-111111.svg)](https://github.com/kakeru007/TautDB/releases/latest)
 [![Built with AI: Google Antigravity & Claude](https://img.shields.io/badge/Built%20with%20AI-Google%20Antigravity%20%26%20Claude-3b5b8c.svg)](#dibangun-bersama-ai)
+[![Dukung di Trakteer](https://img.shields.io/badge/Dukung-Trakteer-BE1E2D.svg)](https://trakteer.id/tautDB)
 
-[Unduh Rilis Terbaru](https://github.com/kakeru007/TautDB/releases/latest) · [Matriks Fitur](#matriks-fitur-per-engine) · [Benchmark 6 Arah](#benchmark-langsung-6-arah-reproducible) · [Dibangun Bersama AI](#dibangun-bersama-ai) · [README Teknis Lengkap (EN)](../tautdb/README.md)
+[Unduh Rilis Terbaru](https://github.com/kakeru007/TautDB/releases/latest) · [Matriks Fitur](#matriks-fitur-per-engine) · [Benchmark 6 Arah](#benchmark-langsung-6-arah-reproducible) · [Dibangun Bersama AI](#dibangun-bersama-ai) · [README Teknis Lengkap (EN)](../tautdb/README.md) · [Dukung TautDB](#dukung-tautdb)
 
 </div>
 
@@ -123,6 +124,14 @@ Setiap perubahan di repositori ini wajib lolos seluruh gerbang CI otomatis sebel
 - `cargo fmt --check` & `cargo clippy --all-targets --locked -- -D warnings`
 - **196+ unit test Rust** (`cargo test --lib --locked`)
 - Test integrasi **MariaDB 10.1 → 11.4 + TLS**, **PostgreSQL 13 → 17**, build & test **Windows x64**, serta **E2E UI Playwright** di CI Linux.
+
+---
+
+## Dukung TautDB
+
+TautDB gratis dan open source. Kalau TautDB menghemat waktu Anda, Anda bisa mendukung pengembangannya lewat [**Trakteer**](https://trakteer.id/tautDB) (QRIS, e-wallet, transfer bank).
+
+Target saat ini adalah **Apple Developer ID**, agar build macOS bisa di-notarize dan terpasang tanpa langkah *Open Anyway*. Berikutnya **sertifikat code-signing Windows** untuk menghilangkan peringatan SmartScreen. Progresnya bisa dilihat di halaman Trakteer.
 
 ---
 
