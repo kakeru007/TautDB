@@ -16,11 +16,10 @@ Built with **Rust + Tauri 2** for **MariaDB · MySQL · PostgreSQL · SQLite**
 [![License: Apache-2.0](https://img.shields.io/badge/License-Apache--2.0-2E9E48.svg)](../LICENSE)
 [![Built with: Rust & Tauri 2](https://img.shields.io/badge/Built%20with-Rust%20%26%20Tauri%202-EE7D1F.svg)](https://v2.tauri.app/)
 [![Platform: macOS & Windows](https://img.shields.io/badge/Platform-macOS%20%C2%B7%20Windows%20x64-111111.svg)](https://github.com/kakeru007/TautDB/releases/latest)
-[![Built with AI: Google Antigravity & Claude](https://img.shields.io/badge/Built%20with%20AI-Google%20Antigravity%20%26%20Claude-3b5b8c.svg)](#built-with-ai)
 [![Support on Trakteer](https://img.shields.io/badge/Support-Trakteer-BE1E2D.svg)](https://trakteer.id/tautDB)
 [![Support on SociaBuzz](https://img.shields.io/badge/Support-SociaBuzz-6BB536.svg)](https://sociabuzz.com/tautdb/tribe)
 
-[Download Latest Release](https://github.com/kakeru007/TautDB/releases/latest) · [Feature Matrix](#engine-feature-matrix) · [6-Way Benchmarks](#reproducible-6-way-live-benchmarks) · [Built with AI](#built-with-ai) · [Full Technical README](../tautdb/README.md) · [Support TautDB](#support-tautdb)
+[Download Latest Release](https://github.com/kakeru007/TautDB/releases/latest) · [Feature Matrix](#engine-feature-matrix) · [6-Way Benchmarks](#reproducible-6-way-live-benchmarks) · [Full Technical README](../tautdb/README.md) · [Support TautDB](#support-tautdb)
 
 <img src="./screenshots/en/transfer-demo.gif" width="900" alt="TautDB transferring 9,000 rows from MariaDB 10.1 to PostgreSQL 17: column mapping, full validation, confirmation, and a Verified identical result with matching per-column CRC32 checksums">
 
@@ -128,20 +127,6 @@ Download the latest signed release for your OS from [**Releases**](https://githu
 
 ---
 
-## Built with AI
-
-TautDB was architected and built through human-directed AI engineering using:
-
-- **Google Antigravity (Gemini)** — end-to-end feature architecture, cross-engine migration & PostgreSQL parity implementation, UI/UX engineering, interactive Playwright E2E automation, security hardening, and release workflows.
-- **Claude** — code review, security & completeness audits, PostgreSQL edge-case analysis, and verification workflows.
-
-Every AI-assisted change in this repository is held to strict automated gates before merging into `main`:
-- `cargo fmt --check` & `cargo clippy --all-targets --locked -- -D warnings`
-- **196+ Rust unit tests** (`cargo test --lib --locked`)
-- Live **MariaDB 10.1 → 11.4 + TLS** integration tests, **PostgreSQL 13 → 17** integration tests, **Windows x64** CI builds, and **Playwright E2E UI tests** across Linux CI.
-
----
-
 ## Support TautDB
 
 TautDB is free and open source. If it saves you time, you can support its development:
@@ -150,6 +135,19 @@ TautDB is free and open source. If it saves you time, you can support its develo
 - [**SociaBuzz**](https://sociabuzz.com/tautdb/tribe) — for supporters outside Indonesia; available payment methods are shown at checkout.
 
 The current goal is an **Apple Developer ID** so macOS builds can be notarized and install without the *Open Anyway* step. Next is a **Windows code-signing certificate** to remove the SmartScreen warning. Progress is shown on the donation pages.
+
+---
+
+## Built with AI assistance
+
+TautDB is built by its maintainer with AI coding assistants, **Google Antigravity (Gemini)** and **Claude**, which help write code, tests, and documentation.
+
+Every change goes through a pull request, must pass CI, and is merged by the maintainer. CI runs:
+
+- `cargo fmt --check` and `cargo clippy --all-targets --locked -- -D warnings`
+- **200+ Rust unit tests** (`cargo test --lib --locked`)
+- Integration tests against live **MariaDB 10.1 → 11.4 (incl. TLS)** and **PostgreSQL 13 → 17** servers
+- A **Windows x64** build with tests, and **Playwright E2E UI tests**
 
 ---
 

@@ -11,7 +11,6 @@
 ![Built with: Rust & Tauri 2](https://img.shields.io/badge/Built%20with-Rust%20%26%20Tauri%202-EE7D1F.svg)
 ![Platform: macOS & Windows](https://img.shields.io/badge/Platform-macOS%20%C2%B7%20Windows%20x64-111111.svg)
 ![Engines: MariaDB | MySQL | PostgreSQL | SQLite](https://img.shields.io/badge/Engines-MariaDB%20%C2%B7%20MySQL%20%C2%B7%20PostgreSQL%20%C2%B7%20SQLite-0a66d8.svg)
-![Built with AI: Google Antigravity & Claude](https://img.shields.io/badge/Built%20with%20AI-Google%20Antigravity%20%26%20Claude-3b5b8c.svg)
 
 </div>
 
@@ -183,9 +182,9 @@ ADS_PG=127.0.0.1:5817 ADS_PW=testpw BRIDGE_PORT=1430 node ../tests/pg.ui.test.js
 
 ---
 
-## Built with AI
+## Built with AI assistance
 
-TautDB is developed with AI-assisted engineering powered by **Google Antigravity (Gemini)** and **Claude** — combining rapid cross-engine Rust + UI development with independent AI security/completeness reviews and strict CI gates (`fmt`, `clippy -D warnings`, 196+ unit tests, live MariaDB 10.1→11.4 & PostgreSQL 13→17 integration tests, Windows CI, and Playwright E2E suites).
+TautDB is built by its maintainer with AI coding assistants, **Google Antigravity (Gemini)** and **Claude**, which help write code, tests, and documentation. Every change goes through a pull request, must pass CI (`fmt`, `clippy -D warnings`, 200+ unit tests, live MariaDB 10.1→11.4 and PostgreSQL 13→17 integration tests, Windows CI, and Playwright E2E), and is merged by the maintainer.
 
 ---
 
