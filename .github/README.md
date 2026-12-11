@@ -151,4 +151,6 @@ tautdb/
 ```
 
 - **Full technical docs, build & test commands**: [tautdb/README.md](../tautdb/README.md)
-- **Contributing**: [CONTRIBUTING.md](../CONTRIBUTING.md) · **Security**: [SECURITY.md](../SECURITY.md) · **Changelog**: [CHANGELOG.md](../CHANGELOG.md) · **License**: [Apache-2.0](../LICENSE)
+- **Contributing**: [CONTRIBUTING.md](../CONTRIBUTING.md) · **Security**: [SECURITY.md](../SECURITY.md) · **Changelog**: [CHANGELOG.md](../CHANGELOG.md) · **License**: [Apache-2.0](../LICENSE) · **Name & logo**: [TRADEMARK.md](../TRADEMARK.md)
+
+The code is Apache-2.0. The license does not cover the **TautDB** name and logo: forks are welcome, but please give a modified build its own name and logo (see [TRADEMARK.md](../TRADEMARK.md)).

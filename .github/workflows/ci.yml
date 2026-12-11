@@ -21,6 +21,38 @@ env:
   TAURI_DIR: tautdb/src-tauri
 
 jobs:
+  # ---------------------------------------------------------------- 0. DCO
+  # Setiap commit PR kontributor wajib memuat Signed-off-by yang cocok dengan email penulis
+  # (lihat "Sign Your Commits (DCO)" di CONTRIBUTING.md). PR dari pemilik repo dan Dependabot dikecualikan.
+  dco:
+    name: DCO (Signed-off-by)
+    if: >-
+      github.event_name == 'pull_request' &&
+      github.event.pull_request.author_association != 'OWNER' &&
+      github.event.pull_request.user.login != 'dependabot[bot]'
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          fetch-depth: 0
+
+      - name: Periksa Signed-off-by di setiap commit
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          fail=0
+          for c in $(git rev-list --no-merges "$BASE_SHA..$HEAD_SHA"); do
+            email=$(git log -1 --format='%ae' "$c")
+            if git log -1 --format='%(trailers:key=Signed-off-by,valueonly)' "$c" | grep -qiF "<$email>"; then
+              echo "ok      $(git log -1 --format='%h %s' "$c")"
+            else
+              echo "::error::Commit $(git log -1 --format='%h' "$c") has no Signed-off-by for its author <$email>. Use 'git commit -s' or 'git rebase --signoff' (see CONTRIBUTING.md)."
+              fail=1
+            fi
+          done
+          exit $fail
+
   # ---------------------------------------------------------------- 1. Lint
   lint:
     name: Lint (fmt · clippy · JS)

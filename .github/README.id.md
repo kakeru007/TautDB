@@ -151,4 +151,6 @@ tautdb/
 ```
 
 - **Dokumentasi teknis, build & test lengkap (English)**: [tautdb/README.md](../tautdb/README.md)
-- **Panduan Kontribusi**: [CONTRIBUTING.md](../CONTRIBUTING.md) · **Keamanan**: [SECURITY.md](../SECURITY.md) · **Changelog**: [CHANGELOG.md](../CHANGELOG.md) · **Lisensi**: [Apache-2.0](../LICENSE)
+- **Panduan Kontribusi**: [CONTRIBUTING.md](../CONTRIBUTING.md) · **Keamanan**: [SECURITY.md](../SECURITY.md) · **Changelog**: [CHANGELOG.md](../CHANGELOG.md) · **Lisensi**: [Apache-2.0](../LICENSE) · **Nama & logo**: [TRADEMARK.md](../TRADEMARK.md)
+
+Kodenya berlisensi Apache-2.0. Lisensi itu tidak mencakup nama dan logo **TautDB**: fork dipersilakan, tetapi mohon beri build yang dimodifikasi nama dan logo sendiri (lihat [TRADEMARK.md](../TRADEMARK.md), dalam bahasa Inggris).

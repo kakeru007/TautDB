@@ -6,6 +6,8 @@ Semua perubahan penting **TautDB** dicatat di sini. Format mengikuti [Keep a Cha
 
 ### Ditambahkan
 - **Donasi via Trakteer & SociaBuzz**: tombol *Sponsor* di repo GitHub (`.github/FUNDING.yml`) dan bagian *Dukung TautDB* / *Support TautDB* di README ID & EN yang menautkan ke [trakteer.id/tautDB](https://trakteer.id/tautDB) (Indonesia) dan [sociabuzz.com/tautdb/tribe](https://sociabuzz.com/tautdb/tribe) (luar negeri).
+- **Kebijakan nama & logo** [TRADEMARK.md](TRADEMARK.md): kode tetap Apache-2.0, sedangkan nama dan logo TautDB dipakai untuk build resmi. Fork dipersilakan dengan nama, logo, identifier, dan feed update sendiri. README ID & EN menautkannya.
+- **DCO untuk kontributor**: commit kontribusi wajib memuat `Signed-off-by` (`git commit -s`). Aturannya ada di CONTRIBUTING.md dan checklist PR. Job CI baru *DCO* memeriksanya di setiap PR, kecuali PR dari pemilik repo dan Dependabot.
 
 ## [1.2.0] — 2026-12-10
 
