@@ -111,7 +111,12 @@ pub fn run(src_id: &str, dbs: &[String], tgt_id: Option<&str>) -> Result<AuditRe
                     "error",
                     "versi",
                     "server",
-                    format!("Versi tujuan {} lebih LAMA dari sumber {} — downgrade tidak didukung.", ti.version, source.version),
+                    tr!(
+                        "Versi tujuan {} lebih LAMA dari sumber {} — downgrade tidak didukung.",
+                        "Target version {} is OLDER than source {} — downgrades are not supported.",
+                        ti.version,
+                        source.version
+                    ),
                 ));
             } else {
                 issues.push(Issue::new("info", "versi", "server", format!("Upgrade {} -> {}.", source.version, ti.version)));
@@ -121,7 +126,10 @@ pub fn run(src_id: &str, dbs: &[String], tgt_id: Option<&str>) -> Result<AuditRe
                     "warn",
                     "versi",
                     "server",
-                    "Sumber dan tujuan beda vendor (MariaDB vs MySQL): beberapa tipe/fungsi bisa berbeda perilaku.",
+                    tr!(
+                        "Sumber dan tujuan beda vendor (MariaDB vs MySQL): beberapa tipe/fungsi bisa berbeda perilaku.",
+                        "Source and target are different vendors (MariaDB vs MySQL): some types/functions may behave differently."
+                    ),
                 ));
             }
             if !ti.sql_mode.contains("STRICT") {
@@ -129,7 +137,11 @@ pub fn run(src_id: &str, dbs: &[String], tgt_id: Option<&str>) -> Result<AuditRe
                     "info",
                     "sql_mode",
                     "server",
-                    format!("sql_mode tujuan tidak strict ({}). Studio tetap memaksa strict di sesi transfer.", ti.sql_mode),
+                    tr!(
+                        "sql_mode tujuan tidak strict ({}). Studio tetap memaksa strict di sesi transfer.",
+                        "Target sql_mode is not strict ({}). TautDB still forces strict mode in transfer sessions.",
+                        ti.sql_mode
+                    ),
                 ));
             }
             Some(ti)
@@ -138,7 +150,7 @@ pub fn run(src_id: &str, dbs: &[String], tgt_id: Option<&str>) -> Result<AuditRe
     };
     if !source.sql_mode.contains("STRICT") {
         issues.push(Issue::new("warn", "sql_mode", "server",
-            format!("sql_mode sumber non-strict ('{}'): data lama mungkin berisi nilai yang ditolak versi baru (tanggal 0000, teks terpotong). Lihat temuan per kolom.", source.sql_mode)));
+            tr!("sql_mode sumber non-strict ('{}'): data lama mungkin berisi nilai yang ditolak versi baru (tanggal 0000, teks terpotong). Lihat temuan per kolom.", "Source sql_mode is non-strict ('{}'): old data may contain values the new version rejects (0000 dates, truncated text). See the per-column findings.", source.sql_mode)));
     }
 
     // ---------- Definer yang tersedia ----------
@@ -147,7 +159,15 @@ pub fn run(src_id: &str, dbs: &[String], tgt_id: Option<&str>) -> Result<AuditRe
         .ok()
         .map(|v| v.into_iter().map(|(u, h)| format!("{u}@{h}")).collect());
     if users.is_none() {
-        issues.push(Issue::new("info", "definer", "server", "Tidak punya akses ke mysql.user — pemeriksaan DEFINER yatim dilewati."));
+        issues.push(Issue::new(
+            "info",
+            "definer",
+            "server",
+            tr!(
+                "Tidak punya akses ke mysql.user — pemeriksaan DEFINER yatim dilewati.",
+                "No access to mysql.user — orphaned DEFINER check skipped."
+            ),
+        ));
     }
 
     let dbs: Vec<String> = if dbs.is_empty() { db::databases(&mut src)? } else { dbs.to_vec() };
@@ -168,7 +188,11 @@ pub fn run(src_id: &str, dbs: &[String], tgt_id: Option<&str>) -> Result<AuditRe
                     "warn",
                     "engine",
                     &obj,
-                    format!("Engine {} — tidak transaksional & tanpa foreign key. Disarankan konversi ke InnoDB.", t.engine),
+                    tr!(
+                        "Engine {} — tidak transaksional & tanpa foreign key. Disarankan konversi ke InnoDB.",
+                        "Engine {} — not transactional and no foreign keys. Converting to InnoDB is recommended.",
+                        t.engine
+                    ),
                 ));
             }
             if matches!(t.row_format.to_uppercase().as_str(), "COMPACT" | "REDUNDANT") {
@@ -176,7 +200,11 @@ pub fn run(src_id: &str, dbs: &[String], tgt_id: Option<&str>) -> Result<AuditRe
                     "info",
                     "row_format",
                     &obj,
-                    format!("ROW_FORMAT={} — gunakan DYNAMIC di versi baru (batas panjang index & kolom lebih longgar).", t.row_format),
+                    tr!(
+                        "ROW_FORMAT={} — gunakan DYNAMIC di versi baru (batas panjang index & kolom lebih longgar).",
+                        "ROW_FORMAT={} — use DYNAMIC on the new version (looser index and column length limits).",
+                        t.row_format
+                    ),
                 ));
             }
             if t.collation.starts_with("latin1") || t.collation.starts_with("utf8_") {
@@ -184,7 +212,11 @@ pub fn run(src_id: &str, dbs: &[String], tgt_id: Option<&str>) -> Result<AuditRe
                     "info",
                     "charset",
                     &obj,
-                    format!("Collation {} — pertimbangkan utf8mb4 (emoji & karakter 4-byte).", t.collation),
+                    tr!(
+                        "Collation {} — pertimbangkan utf8mb4 (emoji & karakter 4-byte).",
+                        "Collation {} — consider utf8mb4 (emoji and 4-byte characters).",
+                        t.collation
+                    ),
                 ));
             }
             if NEW_RESERVED.contains(&t.name.to_uppercase().as_str()) {
@@ -192,7 +224,10 @@ pub fn run(src_id: &str, dbs: &[String], tgt_id: Option<&str>) -> Result<AuditRe
                     "warn",
                     "reserved",
                     &obj,
-                    "Nama tabel adalah reserved word di versi baru — wajib ditulis dengan backtick di query.",
+                    tr!(
+                        "Nama tabel adalah reserved word di versi baru — wajib ditulis dengan backtick di query.",
+                        "The table name is a reserved word in the new version — it must be quoted with backticks in queries."
+                    ),
                 ));
             }
         }
@@ -210,7 +245,10 @@ pub fn run(src_id: &str, dbs: &[String], tgt_id: Option<&str>) -> Result<AuditRe
                 "warn",
                 "primary_key",
                 &format!("{d}.{}", s(&r[0])),
-                "Tidak punya PRIMARY KEY — verifikasi & UPSERT kurang presisi, replikasi lambat.",
+                tr!(
+                    "Tidak punya PRIMARY KEY — verifikasi & UPSERT kurang presisi, replikasi lambat.",
+                    "No PRIMARY KEY — verification and UPSERT are less precise, replication is slow."
+                ),
             ));
         }
 
@@ -228,9 +266,9 @@ pub fn run(src_id: &str, dbs: &[String], tgt_id: Option<&str>) -> Result<AuditRe
                 "tanggal",
                 &format!("{d}.{}.{}", s(&r[0]), s(&r[1])),
                 if zero_default {
-                    format!("{} DEFAULT '{}' — ditolak oleh NO_ZERO_DATE di versi baru. Ubah ke NULL DEFAULT NULL dan pakai transformasi 'Tanggal 0000 -> NULL'.", s(&r[2]), s(&r[4]))
+                    tr!("{} DEFAULT '{}' — ditolak oleh NO_ZERO_DATE di versi baru. Ubah ke NULL DEFAULT NULL dan pakai transformasi 'Tanggal 0000 -> NULL'.", "{} DEFAULT '{}' — rejected by NO_ZERO_DATE in the new version. Change it to NULL DEFAULT NULL and use the 'Dates 0000-00-00 -> NULL' transform.", s(&r[2]), s(&r[4]))
                 } else {
-                    format!("{} NOT NULL — bila berisi '0000-00-00', akan gagal di strict mode.", s(&r[2]))
+                    tr!("{} NOT NULL — bila berisi '0000-00-00', akan gagal di strict mode.", "{} NOT NULL — fails in strict mode if it contains '0000-00-00'.", s(&r[2]))
                 },
             ));
         }
@@ -242,7 +280,10 @@ pub fn run(src_id: &str, dbs: &[String], tgt_id: Option<&str>) -> Result<AuditRe
                     "warn",
                     "reserved",
                     &format!("{d}.{}.{}", s(&r[0]), s(&r[1])),
-                    "Nama kolom adalah reserved word di versi baru — wajib ditulis dengan backtick.",
+                    tr!(
+                        "Nama kolom adalah reserved word di versi baru — wajib ditulis dengan backtick.",
+                        "The column name is a reserved word in the new version — it must be quoted with backticks."
+                    ),
                 ));
             }
         }
@@ -259,7 +300,7 @@ pub fn run(src_id: &str, dbs: &[String], tgt_id: Option<&str>) -> Result<AuditRe
                     let def = s(&r[1]).replace('`', "");
                     if !def.is_empty() && !u.contains(&def) {
                         issues.push(Issue::new("warn", "definer", &format!("{d}.{}", s(&r[0])),
-                            format!("DEFINER {def} pada {kind} tidak ada di server — objek akan gagal dieksekusi. Buat user tsb atau ganti DEFINER.")));
+                            tr!("DEFINER {def} pada {kind} tidak ada di server — objek akan gagal dieksekusi. Buat user tsb atau ganti DEFINER.", "DEFINER {def} of this {kind} does not exist on the server — the object will fail to run. Create that user or change the DEFINER.")));
                     }
                 }
             }
@@ -267,7 +308,7 @@ pub fn run(src_id: &str, dbs: &[String], tgt_id: Option<&str>) -> Result<AuditRe
         let prog = views.len() + routines.len() + triggers.len() + events.len();
         if prog > 0 {
             issues.push(Issue::new("info", "objek", d,
-                format!("{} view, {} routine, {} trigger, {} event — centang 'Salin view, routine, trigger & event' di Clone Database agar ikut dipindah (event dibuat nonaktif).",
+                tr!("{} view, {} routine, {} trigger, {} event — centang 'Salin view, routine, trigger & event' di Clone Database agar ikut dipindah (event dibuat nonaktif).", "{} views, {} routines, {} triggers, {} events — tick 'Copy views, routines, triggers & events' in Clone Database to move them too (events are created disabled).",
                     views.len(), routines.len(), triggers.len(), events.len())));
         }
 

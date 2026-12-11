@@ -2,6 +2,10 @@
 //! `run()` menjalankan aplikasi Tauri. `dispatch()` mengekspos command yang sama untuk
 //! bridge pengujian UI (examples/ui_bridge.rs) sehingga UI bisa diuji end-to-end terhadap backend asli.
 
+// Paling atas: makro `tr!` harus sudah terdefinisi sebelum modul lain dideklarasikan.
+#[macro_use]
+pub mod i18n;
+
 pub mod audit;
 pub mod audit_pg;
 pub mod clone;
@@ -198,10 +202,12 @@ fn ok<T: serde::Serialize>(v: Result<T, String>) -> Result<JsonValue, String> {
 /// Pemanggil generik (nama command + argumen camelCase seperti dari `invoke` di frontend).
 pub fn dispatch(cmd: &str, a: &JsonValue, emit: &dyn Fn(transfer::Progress)) -> Result<JsonValue, String> {
     // Saat terkunci, hanya perintah buka kunci yang dilayani — bukan sekadar disembunyikan di tampilan.
-    if lock::is_locked() && !matches!(cmd, "lock_status" | "unlock") {
+    // `set_lang` tetap dilayani: mengganti bahasa di layar kunci tidak membuka akses apa pun.
+    if lock::is_locked() && !matches!(cmd, "lock_status" | "unlock" | "set_lang") {
         return Err("LOCKED: Aplikasi terkunci. Buka kunci dengan Touch ID atau password.".into());
     }
     match cmd {
+        "set_lang" => ok(Ok(i18n::set_lang(&arg::<String>(a, "lang")?))),
         "lock_status" => ok(Ok(lock::status())),
         "unlock" => ok(lock::unlock(arg(a, "password")?).map(|_| lock::status())),
         "lock_now" => ok(lock::lock().map(|_| lock::status())),

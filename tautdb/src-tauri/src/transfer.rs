@@ -2852,8 +2852,9 @@ fn verify(spec: &TransferSpec, p: &Prepared, an: &Analysis, tgt: &mut Conn, rep:
 
     if !started_empty || spec.write_mode == "UPSERT" {
         rep.verdict = if count_ok { "JUMLAH_SAJA" } else { "TIDAK_COCOK" }.into();
-        rep.verdict_detail = format!(
+        rep.verdict_detail = tr!(
             "Sumber {} baris, dibaca {}, ditulis {}, dilewati {}. Tujuan {} -> {} baris. Checksum kolom tidak dibandingkan karena tabel tujuan sudah berisi data sebelumnya / mode UPSERT.",
+            "Source {} rows, read {}, written {}, skipped {}. Target {} -> {} rows. Column checksums were not compared because the target table already had data / UPSERT mode.",
             an.total, rep.rows_read, rep.rows_written, rep.rows_skipped, rep.target_before, rep.target_after
         );
         return Ok(());
@@ -2913,14 +2914,16 @@ fn verify(spec: &TransferSpec, p: &Prepared, an: &Analysis, tgt: &mut Conn, rep:
     }
     .into();
     rep.verdict_detail = match rep.verdict.as_str() {
-        "TERVERIFIKASI" => format!(
+        "TERVERIFIKASI" => tr!(
             "{} baris identik: jumlah baris, checksum {} kolom, dan checksum per baris cocok 100%.",
+            "{} rows identical: row count, checksums of {} columns, and per-row checksum all match 100%.",
             rep.target_after,
             p.plans.len()
         ),
-        "TERVERIFIKASI_KONVERSI" => "Jumlah baris cocok. Checksum berbeda hanya di kolom yang dikonversi tipe (format teks berubah, mis. '1.5' -> '1.50'). Periksa kolom bertanda konversi.".into(),
-        _ => format!(
+        "TERVERIFIKASI_KONVERSI" => tr!("Jumlah baris cocok. Checksum berbeda hanya di kolom yang dikonversi tipe (format teks berubah, mis. '1.5' -> '1.50'). Periksa kolom bertanda konversi.", "Row counts match. Checksums differ only in type-converted columns (text format changed, e.g. '1.5' -> '1.50'). Check the columns marked as converted."),
+        _ => tr!(
             "PERHATIAN: sumber {} baris, dibaca {}, ditulis {}, tujuan {} baris. Lihat kolom yang checksum-nya tidak cocok.",
+            "ATTENTION: source {} rows, read {}, written {}, target {} rows. See the columns whose checksums do not match.",
             an.total, rep.rows_read, rep.rows_written, rep.target_after
         ),
     };

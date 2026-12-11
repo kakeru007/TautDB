@@ -2010,8 +2010,9 @@ fn prepare_x(spec: &TransferSpec, src: &mut EngineConn, tgt: &mut EngineConn) ->
             "info",
             "engine",
             &spec.tgt_table,
-            format!(
+            tr!(
                 "Transfer lintas-engine: {} → {}. Nilai & checksum diverifikasi per baris di aplikasi.",
+                "Cross-engine transfer: {} → {}. Values and checksums are verified row by row in the app.",
                 src_eng.label(),
                 tgt_eng.label()
             ),
@@ -3107,15 +3108,17 @@ fn sync_pg_sequences(conn: &mut EngineConn, spec: &TransferSpec, rep: &mut Repor
     match driver::pg::sync_identity_sequences(&mut p.client, &spec.tgt_db, &spec.tgt_table, in_tx) {
         Ok(done) => {
             for (col, next) in done {
-                rep.issues.push(mk("info", &col, format!("Sequence kolom {col} dimajukan: id berikutnya {next}.")));
+                rep.issues.push(mk("info", &col, tr!("Sequence kolom {col} dimajukan: id berikutnya {next}.", "Sequence for column {col} advanced: next id is {next}.")));
             }
         }
         Err(e) => rep.issues.push(mk(
             "warn",
             "",
-            format!(
+            tr!(
                 "Sequence identity/serial tidak bisa disesuaikan otomatis ({e}). INSERT tanpa id berikutnya bisa gagal duplicate key — \
-                 jalankan setval() manual ke max(kolom)+1."
+                 jalankan setval() manual ke max(kolom)+1.",
+                "The identity/serial sequence could not be adjusted automatically ({e}). INSERTs without an explicit id may fail with a duplicate key — \
+                 run setval() manually to max(column)+1."
             ),
         )),
     }
@@ -3160,8 +3163,9 @@ fn verify_x(
 
     if !started_empty || spec.write_mode == "UPSERT" {
         rep.verdict = if count_ok { "JUMLAH_SAJA" } else { "TIDAK_COCOK" }.into();
-        rep.verdict_detail = format!(
+        rep.verdict_detail = tr!(
             "Sumber {} baris, dibaca {}, ditulis {}, dilewati {}. Tujuan {} -> {} baris. Checksum kolom tidak dibandingkan karena tabel tujuan sudah berisi data sebelumnya / mode UPSERT.",
+            "Source {} rows, read {}, written {}, skipped {}. Target {} -> {} rows. Column checksums were not compared because the target table already had data / UPSERT mode.",
             src_total, rep.rows_read, rep.rows_written, rep.rows_skipped, rep.target_before, rep.target_after
         );
         return Ok(());
@@ -3222,17 +3226,19 @@ fn verify_x(
     }
     .into();
     rep.verdict_detail = match rep.verdict.as_str() {
-        "TERVERIFIKASI" => format!(
+        "TERVERIFIKASI" => tr!(
             "{} baris identik: jumlah baris, checksum {} kolom, dan checksum per baris cocok 100%.",
+            "{} rows identical: row count, checksums of {} columns, and per-row checksum all match 100%.",
             rep.target_after,
             prep.plans.len()
         ),
-        "TERVERIFIKASI_KONVERSI" => {
-            "Jumlah baris cocok. Checksum berbeda hanya di kolom yang dikonversi tipe (format teks berubah, mis. '1.5' -> '1.50'). Periksa kolom bertanda konversi."
-                .into()
-        }
-        _ => format!(
+        "TERVERIFIKASI_KONVERSI" => tr!(
+            "Jumlah baris cocok. Checksum berbeda hanya di kolom yang dikonversi tipe (format teks berubah, mis. '1.5' -> '1.50'). Periksa kolom bertanda konversi.",
+            "Row counts match. Checksums differ only in type-converted columns (text format changed, e.g. '1.5' -> '1.50'). Check the columns marked as converted."
+        ),
+        _ => tr!(
             "PERHATIAN: sumber {} baris, dibaca {}, ditulis {}, tujuan {} baris. Lihat kolom yang checksum-nya tidak cocok.",
+            "ATTENTION: source {} rows, read {}, written {}, target {} rows. See the columns whose checksums do not match.",
             src_total, rep.rows_read, rep.rows_written, rep.target_after
         ),
     };

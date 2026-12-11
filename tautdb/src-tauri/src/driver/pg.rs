@@ -385,7 +385,10 @@ pub fn table_key(client: &mut Client, schema: &str, table: &str) -> Result<Vec<S
             return Ok(ucols);
         }
     }
-    Err(format!("Tabel {schema}.{table} tidak punya PRIMARY KEY / UNIQUE NOT NULL — baris tidak bisa diidentifikasi dengan aman."))
+    Err(tr!(
+        "Tabel {schema}.{table} tidak punya PRIMARY KEY / UNIQUE NOT NULL — baris tidak bisa diidentifikasi dengan aman.",
+        "Table {schema}.{table} has no PRIMARY KEY / UNIQUE NOT NULL — rows cannot be identified safely."
+    ))
 }
 
 pub fn show_create(client: &mut Client, schema: &str, table: &str) -> Result<String, String> {
@@ -667,24 +670,29 @@ pub fn table_edit_info(client: &mut Client, schema: &str, table: &str, col_infos
         .map_err(pg_err)?
         .map(|r| r.get(0));
     if !matches!(relkind.as_deref(), Some("r") | Some("p")) {
-        return Err(format!("Hanya baca: hasil bukan tabel dasar ({table})."));
+        return Err(tr!("Hanya baca: hasil bukan tabel dasar ({table}).", "Read-only: the result is not a base table ({table})."));
     }
-    let key = table_key(client, schema, table).map_err(|e| format!("Hanya baca: {e}"))?;
+    let key = table_key(client, schema, table).map_err(|e| tr!("Hanya baca: {e}", "Read-only: {e}"))?;
     let mut key_idx = Vec::new();
     for k in &key {
         let pos = col_infos.iter().position(|c| c.name == *k);
         match pos {
             Some(p) => key_idx.push(p),
-            None => return Err(format!("Hanya baca: kolom kunci \"{k}\" tidak ditemukan di kolom tabel.")),
+            None => {
+                return Err(tr!(
+                    "Hanya baca: kolom kunci \"{k}\" tidak ditemukan di kolom tabel.",
+                    "Read-only: key column \"{k}\" not found among the table's columns."
+                ))
+            }
         }
     }
     let edit_cols = col_infos
         .iter()
         .map(|tc| {
             let reason = if tc.is_generated() {
-                Some("generated column (dihitung server)".to_string())
+                Some(tr!("generated column (dihitung server)", "generated column (computed by the server)"))
             } else if tc.class == "bin" {
-                Some("data biner".to_string())
+                Some(tr!("data biner", "binary data"))
             } else {
                 None
             };
@@ -742,7 +750,7 @@ pub fn table_data_on_client(client: &mut Client, c: &ConnConfig, req: &TableData
     let has_more = rows.len() as u64 > limit;
     rows.truncate(limit as usize);
     let (edit, edit_reason) = if c.read_only {
-        (None, Some("Hanya baca: koneksi dalam mode Hanya-Baca (Read-Only).".into()))
+        (None, Some(tr!("Hanya baca: koneksi dalam mode Hanya-Baca (Read-Only).", "Read-only: the connection is in Read-Only mode.")))
     } else {
         match table_edit_info(client, &req.db_name, &req.table, &col_infos) {
             Ok(info) => (Some(info), None),
@@ -808,25 +816,25 @@ fn pg_edit_info(client: &mut Client, stmt: &str, cur_schema: &str, meta: &[ColMe
     let c = query::classify(stmt);
     let words: Vec<String> = stmt.split(|ch: char| !ch.is_alphanumeric() && ch != '_').map(|w| w.to_uppercase()).collect();
     if c.kind != "read" || words.iter().find(|w| !w.is_empty()).map(String::as_str) != Some("SELECT") {
-        return Err("Hanya hasil SELECT yang bisa diedit.".into());
+        return Err(tr!("Hanya hasil SELECT yang bisa diedit.", "Only SELECT results can be edited."));
     }
     for (w, why) in [
-        ("GROUP", "hasil GROUP BY"),
-        ("DISTINCT", "hasil DISTINCT"),
-        ("UNION", "hasil UNION"),
-        ("HAVING", "hasil HAVING"),
-        ("COUNT", "berisi fungsi agregat"),
-        ("SUM", "berisi fungsi agregat"),
-        ("AVG", "berisi fungsi agregat"),
-        ("STRING_AGG", "berisi fungsi agregat"),
-        ("ARRAY_AGG", "berisi fungsi agregat"),
+        ("GROUP", tr!("hasil GROUP BY", "GROUP BY result")),
+        ("DISTINCT", tr!("hasil DISTINCT", "DISTINCT result")),
+        ("UNION", tr!("hasil UNION", "UNION result")),
+        ("HAVING", tr!("hasil HAVING", "HAVING result")),
+        ("COUNT", tr!("berisi fungsi agregat", "contains an aggregate function")),
+        ("SUM", tr!("berisi fungsi agregat", "contains an aggregate function")),
+        ("AVG", tr!("berisi fungsi agregat", "contains an aggregate function")),
+        ("STRING_AGG", tr!("berisi fungsi agregat", "contains an aggregate function")),
+        ("ARRAY_AGG", tr!("berisi fungsi agregat", "contains an aggregate function")),
     ] {
         if words.iter().any(|x| x == w) {
-            return Err(format!("Hanya baca: {why}."));
+            return Err(tr!("Hanya baca: {why}.", "Read-only: {why}."));
         }
     }
     if words.iter().any(|w| w == "JOIN") {
-        return Err("Hanya baca: query memakai JOIN.".into());
+        return Err(tr!("Hanya baca: query memakai JOIN.", "Read-only: the query uses JOIN."));
     }
     let mut tables: Vec<(String, String)> = meta
         .iter()
@@ -836,9 +844,14 @@ fn pg_edit_info(client: &mut Client, stmt: &str, cur_schema: &str, meta: &[ColMe
     tables.sort();
     tables.dedup();
     let (schema, table) = match tables.as_slice() {
-        [] => return Err("Hanya baca: hasil tidak berasal dari tabel.".into()),
+        [] => return Err(tr!("Hanya baca: hasil tidak berasal dari tabel.", "Read-only: the result does not come from a table.")),
         [one] => one.clone(),
-        _ => return Err("Hanya baca: hasil berasal dari lebih dari satu tabel.".into()),
+        _ => {
+            return Err(tr!(
+                "Hanya baca: hasil berasal dari lebih dari satu tabel.",
+                "Read-only: the result comes from more than one table."
+            ))
+        }
     };
     let relkind: Option<String> = client
         .query_opt(
@@ -848,16 +861,21 @@ fn pg_edit_info(client: &mut Client, stmt: &str, cur_schema: &str, meta: &[ColMe
         .map_err(pg_err)?
         .map(|r| r.get(0));
     if !matches!(relkind.as_deref(), Some("r") | Some("p")) {
-        return Err(format!("Hanya baca: hasil bukan tabel dasar ({table})."));
+        return Err(tr!("Hanya baca: hasil bukan tabel dasar ({table}).", "Read-only: the result is not a base table ({table})."));
     }
-    let key = table_key(client, &schema, &table).map_err(|e| format!("Hanya baca: {e}"))?;
+    let key = table_key(client, &schema, &table).map_err(|e| tr!("Hanya baca: {e}", "Read-only: {e}"))?;
     let tcols = columns(client, &schema, &table)?;
     let mut key_idx = Vec::new();
     for k in &key {
         let pos = meta.iter().position(|m| m.table == table && m.name == *k);
         match pos {
             Some(p) => key_idx.push(p),
-            None => return Err(format!("Hanya baca: kolom kunci \"{k}\" tidak ada di hasil — tambahkan ke SELECT untuk mengedit.")),
+            None => {
+                return Err(tr!(
+                    "Hanya baca: kolom kunci \"{k}\" tidak ada di hasil — tambahkan ke SELECT untuk mengedit.",
+                    "Read-only: key column \"{k}\" is not in the result — add it to SELECT to edit."
+                ))
+            }
         }
     }
     let edit_cols = meta
@@ -868,7 +886,7 @@ fn pg_edit_info(client: &mut Client, stmt: &str, cur_schema: &str, meta: &[ColMe
                 None => EditCol {
                     name: None,
                     editable: false,
-                    reason: Some("kolom hasil hitungan / ekspresi".into()),
+                    reason: Some(tr!("kolom hasil hitungan / ekspresi", "computed column / expression")),
                     nullable: true,
                     data_type: String::new(),
                     auto_increment: false,
@@ -876,9 +894,9 @@ fn pg_edit_info(client: &mut Client, stmt: &str, cur_schema: &str, meta: &[ColMe
                 },
                 Some(tc) => {
                     let reason = if tc.is_generated() {
-                        Some("generated column (dihitung server)".to_string())
+                        Some(tr!("generated column (dihitung server)", "generated column (computed by the server)"))
                     } else if m.binary || tc.class == "bin" {
-                        Some("data biner".to_string())
+                        Some(tr!("data biner", "binary data"))
                     } else {
                         None
                     };

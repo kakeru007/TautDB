@@ -72,31 +72,34 @@ pub fn table_key(conn: &mut impl Queryable, schema: &str, table: &str) -> Result
             None => uniques.push((key, vec![col])),
         }
     }
-    uniques
-        .into_iter()
-        .find(|(_, cs)| cs.iter().all(|c| cols.iter().any(|x| x.name == *c && !x.nullable)))
-        .map(|(_, cs)| cs)
-        .ok_or_else(|| format!("Tabel {table} tidak punya PRIMARY KEY / UNIQUE NOT NULL — baris tidak bisa diidentifikasi dengan aman."))
+    uniques.into_iter().find(|(_, cs)| cs.iter().all(|c| cols.iter().any(|x| x.name == *c && !x.nullable))).map(|(_, cs)| cs).ok_or_else(
+        || {
+            tr!(
+                "Tabel {table} tidak punya PRIMARY KEY / UNIQUE NOT NULL — baris tidak bisa diidentifikasi dengan aman.",
+                "Table {table} has no PRIMARY KEY / UNIQUE NOT NULL — rows cannot be identified safely."
+            )
+        },
+    )
 }
 
 pub fn edit_info(conn: &mut impl Queryable, stmt: &str, cur_db: &str, meta: &[ColMeta]) -> Result<EditInfo, String> {
     let c = crate::query::classify(stmt);
     let words: Vec<String> = stmt.split(|ch: char| !ch.is_alphanumeric() && ch != '_').map(|w| w.to_uppercase()).collect();
     if c.kind != "read" || words.iter().find(|w| !w.is_empty()).map(String::as_str) != Some("SELECT") {
-        return Err("Hanya hasil SELECT yang bisa diedit.".into());
+        return Err(tr!("Hanya hasil SELECT yang bisa diedit.", "Only SELECT results can be edited."));
     }
     for (w, why) in [
-        ("GROUP", "hasil GROUP BY"),
-        ("DISTINCT", "hasil DISTINCT"),
-        ("UNION", "hasil UNION"),
-        ("HAVING", "hasil HAVING"),
-        ("COUNT", "berisi fungsi agregat"),
-        ("SUM", "berisi fungsi agregat"),
-        ("AVG", "berisi fungsi agregat"),
-        ("GROUP_CONCAT", "berisi fungsi agregat"),
+        ("GROUP", tr!("hasil GROUP BY", "GROUP BY result")),
+        ("DISTINCT", tr!("hasil DISTINCT", "DISTINCT result")),
+        ("UNION", tr!("hasil UNION", "UNION result")),
+        ("HAVING", tr!("hasil HAVING", "HAVING result")),
+        ("COUNT", tr!("berisi fungsi agregat", "contains an aggregate function")),
+        ("SUM", tr!("berisi fungsi agregat", "contains an aggregate function")),
+        ("AVG", tr!("berisi fungsi agregat", "contains an aggregate function")),
+        ("GROUP_CONCAT", tr!("berisi fungsi agregat", "contains an aggregate function")),
     ] {
         if words.iter().any(|x| x == w) {
-            return Err(format!("Hanya baca: {why}."));
+            return Err(tr!("Hanya baca: {why}.", "Read-only: {why}."));
         }
     }
     let mut tables: Vec<(String, String, String)> = meta
@@ -107,31 +110,44 @@ pub fn edit_info(conn: &mut impl Queryable, stmt: &str, cur_db: &str, meta: &[Co
     tables.sort();
     tables.dedup();
     let (schema, table, alias) = match tables.as_slice() {
-        [] => return Err("Hanya baca: hasil tidak berasal dari tabel.".into()),
+        [] => return Err(tr!("Hanya baca: hasil tidak berasal dari tabel.", "Read-only: the result does not come from a table.")),
         [one] => one.clone(),
-        _ => return Err("Hanya baca: hasil berasal dari lebih dari satu tabel (JOIN).".into()),
+        _ => {
+            return Err(tr!(
+                "Hanya baca: hasil berasal dari lebih dari satu tabel (JOIN).",
+                "Read-only: the result comes from more than one table (JOIN)."
+            ))
+        }
     };
     if words.iter().any(|w| w == "JOIN") {
-        return Err("Hanya baca: query memakai JOIN.".into());
+        return Err(tr!("Hanya baca: query memakai JOIN.", "Read-only: the query uses JOIN."));
     }
     if schema.is_empty() {
-        return Err("Hanya baca: pilih database terlebih dahulu.".into());
+        return Err(tr!("Hanya baca: pilih database terlebih dahulu.", "Read-only: select a database first."));
     }
     let tt: Option<(String, Option<String>)> = conn
         .exec_first("SELECT TABLE_TYPE, ENGINE FROM information_schema.TABLES WHERE TABLE_SCHEMA=? AND TABLE_NAME=?", (&schema, &table))
         .map_err(db::err)?;
-    let (ttype, engine) = tt.ok_or("Hanya baca: tabel asal tidak ditemukan.")?;
+    let (ttype, engine) = tt.ok_or_else(|| tr!("Hanya baca: tabel asal tidak ditemukan.", "Read-only: source table not found."))?;
     if ttype != "BASE TABLE" {
-        return Err(format!("Hanya baca: hasil dari VIEW {table} — edit di tabel asalnya."));
+        return Err(tr!(
+            "Hanya baca: hasil dari VIEW {table} — edit di tabel asalnya.",
+            "Read-only: result of VIEW {table} — edit its base table instead."
+        ));
     }
-    let key = table_key(conn, &schema, &table).map_err(|e| format!("Hanya baca: {e}"))?;
+    let key = table_key(conn, &schema, &table).map_err(|e| tr!("Hanya baca: {e}", "Read-only: {e}"))?;
     let tcols = db::columns(conn, &schema, &table)?;
     let mut key_idx = Vec::new();
     for k in &key {
         let pos = meta.iter().position(|m| m.table == table && m.alias == alias && m.name.eq_ignore_ascii_case(k));
         match pos {
             Some(p) => key_idx.push(p),
-            None => return Err(format!("Hanya baca: kolom kunci `{k}` tidak ada di hasil — tambahkan ke SELECT untuk mengedit.")),
+            None => {
+                return Err(tr!(
+                    "Hanya baca: kolom kunci `{k}` tidak ada di hasil — tambahkan ke SELECT untuk mengedit.",
+                    "Read-only: key column `{k}` is not in the result — add it to SELECT to edit."
+                ))
+            }
         }
     }
     let columns = meta
@@ -142,7 +158,7 @@ pub fn edit_info(conn: &mut impl Queryable, stmt: &str, cur_db: &str, meta: &[Co
                 None => EditCol {
                     name: None,
                     editable: false,
-                    reason: Some("kolom hasil hitungan / ekspresi".into()),
+                    reason: Some(tr!("kolom hasil hitungan / ekspresi", "computed column / expression")),
                     nullable: true,
                     data_type: String::new(),
                     auto_increment: false,
@@ -150,9 +166,9 @@ pub fn edit_info(conn: &mut impl Queryable, stmt: &str, cur_db: &str, meta: &[Co
                 },
                 Some(tc) => {
                     let reason = if tc.is_generated() {
-                        Some("generated column (dihitung server)".to_string())
+                        Some(tr!("generated column (dihitung server)", "generated column (computed by the server)"))
                     } else if m.binary || tc.class == "bin" {
-                        Some("data biner".to_string())
+                        Some(tr!("data biner", "binary data"))
                     } else {
                         None
                     };
@@ -175,31 +191,39 @@ pub fn edit_info(conn: &mut impl Queryable, stmt: &str, cur_db: &str, meta: &[Co
 /// Metadata bisa-diedit langsung untuk tab Data sebuah tabel dasar (tanpa parsing teks query SELECT).
 pub fn table_edit_info(conn: &mut impl Queryable, schema: &str, table: &str, col_infos: &[db::ColInfo]) -> Result<EditInfo, String> {
     if schema.trim().is_empty() {
-        return Err("Hanya baca: pilih database terlebih dahulu.".into());
+        return Err(tr!("Hanya baca: pilih database terlebih dahulu.", "Read-only: select a database first."));
     }
     let tt: Option<(String, Option<String>)> = conn
         .exec_first("SELECT TABLE_TYPE, ENGINE FROM information_schema.TABLES WHERE TABLE_SCHEMA=? AND TABLE_NAME=?", (schema, table))
         .map_err(db::err)?;
-    let (ttype, engine) = tt.ok_or("Hanya baca: tabel asal tidak ditemukan.")?;
+    let (ttype, engine) = tt.ok_or_else(|| tr!("Hanya baca: tabel asal tidak ditemukan.", "Read-only: source table not found."))?;
     if ttype != "BASE TABLE" {
-        return Err(format!("Hanya baca: hasil dari VIEW {table} — edit di tabel asalnya."));
+        return Err(tr!(
+            "Hanya baca: hasil dari VIEW {table} — edit di tabel asalnya.",
+            "Read-only: result of VIEW {table} — edit its base table instead."
+        ));
     }
-    let key = table_key(conn, schema, table).map_err(|e| format!("Hanya baca: {e}"))?;
+    let key = table_key(conn, schema, table).map_err(|e| tr!("Hanya baca: {e}", "Read-only: {e}"))?;
     let mut key_idx = Vec::new();
     for k in &key {
         let pos = col_infos.iter().position(|c| c.name.eq_ignore_ascii_case(k));
         match pos {
             Some(p) => key_idx.push(p),
-            None => return Err(format!("Hanya baca: kolom kunci `{k}` tidak ditemukan di kolom tabel.")),
+            None => {
+                return Err(tr!(
+                    "Hanya baca: kolom kunci `{k}` tidak ditemukan di kolom tabel.",
+                    "Read-only: key column `{k}` not found among the table's columns."
+                ))
+            }
         }
     }
     let columns = col_infos
         .iter()
         .map(|tc| {
             let reason = if tc.is_generated() {
-                Some("generated column (dihitung server)".to_string())
+                Some(tr!("generated column (dihitung server)", "generated column (computed by the server)"))
             } else if tc.class == "bin" {
-                Some("data biner".to_string())
+                Some(tr!("data biner", "binary data"))
             } else {
                 None
             };

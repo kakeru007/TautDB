@@ -12,6 +12,9 @@ Semua perubahan penting **TautDB** dicatat di sini. Format mengikuti [Keep a Cha
 ### Diperbaiki
 - Tautan *Laporkan celah keamanan secara privat* di template issue dan semua entri `.github/CODEOWNERS` masih memakai username GitHub lama `adhisuranto`, yang sudah diganti menjadi `kakeru007`. Akibatnya tautan laporan keamanan mengarah ke repo yang salah, dan GitHub tidak mengenali code owner sehingga review code owner tidak pernah diminta. Keduanya kini menunjuk `kakeru007`.
 
+### Diperbaiki
+- **Pesan backend ikut bahasa UI (tahap 1)**: sebelumnya UI berbahasa Inggris tetap menampilkan pesan backend berbahasa Indonesia. Kini temuan Audit Upgrade (MariaDB/MySQL & PostgreSQL), alasan hasil query hanya-baca (mis. *Read-only — GROUP BY result*), ringkasan verifikasi transfer, serta info transfer lintas-engine & sequence tampil dalam bahasa yang dipilih. UI mengirim bahasa lewat command baru `set_lang` saat dibuka dan saat bahasa diganti. Pesan modul lain menyusul.
+
 ## [1.2.0] — 2026-12-10
 
 ### Diubah
