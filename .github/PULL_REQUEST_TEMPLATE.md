@@ -22,6 +22,7 @@
 - [ ] Test baru/diubah untuk perilaku yang berubah
 - [ ] Panduan di aplikasi (`ui/index.html` → Panduan) dan README diperbarui bila perilaku berubah
 - [ ] Tidak ada kredensial, IP produksi, atau data pelanggan di kode, test, maupun screenshot
+- [ ] Setiap commit memuat `Signed-off-by` (`git commit -s`, lihat DCO di CONTRIBUTING.md)
 
 ## Keamanan data (wajib bila menyentuh `transfer`, `clone`, `designer`, `query`, `grid`)
 - [ ] Sumber tetap dibaca dalam transaksi `READ ONLY`

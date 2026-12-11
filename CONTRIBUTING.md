@@ -33,6 +33,22 @@ issue  →  branch  →  commit  →  Pull Request  →  green CI + review  → 
 
 > `main` must always remain in a releasable state. Never push directly to `main`.
 
+## Sign Your Commits (DCO)
+
+Contributions are accepted under the [Developer Certificate of Origin 1.1](https://developercertificate.org/). By adding a `Signed-off-by` line to a commit, you certify that you wrote the change, or otherwise have the right to submit it, under the project's license ([Apache-2.0](LICENSE)).
+
+Add the line with `-s`:
+
+```bash
+git commit -s -m "Add CSV export for query results"
+# appends: Signed-off-by: Your Name <you@example.com>
+```
+
+- The name and email must match the commit author (`git config user.name` / `user.email`).
+- Forgot? Fix the last commit with `git commit --amend -s --no-edit`, or every commit on your branch with `git rebase --signoff main`, then `git push --force-with-lease`.
+- CI's **DCO** job checks every commit of a Pull Request. Pull Requests opened by the repository owner and by Dependabot are exempt.
+- The DCO keeps the code's licensing clear: the project can keep distributing every contribution under its license.
+
 ## Development Environment
 
 Prerequisites: **macOS** or **Windows x64**, [Rust](https://rustup.rs) (stable), Node.js 20+, and Docker (for database integration suites).

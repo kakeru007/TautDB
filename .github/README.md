@@ -137,6 +137,16 @@ TautDB is free and open source. If it saves you time, you can support its develo
 
 The current goal is an **Apple Developer ID** so macOS builds can be notarized and install without the *Open Anyway* step. Next is a **Windows code-signing certificate** to remove the SmartScreen warning. Progress is shown on the donation pages.
 
+### Migration Services & Support
+
+Need help beyond the app? The maintainer offers:
+
+- **Database migration and upgrade projects**: for example MariaDB/MySQL LTS upgrades (10.x → 11.x, 5.7 → 8.4) or moving from MySQL/MariaDB to PostgreSQL, verified with TautDB's CRC32 checks.
+- **Upgrade readiness audits**: a written report of what blocks or risks an upgrade, and how to fix it.
+- **Paid support for teams and companies**: help during production migrations, priority on bug fixes, and custom features that are then released as open source.
+
+[**Request services or support**](https://github.com/kakeru007/TautDB/issues/new?template=services.yml). The request form is public, so keep it to a short outline; details continue privately.
+
 ---
 
 ## Repository Structure
@@ -151,4 +161,6 @@ tautdb/
 ```
 
 - **Full technical docs, build & test commands**: [tautdb/README.md](../tautdb/README.md)
-- **Contributing**: [CONTRIBUTING.md](../CONTRIBUTING.md) · **Security**: [SECURITY.md](../SECURITY.md) · **Changelog**: [CHANGELOG.md](../CHANGELOG.md) · **License**: [Apache-2.0](../LICENSE)
+- **Contributing**: [CONTRIBUTING.md](../CONTRIBUTING.md) · **Security**: [SECURITY.md](../SECURITY.md) · **Changelog**: [CHANGELOG.md](../CHANGELOG.md) · **License**: [Apache-2.0](../LICENSE) · **Trademark**: [TRADEMARK.md](../TRADEMARK.md)
+
+The code is Apache-2.0. The **TautDB** name and logo are not covered by that license: forks are welcome, but a modified build must use a different name and logo (see [TRADEMARK.md](../TRADEMARK.md)).
