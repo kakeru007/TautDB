@@ -22,6 +22,10 @@ Dibangun dengan **Rust + Tauri 2** untuk **MariaDB · MySQL · PostgreSQL · SQL
 
 [Unduh Rilis Terbaru](https://github.com/kakeru007/TautDB/releases/latest) · [Matriks Fitur](#matriks-fitur-per-engine) · [Benchmark 6 Arah](#benchmark-langsung-6-arah-reproducible) · [Dibangun Bersama AI](#dibangun-bersama-ai) · [README Teknis Lengkap (EN)](../tautdb/README.md) · [Dukung TautDB](#dukung-tautdb)
 
+<img src="./screenshots/id/transfer-demo.gif" width="900" alt="TautDB mentransfer 9.000 baris dari MariaDB 10.1 ke PostgreSQL 17: pemetaan kolom, validasi penuh, konfirmasi, dan hasil Terverifikasi identik dengan checksum CRC32 per kolom yang cocok">
+
+*MariaDB 10.1 → PostgreSQL 17: petakan kolom, validasi, transfer dalam satu transaksi, verifikasi setiap baris. Data contoh.*
+
 </div>
 
 ---
@@ -44,6 +48,16 @@ Kebanyakan GUI SQL hanya berhenti di query ad-hoc, sementara skrip migrasi biasa
   - **Pintasan & Teks Adaptif OS**: Otomatis menampilkan pintasan `⌘`, **Touch ID**, dan **macOS Keychain** di macOS, atau `Ctrl` / `Alt` / `Shift` dan **Windows Credential Manager** di Windows.
   - **Auto-Updater Bawaan Terverifikasi**: Mengecek GitHub Releases, memverifikasi tanda tangan kriptografi **Minisign** sebelum memasang, menolak restart selama ada transaksi SQL terbuka atau pekerjaan migrasi/dump berjalan, dan tetap menjaga seluruh koneksi, sandi, query tersimpan, serta laporan audit.
   - **Antarmuka Dwibahasa Instan (`ID | EN`)** & tema Terang / Gelap / Ikuti Sistem.
+
+### Tangkapan Layar
+
+| Transfer lintas-engine, terverifikasi | Audit kesiapan upgrade |
+| :---: | :---: |
+| <img src="./screenshots/id/transfer.png" alt="Hasil transfer: Terverifikasi identik, 9.000 baris, checksum CRC32 sumber dan tujuan per kolom semuanya COCOK"> | <img src="./screenshots/id/audit.png" alt="Audit kesiapan upgrade MariaDB 10.1 ke 11.4: bisa di-upgrade dengan penyesuaian, ringkasan per database dan temuan"> |
+| **Editor SQL (mode baca saja)** | **Diagram ERD** |
+| <img src="./screenshots/id/query.png" alt="Editor SQL menjalankan query GROUP BY mode baca saja dengan grid hasil"> | <img src="./screenshots/id/erd.png" alt="ERD database toko contoh dengan tabel, kunci, relasi foreign key, dan view"> |
+
+Semua tangkapan layar memakai database contoh sintetis.
 
 ---
 
