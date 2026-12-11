@@ -217,8 +217,9 @@ pub(crate) fn finalize(rep: &mut CloneReport, t0: Instant) {
         + rep.objects.iter().filter(|t| t.status == "gagal").count();
     let unverified = rep.tables.iter().filter(|t| t.status == "ok" && t.verdict != "TERVERIFIKASI").count();
     rep.ok = failed == 0 && !rep.issues.iter().any(|i| i.level == "error");
-    rep.summary = format!(
+    rep.summary = tr!(
         "{} tabel diproses: {} terverifikasi identik, {} perlu ditinjau, {} gagal, {} dilewati. Foreign key: {} terpasang, {} gagal.{}",
+        "{} tables processed: {} verified identical, {} need review, {} failed, {} skipped. Foreign keys: {} added, {} failed.{}",
         rep.tables.len(),
         rep.tables.iter().filter(|t| t.verdict == "TERVERIFIKASI").count(),
         unverified,
@@ -229,8 +230,9 @@ pub(crate) fn finalize(rep: &mut CloneReport, t0: Instant) {
         if rep.objects.is_empty() {
             String::new()
         } else {
-            format!(
+            tr!(
                 " Objek program: {} dibuat, {} gagal, {} dilewati.",
+                " Program objects: {} created, {} failed, {} skipped.",
                 rep.objects.iter().filter(|t| t.status == "ok" || t.status == "peringatan").count(),
                 rep.objects.iter().filter(|t| t.status == "gagal").count(),
                 rep.objects.iter().filter(|t| t.status == "dilewati").count(),
@@ -247,7 +249,7 @@ pub(crate) fn drop_target_table(tgt: &mut Conn, tgt_db: &str, table: &str) -> Re
     let _ = tgt.query_drop("SET SESSION foreign_key_checks = 0");
     let r = tgt.query_drop(format!("DROP TABLE {}", fq(tgt_db, table)));
     let _ = tgt.query_drop("SET SESSION foreign_key_checks = 1");
-    r.map_err(|e| format!("Gagal DROP tabel lama: {e}"))
+    r.map_err(|e| tr!("Gagal DROP tabel lama: {e}", "Failed to DROP the old table: {e}"))
 }
 
 /// Tabel sumber → tabel tujuan untuk `create_and_copy`.
@@ -280,7 +282,10 @@ pub(crate) fn create_and_copy(
             if let Some(fixed) = add_auto_inc_key(&new_ddl) {
                 created = tgt.query_drop(&fixed);
                 if created.is_ok() {
-                    res.message.push_str("Ditambahkan index idx_auto_* untuk kolom AUTO_INCREMENT (syarat InnoDB). ");
+                    res.message.push_str(&tr!(
+                        "Ditambahkan index idx_auto_* untuk kolom AUTO_INCREMENT (syarat InnoDB). ",
+                        "Added index idx_auto_* for the AUTO_INCREMENT column (required by InnoDB). "
+                    ));
                     new_ddl = fixed;
                 }
             }
@@ -370,23 +375,29 @@ pub(crate) fn emit_table_done(
     let msg = match res.status.as_str() {
         "ok" => {
             let v = if res.verdict.is_empty() { "OK" } else { res.verdict.as_str() };
-            format!("{icon} {label} — {} baris · {v} ({secs})", res.rows)
+            tr!("{icon} {label} — {} baris · {v} ({secs})", "{icon} {label} — {} rows · {v} ({secs})", res.rows)
         }
-        "dilewati" => format!("{icon} {label} — dilewati ({secs})"),
-        _ => format!("{icon} {label} — GAGAL ({secs})"),
+        "dilewati" => tr!("{icon} {label} — dilewati ({secs})", "{icon} {label} — skipped ({secs})"),
+        _ => tr!("{icon} {label} — GAGAL ({secs})", "{icon} {label} — FAILED ({secs})"),
     };
     progress(Progress { job: job.into(), stage: "tabel_done".into(), done, total, message: msg });
 }
 
 fn run_inner(spec: &CloneSpec, job: &str, progress: &dyn Fn(Progress), rep: &mut CloneReport) -> Result<(), String> {
     if spec.existing == "drop" && !spec.confirm_drop {
-        return Err("Opsi DROP tabel yang sudah ada butuh konfirmasi eksplisit.".into());
+        return Err(tr!(
+            "Opsi DROP tabel yang sudah ada butuh konfirmasi eksplisit.",
+            "The option to DROP existing tables needs explicit confirmation."
+        ));
     }
     let sc = store::get(&spec.src_conn)?;
     let tc = store::get(&spec.tgt_conn)?;
     if sc.engine_kind() == crate::driver::Engine::Postgres || tc.engine_kind() == crate::driver::Engine::Postgres {
         if sc.engine_kind() != tc.engine_kind() {
-            return Err("Clone PostgreSQL hanya bisa antar server PostgreSQL. Untuk lintas engine gunakan Transfer.".into());
+            return Err(tr!(
+                "Clone PostgreSQL hanya bisa antar server PostgreSQL. Untuk lintas engine gunakan Transfer.",
+                "PostgreSQL clone only works between PostgreSQL servers. Use Transfer for cross-engine moves."
+            ));
         }
         return crate::clone_pg::run_inner(spec, &sc, &tc, job, progress, rep);
     }
@@ -414,7 +425,7 @@ fn run_inner(spec: &CloneSpec, job: &str, progress: &dyn Fn(Progress), rep: &mut
 
     for (i, table) in list.iter().enumerate() {
         if transfer::CANCEL.load(Ordering::SeqCst) {
-            return Err("Dibatalkan oleh pengguna.".into());
+            return Err(tr!("Dibatalkan oleh pengguna.", "Cancelled by the user."));
         }
         db::ensure_alive(&mut src, &sc, Some(&spec.src_db))?;
         db::ensure_alive(&mut tgt, &tc, Some(&spec.tgt_db))?;
@@ -434,7 +445,7 @@ fn run_inner(spec: &CloneSpec, job: &str, progress: &dyn Fn(Progress), rep: &mut
                 }
             } else {
                 res.status = "dilewati".into();
-                res.message = "Tabel sudah ada di tujuan.".into();
+                res.message = tr!("Tabel sudah ada di tujuan.", "The table already exists on the target.");
                 emit_table_done(progress, job, (i + 1) as u64, total, &label, &res, t0.elapsed().as_millis());
                 rep.tables.push(res);
                 continue;
@@ -471,15 +482,23 @@ fn run_inner(spec: &CloneSpec, job: &str, progress: &dyn Fn(Progress), rep: &mut
         progress(Progress { job: job.into(), stage: "fk".into(), done: k as u64, total: n, message: format!("Foreign key {table}: {fk}") });
         let sql = format!("ALTER TABLE {} ADD {fk}", fq(&spec.tgt_db, table));
         let (status, message) = match tgt.query_drop(&sql) {
-            Ok(_) => ("ok", "Terpasang & seluruh data lolos validasi referensial.".to_string()),
-            Err(e) => ("gagal", format!("{e}. Kemungkinan ada baris anak yatim (data lama MyISAM tanpa FK) — periksa sebelum dipasang.")),
+            Ok(_) => {
+                ("ok", tr!("Terpasang & seluruh data lolos validasi referensial.", "Added, and all data passed referential validation."))
+            }
+            Err(e) => (
+                "gagal",
+                tr!(
+                    "{e}. Kemungkinan ada baris anak yatim (data lama MyISAM tanpa FK) — periksa sebelum dipasang.",
+                    "{e}. There may be orphaned child rows (old MyISAM data without FKs) — check before adding it."
+                ),
+            ),
         };
         rep.foreign_keys.push(TableResult { table: table.clone(), status: status.into(), message, ddl: sql, ..Default::default() });
     }
     // Objek program terakhir: trigger tidak boleh menyala saat data dimuat, view butuh tabelnya.
     if spec.copy_objects {
         if transfer::CANCEL.load(Ordering::SeqCst) {
-            return Err("Dibatalkan oleh pengguna.".into());
+            return Err(tr!("Dibatalkan oleh pengguna.", "Cancelled by the user."));
         }
         let emit =
             |m: String| progress(Progress { job: job.into(), stage: "objek".into(), done: 0, total: 0, message: format!("Objek: {m}") });

@@ -180,11 +180,19 @@ pub(crate) fn copy_design(src: &mut Client, schema: &str, table: &str) -> Result
             c.auto_increment = true;
             c.default_kind = "none".into();
             c.default_value.clear();
-            notes.push_str(&format!("Kolom {} (serial) menjadi IDENTITY di tujuan. ", c.name));
+            notes.push_str(&tr!(
+                "Kolom {} (serial) menjadi IDENTITY di tujuan. ",
+                "Column {} (serial) becomes IDENTITY on the target. ",
+                c.name
+            ));
         }
     }
     if !always.is_empty() {
-        notes.push_str(&format!("Kolom {} (GENERATED ALWAYS) menjadi BY DEFAULT di tujuan agar data bisa disalin. ", always.join(", ")));
+        notes.push_str(&tr!(
+            "Kolom {} (GENERATED ALWAYS) menjadi BY DEFAULT di tujuan agar data bisa disalin. ",
+            "Column {} (GENERATED ALWAYS) becomes BY DEFAULT on the target so data can be copied. ",
+            always.join(", ")
+        ));
     }
     Ok((design, notes))
 }
@@ -241,7 +249,8 @@ pub(crate) fn extras(src: &mut Client, schema: &str, table: &str, tgt_schema: &s
     for r in rows {
         let name: String = r.get(0);
         let def: String = r.get(1);
-        let def = retarget_indexdef(&def, &tgt_fq).ok_or_else(|| format!("Definisi index '{name}' tidak dikenali: {def}"))?;
+        let def = retarget_indexdef(&def, &tgt_fq)
+            .ok_or_else(|| tr!("Definisi index '{name}' tidak dikenali: {def}", "Index definition '{name}' not recognized: {def}"))?;
         indexes.push((name, def));
     }
     Ok(Extra { constraints, indexes })
@@ -279,12 +288,12 @@ pub(crate) fn unsupported(src: &mut Client, schema: &str) -> Vec<Issue> {
     let mut add = |what: &str, names: Vec<String>, hint: &str| {
         if !names.is_empty() {
             let shown: Vec<String> = names.iter().take(8).cloned().collect();
-            let more = if names.len() > 8 { format!(" (+{} lainnya)", names.len() - 8) } else { String::new() };
+            let more = if names.len() > 8 { tr!(" (+{} lainnya)", " (+{} more)", names.len() - 8) } else { String::new() };
             out.push(Issue::new(
                 "warn",
                 "tidak_disalin",
                 what,
-                format!("{} tidak disalin: {}{more}. {hint}", names.len(), shown.join(", ")),
+                tr!("{} tidak disalin: {}{more}. {hint}", "{} not copied: {}{more}. {hint}", names.len(), shown.join(", ")),
             ));
         }
     };
@@ -292,7 +301,7 @@ pub(crate) fn unsupported(src: &mut Client, schema: &str) -> Vec<Issue> {
         c.query(sql, &[&schema]).map(|rows| rows.into_iter().map(|r| r.get::<_, String>(0)).collect()).unwrap_or_default()
     };
     add(
-        "tipe dasar (bahasa C)",
+        &tr!("tipe dasar (bahasa C)", "base types (C language)"),
         q(
             src,
             "SELECT t.typname::text FROM pg_type t JOIN pg_namespace n ON n.oid = t.typnamespace \
@@ -300,7 +309,7 @@ pub(crate) fn unsupported(src: &mut Client, schema: &str) -> Vec<Issue> {
              WHERE n.nspname = $1 AND t.typtype = 'b' AND t.typcategory <> 'A' AND l.lanname = 'c' \
              AND NOT EXISTS (SELECT 1 FROM pg_depend d WHERE d.objid = t.oid AND d.deptype = 'e') ORDER BY 1",
         ),
-        "Tipe ini disalin, tetapi fungsi I/O-nya bahasa C: library-nya harus terpasang di server tujuan, bila tidak pembuatannya gagal.",
+        &tr!("Tipe ini disalin, tetapi fungsi I/O-nya bahasa C: library-nya harus terpasang di server tujuan, bila tidak pembuatannya gagal.", "This type is copied, but its I/O functions are in C: the library must be installed on the target server, otherwise creating it fails."),
     );
     out
 }
@@ -314,13 +323,16 @@ pub(crate) fn run_inner(
     rep: &mut CloneReport,
 ) -> Result<(), String> {
     if spec.existing == "drop" && !spec.confirm_drop {
-        return Err("Opsi DROP tabel yang sudah ada butuh konfirmasi eksplisit.".into());
+        return Err(tr!(
+            "Opsi DROP tabel yang sudah ada butuh konfirmasi eksplisit.",
+            "The option to DROP existing tables needs explicit confirmation."
+        ));
     }
     let mut src = pg::connect(sc)?;
     let mut tgt = pg::connect(tc)?;
     let ns = src.query_opt("SELECT 1 FROM pg_namespace WHERE nspname = $1", &[&spec.src_db]).map_err(pg::pg_err)?;
     if ns.is_none() {
-        return Err(format!("Schema sumber '{}' tidak ditemukan.", spec.src_db));
+        return Err(tr!("Schema sumber '{}' tidak ditemukan.", "Source schema '{}' not found.", spec.src_db));
     }
     let create_schema = designer_pg::create_schema_sql(&spec.tgt_db)?.replacen("CREATE SCHEMA", "CREATE SCHEMA IF NOT EXISTS", 1);
     tgt.batch_execute(&create_schema).map_err(pg::pg_err)?;
@@ -337,7 +349,7 @@ pub(crate) fn run_inner(
             "warn",
             "tidak_disalin",
             "fungsi/trigger",
-            "Fungsi, prosedur, dan trigger tidak disalin karena opsi salin objek dimatikan; DEFAULT/CHECK yang memakai fungsi akan gagal.",
+            tr!("Fungsi, prosedur, dan trigger tidak disalin karena opsi salin objek dimatikan; DEFAULT/CHECK yang memakai fungsi akan gagal.", "Functions, procedures, and triggers are not copied because the copy-objects option is off; DEFAULT/CHECK clauses that use functions will fail."),
         ));
     }
     // Tipe (enum/domain/composite/range) selalu disalin: kolom yang memakainya tidak bisa dibuat tanpa tipenya.
@@ -353,7 +365,12 @@ pub(crate) fn run_inner(
                 "warn",
                 "tidak_disalin",
                 "fungsi",
-                format!("Isi fungsi merujuk schema sumber \"{}\" dan tidak diubah: {}.", spec.src_db, refs.join(", ")),
+                tr!(
+                    "Isi fungsi merujuk schema sumber \"{}\" dan tidak diubah: {}.",
+                    "Function body refers to the source schema \"{}\" and is not changed: {}.",
+                    spec.src_db,
+                    refs.join(", ")
+                ),
             ));
         }
         late_funcs = clone_pg_objs::create_all(&mut tgt, items, &mut rep.objects, false);
@@ -376,7 +393,7 @@ pub(crate) fn run_inner(
 
     for (i, table) in list.iter().enumerate() {
         if transfer::CANCEL.load(Ordering::SeqCst) {
-            return Err("Dibatalkan oleh pengguna.".into());
+            return Err(tr!("Dibatalkan oleh pengguna.", "Cancelled by the user."));
         }
         let t0 = Instant::now();
         let label = format!("[{}/{}] {}", i + 1, total, table);
@@ -391,13 +408,13 @@ pub(crate) fn run_inner(
             if spec.existing == "drop" {
                 if let Err(e) = tgt.batch_execute(&format!("DROP TABLE {}.{}", qi(&spec.tgt_db), qi(table))) {
                     res.status = "gagal".into();
-                    res.message = format!("Gagal DROP tabel lama: {}", pg::pg_err(e));
+                    res.message = tr!("Gagal DROP tabel lama: {}", "Failed to DROP the old table: {}", pg::pg_err(e));
                     finish(res, rep);
                     continue;
                 }
             } else {
                 res.status = "dilewati".into();
-                res.message = "Tabel sudah ada di tujuan.".into();
+                res.message = tr!("Tabel sudah ada di tujuan.", "The table already exists on the target.");
                 finish(res, rep);
                 continue;
             }
@@ -426,7 +443,7 @@ pub(crate) fn run_inner(
                 parts.push(name);
                 plan.statements.push(sql);
             }
-            res.message.push_str(&format!("Tabel berpartisi ({key}): {} partisi. ", parts.len()));
+            res.message.push_str(&tr!("Tabel berpartisi ({key}): {} partisi. ", "Partitioned table ({key}): {} partitions. ", parts.len()));
         }
         res.ddl = plan.statements.join(";\n");
         // Koneksi transaksi baru tidak mewarisi search_path sesi ini; tipe enum/domain schema tujuan harus bisa ditemukan.
@@ -445,7 +462,12 @@ pub(crate) fn run_inner(
             let tfq0 = format!("{}.{}", qi(&spec.tgt_db), qi(table));
             for q in &seqs {
                 if let Err(e) = tgt.batch_execute(&seq_options_sql(&tfq0, q)) {
-                    res.message.push_str(&format!("Opsi sequence kolom {} tidak bisa disalin: {}. ", q.col, pg::pg_err(e)));
+                    res.message.push_str(&tr!(
+                        "Opsi sequence kolom {} tidak bisa disalin: {}. ",
+                        "Sequence options for column {} could not be copied: {}. ",
+                        q.col,
+                        pg::pg_err(e)
+                    ));
                 }
             }
         }
@@ -509,13 +531,20 @@ pub(crate) fn run_inner(
         copied.push(table.clone());
         for q in &seqs {
             match advance_seq_to_source(&mut tgt, &spec.tgt_db, table, q) {
-                Ok(Some(n)) => res.message.push_str(&format!(" Posisi sequence {} dipertahankan seperti sumber (berikutnya {n}).", q.col)),
+                Ok(Some(n)) => res.message.push_str(&tr!(
+                    " Posisi sequence {} dipertahankan seperti sumber (berikutnya {n}).",
+                    " Sequence position {} kept as on the source (next {n}).",
+                    q.col
+                )),
                 Ok(None) => {}
                 Err(e) => rep.issues.push(Issue::new(
                     "warn",
                     "sequence",
                     &format!("{}.{}", table, q.col),
-                    format!("Posisi sequence tidak bisa disamakan dengan sumber: {e}"),
+                    tr!(
+                        "Posisi sequence tidak bisa disamakan dengan sumber: {e}",
+                        "The sequence position could not be matched to the source: {e}"
+                    ),
                 )),
             }
         }
@@ -554,7 +583,7 @@ pub(crate) fn run_inner(
             }
         }
         if ok_n > 0 {
-            res.message.push_str(&format!(" {ok_n} constraint/index tambahan terpasang."));
+            res.message.push_str(&tr!(" {ok_n} constraint/index tambahan terpasang.", " {ok_n} additional constraints/indexes added."));
         }
         if !errs.is_empty() {
             res.status = "gagal".into();
@@ -576,8 +605,17 @@ pub(crate) fn run_inner(
         });
         let sql = format!("ALTER TABLE {}.{} ADD CONSTRAINT {} {def}", qi(&spec.tgt_db), qi(table), qi(name));
         let (status, message) = match tgt.batch_execute(&sql) {
-            Ok(_) => ("ok", "Terpasang & seluruh data lolos validasi referensial.".to_string()),
-            Err(e) => ("gagal", format!("{}. Periksa baris anak yatim atau tabel induk yang tidak ikut disalin.", pg::pg_err(e))),
+            Ok(_) => {
+                ("ok", tr!("Terpasang & seluruh data lolos validasi referensial.", "Added, and all data passed referential validation."))
+            }
+            Err(e) => (
+                "gagal",
+                tr!(
+                    "{}. Periksa baris anak yatim atau tabel induk yang tidak ikut disalin.",
+                    "{}. Check for orphaned child rows or parent tables that were not copied.",
+                    pg::pg_err(e)
+                ),
+            ),
         };
         rep.foreign_keys.push(TableResult {
             table: format!("{table}.{name}"),
@@ -591,7 +629,7 @@ pub(crate) fn run_inner(
     let mut allowed = copied.clone();
     if spec.copy_objects {
         if transfer::CANCEL.load(Ordering::SeqCst) {
-            return Err("Dibatalkan oleh pengguna.".into());
+            return Err(tr!("Dibatalkan oleh pengguna.", "Cancelled by the user."));
         }
         let views = copy_views(&mut src, &mut tgt, spec, job, progress)?;
         allowed.extend(views.iter().filter(|v| v.status == "ok").map(|v| v.table.clone()));
@@ -644,13 +682,13 @@ fn copy_views(
                 let kw = if kind == "m" { "MATERIALIZED VIEW" } else { "VIEW" };
                 if let Err(e) = tgt.batch_execute(&format!("DROP {kw} {}.{}", qi(&spec.tgt_db), qi(&name))) {
                     res.status = "gagal".into();
-                    res.message = format!("Gagal DROP view lama: {}", pg::pg_err(e));
+                    res.message = tr!("Gagal DROP view lama: {}", "Failed to DROP the old view: {}", pg::pg_err(e));
                     out.push(res);
                     continue;
                 }
             } else {
                 res.status = "dilewati".into();
-                res.message = "Sudah ada di tujuan.".into();
+                res.message = tr!("Sudah ada di tujuan.", "Already exists on the target.");
                 out.push(res);
                 continue;
             }
@@ -666,7 +704,13 @@ fn copy_views(
             let kw = if kind == "m" { "MATERIALIZED VIEW" } else { "VIEW" };
             let tail = if kind == "m" { " WITH DATA" } else { "" };
             let sql = format!("CREATE {kw} {}.{} AS\n{def}{tail}", qi(&spec.tgt_db), qi(&name));
-            progress(Progress { job: job.into(), stage: "objek".into(), done: 0, total: 0, message: format!("Objek: {kw} {name}") });
+            progress(Progress {
+                job: job.into(),
+                stage: "objek".into(),
+                done: 0,
+                total: 0,
+                message: tr!("Objek: {kw} {name}", "Object: {kw} {name}"),
+            });
             match tgt.batch_execute(&sql) {
                 Ok(_) => {
                     progressed = true;

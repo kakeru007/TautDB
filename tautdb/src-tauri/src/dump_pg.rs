@@ -89,7 +89,7 @@ fn verify_table(c: &mut Client, schema: &str, m: &Manifest) -> TableResult {
         Err(e) => {
             res.status = "gagal".into();
             res.verdict = "GAGAL".into();
-            res.message = format!("Tidak bisa dihitung di tujuan: {e}");
+            res.message = tr!("Tidak bisa dihitung di tujuan: {e}", "Could not be counted on the target: {e}");
         }
         Ok(t) => {
             let diff: Vec<&str> =
@@ -98,16 +98,28 @@ fn verify_table(c: &mut Client, schema: &str, m: &Manifest) -> TableResult {
             if t.rows == m.rows && diff.is_empty() && row_ok {
                 res.status = "ok".into();
                 res.verdict = "TERVERIFIKASI".into();
-                res.message = format!("{} baris — jumlah & checksum per kolom/baris identik dengan sumber.", t.rows);
+                res.message = tr!(
+                    "{} baris — jumlah & checksum per kolom/baris identik dengan sumber.",
+                    "{} rows — counts and per-column/per-row checksums identical to the source.",
+                    t.rows
+                );
             } else {
                 res.status = "gagal".into();
                 res.verdict = "TIDAK_COCOK".into();
-                res.message = format!(
+                res.message = tr!(
                     "File {} baris, tujuan {} baris.{}{}",
+                    "File {} rows, target {} rows.{}{}",
                     m.rows,
                     t.rows,
-                    if diff.is_empty() { String::new() } else { format!(" Kolom berbeda: {}.", diff.join(", ")) },
-                    if t.rows > m.rows { " Tabel tujuan mungkin sudah berisi data sebelum import." } else { "" }
+                    if diff.is_empty() { String::new() } else { tr!(" Kolom berbeda: {}.", " Columns that differ: {}.", diff.join(", ")) },
+                    if t.rows > m.rows {
+                        tr!(
+                            " Tabel tujuan mungkin sudah berisi data sebelum import.",
+                            " The target table may already have had data before the import."
+                        )
+                    } else {
+                        String::new()
+                    }
                 );
             }
         }
@@ -164,7 +176,7 @@ pub(crate) fn export_inner(
 ) -> Result<(), String> {
     let mut src = pg::connect(c)?;
     if src.query_opt("SELECT 1 FROM pg_namespace WHERE nspname = $1", &[&spec.db]).map_err(pg::pg_err)?.is_none() {
-        return Err(format!("Schema '{}' tidak ditemukan.", spec.db));
+        return Err(tr!("Schema '{}' tidak ditemukan.", "Schema '{}' not found.", spec.db));
     }
     src.batch_execute("BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY").map_err(pg::pg_err)?;
     for s in SESSION_HEADER {
@@ -186,12 +198,12 @@ pub(crate) fn export_inner(
         .collect();
     for t in &spec.tables {
         if !all.iter().any(|(n, _)| n == t) {
-            return Err(format!("Tabel \"{t}\" tidak ada di schema {}.", spec.db));
+            return Err(tr!("Tabel \"{t}\" tidak ada di schema {}.", "Table \"{t}\" does not exist in schema {}.", spec.db));
         }
     }
     let list: Vec<(String, u64)> = all.into_iter().filter(|(n, _)| spec.tables.is_empty() || spec.tables.contains(n)).collect();
     if list.is_empty() && !spec.objects {
-        return Err("Schema tidak punya tabel untuk di-export.".into());
+        return Err(tr!("Schema tidak punya tabel untuk di-export.", "The schema has no tables to export."));
     }
     rep.issues.extend(clone_pg::unsupported(&mut src, &spec.db));
     if spec.structure && !spec.objects {
@@ -199,7 +211,7 @@ pub(crate) fn export_inner(
             "info",
             "objek",
             &spec.db,
-            "Fungsi, view, dan trigger tidak ikut (opsi objek program mati); DEFAULT/CHECK yang memakai fungsi akan gagal saat import.",
+            tr!("Fungsi, view, dan trigger tidak ikut (opsi objek program mati); DEFAULT/CHECK yang memakai fungsi akan gagal saat import.", "Functions, views, and triggers are not included (program objects option is off); DEFAULT/CHECK clauses that use functions will fail on import."),
         ));
     }
 
@@ -277,8 +289,9 @@ pub(crate) fn export_inner(
                 "warn",
                 "objek",
                 "fungsi",
-                format!(
+                tr!(
                     "Isi fungsi menyebut schema sumber \"{}\" dan ditulis apa adanya (gagal bila schema tujuan berbeda): {}.",
+                    "Function body mentions the source schema \"{}\" and is written as is (it fails if the target schema differs): {}.",
                     spec.db,
                     refs.join(", ")
                 ),
@@ -301,7 +314,7 @@ pub(crate) fn export_inner(
     let mut written_tables: Vec<String> = Vec::new();
     for (i, (t, est)) in list.iter().enumerate() {
         if transfer::CANCEL.load(Ordering::SeqCst) {
-            return Err("Dibatalkan oleh pengguna.".into());
+            return Err(tr!("Dibatalkan oleh pengguna.", "Cancelled by the user."));
         }
         let label = format!("[{}/{}] {}", i + 1, total, t);
         progress(Progress { job: job.into(), stage: "tabel".into(), done: i as u64, total, message: label.clone() });
@@ -312,12 +325,13 @@ pub(crate) fn export_inner(
         let seqs = clone_pg::seq_infos(&mut src, &spec.db, t)?;
         let mut parts: Vec<String> = Vec::new();
         if spec.structure {
-            let mut plan = designer_pg::plan_create_opts(PLACEHOLDER, &design, true).map_err(|e| format!("Tabel \"{t}\": {e}"))?;
+            let mut plan =
+                designer_pg::plan_create_opts(PLACEHOLDER, &design, true).map_err(|e| tr!("Tabel \"{t}\": {e}", "Table \"{t}\": {e}"))?;
             // Tabel berpartisi: induk dengan PARTITION BY, lalu pohon partisinya (data ditulis dari induk).
             if let Some(key) = clone_pg::partition_key(&mut src, &spec.db, t)? {
                 plan.statements[0].push_str(&format!(" PARTITION BY {key}"));
                 let tree = clone_pg::partition_tree(&mut src, &spec.db, t, &|n| format!("\"{PLACEHOLDER}\".{}", qi(n)))?;
-                res.message.push_str(&format!("tabel berpartisi: {} partisi · ", tree.len()));
+                res.message.push_str(&tr!("tabel berpartisi: {} partisi · ", "partitioned table: {} partitions · ", tree.len()));
                 for (name, sql) in tree {
                     parts.push(name);
                     plan.statements.push(sql);
@@ -343,11 +357,15 @@ pub(crate) fn export_inner(
             let (rows, manifest) = export_table_data(&mut src, &mut out, &spec.db, t, &cols, *est, spec.verify, job, &label, progress)?;
             res.rows = rows;
             rep.rows += rows;
-            res.message.push_str(&format!("{rows} baris"));
+            res.message.push_str(&tr!("{rows} baris", "{rows} rows"));
             if let Some(m) = manifest {
                 if m.rows != rows {
                     res.status = "peringatan".into();
-                    res.message.push_str(&format!(" — jumlah baris berbeda dengan checksum ({}).", m.rows));
+                    res.message.push_str(&tr!(
+                        " — jumlah baris berbeda dengan checksum ({}).",
+                        " — row count differs from the checksum ({}).",
+                        m.rows
+                    ));
                 } else {
                     res.message.push_str(" · checksum dicatat");
                 }
@@ -407,7 +425,7 @@ pub(crate) fn export_inner(
 
     if spec.objects {
         if transfer::CANCEL.load(Ordering::SeqCst) {
-            return Err("Dibatalkan oleh pengguna.".into());
+            return Err(tr!("Dibatalkan oleh pengguna.", "Cancelled by the user."));
         }
         progress(Progress { job: job.into(), stage: "objek".into(), done: total, total, message: "Objek program…".into() });
         if !late_funcs.is_empty() {
@@ -601,7 +619,7 @@ fn export_table_data(
             n += 1;
         }
         if transfer::CANCEL.load(Ordering::SeqCst) {
-            return Err("Dibatalkan oleh pengguna.".into());
+            return Err(tr!("Dibatalkan oleh pengguna.", "Cancelled by the user."));
         }
         if last.elapsed().as_millis() > 200 {
             last = Instant::now();
@@ -610,7 +628,7 @@ fn export_table_data(
                 stage: "data".into(),
                 done: n,
                 total: estimate.max(n),
-                message: format!("{label} — {n} baris"),
+                message: tr!("{label} — {n} baris", "{label} — {n} rows"),
             });
         }
     }
@@ -900,8 +918,16 @@ impl<R: BufRead> PgReader<R> {
                 Ok(Some(buf))
             }
             Err(e) => {
-                let hint = if e.kind() == std::io::ErrorKind::InvalidData { " File harus berenkode UTF-8." } else { "" };
-                Err(format!("Gagal membaca file di sekitar baris {}: {e}.{hint}", self.line_no + 1))
+                let hint = if e.kind() == std::io::ErrorKind::InvalidData {
+                    tr!(" File harus berenkode UTF-8.", " The file must be UTF-8 encoded.")
+                } else {
+                    String::new()
+                };
+                Err(tr!(
+                    "Gagal membaca file di sekitar baris {}: {e}.{hint}",
+                    "Failed to read the file around line {}: {e}.{hint}",
+                    self.line_no + 1
+                ))
             }
         }
     }
@@ -957,7 +983,7 @@ fn open_sql(path: &Path) -> Result<Opened, String> {
     let size = fs::metadata(path).map_err(|e| e.to_string())?.len();
     let mut magic = [0u8; 2];
     let gz = File::open(path).and_then(|mut f| f.read_exact(&mut magic)).is_ok() && magic == [0x1f, 0x8b];
-    let f = File::open(path).map_err(|e| format!("Gagal membuka file: {e}"))?;
+    let f = File::open(path).map_err(|e| tr!("Gagal membuka file: {e}", "Failed to open the file: {e}"))?;
     let n = Rc::new(Cell::new(0));
     let counted = Counting { inner: f, n: n.clone() };
     let r: Box<dyn BufRead> = if gz {
@@ -997,17 +1023,26 @@ fn quote_literal(s: &str) -> String {
 }
 
 /// Statement yang dilewati saat import (mengarah ke objek di luar schema tujuan, atau di luar cakupan).
-fn skip_reason(stmt: &str) -> Option<&'static str> {
+fn skip_reason(stmt: &str) -> Option<String> {
     let w = head_words(stmt, 2);
     let a = w.first().map(String::as_str).unwrap_or("");
     let b = w.get(1).map(String::as_str).unwrap_or("");
     match (a, b) {
-        ("CREATE" | "DROP" | "ALTER", "DATABASE") => Some("perintah tingkat database — tujuan dipilih di aplikasi"),
-        ("BEGIN" | "COMMIT" | "END" | "ROLLBACK" | "START", _) => Some("perintah transaksi — transaksi diatur aplikasi"),
-        ("GRANT" | "REVOKE", _) => Some("hak akses tidak diimpor"),
-        ("ALTER", "DEFAULT") => Some("hak akses bawaan tidak diimpor"),
-        ("SET", "ROLE" | "SESSION") => Some("pergantian role tidak diizinkan saat import"),
-        ("ALTER", _) if stmt.to_uppercase().contains(" OWNER TO ") => Some("owner tidak diimpor — objek dimiliki user yang meng-import"),
+        ("CREATE" | "DROP" | "ALTER", "DATABASE") => {
+            Some(tr!("perintah tingkat database — tujuan dipilih di aplikasi", "database-level command — the target is chosen in the app"))
+        }
+        ("BEGIN" | "COMMIT" | "END" | "ROLLBACK" | "START", _) => {
+            Some(tr!("perintah transaksi — transaksi diatur aplikasi", "transaction command — the app manages transactions"))
+        }
+        ("GRANT" | "REVOKE", _) => Some(tr!("hak akses tidak diimpor", "privileges are not imported")),
+        ("ALTER", "DEFAULT") => Some(tr!("hak akses bawaan tidak diimpor", "default privileges are not imported")),
+        ("SET", "ROLE" | "SESSION") => {
+            Some(tr!("pergantian role tidak diizinkan saat import", "switching roles is not allowed during import"))
+        }
+        ("ALTER", _) if stmt.to_uppercase().contains(" OWNER TO ") => Some(tr!(
+            "owner tidak diimpor — objek dimiliki user yang meng-import",
+            "owner is not imported — objects are owned by the importing user"
+        )),
         _ => None,
     }
 }
@@ -1076,7 +1111,7 @@ fn create_table_name(stmt: &str) -> Option<String> {
 
 pub(crate) fn import_preview(spec: &ImportSpec, c: &ConnConfig, path: &Path) -> Result<ImportPreview, String> {
     if spec.db.trim().is_empty() {
-        return Err("Isi nama schema tujuan.".into());
+        return Err(tr!("Isi nama schema tujuan.", "Enter the target schema name."));
     }
     let (mut rd, _, size, gz) = open_sql(path)?;
     let mut p = ImportPreview { path: spec.path.clone(), bytes: size, compressed: gz, ..Default::default() };
@@ -1090,7 +1125,7 @@ pub(crate) fn import_preview(spec: &ImportSpec, c: &ConnConfig, path: &Path) -> 
         if let Some(why) = skip_reason(&stmt) {
             p.skipped_count += 1;
             if p.skipped.len() < 10 {
-                p.skipped.push(StmtError { line, sql: snippet(&stmt), message: why.into() });
+                p.skipped.push(StmtError { line, sql: snippet(&stmt), message: why });
             }
             continue;
         }
@@ -1160,7 +1195,11 @@ pub(crate) fn import_inner(
     if !exists {
         if !spec.create_db {
             let _ = cl.batch_execute("ROLLBACK");
-            return Err(format!("Schema \"{}\" belum ada. Centang \"buat schema bila belum ada\".", spec.db));
+            return Err(tr!(
+                "Schema \"{}\" belum ada. Centang \"buat schema bila belum ada\".",
+                "Schema \"{}\" does not exist. Tick \"create schema if missing\".",
+                spec.db
+            ));
         }
         let sql = designer_pg::create_schema_sql(&spec.db).inspect_err(|_| {
             let _ = cl.batch_execute("ROLLBACK");
@@ -1184,7 +1223,7 @@ pub(crate) fn import_inner(
             stage: "bytes".into(),
             done: read_bytes.get().min(size),
             total: size,
-            message: format!("{n} statement · {rows} baris dimuat"),
+            message: tr!("{n} statement · {rows} baris dimuat", "{n} statements · {rows} rows loaded"),
         })
     };
 
@@ -1201,9 +1240,15 @@ pub(crate) fn import_inner(
         if transfer::CANCEL.load(Ordering::SeqCst) {
             rollback(&mut cl);
             return Err(if atomic {
-                "Dibatalkan oleh pengguna. Transaksi di-rollback: tidak ada perubahan.".into()
+                tr!(
+                    "Dibatalkan oleh pengguna. Transaksi di-rollback: tidak ada perubahan.",
+                    "Cancelled by the user. The transaction was rolled back: nothing changed."
+                )
             } else {
-                "Dibatalkan oleh pengguna. Statement yang sudah dijalankan TIDAK dibatalkan (import tidak atomik).".into()
+                tr!(
+                    "Dibatalkan oleh pengguna. Statement yang sudah dijalankan TIDAK dibatalkan (import tidak atomik).",
+                    "Cancelled by the user. Statements already run were NOT undone (the import is not atomic)."
+                )
             });
         }
         if last.elapsed().as_millis() > 200 {
@@ -1213,7 +1258,7 @@ pub(crate) fn import_inner(
         if let Some(why) = skip_reason(&stmt) {
             rep.skipped += 1;
             if rep.skipped <= 10 {
-                rep.issues.push(Issue::new("info", "dilewati", &format!("baris {line}"), format!("{} — {why}", snippet(&stmt))));
+                rep.issues.push(Issue::new("info", "dilewati", &tr!("baris {line}", "line {line}"), format!("{} — {why}", snippet(&stmt))));
             }
             if copy {
                 let _ = rd.read_copy(&mut |_| Ok(()));
@@ -1223,9 +1268,14 @@ pub(crate) fn import_inner(
         if let Some(r) = risk(&stmt) {
             if !spec.confirm_destructive {
                 rollback(&mut cl);
-                return Err(format!(
+                return Err(tr!(
                     "Statement berisiko di baris {line} belum dikonfirmasi ({r}). Jalankan pratinjau lalu konfirmasi.{}",
-                    if atomic { " Tidak ada yang dijalankan (transaksi di-rollback)." } else { " Statement sebelumnya sudah dijalankan." }
+                    "Risky statement at line {line} is not confirmed ({r}). Run the preview, then confirm.{}",
+                    if atomic {
+                        tr!(" Tidak ada yang dijalankan (transaksi di-rollback).", " Nothing was run (the transaction was rolled back).")
+                    } else {
+                        tr!(" Statement sebelumnya sudah dijalankan.", " Earlier statements have already run.")
+                    }
                 ));
             }
         }
@@ -1280,7 +1330,7 @@ pub(crate) fn import_inner(
                 let code = sqlstate(&e);
                 let msg = pg::pg_err(e);
                 if set {
-                    rep.issues.push(Issue::new("warn", "SET", &format!("baris {line}"), format!("{} — {msg}", snippet(&stmt))));
+                    rep.issues.push(Issue::new("warn", "SET", &tr!("baris {line}", "line {line}"), format!("{} — {msg}", snippet(&stmt))));
                     continue;
                 }
                 if create && is_dependency_error(&code) {
@@ -1335,7 +1385,11 @@ pub(crate) fn import_inner(
     for (line, stmt, msg) in deferred {
         rep.failed += 1;
         if rep.errors.len() < MAX_ERRORS {
-            rep.errors.push(StmtError { line, sql: snippet(&stmt), message: format!("{msg} — objek yang dirujuk tidak ada.") });
+            rep.errors.push(StmtError {
+                line,
+                sql: snippet(&stmt),
+                message: tr!("{msg} — objek yang dirujuk tidak ada.", "{msg} — the referenced object does not exist."),
+            });
         }
     }
     report_progress(n_stmt, rep.rows);
@@ -1347,8 +1401,12 @@ pub(crate) fn import_inner(
                 "error",
                 "import",
                 &spec.db,
-                "Import gagal dan SELURUH perubahan dibatalkan (transaksi di-rollback) — schema tujuan tidak berubah. \
+                tr!(
+                    "Import gagal dan SELURUH perubahan dibatalkan (transaksi di-rollback) — schema tujuan tidak berubah. \
                  Perbaiki penyebabnya lalu import ulang.",
+                    "The import failed and ALL changes were undone (transaction rolled back) — the target schema is unchanged. \
+                 Fix the cause, then import again."
+                ),
             ));
             rep.statements = 0;
             rep.rows = 0;
@@ -1356,7 +1414,12 @@ pub(crate) fn import_inner(
         }
         cl.batch_execute("COMMIT").map_err(|e| format!("COMMIT gagal: {}", pg::pg_err(e)))?;
     } else if stopped {
-        rep.issues.push(Issue::new("error", "import", &spec.db, "Import berhenti di error pertama."));
+        rep.issues.push(Issue::new(
+            "error",
+            "import",
+            &spec.db,
+            tr!("Import berhenti di error pertama.", "The import stopped at the first error."),
+        ));
     }
 
     // Verifikasi dengan catatan checksum dari file export (pengaturan sesi sama dengan saat export).
@@ -1373,7 +1436,7 @@ pub(crate) fn import_inner(
             stage: "verifikasi".into(),
             done: i as u64,
             total,
-            message: format!("Verifikasi [{}/{}] {}", i + 1, total, m.table),
+            message: tr!("Verifikasi [{}/{}] {}", "Verifying [{}/{}] {}", i + 1, total, m.table),
         });
         rep.tables.push(verify_table(&mut cl, &spec.db, m));
     }
