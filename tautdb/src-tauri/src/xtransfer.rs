@@ -436,6 +436,9 @@ struct SelectColSpec {
 
 struct ConnBundle {
     conn: EngineConn,
+    /// Nama engine dari profil koneksi (MariaDB atau MySQL) untuk teks ke pengguna. `EngineConn::engine()`
+    /// sengaja menyamakan keluarga MySQL karena dialek SQL-nya sama; label ini membedakannya.
+    label: &'static str,
     _mysql_guard: Option<transfer::Running>,
     _pg_guard: Option<PgRunGuard>,
 }
@@ -446,7 +449,12 @@ fn open_conn(cfg: &ConnConfig, db_name: Option<&str>) -> Result<ConnBundle, Stri
         Engine::MariaDb | Engine::MySql => {
             let c = db::connect(cfg, db_name)?;
             let id = c.connection_id();
-            Ok(ConnBundle { conn: EngineConn::MySql(c), _mysql_guard: Some(transfer::Running::new(&[(cfg, id)])), _pg_guard: None })
+            Ok(ConnBundle {
+                conn: EngineConn::MySql(c),
+                label: engine.label(),
+                _mysql_guard: Some(transfer::Running::new(&[(cfg, id)])),
+                _pg_guard: None,
+            })
         }
         Engine::Postgres => {
             let c = driver::pg::connect(cfg)?;
@@ -454,13 +462,14 @@ fn open_conn(cfg: &ConnConfig, db_name: Option<&str>) -> Result<ConnBundle, Stri
             let guard = PgRunGuard::new(vec![(next_pg_token_id(), cfg.clone(), tok)]);
             Ok(ConnBundle {
                 conn: EngineConn::Pg(Box::new(PgConn { client: c, in_tx: false })),
+                label: engine.label(),
                 _mysql_guard: None,
                 _pg_guard: Some(guard),
             })
         }
         Engine::Sqlite => {
             let c = driver::sqlite::connect(cfg)?;
-            Ok(ConnBundle { conn: EngineConn::Sqlite(c), _mysql_guard: None, _pg_guard: None })
+            Ok(ConnBundle { conn: EngineConn::Sqlite(c), label: engine.label(), _mysql_guard: None, _pg_guard: None })
         }
     }
 }
@@ -1440,7 +1449,14 @@ fn is_filled_val(v: &XVal) -> bool {
     !s.trim().is_empty() && !s.starts_with("0000-00-00")
 }
 
-fn prepare_x(spec: &TransferSpec, src: &mut EngineConn, tgt: &mut EngineConn) -> Result<XPrepared, String> {
+/// `src_label`/`tgt_label`: nama engine dari profil koneksi, hanya untuk teks (lihat `ConnBundle::label`).
+fn prepare_x(
+    spec: &TransferSpec,
+    src: &mut EngineConn,
+    tgt: &mut EngineConn,
+    src_label: &str,
+    tgt_label: &str,
+) -> Result<XPrepared, String> {
     let mut issues = Vec::new();
     let t = |s: &str| format!("{}.{}", spec.tgt_table, s);
     let src_eng = src.engine();
@@ -1938,7 +1954,7 @@ fn prepare_x(spec: &TransferSpec, src: &mut EngineConn, tgt: &mut EngineConn) ->
                     "error",
                     "kunci",
                     &spec.tgt_table,
-                    format!("Mode UPSERT di {} memerlukan PRIMARY KEY pada tabel tujuan.", tgt_eng.label()),
+                    format!("Mode UPSERT di {} memerlukan PRIMARY KEY pada tabel tujuan.", tgt_label),
                 ));
             } else if let Some(missing_pk) = tgt_pk.iter().find(|k| !seen.contains(*k)) {
                 issues.push(Issue::new(
@@ -1947,7 +1963,7 @@ fn prepare_x(spec: &TransferSpec, src: &mut EngineConn, tgt: &mut EngineConn) ->
                     &t(missing_pk),
                     format!(
                         "Mode UPSERT di {} memerlukan seluruh kolom PRIMARY KEY ikut dipetakan ('{missing_pk}' belum dipetakan).",
-                        tgt_eng.label()
+                        tgt_label
                     ),
                 ));
             }
@@ -2013,8 +2029,8 @@ fn prepare_x(spec: &TransferSpec, src: &mut EngineConn, tgt: &mut EngineConn) ->
             tr!(
                 "Transfer lintas-engine: {} → {}. Nilai & checksum diverifikasi per baris di aplikasi.",
                 "Cross-engine transfer: {} → {}. Values and checksums are verified row by row in the app.",
-                src_eng.label(),
-                tgt_eng.label()
+                src_label,
+                tgt_label
             ),
         ));
     }
@@ -2051,8 +2067,8 @@ fn prepare_x(spec: &TransferSpec, src: &mut EngineConn, tgt: &mut EngineConn) ->
         has_joins,
         plans,
         issues,
-        src_engine: src_eng.label().into(),
-        tgt_engine: tgt_eng.label().into(),
+        src_engine: src_label.into(),
+        tgt_engine: tgt_label.into(),
         tgt_engine_kind: tgt_eng,
         src_col_names: sreg.names,
     })
@@ -2798,7 +2814,7 @@ fn check_join_fanout_x(src: &mut EngineConn, spec: &TransferSpec, joined_total: 
 pub fn preflight(spec: &TransferSpec, sc: &ConnConfig, tc: &ConnConfig, deep: bool) -> Result<Preflight, String> {
     let mut src_b = open_conn(sc, Some(&spec.src_db))?;
     let mut tgt_b = open_conn(tc, Some(&spec.tgt_db))?;
-    let prep = prepare_x(spec, &mut src_b.conn, &mut tgt_b.conn)?;
+    let prep = prepare_x(spec, &mut src_b.conn, &mut tgt_b.conn, src_b.label, tgt_b.label)?;
     let mut issues = prep.issues.clone();
     let has_lookup = prep.plans.iter().any(|pl| matches!(pl.mode, XMode::Lookup { .. } | XMode::ValueMap { .. } | XMode::FirstFilled(_)));
 
@@ -2905,7 +2921,7 @@ pub fn run(
     let mut tgt_b = open_conn(tc, Some(&spec.tgt_db))?;
 
     emit("validasi", 0, 0, "Validasi struktur & pemetaan kolom...".into());
-    let prep = prepare_x(spec, &mut src_b.conn, &mut tgt_b.conn)?;
+    let prep = prepare_x(spec, &mut src_b.conn, &mut tgt_b.conn, src_b.label, tgt_b.label)?;
     rep.issues = prep.issues.clone();
     rep.select_sql = prep.display_select_sql.clone();
 
@@ -3267,7 +3283,7 @@ pub fn export_skipped(
 
     let mut src_b = open_conn(sc, Some(&spec.src_db))?;
     let mut tgt_b = open_conn(tc, Some(&spec.tgt_db))?;
-    let prep = prepare_x(spec, &mut src_b.conn, &mut tgt_b.conn)?;
+    let prep = prepare_x(spec, &mut src_b.conn, &mut tgt_b.conn, src_b.label, tgt_b.label)?;
     if !prep.plans.iter().any(|pl| pl.skip_bad) {
         return Err("Tidak ada kolom dengan opsi 'lewati baris bermasalah'.".into());
     }

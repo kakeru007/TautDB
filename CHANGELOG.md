@@ -14,6 +14,7 @@ Semua perubahan penting **TautDB** dicatat di sini. Format mengikuti [Keep a Cha
 
 ### Diperbaiki
 - **Pesan backend ikut bahasa UI (tahap 1)**: sebelumnya UI berbahasa Inggris tetap menampilkan pesan backend berbahasa Indonesia. Kini temuan Audit Upgrade (MariaDB/MySQL & PostgreSQL), alasan hasil query hanya-baca (mis. *Read-only — GROUP BY result*), ringkasan verifikasi transfer, serta info transfer lintas-engine & sequence tampil dalam bahasa yang dipilih. UI mengirim bahasa lewat command baru `set_lang` saat dibuka dan saat bahasa diganti. Pesan modul lain menyusul.
+- **Label engine MariaDB di Transfer kustom**: koneksi MariaDB tampil sebagai "MySQL" di ringkasan validasi (`engine MySQL → PostgreSQL`) dan pesan lintas-engine/UPSERT, karena label diambil dari keluarga dialek SQL. Kini label memakai engine dari profil koneksi (MariaDB atau MySQL); logika transfer tidak berubah.
 
 ## [1.2.0] — 2026-12-10
 
