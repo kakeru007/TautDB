@@ -130,3 +130,5 @@ TautDB checks `latest.json` from the latest published GitHub Release and verifie
 ## Code Review Expectations
 
 Reviewers check correctness, data safety guarantees (PR template checklist), adequate test coverage, clear bilingual UI/error messages (`ID | EN`), and matching documentation/Guide updates.
+
+Backend messages that users see (findings, verification summaries, read-only reasons) are written with `tr!("Indonesian text", "English text", args…)` from `src/i18n.rs`. The UI sends the active language with the `set_lang` command, and Indonesian stays the default. Do not make UI logic depend on the wording of a backend message; return a code or a field instead.

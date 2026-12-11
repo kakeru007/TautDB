@@ -6563,7 +6563,7 @@ function dsPaintDataView() {
 
   let gridBar = '';
   if (!e) {
-    gridBar = `<span class="hint" title="${esc(page.edit_reason || '')}">🔒 ${esc((page.edit_reason || L('Hanya baca', 'Read-only')).replace(/^Hanya baca: /, L('Hanya baca — ', 'Read-only — ')))}</span>`;
+    gridBar = `<span class="hint" title="${esc(page.edit_reason || '')}">🔒 ${esc((page.edit_reason || L('Hanya baca', 'Read-only')).replace(/^(Hanya baca|Read-only): /, L('Hanya baca — ', 'Read-only — ')))}</span>`;
   } else if (!editing) {
     gridBar = `<button class="btn small" type="button" id="dg-edit">${esc(L('✎ Edit data', '✎ Edit rows'))}</button>
       <button class="btn small ghost" type="button" id="dg-tx-begin" ${inTxHere || !transactional ? 'disabled' : ''} title="${esc(transactional ? L('Mulai transaksi manual (bisa Commit & Rollback seperti Navicat)', 'Start manual transaction (Commit & Rollback like Navicat)') : L(`Engine ${e.engine} non-transaksional — tidak mendukung Rollback`, `${e.engine} is non-transactional — Rollback unsupported`))}">${esc(L('🔒 Mulai Transaksi', '🔒 Start Transaction'))}</button>
@@ -7957,7 +7957,7 @@ function qRenderPanel() {
   let bar = '';
   if (x.columns.length) {
     if (pageable) bar += `<button class="btn small" id="q-prev" ${off > 0 ? '' : 'disabled'} title="${esc(L('Halaman sebelumnya', 'Previous page'))}">${esc(L('‹ Sebelumnya', '‹ Previous'))}</button><button class="btn small" id="q-next" ${x.truncated ? '' : 'disabled'} title="${esc(L('Halaman berikutnya', 'Next page'))}">${esc(L('Berikutnya ›', 'Next ›'))}</button><span class="hint">${fmt(x.rows.length)} ${esc(L('baris per halaman (atur lewat "Maks. baris tampil")', 'rows per page (change via "Max displayed rows")'))}</span>`;
-    if (!e) bar += `<span class="hint" title="${esc(x.edit_reason || '')}">🔒 ${esc((x.edit_reason || L('Hanya baca', 'Read-only')).replace(/^Hanya baca: /, L('Hanya baca — ', 'Read-only — ')))}</span>`;
+    if (!e) bar += `<span class="hint" title="${esc(x.edit_reason || '')}">🔒 ${esc((x.edit_reason || L('Hanya baca', 'Read-only')).replace(/^(Hanya baca|Read-only): /, L('Hanya baca — ', 'Read-only — ')))}</span>`;
     else if (!editing) bar += `<button class="btn small" id="g-edit">${esc(L('✎ Edit data', '✎ Edit rows'))}</button><span class="hint">${esc(L('tabel', 'table'))} <code>${esc(e.schema)}.${esc(e.table)}</code> · ${esc(L('kunci', 'key'))} <code>${esc(e.key.join(', '))}</code>${e.engine && !['InnoDB', 'PostgreSQL', 'SQLite'].includes(e.engine) ? ` · <span class="danger-text">${esc(e.engine)} ${esc(L('non-transaksional', 'non-transactional'))}</span>` : ''}</span>`;
     else {
       const n = gridRowsChanged();
@@ -8597,6 +8597,9 @@ darkQuery.addEventListener('change', () => { if (currentTheme() === 'system') ap
 applyTheme(currentTheme(), { save: false });
 
 window.onLangChange = (lang) => {
+  // Pesan dari backend (temuan, ringkasan verifikasi, alasan read-only) ikut bahasa UI.
+  // Juga terpanggil saat init lewat applyLang().
+  api('set_lang', { lang }).catch(() => {});
   applyTheme(currentTheme(), { save: false });
   syncSshUi();
   tlsHint();

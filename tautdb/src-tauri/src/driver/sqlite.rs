@@ -239,7 +239,10 @@ pub fn table_key(conn: &Connection, db_name: &str, table: &str) -> Result<Vec<St
             return Ok(ucols);
         }
     }
-    Err(format!("Tabel {table} tidak punya PRIMARY KEY / UNIQUE NOT NULL — baris tidak bisa diidentifikasi dengan aman."))
+    Err(tr!(
+        "Tabel {table} tidak punya PRIMARY KEY / UNIQUE NOT NULL — baris tidak bisa diidentifikasi dengan aman.",
+        "Table {table} has no PRIMARY KEY / UNIQUE NOT NULL — rows cannot be identified safely."
+    ))
 }
 
 pub fn show_create(conn: &Connection, db_name: &str, table: &str) -> Result<String, String> {
@@ -440,25 +443,35 @@ pub fn table_edit_info(conn: &Connection, schema: &str, table: &str, col_infos: 
         conn.query_row(&format!("SELECT type FROM {schema_sql}.sqlite_master WHERE name = ?1"), [table], |r| r.get(0)).ok();
     match obj_type.as_deref() {
         Some("table") => {}
-        Some("view") => return Err(format!("Hanya baca: hasil dari VIEW {table} — edit di tabel asalnya.")),
-        _ => return Err("Hanya baca: tabel asal tidak ditemukan.".into()),
+        Some("view") => {
+            return Err(tr!(
+                "Hanya baca: hasil dari VIEW {table} — edit di tabel asalnya.",
+                "Read-only: result of VIEW {table} — edit its base table instead."
+            ))
+        }
+        _ => return Err(tr!("Hanya baca: tabel asal tidak ditemukan.", "Read-only: source table not found.")),
     }
-    let key = table_key(conn, schema, table).map_err(|e| format!("Hanya baca: {e}"))?;
+    let key = table_key(conn, schema, table).map_err(|e| tr!("Hanya baca: {e}", "Read-only: {e}"))?;
     let mut key_idx = Vec::new();
     for k in &key {
         let pos = col_infos.iter().position(|c| c.name.eq_ignore_ascii_case(k));
         match pos {
             Some(p) => key_idx.push(p),
-            None => return Err(format!("Hanya baca: kolom kunci \"{k}\" tidak ditemukan di kolom tabel.")),
+            None => {
+                return Err(tr!(
+                    "Hanya baca: kolom kunci \"{k}\" tidak ditemukan di kolom tabel.",
+                    "Read-only: key column \"{k}\" not found among the table's columns."
+                ))
+            }
         }
     }
     let edit_cols = col_infos
         .iter()
         .map(|tc| {
             let reason = if tc.is_generated() {
-                Some("generated column (dihitung server)".to_string())
+                Some(tr!("generated column (dihitung server)", "generated column (computed by the server)"))
             } else if tc.class == "bin" {
-                Some("data biner".to_string())
+                Some(tr!("data biner", "binary data"))
             } else {
                 None
             };
@@ -523,7 +536,7 @@ pub fn table_data_on_conn(conn: &Connection, c: &ConnConfig, req: &TableDataReq)
     let has_more = rows.len() as u64 > limit;
     rows.truncate(limit as usize);
     let (edit, edit_reason) = if c.read_only {
-        (None, Some("Hanya baca: koneksi dalam mode Hanya-Baca (Read-Only).".into()))
+        (None, Some(tr!("Hanya baca: koneksi dalam mode Hanya-Baca (Read-Only).", "Read-only: the connection is in Read-Only mode.")))
     } else {
         match table_edit_info(conn, &req.db_name, &req.table, &col_infos) {
             Ok(info) => (Some(info), None),
@@ -561,48 +574,63 @@ fn sqlite_edit_info(conn: &Connection, stmt: &str, cur_db: &str, cols: &[String]
     let c = query::classify(stmt);
     let words: Vec<String> = stmt.split(|ch: char| !ch.is_alphanumeric() && ch != '_').map(|w| w.to_uppercase()).collect();
     if c.kind != "read" || words.iter().find(|w| !w.is_empty()).map(String::as_str) != Some("SELECT") {
-        return Err("Hanya hasil SELECT yang bisa diedit.".into());
+        return Err(tr!("Hanya hasil SELECT yang bisa diedit.", "Only SELECT results can be edited."));
     }
     for (w, why) in [
-        ("GROUP", "hasil GROUP BY"),
-        ("DISTINCT", "hasil DISTINCT"),
-        ("UNION", "hasil UNION"),
-        ("HAVING", "hasil HAVING"),
-        ("COUNT", "berisi fungsi agregat"),
-        ("SUM", "berisi fungsi agregat"),
-        ("AVG", "berisi fungsi agregat"),
-        ("GROUP_CONCAT", "berisi fungsi agregat"),
+        ("GROUP", tr!("hasil GROUP BY", "GROUP BY result")),
+        ("DISTINCT", tr!("hasil DISTINCT", "DISTINCT result")),
+        ("UNION", tr!("hasil UNION", "UNION result")),
+        ("HAVING", tr!("hasil HAVING", "HAVING result")),
+        ("COUNT", tr!("berisi fungsi agregat", "contains an aggregate function")),
+        ("SUM", tr!("berisi fungsi agregat", "contains an aggregate function")),
+        ("AVG", tr!("berisi fungsi agregat", "contains an aggregate function")),
+        ("GROUP_CONCAT", tr!("berisi fungsi agregat", "contains an aggregate function")),
     ] {
         if words.iter().any(|x| x == w) {
-            return Err(format!("Hanya baca: {why}."));
+            return Err(tr!("Hanya baca: {why}.", "Read-only: {why}."));
         }
     }
     if words.iter().any(|w| w == "JOIN") {
-        return Err("Hanya baca: query memakai JOIN.".into());
+        return Err(tr!("Hanya baca: query memakai JOIN.", "Read-only: the query uses JOIN."));
     }
     let refs = query::referenced_tables(stmt);
     let (schema, table) = match refs.as_slice() {
         [(d, t)] => (d.clone().unwrap_or_else(|| if cur_db.is_empty() { "main".into() } else { cur_db.to_string() }), t.clone()),
-        [] => return Err("Hanya baca: hasil tidak berasal dari tabel.".into()),
-        _ => return Err("Hanya baca: hasil berasal dari lebih dari satu tabel.".into()),
+        [] => return Err(tr!("Hanya baca: hasil tidak berasal dari tabel.", "Read-only: the result does not come from a table.")),
+        _ => {
+            return Err(tr!(
+                "Hanya baca: hasil berasal dari lebih dari satu tabel.",
+                "Read-only: the result comes from more than one table."
+            ))
+        }
     };
     let schema_sql = db_prefix(&schema);
     let obj_type: Option<String> =
         conn.query_row(&format!("SELECT type FROM {schema_sql}.sqlite_master WHERE name = ?1"), [&table], |r| r.get(0)).ok();
     match obj_type.as_deref() {
         Some("table") => {}
-        Some("view") => return Err(format!("Hanya baca: hasil dari VIEW {table} — edit di tabel asalnya.")),
-        _ => return Err("Hanya baca: tabel asal tidak ditemukan.".into()),
+        Some("view") => {
+            return Err(tr!(
+                "Hanya baca: hasil dari VIEW {table} — edit di tabel asalnya.",
+                "Read-only: result of VIEW {table} — edit its base table instead."
+            ))
+        }
+        _ => return Err(tr!("Hanya baca: tabel asal tidak ditemukan.", "Read-only: source table not found.")),
     }
 
-    let key = table_key(conn, &schema, &table).map_err(|e| format!("Hanya baca: {e}"))?;
+    let key = table_key(conn, &schema, &table).map_err(|e| tr!("Hanya baca: {e}", "Read-only: {e}"))?;
     let tcols = columns(conn, &schema, &table)?;
     let mut key_idx = Vec::new();
     for k in &key {
         let pos = cols.iter().position(|cn| cn.eq_ignore_ascii_case(k));
         match pos {
             Some(p) => key_idx.push(p),
-            None => return Err(format!("Hanya baca: kolom kunci \"{k}\" tidak ada di hasil — tambahkan ke SELECT untuk mengedit.")),
+            None => {
+                return Err(tr!(
+                    "Hanya baca: kolom kunci \"{k}\" tidak ada di hasil — tambahkan ke SELECT untuk mengedit.",
+                    "Read-only: key column \"{k}\" is not in the result — add it to SELECT to edit."
+                ))
+            }
         }
     }
     let edit_cols = cols
@@ -613,7 +641,7 @@ fn sqlite_edit_info(conn: &Connection, stmt: &str, cur_db: &str, cols: &[String]
                 None => EditCol {
                     name: None,
                     editable: false,
-                    reason: Some("kolom hasil hitungan / ekspresi".into()),
+                    reason: Some(tr!("kolom hasil hitungan / ekspresi", "computed column / expression")),
                     nullable: true,
                     data_type: String::new(),
                     auto_increment: false,
@@ -621,9 +649,9 @@ fn sqlite_edit_info(conn: &Connection, stmt: &str, cur_db: &str, cols: &[String]
                 },
                 Some(tc) => {
                     let reason = if tc.is_generated() {
-                        Some("generated column (dihitung server)".to_string())
+                        Some(tr!("generated column (dihitung server)", "generated column (computed by the server)"))
                     } else if tc.class == "bin" {
-                        Some("data biner".to_string())
+                        Some(tr!("data biner", "binary data"))
                     } else {
                         None
                     };
@@ -1581,5 +1609,17 @@ mod tests {
 
         crate::store::TEST_CONNS.lock().unwrap_or_else(|e| e.into_inner()).retain(|x| x.id != cfg.id);
         let _ = fs::remove_file(&path);
+    }
+
+    #[test]
+    fn edit_info_alasan_read_only_ikut_bahasa() {
+        let conn = Connection::open_in_memory().unwrap();
+        conn.execute_batch("CREATE TABLE t (id INTEGER PRIMARY KEY, a TEXT)").unwrap();
+        let cols = vec!["a".to_string(), "n".to_string()];
+        let sql = "SELECT a, COUNT(*) AS n FROM t GROUP BY a";
+        let id = crate::i18n::with_lang("id", || sqlite_edit_info(&conn, sql, "main", &cols).err());
+        let en = crate::i18n::with_lang("en", || sqlite_edit_info(&conn, sql, "main", &cols).err());
+        assert_eq!(id.as_deref(), Some("Hanya baca: hasil GROUP BY."));
+        assert_eq!(en.as_deref(), Some("Read-only: GROUP BY result."));
     }
 }

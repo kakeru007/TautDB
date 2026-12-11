@@ -7,6 +7,9 @@ Semua perubahan penting **TautDB** dicatat di sini. Format mengikuti [Keep a Cha
 ### Ditambahkan
 - **Donasi via Trakteer & SociaBuzz**: tombol *Sponsor* di repo GitHub (`.github/FUNDING.yml`) dan bagian *Dukung TautDB* / *Support TautDB* di README ID & EN yang menautkan ke [trakteer.id/tautDB](https://trakteer.id/tautDB) (Indonesia) dan [sociabuzz.com/tautdb/tribe](https://sociabuzz.com/tautdb/tribe) (luar negeri).
 
+### Diperbaiki
+- **Pesan backend ikut bahasa UI (tahap 1)**: sebelumnya UI berbahasa Inggris tetap menampilkan pesan backend berbahasa Indonesia. Kini temuan Audit Upgrade (MariaDB/MySQL & PostgreSQL), alasan hasil query hanya-baca (mis. *Read-only — GROUP BY result*), ringkasan verifikasi transfer, serta info transfer lintas-engine & sequence tampil dalam bahasa yang dipilih. UI mengirim bahasa lewat command baru `set_lang` saat dibuka dan saat bahasa diganti. Pesan modul lain menyusul.
+
 ## [1.2.0] — 2026-12-10
 
 ### Diubah

@@ -36,9 +36,10 @@ pub(crate) fn run(sc: &ConnConfig, tc: Option<&ConnConfig>, dbs: &[String]) -> R
     let target = match tc {
         Some(tc) => {
             if tc.engine_kind() != crate::driver::Engine::Postgres {
-                return Err(
-                    "Audit PostgreSQL hanya bisa dibandingkan dengan server PostgreSQL. Untuk lintas engine gunakan Transfer.".into()
-                );
+                return Err(tr!(
+                    "Audit PostgreSQL hanya bisa dibandingkan dengan server PostgreSQL. Untuk lintas engine gunakan Transfer.",
+                    "A PostgreSQL audit can only be compared with a PostgreSQL server. Use Transfer for cross-engine moves."
+                ));
             }
             let mut t = pg::connect(tc)?;
             let ti = pg::server_info(&mut t)?;
@@ -47,16 +48,21 @@ pub(crate) fn run(sc: &ConnConfig, tc: Option<&ConnConfig>, dbs: &[String]) -> R
                     "error",
                     "versi",
                     "server",
-                    format!("Versi tujuan {} lebih LAMA dari sumber {} — downgrade tidak didukung.", ti.version, source.version),
+                    tr!(
+                        "Versi tujuan {} lebih LAMA dari sumber {} — downgrade tidak didukung.",
+                        "Target version {} is OLDER than source {} — downgrades are not supported.",
+                        ti.version,
+                        source.version
+                    ),
                 ));
             } else {
                 issues.push(Issue::new("info", "versi", "server", format!("Upgrade {} -> {}.", source.version, ti.version)));
             }
             if ti.charset != source.charset {
-                issues.push(Issue::new("warn", "encoding", "server", format!("Encoding database berbeda: sumber {} → tujuan {}. Data non-ASCII bisa ditolak atau berubah; verifikasi hasil transfer.", source.charset, ti.charset)));
+                issues.push(Issue::new("warn", "encoding", "server", tr!("Encoding database berbeda: sumber {} → tujuan {}. Data non-ASCII bisa ditolak atau berubah; verifikasi hasil transfer.", "Database encoding differs: source {} → target {}. Non-ASCII data may be rejected or changed; verify the transfer result.", source.charset, ti.charset)));
             }
             if ti.collation != source.collation {
-                issues.push(Issue::new("warn", "collation", "server", format!("Collation database berbeda: sumber '{}' → tujuan '{}'. Urutan teks berubah: index teks dan constraint UNIQUE pada kolom teks bisa berperilaku lain; periksa hasil dan jalankan REINDEX bila perlu.", source.collation, ti.collation)));
+                issues.push(Issue::new("warn", "collation", "server", tr!("Collation database berbeda: sumber '{}' → tujuan '{}'. Urutan teks berubah: index teks dan constraint UNIQUE pada kolom teks bisa berperilaku lain; periksa hasil dan jalankan REINDEX bila perlu.", "Database collation differs: source '{}' → target '{}'. Text ordering changes: text indexes and UNIQUE constraints on text columns may behave differently; check the result and run REINDEX if needed.", source.collation, ti.collation)));
             }
             tgt_client = Some(t);
             Some(ti)
@@ -78,9 +84,9 @@ pub(crate) fn run(sc: &ConnConfig, tc: Option<&ConnConfig>, dbs: &[String]) -> R
                     .unwrap_or_default();
                 for (n, v) in &exts {
                     if !avail.contains(n) {
-                        issues.push(Issue::new("error", "ekstensi", n, format!("Ekstensi {n} {v} dipakai di sumber tetapi TIDAK tersedia di server tujuan. Pasang paketnya sebelum memindahkan data.")));
+                        issues.push(Issue::new("error", "ekstensi", n, tr!("Ekstensi {n} {v} dipakai di sumber tetapi TIDAK tersedia di server tujuan. Pasang paketnya sebelum memindahkan data.", "Extension {n} {v} is used on the source but is NOT available on the target server. Install its package before moving data.")));
                     } else {
-                        issues.push(Issue::new("info", "ekstensi", n, format!("Ekstensi {n} {v}: tersedia di tujuan. Buat dengan CREATE EXTENSION di database tujuan sebelum Clone/Transfer; Clone tidak membuatnya.")));
+                        issues.push(Issue::new("info", "ekstensi", n, tr!("Ekstensi {n} {v}: tersedia di tujuan. Buat dengan CREATE EXTENSION di database tujuan sebelum Clone/Transfer; Clone tidak membuatnya.", "Extension {n} {v}: available on the target. Run CREATE EXTENSION in the target database before Clone/Transfer; Clone does not create it.")));
                     }
                 }
             }
@@ -90,8 +96,9 @@ pub(crate) fn run(sc: &ConnConfig, tc: Option<&ConnConfig>, dbs: &[String]) -> R
                     "info",
                     "ekstensi",
                     "server",
-                    format!(
-                        "Ekstensi terpasang: {list}. Pastikan tersedia di server tujuan (pilih koneksi tujuan agar diperiksa otomatis)."
+                    tr!(
+                        "Ekstensi terpasang: {list}. Pastikan tersedia di server tujuan (pilih koneksi tujuan agar diperiksa otomatis).",
+                        "Installed extensions: {list}. Make sure they exist on the target server (pick a target connection to check automatically)."
                     ),
                 ));
             }
@@ -103,7 +110,7 @@ pub(crate) fn run(sc: &ConnConfig, tc: Option<&ConnConfig>, dbs: &[String]) -> R
             "warn",
             "large_object",
             "server",
-            format!("{lo} large object (pg_largeobject) — tidak ikut Transfer. Clone menyalinnya (opsi Large object, OID dipertahankan); file .sql juga bisa memuatnya."),
+            tr!("{lo} large object (pg_largeobject) — tidak ikut Transfer. Clone menyalinnya (opsi Large object, OID dipertahankan); file .sql juga bisa memuatnya.", "{lo} large objects (pg_largeobject) — not included in Transfer. Clone copies them (Large object option, OIDs kept); .sql files can include them too."),
         ));
     }
 
@@ -125,7 +132,11 @@ pub(crate) fn run(sc: &ConnConfig, tc: Option<&ConnConfig>, dbs: &[String]) -> R
                 "error",
                 "tipe_dihapus",
                 &format!("{d}.{}.{}", r[0], r[1]),
-                format!("Tipe {} dihapus di PostgreSQL 12+. Ubah ke timestamptz/interval sebelum upgrade.", r[2]),
+                tr!(
+                    "Tipe {} dihapus di PostgreSQL 12+. Ubah ke timestamptz/interval sebelum upgrade.",
+                    "Type {} was removed in PostgreSQL 12+. Change it to timestamptz/interval before upgrading.",
+                    r[2]
+                ),
             ));
         }
         if source.major < 12 {
@@ -134,7 +145,7 @@ pub(crate) fn run(sc: &ConnConfig, tc: Option<&ConnConfig>, dbs: &[String]) -> R
                 "SELECT c.relname::text FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace WHERE n.nspname = $1 AND c.relkind = 'r' AND c.relhasoids",
                 sch,
             ) {
-                issues.push(Issue::new("error", "with_oids", &format!("{d}.{}", r[0]), "Tabel WITH OIDS tidak didukung di PostgreSQL 12+. Jalankan ALTER TABLE ... SET WITHOUT OIDS."));
+                issues.push(Issue::new("error", "with_oids", &format!("{d}.{}", r[0]), tr!("Tabel WITH OIDS tidak didukung di PostgreSQL 12+. Jalankan ALTER TABLE ... SET WITHOUT OIDS.", "Tables WITH OIDS are not supported in PostgreSQL 12+. Run ALTER TABLE ... SET WITHOUT OIDS.")));
             }
         }
 
@@ -150,7 +161,10 @@ pub(crate) fn run(sc: &ConnConfig, tc: Option<&ConnConfig>, dbs: &[String]) -> R
                 "warn",
                 "primary_key",
                 &format!("{d}.{}", r[0]),
-                "Tidak punya PRIMARY KEY — verifikasi & UPSERT kurang presisi, replikasi logis butuh REPLICA IDENTITY.",
+                tr!(
+                    "Tidak punya PRIMARY KEY — verifikasi & UPSERT kurang presisi, replikasi logis butuh REPLICA IDENTITY.",
+                    "No PRIMARY KEY — verification and UPSERT are less precise; logical replication needs REPLICA IDENTITY."
+                ),
             ));
         }
         // Pewarisan tabel (bukan partisi): Clone menyalin kolom turunan tanpa relasi pewarisan.
@@ -160,14 +174,14 @@ pub(crate) fn run(sc: &ConnConfig, tc: Option<&ConnConfig>, dbs: &[String]) -> R
              WHERE n.nspname = $1 AND NOT c.relispartition ORDER BY 1",
             sch,
         ) {
-            issues.push(Issue::new("warn", "pewarisan", &format!("{d}.{}", r[0]), "Tabel memakai pewarisan (INHERITS). Clone menyalin kolomnya sebagai tabel biasa tanpa relasi pewarisan."));
+            issues.push(Issue::new("warn", "pewarisan", &format!("{d}.{}", r[0]), tr!("Tabel memakai pewarisan (INHERITS). Clone menyalin kolomnya sebagai tabel biasa tanpa relasi pewarisan.", "The table uses inheritance (INHERITS). Clone copies its columns as a plain table without the inheritance link.")));
         }
         for r in strings(
             &mut src,
             "SELECT c.relname::text FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace WHERE n.nspname = $1 AND c.relkind = 'r' AND c.relpersistence = 'u' ORDER BY 1",
             sch,
         ) {
-            issues.push(Issue::new("info", "unlogged", &format!("{d}.{}", r[0]), "Tabel UNLOGGED: di tujuan dibuat sebagai tabel biasa (logged)."));
+            issues.push(Issue::new("info", "unlogged", &format!("{d}.{}", r[0]), tr!("Tabel UNLOGGED: di tujuan dibuat sebagai tabel biasa (logged).", "UNLOGGED table: created on the target as a regular (logged) table.")));
         }
         for r in strings(
             &mut src,
@@ -175,7 +189,7 @@ pub(crate) fn run(sc: &ConnConfig, tc: Option<&ConnConfig>, dbs: &[String]) -> R
              WHERE n.nspname = $1 AND c.relkind = 'r' AND a.attnum > 0 AND NOT a.attisdropped AND a.attidentity = 'a' GROUP BY 1 ORDER BY 1",
             sch,
         ) {
-            issues.push(Issue::new("info", "identity", &format!("{d}.{}", r[0]), format!("Kolom {} GENERATED ALWAYS: di tujuan menjadi GENERATED BY DEFAULT agar data bisa disalin.", r[1])));
+            issues.push(Issue::new("info", "identity", &format!("{d}.{}", r[0]), tr!("Kolom {} GENERATED ALWAYS: di tujuan menjadi GENERATED BY DEFAULT agar data bisa disalin.", "Column {} GENERATED ALWAYS: becomes GENERATED BY DEFAULT on the target so data can be copied.", r[1])));
         }
         let acl = count(
             &mut src,
@@ -187,8 +201,9 @@ pub(crate) fn run(sc: &ConnConfig, tc: Option<&ConnConfig>, dbs: &[String]) -> R
                 "info",
                 "hak_akses",
                 d,
-                format!(
-                    "{acl} objek punya hak akses (GRANT) khusus. Clone menyalin GRANT dan (opsi Owner) owner untuk role yang sudah ada di tujuan; buat role-nya dulu di server tujuan."
+                tr!(
+                    "{acl} objek punya hak akses (GRANT) khusus. Clone menyalin GRANT dan (opsi Owner) owner untuk role yang sudah ada di tujuan; buat role-nya dulu di server tujuan.",
+                    "{acl} objects have custom privileges (GRANT). Clone copies GRANTs and (Owner option) owners for roles that already exist on the target; create those roles on the target server first."
                 ),
             ));
         }
@@ -214,7 +229,10 @@ pub(crate) fn run(sc: &ConnConfig, tc: Option<&ConnConfig>, dbs: &[String]) -> R
                 "info",
                 "objek",
                 d,
-                format!("{views} view/materialized view — centang 'Salin view' di Clone Database agar ikut dipindah."),
+                tr!(
+                    "{views} view/materialized view — centang 'Salin view' di Clone Database agar ikut dipindah.",
+                    "{views} views/materialized views — tick 'Copy views' in Clone Database to move them too."
+                ),
             ));
         }
         summaries.push(DbSummary {
