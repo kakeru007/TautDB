@@ -2331,3 +2331,61 @@ fn it_erd_schema() {
     assert!(rel.ref_schema.is_empty());
     assert!(crate::erd::load(&cfg("src", "ADS_SRC"), "").is_err());
 }
+
+// ============================================================================
+// Label engine: profil MariaDB tampil sebagai "MariaDB", bukan "MySQL"
+// ============================================================================
+
+#[test]
+fn it_xtransfer_label_mariadb() {
+    if !enabled() {
+        eprintln!("ADS_IT != 1, integration test dilewati");
+        return;
+    }
+    let mut src_cfg = cfg("xl_src", "ADS_SRC");
+    src_cfg.engine = "mariadb".into();
+    let path = std::env::temp_dir().join(format!("ads_it_xlabel_{}.sqlite", std::process::id()));
+    let _ = std::fs::remove_file(&path);
+    rusqlite::Connection::open(&path).unwrap().execute_batch("CREATE TABLE t (id INTEGER PRIMARY KEY, isi TEXT)").unwrap();
+    let tgt_cfg = ConnConfig {
+        id: "xl_tgt".into(),
+        name: "xl_tgt".into(),
+        engine: "sqlite".into(),
+        host: path.to_string_lossy().into_owned(),
+        ..Default::default()
+    };
+    {
+        let mut reg = TEST_CONNS.lock().unwrap_or_else(|e| e.into_inner());
+        reg.retain(|c| c.id != "xl_src" && c.id != "xl_tgt");
+        reg.push(src_cfg.clone());
+        reg.push(tgt_cfg);
+    }
+    let mut c = db::connect(&src_cfg, None).unwrap();
+    for q in [
+        "DROP DATABASE IF EXISTS xlabel",
+        "CREATE DATABASE xlabel",
+        "CREATE TABLE xlabel.t (id INT PRIMARY KEY, isi VARCHAR(20))",
+        "INSERT INTO xlabel.t VALUES (1, 'a'), (2, 'b')",
+    ] {
+        c.query_drop(q).unwrap();
+    }
+
+    let mut sp = spec("t", vec![map("id", "column", &["id"], &[]), map("isi", "column", &["isi"], &[])]);
+    sp.src_conn = "xl_src".into();
+    sp.src_db = "xlabel".into();
+    sp.src_table = "t".into();
+    sp.tgt_conn = "xl_tgt".into();
+    sp.tgt_db = "main".into();
+    let pf = transfer::preflight(&sp, false).unwrap();
+    assert_eq!(pf.src_engine, "MariaDB");
+    assert_eq!(pf.tgt_engine, "SQLite");
+    assert!(
+        pf.issues.iter().any(|i| i.category == "engine" && i.message.contains("MariaDB → SQLite")),
+        "pesan lintas-engine harus menyebut MariaDB: {:?}",
+        pf.issues.iter().map(|i| &i.message).collect::<Vec<_>>()
+    );
+
+    c.query_drop("DROP DATABASE xlabel").unwrap();
+    TEST_CONNS.lock().unwrap_or_else(|e| e.into_inner()).retain(|c| c.id != "xl_src" && c.id != "xl_tgt");
+    let _ = std::fs::remove_file(&path);
+}
