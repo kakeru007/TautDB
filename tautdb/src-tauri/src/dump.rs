@@ -185,24 +185,33 @@ pub(crate) fn is_gz_name(path: &str) -> bool {
 pub(crate) fn check_export_path(path: &str, overwrite: bool) -> Result<PathBuf, String> {
     let p = PathBuf::from(path.trim());
     if path.trim().is_empty() {
-        return Err("Pilih lokasi file export dulu.".into());
+        return Err(tr!("Pilih lokasi file export dulu.", "Choose an export file location first."));
     }
     if !p.is_absolute() {
-        return Err("Path file harus lengkap (absolut), mis. /Users/nama/Downloads/db.sql.".into());
+        return Err(tr!(
+            "Path file harus lengkap (absolut), mis. /Users/nama/Downloads/db.sql.",
+            "The file path must be complete (absolute), e.g. /Users/name/Downloads/db.sql."
+        ));
     }
     let lower = path.to_lowercase();
     if !(lower.ends_with(".sql") || lower.ends_with(".sql.gz")) {
-        return Err("Nama file export harus berakhiran .sql atau .sql.gz.".into());
+        return Err(tr!("Nama file export harus berakhiran .sql atau .sql.gz.", "The export file name must end in .sql or .sql.gz."));
     }
     match p.parent() {
         Some(d) if d.is_dir() => {}
-        _ => return Err(format!("Folder tujuan tidak ditemukan: {}", p.parent().map(|d| d.display().to_string()).unwrap_or_default())),
+        _ => {
+            return Err(tr!(
+                "Folder tujuan tidak ditemukan: {}",
+                "Target folder not found: {}",
+                p.parent().map(|d| d.display().to_string()).unwrap_or_default()
+            ))
+        }
     }
     if p.is_dir() {
-        return Err("Path tersebut adalah folder, bukan file.".into());
+        return Err(tr!("Path tersebut adalah folder, bukan file.", "That path is a folder, not a file."));
     }
     if p.exists() && !overwrite {
-        return Err(format!("FILE_EXISTS: File {} sudah ada.", p.display()));
+        return Err(tr!("FILE_EXISTS: File {} sudah ada.", "FILE_EXISTS: File {} already exists.", p.display()));
     }
     Ok(p)
 }
@@ -210,10 +219,10 @@ pub(crate) fn check_export_path(path: &str, overwrite: bool) -> Result<PathBuf, 
 pub(crate) fn check_import_path(path: &str) -> Result<PathBuf, String> {
     let p = PathBuf::from(path.trim());
     if path.trim().is_empty() {
-        return Err("Pilih file SQL yang akan di-import dulu.".into());
+        return Err(tr!("Pilih file SQL yang akan di-import dulu.", "Choose the SQL file to import first."));
     }
     if !p.is_file() {
-        return Err(format!("File tidak ditemukan: {}", p.display()));
+        return Err(tr!("File tidak ditemukan: {}", "File not found: {}", p.display()));
     }
     Ok(p)
 }
@@ -322,7 +331,7 @@ impl Sink {
             use std::os::unix::fs::OpenOptionsExt;
             o.mode(0o600); // file berisi data: hanya pemilik yang boleh membaca
         }
-        let f = o.open(path).map_err(|e| format!("Gagal membuat file {}: {e}", path.display()))?;
+        let f = o.open(path).map_err(|e| tr!("Gagal membuat file {}: {e}", "Failed to create file {}: {e}", path.display()))?;
         let w = BufWriter::with_capacity(1 << 20, f);
         let out = if gz { Out::Gz(flate2::write::GzEncoder::new(w, flate2::Compression::default())) } else { Out::Plain(w) };
         Ok(Sink { out, statements: 0 })
@@ -332,7 +341,7 @@ impl Sink {
             Out::Plain(w) => w.write_all(s.as_bytes()),
             Out::Gz(w) => w.write_all(s.as_bytes()),
         };
-        r.map_err(|e| format!("Gagal menulis file: {e}"))
+        r.map_err(|e| tr!("Gagal menulis file: {e}", "Failed to write file: {e}"))
     }
     /// Tulis satu statement (diakhiri `;` + baris baru).
     pub(crate) fn stmt(&mut self, s: &str) -> Result<(), String> {
@@ -345,7 +354,7 @@ impl Sink {
             Out::Plain(mut w) => w.flush().and_then(|_| w.get_ref().sync_all()),
             Out::Gz(g) => g.finish().and_then(|mut w| w.flush().and_then(|_| w.get_ref().sync_all())),
         };
-        r.map_err(|e| format!("Gagal menyelesaikan file: {e}"))
+        r.map_err(|e| tr!("Gagal menyelesaikan file: {e}", "Failed to finish the file: {e}"))
     }
 }
 
@@ -399,7 +408,10 @@ fn require_dump_engine(c: &store::ConnConfig, feature: &str) -> Result<bool, Str
 pub fn export(spec: &ExportSpec, job: &str, progress: &dyn Fn(Progress)) -> Result<DumpReport, String> {
     let path = check_export_path(&spec.path, spec.overwrite)?;
     if !spec.structure && !spec.data && !spec.objects {
-        return Err("Pilih minimal satu isi export: struktur, data, atau objek program.".into());
+        return Err(tr!(
+            "Pilih minimal satu isi export: struktur, data, atau objek program.",
+            "Choose at least one thing to export: structure, data, or program objects."
+        ));
     }
     let c = store::get(&spec.conn)?;
     let pg = require_dump_engine(&c, "Export SQL Dump")?;
@@ -417,7 +429,7 @@ pub fn export(spec: &ExportSpec, job: &str, progress: &dyn Fn(Progress)) -> Resu
             Ok(()) => rep.bytes = fs::metadata(&path).map(|m| m.len()).unwrap_or(0),
             Err(e) => {
                 let _ = fs::remove_file(&part);
-                rep.issues.push(Issue::new("error", "file", &spec.path, format!("Gagal menyimpan file: {e}")));
+                rep.issues.push(Issue::new("error", "file", &spec.path, tr!("Gagal menyimpan file: {e}", "Failed to save file: {e}")));
             }
         },
         Err(e) => {
@@ -428,17 +440,25 @@ pub fn export(spec: &ExportSpec, job: &str, progress: &dyn Fn(Progress)) -> Resu
     let failed_objs = rep.objects.iter().filter(|o| o.status == "gagal").count();
     rep.ok = !rep.issues.iter().any(|i| i.level == "error");
     rep.summary = if rep.ok {
-        format!(
+        tr!(
             "{} tabel ({} baris), {} foreign key, {} objek program ditulis ke file{}.{}",
+            "{} tables ({} rows), {} foreign keys, {} program objects written to the file{}.{}",
             rep.tables.len(),
             rep.rows,
             rep.foreign_keys,
             rep.objects.len() - failed_objs,
             if rep.compressed { " (gzip)" } else { "" },
-            if failed_objs > 0 { format!(" {failed_objs} objek gagal dibaca — lihat daftar objek.") } else { String::new() }
+            if failed_objs > 0 {
+                tr!(
+                    " {failed_objs} objek gagal dibaca — lihat daftar objek.",
+                    " {failed_objs} objects could not be read — see the object list."
+                )
+            } else {
+                String::new()
+            }
         )
     } else {
-        "Export gagal — file tidak dibuat.".into()
+        tr!("Export gagal — file tidak dibuat.", "Export failed — no file was created.")
     };
     if failed_objs > 0 {
         rep.ok = false;
@@ -464,12 +484,12 @@ fn export_inner(
     let base: Vec<&db::TableInfo> = all.iter().filter(|t| t.table_type == "BASE TABLE").collect();
     for t in &spec.tables {
         if !base.iter().any(|b| &b.name == t) {
-            return Err(format!("Tabel `{t}` tidak ada di database {}.", spec.db));
+            return Err(tr!("Tabel `{t}` tidak ada di database {}.", "Table `{t}` does not exist in database {}.", spec.db));
         }
     }
     let list: Vec<&db::TableInfo> = base.into_iter().filter(|t| spec.tables.is_empty() || spec.tables.contains(&t.name)).collect();
     if list.is_empty() && !spec.objects {
-        return Err("Database tidak punya tabel untuk di-export.".into());
+        return Err(tr!("Database tidak punya tabel untuk di-export.", "The database has no tables to export."));
     }
     let has_myisam = list.iter().any(|t| !t.engine.eq_ignore_ascii_case("InnoDB") && !t.engine.is_empty());
     if has_myisam && spec.data {
@@ -477,8 +497,12 @@ fn export_inner(
             "warn",
             "snapshot",
             &spec.db,
-            "Ada tabel non-InnoDB (mis. MyISAM): snapshot transaksi tidak berlaku untuknya. Pastikan tidak ada yang menulis \
+            tr!(
+                "Ada tabel non-InnoDB (mis. MyISAM): snapshot transaksi tidak berlaku untuknya. Pastikan tidak ada yang menulis \
              ke database selama export — checksum di file akan menunjukkan bila data berubah.",
+                "There are non-InnoDB tables (e.g. MyISAM): the transaction snapshot does not cover them. Make sure nothing writes \
+             to the database during the export — the checksums in the file will show if data changed."
+            ),
         ));
     }
 
@@ -522,7 +546,7 @@ fn export_inner(
     let mut pending_fks: Vec<(String, String)> = Vec::new();
     for (i, t) in list.iter().enumerate() {
         if transfer::CANCEL.load(Ordering::SeqCst) {
-            return Err("Dibatalkan oleh pengguna.".into());
+            return Err(tr!("Dibatalkan oleh pengguna.", "Cancelled by the user."));
         }
         let label = format!("[{}/{}] {}", i + 1, total, t.name);
         progress(Progress { job: job.into(), stage: "tabel".into(), done: i as u64, total, message: label.clone() });
@@ -542,12 +566,13 @@ fn export_inner(
             let (rows, manifest) = export_table_data(&mut src, &mut out, &spec.db, t, spec.verify, job, &label, progress)?;
             res.rows = rows;
             rep.rows += rows;
-            res.message = format!("{rows} baris");
+            res.message = tr!("{rows} baris", "{rows} rows");
             if let Some(m) = manifest {
                 if m.rows != rows {
                     res.status = "peringatan".into();
-                    res.message.push_str(&format!(
+                    res.message.push_str(&tr!(
                         " — jumlah baris berubah selama export ({} saat checksum). Tabel non-InnoDB sedang ditulis?",
+                        " — row count changed during the export ({} at checksum time). Is a non-InnoDB table being written?",
                         m.rows
                     ));
                 } else {
@@ -574,7 +599,7 @@ fn export_inner(
 
     if spec.objects {
         if transfer::CANCEL.load(Ordering::SeqCst) {
-            return Err("Dibatalkan oleh pengguna.".into());
+            return Err(tr!("Dibatalkan oleh pengguna.", "Cancelled by the user."));
         }
         progress(Progress { job: job.into(), stage: "objek".into(), done: total, total, message: "Objek program…".into() });
         export_objects(&mut src, &mut out, &spec.db, rep)?;
@@ -636,7 +661,7 @@ fn export_table_data(
             n += 1;
             if n.is_multiple_of(2000) && last.elapsed().as_millis() > 200 {
                 if transfer::CANCEL.load(Ordering::SeqCst) {
-                    return Err("Dibatalkan oleh pengguna.".into());
+                    return Err(tr!("Dibatalkan oleh pengguna.", "Cancelled by the user."));
                 }
                 last = Instant::now();
                 progress(Progress {
@@ -644,7 +669,7 @@ fn export_table_data(
                     stage: "data".into(),
                     done: n,
                     total: t.rows_estimate.max(n),
-                    message: format!("{label} — {n} baris"),
+                    message: tr!("{label} — {n} baris", "{label} — {n} rows"),
                 });
             }
         }
@@ -669,7 +694,7 @@ fn export_table_data(
 fn table_checksum(conn: &mut Conn, db_name: &str, table: &str, columns: &[String], classes: &[String]) -> Result<Manifest, String> {
     let cs: Vec<String> = columns.iter().zip(classes).map(|(c, cl)| transfer::cs_expr(&q(c), cl == "bin", cl)).collect();
     let sql = format!("SELECT COUNT(*), {} FROM {}", transfer::checksum_select(&cs), fq(db_name, table));
-    let row: Row = conn.query_first(sql).map_err(db::err)?.ok_or("Checksum kosong")?;
+    let row: Row = conn.query_first(sql).map_err(db::err)?.ok_or_else(|| tr!("Checksum kosong", "Checksum is empty"))?;
     let v = db::row_strings(&row);
     Ok(Manifest {
         table: table.into(),
@@ -744,12 +769,18 @@ fn export_objects(src: &mut Conn, out: &mut Sink, db_name: &str, rep: &mut DumpR
             out.w("DELIMITER ;\n")?;
             out.statements += 1;
         }
-        let msg =
-            if o.kind == "EVENT" { "Ditulis (DISABLE — aktifkan setelah import dengan ALTER EVENT … ENABLE)." } else { "Ditulis." };
+        let msg = if o.kind == "EVENT" {
+            tr!(
+                "Ditulis (DISABLE — aktifkan setelah import dengan ALTER EVENT … ENABLE).",
+                "Written (DISABLED — enable after import with ALTER EVENT … ENABLE)."
+            )
+        } else {
+            tr!("Ditulis.", "Written.")
+        };
         rep.objects.push(TableResult {
             table: o.name.clone(),
             status: "ok".into(),
-            message: msg.into(),
+            message: msg,
             verdict: o.kind.into(),
             ddl: sql,
             ..Default::default()
@@ -941,8 +972,16 @@ impl<R: BufRead> Iterator for StmtReader<R> {
                 }
                 Err(e) => {
                     self.eof = true;
-                    let hint = if e.kind() == std::io::ErrorKind::InvalidData { " File harus berenkode UTF-8." } else { "" };
-                    return Some(Err(format!("Gagal membaca file di sekitar baris {}: {e}.{hint}", self.line_no + 1)));
+                    let hint = if e.kind() == std::io::ErrorKind::InvalidData {
+                        tr!(" File harus berenkode UTF-8.", " The file must be UTF-8 encoded.")
+                    } else {
+                        String::new()
+                    };
+                    return Some(Err(tr!(
+                        "Gagal membaca file di sekitar baris {}: {e}.{hint}",
+                        "Failed to read the file around line {}: {e}.{hint}",
+                        self.line_no + 1
+                    )));
                 }
             }
         }
@@ -970,7 +1009,7 @@ fn open_sql(path: &Path) -> Result<Opened, String> {
     let size = fs::metadata(path).map_err(|e| e.to_string())?.len();
     let mut magic = [0u8; 2];
     let gz = File::open(path).and_then(|mut f| f.read_exact(&mut magic)).is_ok() && magic == [0x1f, 0x8b];
-    let f = File::open(path).map_err(|e| format!("Gagal membuka file: {e}"))?;
+    let f = File::open(path).map_err(|e| tr!("Gagal membuka file: {e}", "Failed to open the file: {e}"))?;
     let n = Rc::new(Cell::new(0));
     let counted = Counting { inner: f, n: n.clone() };
     let r: Box<dyn BufRead> = if gz {
@@ -1008,13 +1047,18 @@ fn head_words(stmt: &str, n: usize) -> Vec<String> {
 }
 
 /// Statement yang dilewati saat import karena akan mengarahkan data ke / mengubah database lain.
-pub fn skip_reason(stmt: &str) -> Option<&'static str> {
+pub fn skip_reason(stmt: &str) -> Option<String> {
     let w = head_words(stmt, 2);
     let a = w.first().map(String::as_str).unwrap_or("");
     let b = w.get(1).map(String::as_str).unwrap_or("");
     match (a, b) {
-        ("USE", _) => Some("USE — semua isi diarahkan ke database tujuan yang dipilih"),
-        ("CREATE" | "DROP" | "ALTER", "DATABASE" | "SCHEMA") => Some("perintah tingkat database — database tujuan dipilih di aplikasi"),
+        ("USE", _) => {
+            Some(tr!("USE — semua isi diarahkan ke database tujuan yang dipilih", "USE — all content goes to the selected target database"))
+        }
+        ("CREATE" | "DROP" | "ALTER", "DATABASE" | "SCHEMA") => Some(tr!(
+            "perintah tingkat database — database tujuan dipilih di aplikasi",
+            "database-level command — the target database is chosen in the app"
+        )),
         _ => None,
     }
 }
@@ -1124,7 +1168,7 @@ pub fn import_preview(spec: &ImportSpec) -> Result<ImportPreview, String> {
         }
     }
     if spec.db.trim().is_empty() {
-        return Err("Isi nama database tujuan.".into());
+        return Err(tr!("Isi nama database tujuan.", "Enter the target database name."));
     }
     let (mut rd, _, size, gz) = open_sql(&path)?;
     let mut p = ImportPreview { path: spec.path.clone(), bytes: size, compressed: gz, ..Default::default() };
@@ -1135,7 +1179,7 @@ pub fn import_preview(spec: &ImportSpec) -> Result<ImportPreview, String> {
         if let Some(why) = skip_reason(&stmt) {
             p.skipped_count += 1;
             if p.skipped.len() < 10 {
-                p.skipped.push(StmtError { line, sql: snippet(&stmt), message: why.into() });
+                p.skipped.push(StmtError { line, sql: snippet(&stmt), message: why });
             }
             continue;
         }
@@ -1174,7 +1218,7 @@ pub fn import_preview(spec: &ImportSpec) -> Result<ImportPreview, String> {
 pub fn import(spec: &ImportSpec, job: &str, progress: &dyn Fn(Progress)) -> Result<DumpReport, String> {
     let path = check_import_path(&spec.path)?;
     if spec.db.trim().is_empty() {
-        return Err("Isi nama database tujuan.".into());
+        return Err(tr!("Isi nama database tujuan.", "Enter the target database name."));
     }
     let c = store::get(&spec.conn)?;
     let pg = require_dump_engine(&c, "Import SQL Dump")?;
@@ -1191,16 +1235,25 @@ pub fn import(spec: &ImportSpec, job: &str, progress: &dyn Fn(Progress)) -> Resu
     let mismatched = rep.tables.iter().filter(|t| t.verdict != "TERVERIFIKASI").count();
     rep.verified = !rep.tables.is_empty() && mismatched == 0;
     rep.ok = rep.failed == 0 && mismatched == 0 && !rep.issues.iter().any(|i| i.level == "error");
-    rep.summary = format!(
+    rep.summary = tr!(
         "{} statement berhasil, {} gagal, {} dilewati · {} baris dimuat.{}",
+        "{} statements succeeded, {} failed, {} skipped · {} rows loaded.{}",
         rep.statements,
         rep.failed,
         rep.skipped,
         rep.rows,
         if rep.tables.is_empty() {
-            " File tidak punya catatan checksum (bukan export aplikasi ini) — data tidak diverifikasi.".to_string()
+            tr!(
+                " File tidak punya catatan checksum (bukan export aplikasi ini) — data tidak diverifikasi.",
+                " The file has no checksum records (not exported by this app) — data was not verified."
+            )
         } else {
-            format!(" Verifikasi: {} dari {} tabel identik dengan sumber.", rep.tables.len() - mismatched, rep.tables.len())
+            tr!(
+                " Verifikasi: {} dari {} tabel identik dengan sumber.",
+                " Verification: {} of {} tables identical to the source.",
+                rep.tables.len() - mismatched,
+                rep.tables.len()
+            )
         }
     );
     finalize(&mut rep, t0);
@@ -1244,7 +1297,11 @@ fn import_inner(
     let exists = db::databases(&mut conn)?.iter().any(|d| d == &spec.db);
     if !exists {
         if !spec.create_db {
-            return Err(format!("Database `{}` belum ada. Centang \"buat database bila belum ada\".", spec.db));
+            return Err(tr!(
+                "Database `{}` belum ada. Centang \"buat database bila belum ada\".",
+                "Database `{}` does not exist. Tick \"create database if missing\".",
+                spec.db
+            ));
         }
         conn.query_drop(format!("CREATE DATABASE {} CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci", q(&spec.db))).map_err(db::err)?;
     }
@@ -1268,7 +1325,7 @@ fn import_inner(
             stage: "bytes".into(),
             done: read_bytes.get().min(size),
             total: size,
-            message: format!("{n} statement · {rows} baris dimuat"),
+            message: tr!("{n} statement · {rows} baris dimuat", "{n} statements · {rows} rows loaded"),
         })
     };
 
@@ -1276,7 +1333,10 @@ fn import_inner(
         let (line, stmt) = item?;
         n_stmt += 1;
         if transfer::CANCEL.load(Ordering::SeqCst) {
-            return Err("Dibatalkan oleh pengguna. Statement yang sudah dijalankan TIDAK dibatalkan (import tidak atomik).".into());
+            return Err(tr!(
+                "Dibatalkan oleh pengguna. Statement yang sudah dijalankan TIDAK dibatalkan (import tidak atomik).",
+                "Cancelled by the user. Statements already run were NOT undone (the import is not atomic)."
+            ));
         }
         if last.elapsed().as_millis() > 200 {
             last = Instant::now();
@@ -1285,15 +1345,17 @@ fn import_inner(
         if let Some(why) = skip_reason(&stmt) {
             rep.skipped += 1;
             if rep.skipped <= 10 {
-                rep.issues.push(Issue::new("info", "dilewati", &format!("baris {line}"), format!("{} — {why}", snippet(&stmt))));
+                rep.issues.push(Issue::new("info", "dilewati", &tr!("baris {line}", "line {line}"), format!("{} — {why}", snippet(&stmt))));
             }
             continue;
         }
         if let Some(r) = risk(&stmt) {
             if !spec.confirm_destructive {
-                return Err(format!(
+                return Err(tr!(
                     "Statement berisiko di baris {line} belum dikonfirmasi ({r}). Jalankan pratinjau lalu konfirmasi. \
-                     Statement sebelumnya sudah dijalankan."
+                     Statement sebelumnya sudah dijalankan.",
+                    "Risky statement at line {line} is not confirmed ({r}). Run the preview, then confirm. \
+                     Earlier statements have already run."
                 ));
             }
         }
@@ -1305,9 +1367,10 @@ fn import_inner(
                 rep.issues.push(Issue::new(
                     "warn",
                     "foreign key",
-                    &format!("baris {line}"),
-                    "File mematikan foreign_key_checks sebelum memuat data — server tidak memvalidasi relasi untuk baris yang dimuat. \
-                     Periksa data anak yatim setelah import.",
+                    &tr!("baris {line}", "line {line}"),
+                    tr!("File mematikan foreign_key_checks sebelum memuat data — server tidak memvalidasi relasi untuk baris yang dimuat. \
+                     Periksa data anak yatim setelah import.", "The file turns off foreign_key_checks before loading data — the server does not validate relations for the loaded rows. \
+                     Check for orphaned child rows after the import."),
                 ));
             }
             session_dirty = false;
@@ -1328,7 +1391,7 @@ fn import_inner(
                 let w = head_words(&stmt, 1);
                 if is_set_stmt(&stmt) {
                     // Mis. opsi sql_mode lama yang tidak dikenal server baru: lanjutkan dengan peringatan.
-                    rep.issues.push(Issue::new("warn", "SET", &format!("baris {line}"), format!("{} — {msg}", snippet(&stmt))));
+                    rep.issues.push(Issue::new("warn", "SET", &tr!("baris {line}", "line {line}"), format!("{} — {msg}", snippet(&stmt))));
                     session_dirty = true;
                     continue;
                 }
@@ -1372,7 +1435,11 @@ fn import_inner(
     for (line, stmt, msg) in deferred {
         rep.failed += 1;
         if rep.errors.len() < MAX_ERRORS {
-            rep.errors.push(StmtError { line, sql: snippet(&stmt), message: format!("{msg} — objek yang dirujuk tidak ada.") });
+            rep.errors.push(StmtError {
+                line,
+                sql: snippet(&stmt),
+                message: tr!("{msg} — objek yang dirujuk tidak ada.", "{msg} — the referenced object does not exist."),
+            });
         }
     }
     let _ = conn.query_drop("UNLOCK TABLES");
@@ -1383,8 +1450,12 @@ fn import_inner(
             "error",
             "import",
             &spec.db,
-            "Import berhenti di error pertama. Statement sebelumnya sudah dijalankan (import tidak atomik) — perbaiki penyebabnya, \
+            tr!(
+                "Import berhenti di error pertama. Statement sebelumnya sudah dijalankan (import tidak atomik) — perbaiki penyebabnya, \
              lalu import ulang ke database kosong.",
+                "The import stopped at the first error. Earlier statements have already run (the import is not atomic) — fix the cause, \
+             then import again into an empty database."
+            ),
         ));
     }
 
@@ -1397,7 +1468,7 @@ fn import_inner(
             stage: "verifikasi".into(),
             done: i as u64,
             total,
-            message: format!("Verifikasi [{}/{}] {}", i + 1, total, m.table),
+            message: tr!("Verifikasi [{}/{}] {}", "Verifying [{}/{}] {}", i + 1, total, m.table),
         });
         rep.tables.push(verify_table(&mut conn, &spec.db, m));
     }
@@ -1411,7 +1482,7 @@ fn verify_table(conn: &mut Conn, db_name: &str, m: &Manifest) -> TableResult {
         Err(e) => {
             res.status = "gagal".into();
             res.verdict = "GAGAL".into();
-            res.message = format!("Tidak bisa dihitung di tujuan: {e}");
+            res.message = tr!("Tidak bisa dihitung di tujuan: {e}", "Could not be counted on the target: {e}");
         }
         Ok(t) => {
             let diff: Vec<&str> =
@@ -1420,16 +1491,28 @@ fn verify_table(conn: &mut Conn, db_name: &str, m: &Manifest) -> TableResult {
             if t.rows == m.rows && diff.is_empty() && row_ok {
                 res.status = "ok".into();
                 res.verdict = "TERVERIFIKASI".into();
-                res.message = format!("{} baris — jumlah & checksum per kolom/baris identik dengan sumber.", t.rows);
+                res.message = tr!(
+                    "{} baris — jumlah & checksum per kolom/baris identik dengan sumber.",
+                    "{} rows — counts and per-column/per-row checksums identical to the source.",
+                    t.rows
+                );
             } else {
                 res.status = "gagal".into();
                 res.verdict = "TIDAK_COCOK".into();
-                res.message = format!(
+                res.message = tr!(
                     "File {} baris, tujuan {} baris.{}{}",
+                    "File {} rows, target {} rows.{}{}",
                     m.rows,
                     t.rows,
-                    if diff.is_empty() { String::new() } else { format!(" Kolom berbeda: {}.", diff.join(", ")) },
-                    if t.rows > m.rows { " Tabel tujuan mungkin sudah berisi data sebelum import." } else { "" }
+                    if diff.is_empty() { String::new() } else { tr!(" Kolom berbeda: {}.", " Columns that differ: {}.", diff.join(", ")) },
+                    if t.rows > m.rows {
+                        tr!(
+                            " Tabel tujuan mungkin sudah berisi data sebelum import.",
+                            " The target table may already have had data before the import."
+                        )
+                    } else {
+                        String::new()
+                    }
                 );
             }
         }
@@ -1440,6 +1523,14 @@ fn verify_table(conn: &mut Conn, db_name: &str, m: &Manifest) -> TableResult {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn skip_reason_ikut_bahasa() {
+        let id = crate::i18n::with_lang("id", || skip_reason("USE `legacy`"));
+        let en = crate::i18n::with_lang("en", || skip_reason("USE `legacy`"));
+        assert_eq!(id.as_deref(), Some("USE — semua isi diarahkan ke database tujuan yang dipilih"));
+        assert_eq!(en.as_deref(), Some("USE — all content goes to the selected target database"));
+    }
 
     fn split(s: &str) -> Vec<String> {
         StmtReader::new(std::io::Cursor::new(s.as_bytes().to_vec())).map(|x| x.unwrap().1).collect()

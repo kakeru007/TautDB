@@ -100,7 +100,7 @@ fn skipped(out: &mut Vec<TableResult>, name: String, kind: &str) {
         table: name,
         status: "dilewati".into(),
         verdict: kind.into(),
-        message: "Sudah ada di tujuan.".into(),
+        message: tr!("Sudah ada di tujuan.", "Already exists on the target."),
         ..Default::default()
     });
 }
@@ -116,7 +116,7 @@ fn filter_existing(tgt: &mut Client, items: Vec<Item>, have: &[String], drop: bo
         if have.contains(&it.name) {
             if drop {
                 if let Err(e) = tgt.batch_execute(&it.drop_sql) {
-                    failed(out, it.name, it.kind, format!("Gagal DROP lama: {}", pg::pg_err(e)));
+                    failed(out, it.name, it.kind, tr!("Gagal DROP lama: {}", "Failed to DROP the old one: {}", pg::pg_err(e)));
                     continue;
                 }
             } else {
@@ -383,7 +383,10 @@ pub(crate) fn functions_items(src: &mut Client, src_schema: &str, tgt_schema: &s
         // Dicek pada teks yang sudah memakai nama tujuan di header, sehingga hanya rujukan di dalam isi yang terhitung.
         let lower = sql.to_lowercase();
         if src_schema != tgt_schema && (lower.contains(&marker) || lower.contains(&marker_q)) {
-            note = format!(" Isi merujuk schema sumber \"{src_schema}\"; periksa manual.");
+            note = tr!(
+                " Isi merujuk schema sumber \"{src_schema}\"; periksa manual.",
+                " The body refers to the source schema \"{src_schema}\"; check it manually."
+            );
             refs_src.push(sig.clone());
         }
         items.push(Item {
@@ -853,8 +856,11 @@ fn apply_items(tgt: &mut Client, items: Vec<GrantItem>, verdict: &str, done: &st
         let mut res = TableResult { table: g.what.clone(), verdict: verdict.into(), ddl: g.sql.clone(), ..Default::default() };
         if g.role.as_ref().is_some_and(|r| !roles.contains(r)) {
             res.status = "dilewati".into();
-            res.message =
-                format!("Role \"{}\" tidak ada di server tujuan — buat role-nya lalu jalankan perintah ini.", g.role.unwrap_or_default());
+            res.message = tr!(
+                "Role \"{}\" tidak ada di server tujuan — buat role-nya lalu jalankan perintah ini.",
+                "Role \"{}\" does not exist on the target server — create the role, then run this command.",
+                g.role.unwrap_or_default()
+            );
         } else {
             match tgt.batch_execute(&g.sql) {
                 Ok(_) => {
@@ -863,7 +869,8 @@ fn apply_items(tgt: &mut Client, items: Vec<GrantItem>, verdict: &str, done: &st
                 }
                 Err(e) if e.code().is_some_and(|c| c.code() == "42501") => {
                     res.status = "dilewati".into();
-                    res.message = format!("Wewenang tidak cukup di server tujuan: {}", pg::pg_err(e));
+                    res.message =
+                        tr!("Wewenang tidak cukup di server tujuan: {}", "Insufficient privileges on the target server: {}", pg::pg_err(e));
                 }
                 Err(e) => {
                     res.status = "gagal".into();
@@ -981,13 +988,23 @@ pub(crate) fn copy_comments(
     let mut res = TableResult { table: "Komentar objek".into(), verdict: "COMMENT".into(), ..Default::default() };
     if failed.is_empty() {
         res.status = "ok".into();
-        res.message = format!(
+        res.message = tr!(
             "{ok} komentar disalin{}.",
-            if skipped > 0 { format!(", {skipped} dilewati (objeknya tidak disalin)") } else { String::new() }
+            "{ok} comments copied{}.",
+            if skipped > 0 {
+                tr!(", {skipped} dilewati (objeknya tidak disalin)", ", {skipped} skipped (their objects were not copied)")
+            } else {
+                String::new()
+            }
         );
     } else {
         res.status = "gagal".into();
-        res.message = format!("{ok} disalin, {} gagal: {}", failed.len(), failed.iter().take(5).cloned().collect::<Vec<_>>().join("; "));
+        res.message = tr!(
+            "{ok} disalin, {} gagal: {}",
+            "{ok} copied, {} failed: {}",
+            failed.len(),
+            failed.iter().take(5).cloned().collect::<Vec<_>>().join("; ")
+        );
     }
     out.push(res);
     Ok(())
@@ -1062,7 +1079,11 @@ pub(crate) fn copy_large_objects(
             if h.get::<_, bool>(0) {
                 same += 1;
             } else {
-                bad.push(format!("OID {}: sudah ada di tujuan dengan isi berbeda", lo.oid));
+                bad.push(tr!(
+                    "OID {}: sudah ada di tujuan dengan isi berbeda",
+                    "OID {}: already exists on the target with different content",
+                    lo.oid
+                ));
             }
             continue;
         }
@@ -1104,18 +1125,29 @@ pub(crate) fn copy_large_objects(
         let (a, b) = (sum(src)?, sum(tgt)?);
         if los.is_empty() {
             res.status = "ok".into();
-            res.message = "Tidak ada large object.".into();
+            res.message = tr!("Tidak ada large object.", "No large objects.");
         } else if a == b {
             res.status = "ok".into();
-            res.message = format!("{ok} disalin, {same} sudah ada dengan isi sama ({bytes} byte), checksum cocok.");
+            res.message = tr!(
+                "{ok} disalin, {same} sudah ada dengan isi sama ({bytes} byte), checksum cocok.",
+                "{ok} copied, {same} already existed with the same content ({bytes} bytes), checksums match."
+            );
         } else {
             // Tujuan boleh punya large object lain; yang penting semua OID sumber ada dan sama.
             res.status = "ok".into();
-            res.message = format!("{ok} disalin, {same} sudah ada dengan isi sama ({bytes} byte). Tujuan juga memiliki large object lain.");
+            res.message = tr!(
+                "{ok} disalin, {same} sudah ada dengan isi sama ({bytes} byte). Tujuan juga memiliki large object lain.",
+                "{ok} copied, {same} already existed with the same content ({bytes} bytes). The target also has other large objects."
+            );
         }
     } else {
         res.status = "gagal".into();
-        res.message = format!("{ok} disalin, {} gagal: {}", bad.len(), bad.iter().take(5).cloned().collect::<Vec<_>>().join("; "));
+        res.message = tr!(
+            "{ok} disalin, {} gagal: {}",
+            "{ok} copied, {} failed: {}",
+            bad.len(),
+            bad.iter().take(5).cloned().collect::<Vec<_>>().join("; ")
+        );
     }
     out.push(res);
     Ok(())
