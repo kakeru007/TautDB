@@ -22,6 +22,10 @@ Built with **Rust + Tauri 2** for **MariaDB · MySQL · PostgreSQL · SQLite**
 
 [Download Latest Release](https://github.com/kakeru007/TautDB/releases/latest) · [Feature Matrix](#engine-feature-matrix) · [6-Way Benchmarks](#reproducible-6-way-live-benchmarks) · [Built with AI](#built-with-ai) · [Full Technical README](../tautdb/README.md) · [Support TautDB](#support-tautdb)
 
+<img src="./screenshots/en/transfer-demo.gif" width="900" alt="TautDB transferring 9,000 rows from MariaDB 10.1 to PostgreSQL 17: column mapping, full validation, confirmation, and a Verified identical result with matching per-column CRC32 checksums">
+
+*MariaDB 10.1 → PostgreSQL 17: map columns, validate, transfer in one transaction, verify every row. Sample data.*
+
 </div>
 
 ---
@@ -44,6 +48,16 @@ Most SQL GUIs only run queries, while ad-hoc migration scripts silently truncate
   - **OS-Adaptive Shortcuts & Labels**: Automatically displays `⌘` shortcuts, **Touch ID**, and **macOS Keychain** on macOS, or `Ctrl` / `Alt` / `Shift` shortcuts and **Windows Credential Manager** on Windows.
   - **Built-In Signed Auto-Updater**: Checks GitHub Releases, verifies cryptographic **Minisign** signatures before installing, refuses restart while an SQL transaction or migration job is active, and keeps all connections, credentials, saved queries, and audit reports intact.
   - **Instant Bilingual UI (`EN | ID`)** & Light / Dark / System theme.
+
+### Screenshots
+
+| Cross-engine transfer, verified | Upgrade readiness audit |
+| :---: | :---: |
+| <img src="./screenshots/en/transfer.png" alt="Transfer result: Verified identical, 9,000 rows, per-column source and target CRC32 checksums all MATCH"> | <img src="./screenshots/en/audit.png" alt="Upgrade readiness audit from MariaDB 10.1 to 11.4: upgradeable with adjustments, per-database summary and findings"> |
+| **SQL editor (read-only mode)** | **ERD diagram** |
+| <img src="./screenshots/en/query.png" alt="SQL editor running a read-only GROUP BY query with results grid"> | <img src="./screenshots/en/erd.png" alt="ERD of a sample shop database with tables, keys, foreign key relations and a view"> |
+
+All screenshots use a synthetic sample database.
 
 ---
 
