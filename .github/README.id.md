@@ -16,11 +16,10 @@ Dibangun dengan **Rust + Tauri 2** untuk **MariaDB · MySQL · PostgreSQL · SQL
 [![License: Apache-2.0](https://img.shields.io/badge/License-Apache--2.0-2E9E48.svg)](../LICENSE)
 [![Built with: Rust & Tauri 2](https://img.shields.io/badge/Built%20with-Rust%20%26%20Tauri%202-EE7D1F.svg)](https://v2.tauri.app/)
 [![Platform: macOS & Windows](https://img.shields.io/badge/Platform-macOS%20%C2%B7%20Windows%20x64-111111.svg)](https://github.com/kakeru007/TautDB/releases/latest)
-[![Built with AI: Google Antigravity & Claude](https://img.shields.io/badge/Built%20with%20AI-Google%20Antigravity%20%26%20Claude-3b5b8c.svg)](#dibangun-bersama-ai)
 [![Dukung di Trakteer](https://img.shields.io/badge/Dukung-Trakteer-BE1E2D.svg)](https://trakteer.id/tautDB)
 [![Dukung di SociaBuzz](https://img.shields.io/badge/Dukung-SociaBuzz-6BB536.svg)](https://sociabuzz.com/tautdb/tribe)
 
-[Unduh Rilis Terbaru](https://github.com/kakeru007/TautDB/releases/latest) · [Matriks Fitur](#matriks-fitur-per-engine) · [Benchmark 6 Arah](#benchmark-langsung-6-arah-reproducible) · [Dibangun Bersama AI](#dibangun-bersama-ai) · [README Teknis Lengkap (EN)](../tautdb/README.md) · [Dukung TautDB](#dukung-tautdb)
+[Unduh Rilis Terbaru](https://github.com/kakeru007/TautDB/releases/latest) · [Matriks Fitur](#matriks-fitur-per-engine) · [Benchmark 6 Arah](#benchmark-langsung-6-arah-reproducible) · [README Teknis Lengkap (EN)](../tautdb/README.md) · [Dukung TautDB](#dukung-tautdb)
 
 <img src="./screenshots/id/transfer-demo.gif" width="900" alt="TautDB mentransfer 9.000 baris dari MariaDB 10.1 ke PostgreSQL 17: pemetaan kolom, validasi penuh, konfirmasi, dan hasil Terverifikasi identik dengan checksum CRC32 per kolom yang cocok">
 
@@ -128,20 +127,6 @@ Unduh installer bertanda tangan terbaru sesuai OS Anda di [**Releases**](https:/
 
 ---
 
-## Dibangun Bersama AI
-
-TautDB dirancang dan dibangun melalui rekayasa berbasis AI (*human-directed AI engineering*) menggunakan:
-
-- **Google Antigravity (Gemini)** — perancangan arsitektur fitur end-to-end, mesin migrasi lintas engine & paritas PostgreSQL, rekayasa UI/UX, otomasi E2E Playwright, penguatan keamanan, dan workflow rilis.
-- **Claude** — tinjauan kode, audit keamanan & kelengkapan, analisis kasus tepi PostgreSQL, dan alur verifikasi otomatis.
-
-Setiap perubahan di repositori ini wajib lolos seluruh gerbang CI otomatis sebelum masuk ke `main`:
-- `cargo fmt --check` & `cargo clippy --all-targets --locked -- -D warnings`
-- **196+ unit test Rust** (`cargo test --lib --locked`)
-- Test integrasi **MariaDB 10.1 → 11.4 + TLS**, **PostgreSQL 13 → 17**, build & test **Windows x64**, serta **E2E UI Playwright** di CI Linux.
-
----
-
 ## Dukung TautDB
 
 TautDB gratis dan open source. Kalau TautDB menghemat waktu Anda, Anda bisa mendukung pengembangannya:
@@ -150,6 +135,19 @@ TautDB gratis dan open source. Kalau TautDB menghemat waktu Anda, Anda bisa mend
 - [**SociaBuzz**](https://sociabuzz.com/tautdb/tribe) — untuk pendukung dari luar Indonesia; metode pembayaran yang tersedia tampil saat checkout.
 
 Target saat ini adalah **Apple Developer ID**, agar build macOS bisa di-notarize dan terpasang tanpa langkah *Open Anyway*. Berikutnya **sertifikat code-signing Windows** untuk menghilangkan peringatan SmartScreen. Progresnya bisa dilihat di halaman donasi.
+
+---
+
+## Dibangun dengan bantuan AI
+
+TautDB dibangun oleh maintainer-nya dengan bantuan asisten AI, **Google Antigravity (Gemini)** dan **Claude**, yang membantu menulis kode, test, dan dokumentasi.
+
+Setiap perubahan masuk lewat pull request, wajib lolos CI, lalu di-merge oleh maintainer. CI menjalankan:
+
+- `cargo fmt --check` dan `cargo clippy --all-targets --locked -- -D warnings`
+- **200+ unit test Rust** (`cargo test --lib --locked`)
+- Test integrasi terhadap server **MariaDB 10.1 → 11.4 (termasuk TLS)** dan **PostgreSQL 13 → 17** sungguhan
+- Build & test **Windows x64**, serta **E2E UI Playwright**
 
 ---
 
