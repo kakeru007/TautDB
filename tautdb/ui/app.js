@@ -4159,7 +4159,7 @@ async function trExportSkipped(spec) {
   try {
     r = await api('transfer_export_skipped', { spec, path });
   } catch (e) {
-    if (!/sudah ada/.test(String(e))) throw e;
+    if (!/sudah ada|already exists/i.test(String(e))) throw e;
     if (!(await dialog({ title: L('Timpa file?', 'Overwrite file?'), body: `<p>${esc(String(e))} ${esc(L('Timpa file tersebut?', 'Overwrite that file?'))}</p>`, yes: L('Timpa', 'Overwrite'), danger: true }))) return;
     r = await api('transfer_export_skipped', { spec, path, overwrite: true });
   }
@@ -6223,7 +6223,7 @@ async function exportRowsViaDialog(fileFmt, columns, rows, baseName) {
   try {
     r = await api('export_rows_tabular', { spec: { path, format: fileFmt, sheet_name: baseName || L('Hasil', 'Results'), delimiter: ',', bom: true, columns, rows, overwrite: false } });
   } catch (e) {
-    if (!/sudah ada/.test(String(e))) throw e;
+    if (!/sudah ada|already exists/i.test(String(e))) throw e;
     if (!(await dialog({ title: L('Timpa file?', 'Overwrite file?'), body: `<p>${esc(String(e))} ${esc(L('Timpa file tersebut?', 'Overwrite that file?'))}</p>`, yes: L('Timpa', 'Overwrite'), danger: true }))) return;
     r = await api('export_rows_tabular', { spec: { path, format: fileFmt, sheet_name: baseName || L('Hasil', 'Results'), delimiter: ',', bom: true, columns, rows, overwrite: true } });
   }
@@ -6246,7 +6246,7 @@ async function exportTableViaDialog(fileFmt, connId, dbName, table, opts = {}) {
   try {
     r = await api('export_table_tabular', { spec });
   } catch (e) {
-    if (!/sudah ada/.test(String(e))) throw e;
+    if (!/sudah ada|already exists/i.test(String(e))) throw e;
     hideProgress();
     if (!(await dialog({ title: L('Timpa file?', 'Overwrite file?'), body: `<p>${esc(String(e))} ${esc(L('Timpa file tersebut?', 'Overwrite that file?'))}</p>`, yes: L('Timpa', 'Overwrite'), danger: true }))) return;
     showProgress(`Export ${fileFmt.toUpperCase()}…`, `${dbName}.${table}`);

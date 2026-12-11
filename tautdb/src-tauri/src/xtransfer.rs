@@ -646,12 +646,12 @@ impl EngineConn {
             EngineConn::MySql(c) => {
                 let proj = specs.iter().map(|s| s.sql_expr.as_str()).collect::<Vec<_>>().join(", ");
                 let sql = format!("SELECT {proj} FROM {from}{lim}");
-                let res = c.exec_iter(sql, ()).map_err(|e| format!("Gagal membaca sumber: {e}"))?;
+                let res = c.exec_iter(sql, ()).map_err(|e| tr!("Gagal membaca sumber: {e}", "Failed to read the source: {e}"))?;
                 for row in res {
                     if CANCEL.load(Ordering::SeqCst) {
-                        return Err("Dibatalkan oleh pengguna.".into());
+                        return Err(tr!("Dibatalkan oleh pengguna.", "Cancelled by the user."));
                     }
-                    let row = row.map_err(|e| format!("Gagal membaca baris: {e}"))?;
+                    let row = row.map_err(|e| tr!("Gagal membaca baris: {e}", "Failed to read row: {e}"))?;
                     let vals = row.unwrap();
                     let mut out = Vec::with_capacity(specs.len());
                     for (i, sp) in specs.iter().enumerate() {
@@ -669,10 +669,10 @@ impl EngineConn {
                     .join(", ");
                 let sql = format!("SELECT {proj} FROM {from}{lim}");
                 if limit.is_some_and(|n| n <= 2000) {
-                    let rows = p.client.query(&sql, &[]).map_err(|e| format!("Query gagal: {}", driver::pg::pg_err(e)))?;
+                    let rows = p.client.query(&sql, &[]).map_err(|e| tr!("Query gagal: {}", "Query failed: {}", driver::pg::pg_err(e)))?;
                     for r in rows {
                         if CANCEL.load(Ordering::SeqCst) {
-                            return Err("Dibatalkan oleh pengguna.".into());
+                            return Err(tr!("Dibatalkan oleh pengguna.", "Cancelled by the user."));
                         }
                         on_row(pg_row_to_xvals(&r, specs)?)?;
                     }
@@ -682,24 +682,24 @@ impl EngineConn {
                 if local_tx {
                     p.client
                         .batch_execute("BEGIN TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY")
-                        .map_err(|e| format!("Query sumber gagal: {}", driver::pg::pg_err(e)))?;
+                        .map_err(|e| tr!("Query sumber gagal: {}", "Source query failed: {}", driver::pg::pg_err(e)))?;
                 }
                 if let Err(e) = p.client.batch_execute(&format!("DECLARE __ads_cur NO SCROLL CURSOR FOR {sql}")) {
                     if local_tx {
                         let _ = p.client.batch_execute("ROLLBACK");
                     }
-                    return Err(format!("Query sumber gagal: {}", driver::pg::pg_err(e)));
+                    return Err(tr!("Query sumber gagal: {}", "Source query failed: {}", driver::pg::pg_err(e)));
                 }
                 let mut loop_res: Result<(), String> = Ok(());
                 loop {
                     if CANCEL.load(Ordering::SeqCst) {
-                        loop_res = Err("Dibatalkan oleh pengguna.".into());
+                        loop_res = Err(tr!("Dibatalkan oleh pengguna.", "Cancelled by the user."));
                         break;
                     }
                     let rows = match p.client.query("FETCH 2000 FROM __ads_cur", &[]) {
                         Ok(r) => r,
                         Err(e) => {
-                            loop_res = Err(format!("Gagal membaca baris: {}", driver::pg::pg_err(e)));
+                            loop_res = Err(tr!("Gagal membaca baris: {}", "Failed to read row: {}", driver::pg::pg_err(e)));
                             break;
                         }
                     };
@@ -708,7 +708,7 @@ impl EngineConn {
                     }
                     for r in &rows {
                         if CANCEL.load(Ordering::SeqCst) {
-                            loop_res = Err("Dibatalkan oleh pengguna.".into());
+                            loop_res = Err(tr!("Dibatalkan oleh pengguna.", "Cancelled by the user."));
                             break;
                         }
                         match pg_row_to_xvals(r, specs).and_then(&mut *on_row) {
@@ -732,11 +732,11 @@ impl EngineConn {
             EngineConn::Sqlite(c) => {
                 let proj = specs.iter().map(|s| s.sql_expr.as_str()).collect::<Vec<_>>().join(", ");
                 let sql = format!("SELECT {proj} FROM {from}{lim}");
-                let mut stmt = c.prepare(&sql).map_err(|e| format!("Query SQLite gagal: {e}"))?;
-                let mut iter = stmt.query([]).map_err(|e| format!("Query SQLite gagal: {e}"))?;
-                while let Some(r) = iter.next().map_err(|e| format!("Gagal membaca baris SQLite: {e}"))? {
+                let mut stmt = c.prepare(&sql).map_err(|e| tr!("Query SQLite gagal: {e}", "SQLite query failed: {e}"))?;
+                let mut iter = stmt.query([]).map_err(|e| tr!("Query SQLite gagal: {e}", "SQLite query failed: {e}"))?;
+                while let Some(r) = iter.next().map_err(|e| tr!("Gagal membaca baris SQLite: {e}", "Failed to read SQLite row: {e}"))? {
                     if CANCEL.load(Ordering::SeqCst) {
-                        return Err("Dibatalkan oleh pengguna.".into());
+                        return Err(tr!("Dibatalkan oleh pengguna.", "Cancelled by the user."));
                     }
                     let mut out = Vec::with_capacity(specs.len());
                     for (i, sp) in specs.iter().enumerate() {
@@ -792,7 +792,7 @@ impl EngineConn {
 
         loop {
             if CANCEL.load(Ordering::SeqCst) {
-                return Err("Dibatalkan oleh pengguna.".into());
+                return Err(tr!("Dibatalkan oleh pengguna.", "Cancelled by the user."));
             }
             let take = match max_lim {
                 Some(m) if offset >= m => break,
@@ -816,12 +816,12 @@ impl EngineConn {
                 } else {
                     c.exec_iter(format!("SELECT {proj} FROM {from}{fallback_order} LIMIT {take} OFFSET {offset}"), ())
                 };
-                let res = res.map_err(|e| format!("Gagal membaca sumber: {e}"))?;
+                let res = res.map_err(|e| tr!("Gagal membaca sumber: {e}", "Failed to read the source: {e}"))?;
                 for row in res {
                     if CANCEL.load(Ordering::SeqCst) {
-                        return Err("Dibatalkan oleh pengguna.".into());
+                        return Err(tr!("Dibatalkan oleh pengguna.", "Cancelled by the user."));
                     }
-                    let row = row.map_err(|e| format!("Gagal membaca baris: {e}"))?;
+                    let row = row.map_err(|e| tr!("Gagal membaca baris: {e}", "Failed to read row: {e}"))?;
                     let mut vals = row.unwrap();
                     if use_keyset {
                         if let Some(pkv) = vals.pop() {
@@ -1116,37 +1116,65 @@ fn build_source_joins_for(
         let kind = match j.kind.trim().to_ascii_uppercase().as_str() {
             "" | "LEFT" => "LEFT",
             "INNER" => "INNER",
-            other => return Err(format!("JOIN #{}: jenis '{other}' tidak dikenal (gunakan LEFT atau INNER).", idx + 1)),
+            other => {
+                return Err(tr!(
+                    "JOIN #{}: jenis '{other}' tidak dikenal (gunakan LEFT atau INNER).",
+                    "JOIN #{}: unknown type '{other}' (use LEFT or INNER).",
+                    idx + 1
+                ))
+            }
         };
         let table = j.table.trim();
         if table.is_empty() {
-            return Err(format!("JOIN #{}: pilih tabel yang akan digabungkan.", idx + 1));
+            return Err(tr!("JOIN #{}: pilih tabel yang akan digabungkan.", "JOIN #{}: choose the table to join.", idx + 1));
         }
         let alias = j.alias.trim();
         if !valid_join_alias(alias) {
-            return Err(format!("JOIN #{} ({table}): alias '{alias}' hanya boleh huruf, angka, atau '_' (maks 32 karakter).", idx + 1));
+            return Err(tr!(
+                "JOIN #{} ({table}): alias '{alias}' hanya boleh huruf, angka, atau '_' (maks 32 karakter).",
+                "JOIN #{} ({table}): alias '{alias}' may only contain letters, digits, or '_' (max 32 characters).",
+                idx + 1
+            ));
         }
         let alias_lc = alias.to_ascii_lowercase();
         if alias_lc.starts_with("__lk") || !used_aliases.insert(alias_lc) {
-            return Err(format!("JOIN #{} ({table}): alias '{alias}' bentrok atau tidak diizinkan (gunakan mis. j1, j2).", idx + 1));
+            return Err(tr!(
+                "JOIN #{} ({table}): alias '{alias}' bentrok atau tidak diizinkan (gunakan mis. j1, j2).",
+                "JOIN #{} ({table}): alias '{alias}' conflicts or is not allowed (use e.g. j1, j2).",
+                idx + 1
+            ));
         }
-        let cols = join_cols.get(table).ok_or_else(|| format!("JOIN #{} ({table}): kolom tabel tidak ditemukan.", idx + 1))?;
+        let cols = join_cols.get(table).ok_or_else(|| {
+            tr!("JOIN #{} ({table}): kolom tabel tidak ditemukan.", "JOIN #{} ({table}): table columns not found.", idx + 1)
+        })?;
         let rmap: HashMap<&str, &ColInfo> = cols.iter().map(|c| (c.name.as_str(), c)).collect();
         if j.on.is_empty() {
-            return Err(format!("JOIN '{alias}' ({table}): isi minimal satu pasangan kunci ON."));
+            return Err(tr!(
+                "JOIN '{alias}' ({table}): isi minimal satu pasangan kunci ON.",
+                "JOIN '{alias}' ({table}): add at least one ON key pair."
+            ));
         }
         let mut conds = Vec::with_capacity(j.on.len());
         for pair in &j.on {
             let l = pair.left.trim();
             let r = pair.right.trim();
             if l.is_empty() || r.is_empty() {
-                return Err(format!("JOIN '{alias}' ({table}): lengkapi pasangan kolom kiri & kanan pada kunci ON."));
+                return Err(tr!(
+                    "JOIN '{alias}' ({table}): lengkapi pasangan kolom kiri & kanan pada kunci ON.",
+                    "JOIN '{alias}' ({table}): fill in both the left and right columns of the ON key."
+                ));
             }
             if !src_map.contains_key(l) {
-                return Err(format!("JOIN '{alias}' ({table}): kolom kiri '{l}' tidak ada di tabel utama / join sebelumnya."));
+                return Err(tr!(
+                    "JOIN '{alias}' ({table}): kolom kiri '{l}' tidak ada di tabel utama / join sebelumnya.",
+                    "JOIN '{alias}' ({table}): left column '{l}' does not exist in the main table / earlier joins."
+                ));
             }
             if !rmap.contains_key(r) {
-                return Err(format!("JOIN '{alias}' ({table}): kolom kanan '{r}' tidak ada di tabel '{table}'."));
+                return Err(tr!(
+                    "JOIN '{alias}' ({table}): kolom kanan '{r}' tidak ada di tabel '{table}'.",
+                    "JOIN '{alias}' ({table}): right column '{r}' does not exist in table '{table}'."
+                ));
             }
             let lsql = col_ref_for(eng, l, true);
             let rsql = format!("{}.{}", eng.quote_ident(alias), eng.quote_ident(r));
@@ -1344,7 +1372,7 @@ fn check_transforms_list(transforms: &[String]) -> Result<(), String> {
                 | "bool_to_01"
                 | "truncate_len"
         ) {
-            return Err(format!("Transformasi '{t}' tidak dikenal."));
+            return Err(tr!("Transformasi '{t}' tidak dikenal.", "Unknown transform '{t}'."));
         }
     }
     Ok(())
@@ -1466,16 +1494,19 @@ fn prepare_x(
         && spec.src_db == spec.tgt_db
         && (spec.src_table == spec.tgt_table || spec.joins.iter().any(|j| j.table.trim() == spec.tgt_table))
     {
-        return Err("Tabel asal/join dan tabel tujuan tidak boleh sama.".into());
+        return Err(tr!(
+            "Tabel asal/join dan tabel tujuan tidak boleh sama.",
+            "The source/join table and the target table must not be the same."
+        ));
     }
     if spec.where_clause.contains(';') {
-        return Err("Filter WHERE tidak boleh mengandung ';'.".into());
+        return Err(tr!("Filter WHERE tidak boleh mengandung ';'.", "The WHERE filter must not contain ';'."));
     }
     if !matches!(spec.write_mode.as_str(), "INSERT" | "INSERT_IGNORE" | "UPSERT") {
-        return Err(format!("Mode tulis '{}' tidak dikenal.", spec.write_mode));
+        return Err(tr!("Mode tulis '{}' tidak dikenal.", "Unknown write mode '{}'.", spec.write_mode));
     }
     if spec.truncate_first && !spec.confirm_overwrite {
-        return Err("Pengosongan tabel tujuan butuh konfirmasi eksplisit.".into());
+        return Err(tr!("Pengosongan tabel tujuan butuh konfirmasi eksplisit.", "Emptying the target table needs explicit confirmation."));
     }
 
     let src_cols = src.columns(&spec.src_db, &spec.src_table)?;
@@ -1496,7 +1527,7 @@ fn prepare_x(
 
     let active: Vec<&Mapping> = spec.mappings.iter().filter(|m| m.mode != "skip").collect();
     if active.is_empty() {
-        return Err("Belum ada kolom yang dipetakan.".into());
+        return Err(tr!("Belum ada kolom yang dipetakan.", "No columns are mapped yet."));
     }
 
     let pk = src.primary_key(&spec.src_db, &spec.src_table)?;
@@ -1549,20 +1580,30 @@ fn prepare_x(
     let mut plans = Vec::new();
 
     for m in active {
-        let tc = tgt_map.get(&m.target).ok_or_else(|| format!("Kolom tujuan '{}' tidak ada di {}.", m.target, spec.tgt_table))?;
+        let tc = tgt_map.get(&m.target).ok_or_else(|| {
+            tr!("Kolom tujuan '{}' tidak ada di {}.", "Target column '{}' does not exist in {}.", m.target, spec.tgt_table)
+        })?;
         if !seen.insert(m.target.clone()) {
-            return Err(format!("Kolom tujuan '{}' dipetakan lebih dari sekali.", m.target));
+            return Err(tr!("Kolom tujuan '{}' dipetakan lebih dari sekali.", "Target column '{}' is mapped more than once.", m.target));
         }
         if tc.is_generated() {
-            return Err(format!("Kolom tujuan '{}' adalah generated column, tidak bisa diisi.", m.target));
+            return Err(tr!(
+                "Kolom tujuan '{}' adalah generated column, tidak bisa diisi.",
+                "Target column '{}' is a generated column and cannot be filled.",
+                m.target
+            ));
         }
         check_transforms_list(&m.transforms)?;
 
         let mode_norm = if m.mode.is_empty() { "column".to_string() } else { m.mode.clone() };
         let (xmode, src_class, has_tgt_lookup) = match mode_norm.as_str() {
             "column" => {
-                let s = m.sources.first().ok_or_else(|| format!("Kolom tujuan '{}': pilih 1 kolom asal.", m.target))?;
-                let c = src_map.get(s).ok_or_else(|| format!("Kolom asal '{s}' tidak ada (dipetakan ke '{}').", m.target))?;
+                let s = m.sources.first().ok_or_else(|| {
+                    tr!("Kolom tujuan '{}': pilih 1 kolom asal.", "Target column '{}': choose 1 source column.", m.target)
+                })?;
+                let c = src_map.get(s).ok_or_else(|| {
+                    tr!("Kolom asal '{s}' tidak ada (dipetakan ke '{}').", "Source column '{s}' does not exist (mapped to '{}').", m.target)
+                })?;
                 let idx = sreg.ensure_col(&c.name);
                 let cls = if m.transforms.iter().any(|t| !matches!(t.as_str(), "null_if_empty" | "zero_date_null" | "truncate_len")) {
                     "str".into()
@@ -1573,11 +1614,21 @@ fn prepare_x(
             }
             "concat" => {
                 if m.sources.is_empty() {
-                    return Err(format!("Kolom tujuan '{}': pilih minimal 1 kolom asal untuk digabung.", m.target));
+                    return Err(tr!(
+                        "Kolom tujuan '{}': pilih minimal 1 kolom asal untuk digabung.",
+                        "Target column '{}': choose at least 1 source column to concatenate.",
+                        m.target
+                    ));
                 }
                 let mut idxs = Vec::with_capacity(m.sources.len());
                 for s in &m.sources {
-                    let c = src_map.get(s).ok_or_else(|| format!("Kolom asal '{s}' tidak ada (dipetakan ke '{}').", m.target))?;
+                    let c = src_map.get(s).ok_or_else(|| {
+                        tr!(
+                            "Kolom asal '{s}' tidak ada (dipetakan ke '{}').",
+                            "Source column '{s}' does not exist (mapped to '{}').",
+                            m.target
+                        )
+                    })?;
                     idxs.push(sreg.ensure_col(&c.name));
                 }
                 (XMode::Concat { idxs, sep: m.separator.clone() }, "str".into(), false)
@@ -1591,39 +1642,71 @@ fn prepare_x(
             }
             "valuemap" => {
                 if !matches!(m.match_mode.as_str(), "" | "loose" | "exact") {
-                    return Err(format!("Kolom tujuan '{}': mode pencocokan '{}' tidak dikenal.", m.target, m.match_mode));
+                    return Err(tr!(
+                        "Kolom tujuan '{}': mode pencocokan '{}' tidak dikenal.",
+                        "Target column '{}': unknown match mode '{}'.",
+                        m.target,
+                        m.match_mode
+                    ));
                 }
                 if !matches!(m.on_missing.as_str(), "" | "error" | "null" | "keep") {
-                    return Err(format!(
+                    return Err(tr!(
                         "Kolom tujuan '{}': pilihan untuk nilai tak terdaftar '{}' tidak dikenal.",
-                        m.target, m.on_missing
+                        "Target column '{}': unknown option for unmapped values '{}'.",
+                        m.target,
+                        m.on_missing
                     ));
                 }
                 if m.sources.len() != 1 {
-                    return Err(format!("Kolom tujuan '{}': ganti nilai butuh tepat 1 kolom asal.", m.target));
+                    return Err(tr!(
+                        "Kolom tujuan '{}': ganti nilai butuh tepat 1 kolom asal.",
+                        "Target column '{}': a value map needs exactly 1 source column.",
+                        m.target
+                    ));
                 }
                 if !m.transforms.is_empty() {
-                    return Err(format!("Kolom tujuan '{}': transformasi tidak bisa dipakai bersama ganti nilai.", m.target));
+                    return Err(tr!(
+                        "Kolom tujuan '{}': transformasi tidak bisa dipakai bersama ganti nilai.",
+                        "Target column '{}': transforms cannot be combined with a value map.",
+                        m.target
+                    ));
                 }
                 if m.value_map.is_empty() {
-                    return Err(format!("Kolom tujuan '{}': isi minimal satu pasangan nilai asal → nilai tujuan.", m.target));
+                    return Err(tr!(
+                        "Kolom tujuan '{}': isi minimal satu pasangan nilai asal → nilai tujuan.",
+                        "Target column '{}': add at least one source value → target value pair.",
+                        m.target
+                    ));
                 }
                 if m.on_missing == "null" && !tc.nullable {
-                    return Err(format!(
+                    return Err(tr!(
                         "Kolom tujuan '{}' NOT NULL: pilihan 'isi NULL' untuk nilai tak terdaftar tidak bisa dipakai.",
+                        "Target column '{}' is NOT NULL: the 'set NULL' option for unmapped values cannot be used.",
                         m.target
                     ));
                 }
                 if !tc.nullable && m.value_map.iter().any(|e| e.to.is_none()) {
-                    return Err(format!("Kolom tujuan '{}' NOT NULL: ada nilai asal yang dipetakan ke NULL.", m.target));
+                    return Err(tr!(
+                        "Kolom tujuan '{}' NOT NULL: ada nilai asal yang dipetakan ke NULL.",
+                        "Target column '{}' is NOT NULL: some source values are mapped to NULL.",
+                        m.target
+                    ));
                 }
-                let c = src_map
-                    .get(&m.sources[0])
-                    .ok_or_else(|| format!("Kolom asal '{}' tidak ada (dipetakan ke '{}').", m.sources[0], m.target))?;
+                let c = src_map.get(&m.sources[0]).ok_or_else(|| {
+                    tr!(
+                        "Kolom asal '{}' tidak ada (dipetakan ke '{}').",
+                        "Source column '{}' does not exist (mapped to '{}').",
+                        m.sources[0],
+                        m.target
+                    )
+                })?;
                 if !matches!(c.class.as_str(), "str" | "num") {
-                    return Err(format!(
+                    return Err(tr!(
                         "Kolom tujuan '{}': ganti nilai hanya untuk kolom asal teks atau angka (kolom '{}' bertipe {}).",
-                        m.target, c.name, c.col_type
+                        "Target column '{}': value maps only work on text or numeric source columns (column '{}' is {}).",
+                        m.target,
+                        c.name,
+                        c.col_type
                     ));
                 }
                 let loose = m.match_mode != "exact";
@@ -1631,7 +1714,12 @@ fn prepare_x(
                 for e in &m.value_map {
                     let k = if loose { e.from.trim().to_lowercase() } else { e.from.clone() };
                     if vmap.insert(k, e.to.clone()).is_some() {
-                        return Err(format!("Kolom tujuan '{}': nilai asal '{}' terdaftar lebih dari sekali.", m.target, e.from));
+                        return Err(tr!(
+                            "Kolom tujuan '{}': nilai asal '{}' terdaftar lebih dari sekali.",
+                            "Target column '{}': source value '{}' is listed more than once.",
+                            m.target,
+                            e.from
+                        ));
                     }
                 }
                 let on_missing = if m.on_missing.is_empty() { "error" } else { m.on_missing.as_str() }.into();
@@ -1645,28 +1733,41 @@ fn prepare_x(
             "firstfilled" => {
                 let col = &m.target;
                 if !matches!(m.on_conflict.as_str(), "" | "error" | "first") {
-                    return Err(format!(
+                    return Err(tr!(
                         "Kolom tujuan '{col}': pilihan bila lebih dari satu kolom terisi '{}' tidak dikenal.",
+                        "Target column '{col}': unknown 'more than one column filled' option '{}'.",
                         m.on_conflict
                     ));
                 }
                 if m.sources.len() < 2 {
-                    return Err(format!("Kolom tujuan '{col}': pilih minimal 2 kolom asal (urutan = prioritas)."));
+                    return Err(tr!(
+                        "Kolom tujuan '{col}': pilih minimal 2 kolom asal (urutan = prioritas).",
+                        "Target column '{col}': choose at least 2 source columns (order = priority)."
+                    ));
                 }
                 if !m.transforms.is_empty() {
-                    return Err(format!("Kolom tujuan '{col}': transformasi tidak bisa dipakai bersama pilih-kolom-terisi."));
+                    return Err(tr!(
+                        "Kolom tujuan '{col}': transformasi tidak bisa dipakai bersama pilih-kolom-terisi.",
+                        "Target column '{col}': transforms cannot be combined with first filled column."
+                    ));
                 }
                 let mut f_seen = HashSet::new();
                 let mut classes = HashSet::new();
                 let mut src_idxs = Vec::with_capacity(m.sources.len());
                 for s in &m.sources {
                     if !f_seen.insert(s.as_str()) {
-                        return Err(format!("Kolom tujuan '{col}': kolom asal '{s}' dipilih lebih dari sekali."));
+                        return Err(tr!(
+                            "Kolom tujuan '{col}': kolom asal '{s}' dipilih lebih dari sekali.",
+                            "Target column '{col}': source column '{s}' is selected more than once."
+                        ));
                     }
-                    let c = src_map.get(s).ok_or_else(|| format!("Kolom asal '{s}' tidak ada (dipetakan ke '{col}')."))?;
+                    let c = src_map.get(s).ok_or_else(|| {
+                        tr!("Kolom asal '{s}' tidak ada (dipetakan ke '{col}').", "Source column '{s}' does not exist (mapped to '{col}').")
+                    })?;
                     if !matches!(c.class.as_str(), "str" | "num" | "date") {
-                        return Err(format!(
+                        return Err(tr!(
                             "Kolom tujuan '{col}': kolom asal '{s}' bertipe {} tidak didukung (teks, angka, atau tanggal).",
+                            "Target column '{col}': source column '{s}' of type {} is not supported (text, number, or date).",
                             c.col_type
                         ));
                     }
@@ -1676,14 +1777,25 @@ fn prepare_x(
                 let labels = if !m.value_map.is_empty() {
                     for e in &m.value_map {
                         if !m.sources.contains(&e.from) {
-                            return Err(format!("Kolom tujuan '{col}': label untuk kolom '{}' yang bukan kolom asal.", e.from));
+                            return Err(tr!(
+                                "Kolom tujuan '{col}': label untuk kolom '{}' yang bukan kolom asal.",
+                                "Target column '{col}': label for column '{}', which is not a source column.",
+                                e.from
+                            ));
                         }
                         if e.to.as_deref().unwrap_or("").is_empty() {
-                            return Err(format!("Kolom tujuan '{col}': label untuk kolom '{}' belum diisi.", e.from));
+                            return Err(tr!(
+                                "Kolom tujuan '{col}': label untuk kolom '{}' belum diisi.",
+                                "Target column '{col}': the label for column '{}' is empty.",
+                                e.from
+                            ));
                         }
                     }
                     if let Some(s) = m.sources.iter().find(|s| m.value_map.iter().filter(|e| &e.from == *s).count() != 1) {
-                        return Err(format!("Kolom tujuan '{col}': kolom '{s}' harus punya tepat satu label."));
+                        return Err(tr!(
+                            "Kolom tujuan '{col}': kolom '{s}' harus punya tepat satu label.",
+                            "Target column '{col}': column '{s}' must have exactly one label."
+                        ));
                     }
                     Some(
                         m.sources
@@ -1697,21 +1809,26 @@ fn prepare_x(
                 let mut rules = HashMap::new();
                 for r in &m.conflict_rules {
                     if r.cols.len() < 2 || r.cols.iter().any(|c| !m.sources.contains(c)) {
-                        return Err(format!(
+                        return Err(tr!(
                             "Kolom tujuan '{col}': aturan bentrok harus berisi minimal 2 kolom asal ({}).",
+                            "Target column '{col}': a conflict rule must contain at least 2 source columns ({}).",
                             r.cols.join("+")
                         ));
                     }
                     if !r.cols.contains(&r.pick) {
-                        return Err(format!(
+                        return Err(tr!(
                             "Kolom tujuan '{col}': kolom yang diakui '{}' bukan bagian dari {}.",
+                            "Target column '{col}': the chosen column '{}' is not part of {}.",
                             r.pick,
                             r.cols.join("+")
                         ));
                     }
                     let key = m.sources.iter().filter(|s| r.cols.contains(s)).cloned().collect::<Vec<_>>().join(",");
                     if rules.insert(key.clone(), r.pick.clone()).is_some() {
-                        return Err(format!("Kolom tujuan '{col}': aturan untuk {key} ditulis lebih dari sekali."));
+                        return Err(tr!(
+                            "Kolom tujuan '{col}': aturan untuk {key} ditulis lebih dari sekali.",
+                            "Target column '{col}': the rule for {key} is written more than once."
+                        ));
                     }
                 }
                 let cls =
@@ -1726,27 +1843,49 @@ fn prepare_x(
             "lookup" => {
                 let col = &m.target;
                 if !matches!(m.match_mode.as_str(), "" | "loose" | "exact") {
-                    return Err(format!("Kolom tujuan '{col}': mode pencocokan '{}' tidak dikenal.", m.match_mode));
+                    return Err(tr!(
+                        "Kolom tujuan '{col}': mode pencocokan '{}' tidak dikenal.",
+                        "Target column '{col}': unknown match mode '{}'.",
+                        m.match_mode
+                    ));
                 }
                 if !matches!(m.on_missing.as_str(), "" | "error" | "null") {
-                    return Err(format!("Kolom tujuan '{col}': pilihan bila tidak ketemu '{}' tidak dikenal.", m.on_missing));
+                    return Err(tr!(
+                        "Kolom tujuan '{col}': pilihan bila tidak ketemu '{}' tidak dikenal.",
+                        "Target column '{col}': unknown 'when missing' option '{}'.",
+                        m.on_missing
+                    ));
                 }
                 if m.lookup.is_empty() || m.lookup.len() > 2 {
-                    return Err(format!("Kolom tujuan '{col}': lookup butuh 1 atau 2 langkah."));
+                    return Err(tr!(
+                        "Kolom tujuan '{col}': lookup butuh 1 atau 2 langkah.",
+                        "Target column '{col}': lookup needs 1 or 2 steps."
+                    ));
                 }
                 if m.sources.is_empty() {
-                    return Err(format!("Kolom tujuan '{col}': pilih kolom asal untuk lookup."));
+                    return Err(tr!(
+                        "Kolom tujuan '{col}': pilih kolom asal untuk lookup.",
+                        "Target column '{col}': choose a source column for the lookup."
+                    ));
                 }
                 if m.on_missing == "null" && !tc.nullable {
-                    return Err(format!("Kolom tujuan '{col}' NOT NULL: pilihan 'isi NULL bila tidak ketemu' tidak bisa dipakai."));
+                    return Err(tr!(
+                        "Kolom tujuan '{col}' NOT NULL: pilihan 'isi NULL bila tidak ketemu' tidak bisa dipakai.",
+                        "Target column '{col}' is NOT NULL: the 'set NULL when missing' option cannot be used."
+                    ));
                 }
                 let mut uniq = HashSet::new();
                 if let Some(d) = m.sources.iter().find(|s| !uniq.insert(s.as_str())) {
-                    return Err(format!("Kolom tujuan '{col}': kolom asal '{d}' dipilih lebih dari sekali untuk kunci lookup."));
+                    return Err(tr!(
+                        "Kolom tujuan '{col}': kolom asal '{d}' dipilih lebih dari sekali untuk kunci lookup.",
+                        "Target column '{col}': source column '{d}' is selected more than once for the lookup key."
+                    ));
                 }
                 let mut src_idxs = Vec::with_capacity(m.sources.len());
                 for s in &m.sources {
-                    let c = src_map.get(s).ok_or_else(|| format!("Kolom asal '{s}' tidak ada (dipetakan ke '{col}')."))?;
+                    let c = src_map.get(s).ok_or_else(|| {
+                        tr!("Kolom asal '{s}' tidak ada (dipetakan ke '{col}').", "Source column '{s}' does not exist (mapped to '{col}').")
+                    })?;
                     src_idxs.push(sreg.ensure_col(&c.name));
                 }
                 let loose = m.match_mode != "exact";
@@ -1759,34 +1898,49 @@ fn prepare_x(
                         || st.match_cols.len() != want
                         || st.match_cols.iter().any(String::is_empty)
                     {
-                        return Err(format!(
+                        return Err(tr!(
                             "Kolom tujuan '{col}', langkah {}: lengkapi tabel, {want} kolom pencocok, dan kolom hasil.",
+                            "Target column '{col}', step {}: fill in the table, {want} match columns, and the result column.",
                             i + 1
                         ));
                     }
                     let mut u = HashSet::new();
                     if let Some(d) = st.match_cols.iter().find(|c| !c.is_empty() && !u.insert(c.as_str())) {
-                        return Err(format!(
-                            "Kolom tujuan '{col}', langkah {}: kolom pencocok '{d}' dipilih lebih dari sekali ({}). Pilih kolom yang berbeda untuk tiap bagian kunci.",
+                        return Err(tr!(
+                            "Kolom tujuan '{col}', langkah {}: kolom pencocok '{d}' dipilih lebih dari sekali ({}). Pilih kolom yang berbeda untuk tiap bagian kunci.", "Target column '{col}', step {}: match column '{d}' is selected more than once ({}). Choose a different column for each part of the key.",
                             i + 1,
                             st.match_cols.join("+")
                         ));
                     }
                     if st.side == "tgt" && i + 1 != m.lookup.len() {
-                        return Err(format!("Kolom tujuan '{col}': langkah di database tujuan harus menjadi langkah terakhir."));
+                        return Err(tr!(
+                            "Kolom tujuan '{col}': langkah di database tujuan harus menjadi langkah terakhir.",
+                            "Target column '{col}': a step in the target database must be the last step."
+                        ));
                     }
                     if st.side != "src" && st.side != "tgt" {
-                        return Err(format!("Kolom tujuan '{col}', langkah {}: sisi '{}' tidak dikenal (src/tgt).", i + 1, st.side));
+                        return Err(tr!(
+                            "Kolom tujuan '{col}', langkah {}: sisi '{}' tidak dikenal (src/tgt).",
+                            "Target column '{col}', step {}: unknown side '{}' (src/tgt).",
+                            i + 1,
+                            st.side
+                        ));
                     }
                     let (conn, db_name) = if st.side == "tgt" { (&mut *tgt, &spec.tgt_db) } else { (&mut *src, &spec.src_db) };
                     let lcols = conn.columns(db_name, &st.table)?;
                     if lcols.is_empty() {
-                        return Err(format!("Kolom tujuan '{col}', langkah {}: tabel {db_name}.{} tidak ada.", i + 1, st.table));
+                        return Err(tr!(
+                            "Kolom tujuan '{col}', langkah {}: tabel {db_name}.{} tidak ada.",
+                            "Target column '{col}', step {}: table {db_name}.{} does not exist.",
+                            i + 1,
+                            st.table
+                        ));
                     }
                     for c in st.match_cols.iter().chain(std::iter::once(&st.result_col)) {
                         if !lcols.iter().any(|x| &x.name == c) {
-                            return Err(format!(
+                            return Err(tr!(
                                 "Kolom tujuan '{col}', langkah {}: kolom '{c}' tidak ada di {db_name}.{}.",
+                                "Target column '{col}', step {}: column '{c}' does not exist in {db_name}.{}.",
                                 i + 1,
                                 st.table
                             ));
@@ -1795,8 +1949,8 @@ fn prepare_x(
                     let res_col_info = lcols.iter().find(|x| x.name == st.result_col).unwrap();
                     last_class = res_col_info.class.clone();
                     if st.side == "tgt" && !conn.single_unique(db_name, &st.table, &st.result_col)? {
-                        return Err(format!(
-                            "Kolom tujuan '{col}': kolom hasil {}.{} harus PRIMARY KEY atau UNIQUE (satu kolom) agar hasil lookup bisa diverifikasi.",
+                        return Err(tr!(
+                            "Kolom tujuan '{col}': kolom hasil {}.{} harus PRIMARY KEY atau UNIQUE (satu kolom) agar hasil lookup bisa diverifikasi.", "Target column '{col}': result column {}.{} must be a PRIMARY KEY or UNIQUE (single column) so lookup results can be verified.",
                             st.table, st.result_col
                         ));
                     }
@@ -1815,30 +1969,56 @@ fn prepare_x(
                 let on_missing = if m.on_missing.is_empty() { "error" } else { m.on_missing.as_str() }.into();
                 (XMode::Lookup { src_idxs, empty_as_null: m.empty_as_null, loose, on_missing, steps }, last_class, has_tgt)
             }
-            other => return Err(format!("Mode pemetaan '{other}' tidak dikenal.")),
+            other => return Err(tr!("Mode pemetaan '{other}' tidak dikenal.", "Unknown mapping mode '{other}'.")),
         };
 
         // Kompatibilitas tipe
         let obj = t(&m.target);
         match (src_class.as_str(), tc.class.as_str()) {
             ("expr", _) => {}
-            ("null", _) if !tc.nullable => issues.push(Issue::new("error", "tipe", &obj, "Diisi NULL padahal kolom tujuan NOT NULL.")),
+            ("null", _) if !tc.nullable => issues.push(Issue::new(
+                "error",
+                "tipe",
+                &obj,
+                tr!("Diisi NULL padahal kolom tujuan NOT NULL.", "Set to NULL although the target column is NOT NULL."),
+            )),
             (a, b) if a == b || a == "null" => {}
             ("str", "num") => issues.push(Issue::new(
                 "warn",
                 "tipe",
                 &obj,
-                format!("Teks -> angka ({}). Isi data akan dicek apakah semuanya angka valid.", tc.col_type),
+                tr!(
+                    "Teks -> angka ({}). Isi data akan dicek apakah semuanya angka valid.",
+                    "Text -> number ({}). The data will be checked for valid numbers.",
+                    tc.col_type
+                ),
             )),
             ("str", "date") => issues.push(Issue::new(
                 "warn",
                 "tipe",
                 &obj,
-                format!("Teks -> tanggal ({}). Nilai yang bukan format tanggal akan ditolak tujuan.", tc.col_type),
+                tr!(
+                    "Teks -> tanggal ({}). Nilai yang bukan format tanggal akan ditolak tujuan.",
+                    "Text -> date ({}). Values that are not dates will be rejected by the target.",
+                    tc.col_type
+                ),
             )),
-            ("bin", "str") => issues.push(Issue::new("warn", "tipe", &obj, "Biner -> teks: byte yang bukan UTF-8 valid dapat ditolak.")),
+            ("bin", "str") => issues.push(Issue::new(
+                "warn",
+                "tipe",
+                &obj,
+                tr!(
+                    "Biner -> teks: byte yang bukan UTF-8 valid dapat ditolak.",
+                    "Binary -> text: bytes that are not valid UTF-8 may be rejected."
+                ),
+            )),
             ("str", "json") | ("json", "str") => {}
-            (a, b) => issues.push(Issue::new("info", "tipe", &obj, format!("Konversi tipe {a} -> {b} ({}).", tc.col_type))),
+            (a, b) => issues.push(Issue::new(
+                "info",
+                "tipe",
+                &obj,
+                tr!("Konversi tipe {a} -> {b} ({}).", "Type conversion {a} -> {b} ({}).", tc.col_type),
+            )),
         }
 
         // Panjang deklarasi
@@ -1850,7 +2030,14 @@ fn prepare_x(
                             "warn",
                             "panjang",
                             &obj,
-                            format!("Kapasitas asal {} ({}) > tujuan {} ({}). Isi data akan dicek.", sc.col_type, sl, tc.col_type, tl),
+                            tr!(
+                                "Kapasitas asal {} ({}) > tujuan {} ({}). Isi data akan dicek.",
+                                "Source capacity {} ({}) > target {} ({}). The data will be checked.",
+                                sc.col_type,
+                                sl,
+                                tc.col_type,
+                                tl
+                            ),
                         ));
                     }
                 }
@@ -1858,12 +2045,18 @@ fn prepare_x(
         }
 
         if !matches!(m.on_overflow.as_str(), "" | "error" | "null" | "truncate") {
-            return Err(format!("Kolom tujuan '{}': pilihan bila lebih panjang '{}' tidak dikenal.", m.target, m.on_overflow));
+            return Err(tr!(
+                "Kolom tujuan '{}': pilihan bila lebih panjang '{}' tidak dikenal.",
+                "Target column '{}': unknown 'when too long' option '{}'.",
+                m.target,
+                m.on_overflow
+            ));
         }
         let has_trunc_tf = m.transforms.iter().any(|t| t == "truncate_len");
         if m.on_overflow == "null" && has_trunc_tf {
-            return Err(format!(
+            return Err(tr!(
                 "Kolom tujuan '{}': opsi 'lebih panjang → NULL' dan 'potong sesuai panjang kolom' tidak bisa dipilih bersamaan.",
+                "Target column '{}': the 'too long → NULL' and 'truncate to column length' options cannot be used together.",
                 m.target
             ));
         }
@@ -1873,18 +2066,25 @@ fn prepare_x(
             let cap = match (tc.max_len, tc.class.as_str()) {
                 (Some(c), "str" | "bin") => c,
                 _ => {
-                    return Err(format!(
+                    return Err(tr!(
                         "Kolom tujuan '{}' ({}) tidak berbatas panjang teks: opsi 'lebih panjang → NULL' tidak berlaku.",
-                        m.target, tc.col_type
+                        "Target column '{}' ({}) has no text length limit: the 'too long → NULL' option does not apply.",
+                        m.target,
+                        tc.col_type
                     ))
                 }
             };
             if !tc.nullable {
-                return Err(format!("Kolom tujuan '{}' NOT NULL: opsi 'lebih panjang → NULL' tidak bisa dipakai.", m.target));
+                return Err(tr!(
+                    "Kolom tujuan '{}' NOT NULL: opsi 'lebih panjang → NULL' tidak bisa dipakai.",
+                    "Target column '{}' is NOT NULL: the 'too long → NULL' option cannot be used.",
+                    m.target
+                ));
             }
             if has_tgt_lookup {
-                return Err(format!(
+                return Err(tr!(
                     "Kolom tujuan '{}': opsi 'lebih panjang → NULL' tidak berlaku untuk lookup ke database tujuan.",
+                    "Target column '{}': the 'too long → NULL' option does not apply to lookups into the target database.",
                     m.target
                 ));
             }
@@ -1893,15 +2093,18 @@ fn prepare_x(
             let cap = match (tc.max_len, tc.class.as_str()) {
                 (Some(c), "str" | "bin") => c,
                 _ => {
-                    return Err(format!(
+                    return Err(tr!(
                         "Kolom tujuan '{}' ({}) tidak berbatas panjang teks: opsi potong sesuai panjang kolom tidak berlaku.",
-                        m.target, tc.col_type
+                        "Target column '{}' ({}) has no text length limit: the truncate option does not apply.",
+                        m.target,
+                        tc.col_type
                     ))
                 }
             };
             if has_tgt_lookup {
-                return Err(format!(
+                return Err(tr!(
                     "Kolom tujuan '{}': opsi potong sesuai panjang kolom tidak berlaku untuk lookup ke database tujuan.",
+                    "Target column '{}': the truncate option does not apply to lookups into the target database.",
                     m.target
                 ));
             }
@@ -1911,11 +2114,15 @@ fn prepare_x(
         let mut if_null = None;
         if let Some(val) = &m.if_null {
             if has_tgt_lookup {
-                return Err(format!("Kolom tujuan '{}': opsi nilai pengganti tidak berlaku untuk lookup ke database tujuan.", m.target));
+                return Err(tr!(
+                    "Kolom tujuan '{}': opsi nilai pengganti tidak berlaku untuk lookup ke database tujuan.",
+                    "Target column '{}': the fallback value option does not apply to lookups into the target database.",
+                    m.target
+                ));
             }
             if tc.class == "date" && val.trim().starts_with("0000-00-00") {
-                return Err(format!(
-                    "Kolom tujuan '{}' bertipe {}: tanggal '0000-00-00' tidak valid untuk strict mode. Gunakan tanggal valid (mis. '1970-01-01' atau '1900-01-01').",
+                return Err(tr!(
+                    "Kolom tujuan '{}' bertipe {}: tanggal '0000-00-00' tidak valid untuk strict mode. Gunakan tanggal valid (mis. '1970-01-01' atau '1900-01-01').", "Target column '{}' is {}: the date '0000-00-00' is invalid in strict mode. Use a valid date (e.g. '1970-01-01' or '1900-01-01').",
                     m.target, tc.col_type
                 ));
             }
@@ -1940,8 +2147,17 @@ fn prepare_x(
     for c in &tgt_cols {
         if c.is_required() && !seen.contains(&c.name) {
             issues.push(
-                Issue::new("error", "wajib", &t(&c.name), format!("Kolom tujuan NOT NULL tanpa default ({}) belum dipetakan.", c.col_type))
-                    .with(&c.name, 0, vec![]),
+                Issue::new(
+                    "error",
+                    "wajib",
+                    &t(&c.name),
+                    tr!(
+                        "Kolom tujuan NOT NULL tanpa default ({}) belum dipetakan.",
+                        "NOT NULL target column without a default ({}) is not mapped yet.",
+                        c.col_type
+                    ),
+                )
+                .with(&c.name, 0, vec![]),
             );
         }
     }
@@ -1954,15 +2170,20 @@ fn prepare_x(
                     "error",
                     "kunci",
                     &spec.tgt_table,
-                    format!("Mode UPSERT di {} memerlukan PRIMARY KEY pada tabel tujuan.", tgt_label),
+                    tr!(
+                        "Mode UPSERT di {} memerlukan PRIMARY KEY pada tabel tujuan.",
+                        "UPSERT mode on {} requires a PRIMARY KEY on the target table.",
+                        tgt_label
+                    ),
                 ));
             } else if let Some(missing_pk) = tgt_pk.iter().find(|k| !seen.contains(*k)) {
                 issues.push(Issue::new(
                     "error",
                     "kunci",
                     &t(missing_pk),
-                    format!(
+                    tr!(
                         "Mode UPSERT di {} memerlukan seluruh kolom PRIMARY KEY ikut dipetakan ('{missing_pk}' belum dipetakan).",
+                        "UPSERT mode on {} requires every PRIMARY KEY column to be mapped ('{missing_pk}' is not mapped).",
                         tgt_label
                     ),
                 ));
@@ -1972,7 +2193,10 @@ fn prepare_x(
                 "warn",
                 "kunci",
                 &spec.tgt_table,
-                "Mode UPSERT tapi tabel tujuan tidak punya PRIMARY/UNIQUE key: semua baris akan menjadi INSERT.",
+                tr!(
+                    "Mode UPSERT tapi tabel tujuan tidak punya PRIMARY/UNIQUE key: semua baris akan menjadi INSERT.",
+                    "UPSERT mode, but the target table has no PRIMARY/UNIQUE key: every row will become an INSERT."
+                ),
             ));
         }
     }
@@ -1990,14 +2214,22 @@ fn prepare_x(
     let src_engine_kind = src.table_engine_kind(&spec.src_db, &spec.src_table)?;
     let tgt_engine_kind = tgt.table_engine_kind(&spec.tgt_db, &spec.tgt_table)?;
     if src_engine_kind.eq_ignore_ascii_case("VIEW") || src_engine_kind.is_empty() {
-        issues.push(Issue::new("info", "engine", &spec.src_table, "Sumber berupa VIEW: pembacaan berjalan dalam snapshot READ ONLY."));
+        issues.push(Issue::new(
+            "info",
+            "engine",
+            &spec.src_table,
+            tr!(
+                "Sumber berupa VIEW: pembacaan berjalan dalam snapshot READ ONLY.",
+                "The source is a VIEW: it is read inside a READ ONLY snapshot."
+            ),
+        ));
     } else if !matches!(src_engine_kind.as_str(), "InnoDB" | "PostgreSQL" | "SQLite") {
         issues.push(Issue::new(
             "warn",
             "engine",
             &spec.src_table,
-            format!(
-                "Tabel asal ber-engine {src_engine_kind}: tidak ada snapshot konsisten. Hentikan penulisan ke tabel asal selama transfer."
+            tr!(
+                "Tabel asal ber-engine {src_engine_kind}: tidak ada snapshot konsisten. Hentikan penulisan ke tabel asal selama transfer.", "The source table uses the {src_engine_kind} engine: no consistent snapshot. Stop writes to the source table during the transfer."
             ),
         ));
     }
@@ -2009,7 +2241,10 @@ fn prepare_x(
                 "warn",
                 "engine",
                 jt,
-                format!("Tabel join {jt} ber-engine {je}: tidak transaksional. Hentikan penulisan ke {jt} selama transfer."),
+                tr!(
+                    "Tabel join {jt} ber-engine {je}: tidak transaksional. Hentikan penulisan ke {jt} selama transfer.",
+                    "Join table {jt} uses the {je} engine: not transactional. Stop writes to {jt} during the transfer."
+                ),
             ));
         }
     }
@@ -2018,7 +2253,10 @@ fn prepare_x(
             "warn",
             "engine",
             &spec.tgt_table,
-            format!("Tabel tujuan ber-engine {tgt_engine_kind}: tidak transaksional, ROLLBACK tidak mungkin bila gagal di tengah."),
+            tr!(
+                "Tabel tujuan ber-engine {tgt_engine_kind}: tidak transaksional, ROLLBACK tidak mungkin bila gagal di tengah.",
+                "The target table uses the {tgt_engine_kind} engine: not transactional, so ROLLBACK is impossible if it fails midway."
+            ),
         ));
     }
     if src_eng != tgt_eng {
@@ -2170,7 +2408,7 @@ fn row_ex(prep: &XPrepared, row: &[XVal], target: &str, val: &XVal, with_len: bo
         parts.push(pk);
     }
     let disp = val.to_display().unwrap_or_else(|| "NULL".into());
-    let len_s = if with_len { format!(" ({} karakter)", disp.chars().count()) } else { String::new() };
+    let len_s = if with_len { tr!(" ({} karakter)", " ({} characters)", disp.chars().count()) } else { String::new() };
     parts.push(format!("{target}={disp}{len_s}"));
     format!("[{}]", parts.join(", "))
 }
@@ -2222,7 +2460,7 @@ fn eval_row(prep: &XPrepared, row: &[XVal], lenient: bool, mut trackers: Option<
                             }
                         } else {
                             if pl.skip_bad && vm.on_missing == "error" {
-                                skip_reasons_col.push("nilai belum terdaftar di pemetaan".into());
+                                skip_reasons_col.push(tr!("nilai belum terdaftar di pemetaan", "value not listed in the map"));
                             } else if let Some(ref mut t) = tr {
                                 t.vm_rows += 1;
                                 *t.vm_groups.entry(s.clone()).or_insert(0) += 1;
@@ -2273,7 +2511,7 @@ fn eval_row(prep: &XPrepared, row: &[XVal], lenient: bool, mut trackers: Option<
                         Some(filled_names[0])
                     } else {
                         if pl.skip_bad {
-                            skip_reasons_col.push("lebih dari satu kolom terisi".into());
+                            skip_reasons_col.push(tr!("lebih dari satu kolom terisi", "more than one column filled"));
                         }
                         filled_names.first().copied()
                     }
@@ -2356,10 +2594,11 @@ fn eval_row(prep: &XPrepared, row: &[XVal], lenient: bool, mut trackers: Option<
                             }
                         } else {
                             if pl.skip_bad {
-                                skip_reasons_col.push(format!("tidak ketemu di {}", st.label));
+                                skip_reasons_col.push(tr!("tidak ketemu di {}", "not found in {}", st.label));
                             } else if tr.is_none() && !lenient && on_missing != "null" {
-                                return Err(format!(
+                                return Err(tr!(
                                     "Nilai lookup {} untuk kolom '{}' tidak ditemukan di {}.",
+                                    "Lookup value {} for column '{}' was not found in {}.",
                                     transfer::show_key(&key),
                                     pl.target.name,
                                     st.label
@@ -2431,7 +2670,7 @@ fn eval_row(prep: &XPrepared, row: &[XVal], lenient: bool, mut trackers: Option<
         // 4. Cek constraint target (NULL di NOT NULL, panjang > cap, tanggal 0000-00-00, bukan angka)
         if !pl.target.nullable && val.is_null() {
             if pl.skip_bad {
-                skip_reasons_col.push("NULL di kolom NOT NULL".into());
+                skip_reasons_col.push(tr!("NULL di kolom NOT NULL", "NULL in a NOT NULL column"));
             } else if let Some(ref mut t) = tr {
                 t.nulls += 1;
                 push_ex(&mut t.null_ex, || row_ex(prep, row, &pl.target.name, &val, false), 5);
@@ -2444,7 +2683,7 @@ fn eval_row(prep: &XPrepared, row: &[XVal], lenient: bool, mut trackers: Option<
                         let clen = s.chars().count() as u64;
                         if clen > cap {
                             if pl.skip_bad {
-                                skip_reasons_col.push(format!("lebih dari {cap} karakter"));
+                                skip_reasons_col.push(tr!("lebih dari {cap} karakter", "longer than {cap} characters"));
                             } else if let Some(ref mut t) = tr {
                                 t.len_errs += 1;
                                 t.len_max = t.len_max.max(clen);
@@ -2537,14 +2776,14 @@ fn finalize_trackers(prep: &XPrepared, trackers: Vec<ColIssueTracker>, issues: &
 
         if tr.skip_rows > 0 {
             let reasons = tr.skip_reasons.iter().map(|(r, c)| format!("{r} ({c})")).collect::<Vec<_>>().join(", ");
-            let ex = if tr.skip_ex.is_empty() { String::new() } else { format!(" Contoh: {}.", tr.skip_ex.join(", ")) };
+            let ex = if tr.skip_ex.is_empty() { String::new() } else { tr!(" Contoh: {}.", " Example: {}.", tr.skip_ex.join(", ")) };
             issues.push(
                 Issue::new(
                     "warn",
                     "lewati",
                     &obj,
-                    format!(
-                        "{} baris dilewati (tidak dimigrasikan): {reasons}.{ex} Data di database asal tidak berubah; simpan daftarnya (CSV) untuk diperbaiki.",
+                    tr!(
+                        "{} baris dilewati (tidak dimigrasikan): {reasons}.{ex} Data di database asal tidak berubah; simpan daftarnya (CSV) untuk diperbaiki.", "{} rows skipped (not migrated): {reasons}.{ex} Data in the source database is unchanged; save the list (CSV) to fix them.",
                         tr.skip_rows
                     ),
                 )
@@ -2562,8 +2801,9 @@ fn finalize_trackers(prep: &XPrepared, trackers: Vec<ColIssueTracker>, issues: &
                             "error",
                             "lookup",
                             &obj,
-                            format!(
+                            tr!(
                                 "{amb_n} baris cocok dengan lebih dari satu nilai di {} — lookup ambigu. Contoh: {}",
+                                "{amb_n} rows match more than one value in {} — ambiguous lookup. Example: {}",
                                 st.label,
                                 amb_ex.join(", ")
                             ),
@@ -2578,8 +2818,9 @@ fn finalize_trackers(prep: &XPrepared, trackers: Vec<ColIssueTracker>, issues: &
                             "warn",
                             "lookup",
                             &obj,
-                            format!(
+                            tr!(
                                 "{} nilai berbeda tidak ditemukan di {} ({miss_n} baris) → diisi NULL. Contoh: {}",
+                                "{} distinct values not found in {} ({miss_n} rows) → set to NULL. Example: {}",
                                 miss_keys.len(),
                                 st.label,
                                 miss_ex.join(", ")
@@ -2597,8 +2838,9 @@ fn finalize_trackers(prep: &XPrepared, trackers: Vec<ColIssueTracker>, issues: &
                                 "error",
                                 "lookup",
                                 &obj,
-                                format!(
+                                tr!(
                                     "{} nilai berbeda tidak ditemukan di {} ({miss_n} baris). Contoh: {}",
+                                    "{} distinct values not found in {} ({miss_n} rows). Example: {}",
                                     miss_keys.len(),
                                     st.label,
                                     miss_ex.join(", ")
@@ -2618,13 +2860,20 @@ fn finalize_trackers(prep: &XPrepared, trackers: Vec<ColIssueTracker>, issues: &
                 let shown = pairs
                     .iter()
                     .take(5)
-                    .map(|(v, c)| format!("{} ({c} baris)", transfer::show_key(v.as_bytes())))
+                    .map(|(v, c)| tr!("{} ({c} baris)", "{} ({c} rows)", transfer::show_key(v.as_bytes())))
                     .collect::<Vec<_>>()
                     .join(", ");
-                let msg = format!("{} nilai asal belum terdaftar di pemetaan ({} baris). Contoh: {shown}", pairs.len(), tr.vm_rows);
+                let msg = tr!(
+                    "{} nilai asal belum terdaftar di pemetaan ({} baris). Contoh: {shown}",
+                    "{} source values are not listed in the map ({} rows). Example: {shown}",
+                    pairs.len(),
+                    tr.vm_rows
+                );
                 match vm.on_missing.as_str() {
-                    "keep" => issues.push(Issue::new("warn", "ganti-nilai", &obj, format!("{msg} → dibiarkan apa adanya."))),
-                    "null" => issues.push(Issue::new("warn", "ganti-nilai", &obj, format!("{msg} → diisi NULL."))),
+                    "keep" => {
+                        issues.push(Issue::new("warn", "ganti-nilai", &obj, tr!("{msg} → dibiarkan apa adanya.", "{msg} → kept as is.")))
+                    }
+                    "null" => issues.push(Issue::new("warn", "ganti-nilai", &obj, tr!("{msg} → diisi NULL.", "{msg} → set to NULL."))),
                     _ => issues.push(Issue::new("error", "ganti-nilai", &obj, msg).with(
                         &tc.name,
                         tr.vm_rows,
@@ -2643,7 +2892,10 @@ fn finalize_trackers(prep: &XPrepared, trackers: Vec<ColIssueTracker>, issues: &
                 let ex = examples.iter().take(5).map(|e| format!("[{e}]")).collect::<Vec<_>>().join(", ");
                 let more = if rows as usize > examples.len().min(5) { " …" } else { "" };
                 let pick = ff.rules.get(&key).cloned();
-                let msg = format!("{rows} baris terisi bersamaan di {shown}. Contoh: {ex}{more}");
+                let msg = tr!(
+                    "{rows} baris terisi bersamaan di {shown}. Contoh: {ex}{more}",
+                    "{rows} rows have several columns filled at once in {shown}. Example: {ex}{more}"
+                );
                 let pick = match (&pick, ff.on_conflict.as_str()) {
                     (Some(c), _) => {
                         issues.push(Issue::new("info", "kolom-terisi", &obj, format!("{msg} → diakui {c}.")));
@@ -2654,7 +2906,7 @@ fn finalize_trackers(prep: &XPrepared, trackers: Vec<ColIssueTracker>, issues: &
                             "warn",
                             "kolom-terisi",
                             &obj,
-                            format!("{msg} → dipakai {} (pertama pada urutan).", cols[0]),
+                            tr!("{msg} → dipakai {} (pertama pada urutan).", "{msg} → using {} (first in order).", cols[0]),
                         ));
                         Some(cols[0].clone())
                     }
@@ -2665,7 +2917,10 @@ fn finalize_trackers(prep: &XPrepared, trackers: Vec<ColIssueTracker>, issues: &
                                     "error",
                                     "kolom-terisi",
                                     &obj,
-                                    format!("{msg}. Pilih kolom yang diakui, atau \"Pakai yang pertama\"."),
+                                    tr!(
+                                        "{msg}. Pilih kolom yang diakui, atau \"Pakai yang pertama\".",
+                                        "{msg}. Choose the column to keep, or \"Use first\"."
+                                    ),
                                 )
                                 .with(&tc.name, rows, fixes_for_x("kolom-terisi", pl)),
                             );
@@ -2678,14 +2933,15 @@ fn finalize_trackers(prep: &XPrepared, trackers: Vec<ColIssueTracker>, issues: &
         }
 
         if tr.nulls > 0 {
-            let ex = if tr.null_ex.is_empty() { String::new() } else { format!(" Contoh: {}.", tr.null_ex.join(", ")) };
+            let ex = if tr.null_ex.is_empty() { String::new() } else { tr!(" Contoh: {}.", " Example: {}.", tr.null_ex.join(", ")) };
             issues.push(
                 Issue::new(
                     "error",
                     "null",
                     &obj,
-                    format!(
+                    tr!(
                         "{} baris bernilai NULL, kolom tujuan NOT NULL.{ex} Beri transformasi/default atau ubah kolom tujuan.",
+                        "{} rows are NULL but the target column is NOT NULL.{ex} Add a transform/default or change the target column.",
                         tr.nulls
                     ),
                 )
@@ -2694,50 +2950,60 @@ fn finalize_trackers(prep: &XPrepared, trackers: Vec<ColIssueTracker>, issues: &
         }
         if tr.ov_null_n > 0 {
             let cap = pl.overflow_null.unwrap_or(0);
-            let ex = if tr.ov_null_ex.is_empty() { String::new() } else { format!(" Contoh: {}.", tr.ov_null_ex.join(", ")) };
+            let ex = if tr.ov_null_ex.is_empty() { String::new() } else { tr!(" Contoh: {}.", " Example: {}.", tr.ov_null_ex.join(", ")) };
             issues.push(Issue::new(
                 "warn",
                 "panjang",
                 &obj,
-                format!(
-                    "{} baris lebih panjang dari {} ({cap}) → diisi NULL (tidak dipotong).{ex} Perbaiki baris ini di sumber lalu migrasikan ulang kolomnya.",
+                tr!(
+                    "{} baris lebih panjang dari {} ({cap}) → diisi NULL (tidak dipotong).{ex} Perbaiki baris ini di sumber lalu migrasikan ulang kolomnya.", "{} rows are longer than {} ({cap}) → set to NULL (not truncated).{ex} Fix these rows at the source, then migrate the column again.",
                     tr.ov_null_n, tc.col_type
                 ),
             ));
         }
         if tr.ov_trunc_n > 0 {
             let cap = pl.overflow_trunc.unwrap_or(0);
-            let ex = if tr.ov_trunc_ex.is_empty() { String::new() } else { format!(" Contoh: {}.", tr.ov_trunc_ex.join(", ")) };
+            let ex =
+                if tr.ov_trunc_ex.is_empty() { String::new() } else { tr!(" Contoh: {}.", " Example: {}.", tr.ov_trunc_ex.join(", ")) };
             issues.push(Issue::new(
                 "warn",
                 "panjang",
                 &obj,
-                format!("{} baris lebih panjang dari {} ({cap}) -> dipotong menjadi {cap} karakter.{ex}", tr.ov_trunc_n, tc.col_type),
+                tr!(
+                    "{} baris lebih panjang dari {} ({cap}) -> dipotong menjadi {cap} karakter.{ex}",
+                    "{} rows are longer than {} ({cap}) -> truncated to {cap} characters.{ex}",
+                    tr.ov_trunc_n,
+                    tc.col_type
+                ),
             ));
         }
         if tr.if_null_n > 0 {
             let val = pl.if_null.as_deref().unwrap_or("");
-            let ex = if tr.if_null_ex.is_empty() { String::new() } else { format!(" Contoh: {}.", tr.if_null_ex.join(", ")) };
+            let ex = if tr.if_null_ex.is_empty() { String::new() } else { tr!(" Contoh: {}.", " Example: {}.", tr.if_null_ex.join(", ")) };
             issues.push(
                 Issue::new(
                     "warn",
                     "null",
                     &obj,
-                    format!("{} baris bernilai NULL/kosong → diisi nilai pengganti '{val}'.{ex}", tr.if_null_n),
+                    tr!(
+                        "{} baris bernilai NULL/kosong → diisi nilai pengganti '{val}'.{ex}",
+                        "{} rows are NULL/empty → filled with fallback value '{val}'.{ex}",
+                        tr.if_null_n
+                    ),
                 )
                 .with(&tc.name, tr.if_null_n, vec![]),
             );
         }
         if tr.len_errs > 0 {
             let cap = tc.max_len.unwrap_or(0);
-            let ex = if tr.len_ex.is_empty() { String::new() } else { format!(" Contoh: {}.", tr.len_ex.join(", ")) };
+            let ex = if tr.len_ex.is_empty() { String::new() } else { tr!(" Contoh: {}.", " Example: {}.", tr.len_ex.join(", ")) };
             issues.push(
                 Issue::new(
                     "error",
                     "panjang",
                     &obj,
-                    format!(
-                        "Data terpanjang {} karakter > kapasitas {} ({cap}); {} baris melebihi.{ex} Data akan terpotong — perbaiki datanya (atau tambah transformasi), jangan sekadar memperbesar kolom tujuan.",
+                    tr!(
+                        "Data terpanjang {} karakter > kapasitas {} ({cap}); {} baris melebihi.{ex} Data akan terpotong — perbaiki datanya (atau tambah transformasi), jangan sekadar memperbesar kolom tujuan.", "Longest value is {} characters > capacity {} ({cap}); {} rows exceed it.{ex} The data would be truncated — fix the data (or add a transform) rather than just enlarging the target column.",
                         tr.len_max, tc.col_type, tr.len_errs
                     ),
                 )
@@ -2745,14 +3011,14 @@ fn finalize_trackers(prep: &XPrepared, trackers: Vec<ColIssueTracker>, issues: &
             );
         }
         if tr.zeros > 0 {
-            let ex = if tr.zero_ex.is_empty() { String::new() } else { format!(" Contoh: {}.", tr.zero_ex.join(", ")) };
+            let ex = if tr.zero_ex.is_empty() { String::new() } else { tr!(" Contoh: {}.", " Example: {}.", tr.zero_ex.join(", ")) };
             issues.push(
                 Issue::new(
                     "error",
                     "tanggal",
                     &obj,
-                    format!(
-                        "{} baris bertanggal '0000-00-00'.{ex} Tambahkan transformasi 'Tanggal 0000 -> NULL' (kolom tujuan harus NULL-able), isi nilai pengganti, atau pakai fallback kolom lain.",
+                    tr!(
+                        "{} baris bertanggal '0000-00-00'.{ex} Tambahkan transformasi 'Tanggal 0000 -> NULL' (kolom tujuan harus NULL-able), isi nilai pengganti, atau pakai fallback kolom lain.", "{} rows have the date '0000-00-00'.{ex} Add the 'Dates 0000-00-00 -> NULL' transform (the target column must be nullable), use a fallback value, or fall back to another column.",
                         tr.zeros
                     ),
                 )
@@ -2760,13 +3026,20 @@ fn finalize_trackers(prep: &XPrepared, trackers: Vec<ColIssueTracker>, issues: &
             );
         }
         if tr.nonnum > 0 {
-            let ex = if tr.nonnum_ex.is_empty() { String::new() } else { format!(" Contoh: {}.", tr.nonnum_ex.join(", ")) };
+            let ex = if tr.nonnum_ex.is_empty() { String::new() } else { tr!(" Contoh: {}.", " Example: {}.", tr.nonnum_ex.join(", ")) };
             issues.push(
-                Issue::new("error", "angka", &obj, format!("{} baris bukan angka valid untuk kolom {}.{ex}", tr.nonnum, tc.col_type)).with(
-                    &tc.name,
-                    tr.nonnum,
-                    fixes_for_x("angka", pl),
-                ),
+                Issue::new(
+                    "error",
+                    "angka",
+                    &obj,
+                    tr!(
+                        "{} baris bukan angka valid untuk kolom {}.{ex}",
+                        "{} rows are not valid numbers for column {}.{ex}",
+                        tr.nonnum,
+                        tc.col_type
+                    ),
+                )
+                .with(&tc.name, tr.nonnum, fixes_for_x("angka", pl)),
             );
         }
     }
@@ -2784,8 +3057,8 @@ fn check_join_fanout_x(src: &mut EngineConn, spec: &TransferSpec, joined_total: 
             "warn",
             "join",
             &spec.src_table,
-            format!(
-                "Hasil JOIN menghasilkan {joined_total} baris, lebih banyak dari tabel utama ({base_rows} baris, +{} baris ganda / fan-out). Periksa kunci ON apakah ada duplikat di tabel join.",
+            tr!(
+                "Hasil JOIN menghasilkan {joined_total} baris, lebih banyak dari tabel utama ({base_rows} baris, +{} baris ganda / fan-out). Periksa kunci ON apakah ada duplikat di tabel join.", "The JOIN produces {joined_total} rows, more than the main table ({base_rows} rows, +{} duplicated rows / fan-out). Check the ON keys for duplicates in the join table.",
                 joined_total - base_rows
             ),
         ));
@@ -2794,14 +3067,20 @@ fn check_join_fanout_x(src: &mut EngineConn, spec: &TransferSpec, joined_total: 
             "info",
             "join",
             &spec.src_table,
-            format!("JOIN 1-ke-1 bersih: {joined_total} baris cocok tepat dengan tabel utama ({base_rows} baris, tanpa fan-out)."),
+            tr!(
+                "JOIN 1-ke-1 bersih: {joined_total} baris cocok tepat dengan tabel utama ({base_rows} baris, tanpa fan-out).",
+                "Clean 1-to-1 JOIN: {joined_total} rows match the main table exactly ({base_rows} rows, no fan-out)."
+            ),
         ));
     } else {
         issues.push(Issue::new(
             "info",
             "join",
             &spec.src_table,
-            format!("Tabel utama memiliki {base_rows} baris; setelah JOIN/filter menghasilkan {joined_total} baris."),
+            tr!(
+                "Tabel utama memiliki {base_rows} baris; setelah JOIN/filter menghasilkan {joined_total} baris.",
+                "The main table has {base_rows} rows; after JOIN/filter there are {joined_total} rows."
+            ),
         ));
     }
     Ok(())
@@ -2868,7 +3147,7 @@ pub fn preflight(spec: &TransferSpec, sc: &ConnConfig, tc: &ConnConfig, deep: bo
             "info",
             "lookup",
             &spec.tgt_table,
-            "Nilai lookup/ganti nilai yang tidak ketemu atau tidak terdaftar baru diperiksa saat Validasi Penuh. Di contoh lookup, nilai tak ketemu tampil NULL.",
+            tr!("Nilai lookup/ganti nilai yang tidak ketemu atau tidak terdaftar baru diperiksa saat Validasi Penuh. Di contoh lookup, nilai tak ketemu tampil NULL.", "Lookup/value-map values that are missing or unmapped are only checked during Full Validation. In the lookup sample, missing values show as NULL."),
         ));
     }
     let target_rows = tgt_b.conn.count_rows(&spec.tgt_db, &spec.tgt_table)?;
@@ -2877,7 +3156,7 @@ pub fn preflight(spec: &TransferSpec, sc: &ConnConfig, tc: &ConnConfig, deep: bo
             "info",
             "tujuan",
             &spec.tgt_table,
-            format!("Tabel tujuan sudah berisi {target_rows} baris; data baru ditambahkan. Checksum kolom hanya bisa diverifikasi penuh bila tabel tujuan kosong."),
+            tr!("Tabel tujuan sudah berisi {target_rows} baris; data baru ditambahkan. Checksum kolom hanya bisa diverifikasi penuh bila tabel tujuan kosong.", "The target table already has {target_rows} rows; new data will be appended. Column checksums can only be fully verified when the target table is empty."),
         ));
     }
     if !deep {
@@ -2885,7 +3164,7 @@ pub fn preflight(spec: &TransferSpec, sc: &ConnConfig, tc: &ConnConfig, deep: bo
             "info",
             "analisis",
             &spec.src_table,
-            "Analisis isi data (NULL, panjang, tanggal 0000, angka) belum dijalankan. Analisis tetap otomatis dijalankan sebelum transfer.",
+            tr!("Analisis isi data (NULL, panjang, tanggal 0000, angka) belum dijalankan. Analisis tetap otomatis dijalankan sebelum transfer.", "Data analysis (NULL, length, 0000 dates, numbers) has not run yet. It still runs automatically before the transfer."),
         ));
     }
     let can_run = !issues.iter().any(|i| i.level == "error");
@@ -2920,12 +3199,12 @@ pub fn run(
     let mut src_b = open_conn(sc, Some(&spec.src_db))?;
     let mut tgt_b = open_conn(tc, Some(&spec.tgt_db))?;
 
-    emit("validasi", 0, 0, "Validasi struktur & pemetaan kolom...".into());
+    emit("validasi", 0, 0, tr!("Validasi struktur & pemetaan kolom...", "Validating structure & column mapping..."));
     let prep = prepare_x(spec, &mut src_b.conn, &mut tgt_b.conn, src_b.label, tgt_b.label)?;
     rep.issues = prep.issues.clone();
     rep.select_sql = prep.display_select_sql.clone();
 
-    emit("analisis", 0, 0, "Menganalisis isi data sumber (snapshot konsisten)...".into());
+    emit("analisis", 0, 0, tr!("Menganalisis isi data sumber (snapshot konsisten)...", "Analyzing source data (consistent snapshot)..."));
     src_b.conn.begin_snapshot()?;
 
     let same_sqlite = same_sqlite_file(sc, tc);
@@ -2954,7 +3233,7 @@ pub fn run(
         src_b.conn.end_snapshot();
         if CANCEL.load(Ordering::SeqCst) {
             rep.verdict = "DIBATALKAN".into();
-            return Err("Dibatalkan oleh pengguna.".into());
+            return Err(tr!("Dibatalkan oleh pengguna.", "Cancelled by the user."));
         }
         return Err(e);
     }
@@ -2965,8 +3244,9 @@ pub fn run(
     if rep.rows_excluded > 0 && !spec.confirm_skip {
         src_b.conn.end_snapshot();
         rep.verdict = "GAGAL".into();
-        return Err(format!(
+        return Err(tr!(
             "{} baris akan dilewati (tidak dimigrasikan) karena bermasalah — butuh konfirmasi eksplisit. Tidak ada data yang diubah.",
+            "{} rows would be skipped (not migrated) because they fail — explicit confirmation needed. No data was changed.",
             rep.rows_excluded
         ));
     }
@@ -2975,7 +3255,10 @@ pub fn run(
     if rep.issues.iter().any(|i| i.level == "error") {
         src_b.conn.end_snapshot();
         rep.verdict = "GAGAL".into();
-        return Err("Validasi data menemukan error — transfer tidak dijalankan, tidak ada data yang diubah.".into());
+        return Err(tr!(
+            "Validasi data menemukan error — transfer tidak dijalankan, tidak ada data yang diubah.",
+            "Data validation found errors — the transfer did not run and no data was changed."
+        ));
     }
     let (src_checksums, src_row_cs) = acc.finish();
 
@@ -2994,9 +3277,16 @@ pub fn run(
         if spec.atomic {
             tgt.rollback_write_tx();
             rep.rolled_back = true;
-            Err(format!("{e}\nSeluruh perubahan di tabel tujuan sudah di-ROLLBACK."))
+            Err(tr!(
+                "{e}\nSeluruh perubahan di tabel tujuan sudah di-ROLLBACK.",
+                "{e}\nAll changes to the target table have been ROLLED BACK."
+            ))
         } else {
-            Err(format!("{e}\nMode non-atomik: {} baris yang sudah ditulis TETAP tersimpan.", rep.rows_written))
+            Err(tr!(
+                "{e}\nMode non-atomik: {} baris yang sudah ditulis TETAP tersimpan.",
+                "{e}\nNon-atomic mode: the {} rows already written REMAIN saved.",
+                rep.rows_written
+            ))
         }
     };
 
@@ -3006,7 +3296,7 @@ pub fn run(
             if !same_sqlite {
                 src_b.conn.end_snapshot();
             }
-            return fail_tx(&mut tgt_b.conn, rep, format!("Gagal mengosongkan tabel tujuan: {e}"));
+            return fail_tx(&mut tgt_b.conn, rep, tr!("Gagal mengosongkan tabel tujuan: {e}", "Failed to empty the target table: {e}"));
         }
     }
 
@@ -3015,13 +3305,19 @@ pub fn run(
     let mut buf: Vec<Vec<XVal>> = Vec::with_capacity(per_batch);
     let mut buffered_bytes = 0usize;
 
-    emit("transfer", 0, kept_rows, "Menulis data...".into());
+    emit("transfer", 0, kept_rows, tr!("Menulis data...", "Writing data..."));
     let flush = |buf: &mut Vec<Vec<XVal>>, tgt: &mut EngineConn, rep: &mut Report| -> Result<(), String> {
         let chunk = std::mem::take(buf);
         let n = chunk.len() as u64;
-        let (written, skipped) = tgt
-            .write_batch(&spec.tgt_db, &spec.tgt_table, &tgt_col_refs, &prep.tgt_pk, &spec.write_mode, &chunk)
-            .map_err(|e| format!("Gagal menulis batch (baris {}–{}): {e}", rep.rows_read - n + 1, rep.rows_read))?;
+        let (written, skipped) =
+            tgt.write_batch(&spec.tgt_db, &spec.tgt_table, &tgt_col_refs, &prep.tgt_pk, &spec.write_mode, &chunk).map_err(|e| {
+                tr!(
+                    "Gagal menulis batch (baris {}–{}): {e}",
+                    "Failed to write batch (rows {}–{}): {e}",
+                    rep.rows_read - n + 1,
+                    rep.rows_read
+                )
+            })?;
         rep.rows_written += written;
         rep.rows_skipped += skipped;
         Ok(())
@@ -3031,7 +3327,7 @@ pub fn run(
     if same_sqlite {
         for vals in buffered_rows {
             if CANCEL.load(Ordering::SeqCst) {
-                stream_err = Some("Dibatalkan oleh pengguna.".into());
+                stream_err = Some(tr!("Dibatalkan oleh pengguna.", "Cancelled by the user."));
                 break;
             }
             buffered_bytes += vals.iter().map(value_byte_size).sum::<usize>();
@@ -3043,7 +3339,7 @@ pub fn run(
                     break;
                 }
                 buffered_bytes = 0;
-                emit("transfer", rep.rows_read, kept_rows, format!("{} / {} baris", rep.rows_read, kept_rows));
+                emit("transfer", rep.rows_read, kept_rows, tr!("{} / {} baris", "{} / {} rows", rep.rows_read, kept_rows));
             }
         }
     } else {
@@ -3067,7 +3363,7 @@ pub fn run(
                 if buf.len() >= per_batch || buffered_bytes >= byte_budget {
                     flush(&mut buf, &mut tgt_b.conn, rep)?;
                     buffered_bytes = 0;
-                    emit("transfer", rep.rows_read, kept_rows, format!("{} / {} baris", rep.rows_read, kept_rows));
+                    emit("transfer", rep.rows_read, kept_rows, tr!("{} / {} baris", "{} / {} rows", rep.rows_read, kept_rows));
                 }
                 Ok(())
             },
@@ -3093,7 +3389,7 @@ pub fn run(
     drop(tgt_b._pg_guard.take());
     if CANCEL.load(Ordering::SeqCst) {
         rep.verdict = "DIBATALKAN".into();
-        return fail_tx(&mut tgt_b.conn, rep, "Dibatalkan oleh pengguna.".into());
+        return fail_tx(&mut tgt_b.conn, rep, tr!("Dibatalkan oleh pengguna.", "Cancelled by the user."));
     }
     // PostgreSQL: baris disalin dengan id eksplisit, jadi sequence identity/serial harus dimajukan
     // (di dalam transaksi yang sama bila atomik) agar INSERT berikutnya di aplikasi tidak bentrok.
@@ -3102,7 +3398,7 @@ pub fn run(
         tgt_b.conn.commit_write_tx()?;
     }
 
-    emit("verifikasi", rep.rows_read, kept_rows, "Verifikasi jumlah baris & checksum...".into());
+    emit("verifikasi", rep.rows_read, kept_rows, tr!("Verifikasi jumlah baris & checksum...", "Verifying row counts & checksums..."));
     verify_x(spec, &prep, &src_checksums, &src_row_cs, kept_rows, &mut tgt_b.conn, rep)?;
     emit("selesai", rep.rows_read, kept_rows, rep.verdict.clone());
     Ok(())
@@ -3271,21 +3567,21 @@ pub fn export_skipped(
     const MAX_ROWS: usize = 100_000;
     let path = path.trim();
     if path.is_empty() {
-        return Err("Pilih lokasi file CSV.".into());
+        return Err(tr!("Pilih lokasi file CSV.", "Choose a CSV file location."));
     }
     let mut out = PathBuf::from(path);
     if out.extension().is_none() {
         out.set_extension("csv");
     }
     if out.exists() && !overwrite {
-        return Err(format!("File {} sudah ada.", out.display()));
+        return Err(tr!("File {} sudah ada.", "File {} already exists.", out.display()));
     }
 
     let mut src_b = open_conn(sc, Some(&spec.src_db))?;
     let mut tgt_b = open_conn(tc, Some(&spec.tgt_db))?;
     let prep = prepare_x(spec, &mut src_b.conn, &mut tgt_b.conn, src_b.label, tgt_b.label)?;
     if !prep.plans.iter().any(|pl| pl.skip_bad) {
-        return Err("Tidak ada kolom dengan opsi 'lewati baris bermasalah'.".into());
+        return Err(tr!("Tidak ada kolom dengan opsi 'lewati baris bermasalah'.", "No column has the 'skip failing rows' option."));
     }
 
     let mut lines = vec![prep
@@ -3331,11 +3627,11 @@ pub fn export_skipped(
             use std::os::unix::fs::OpenOptionsExt;
             o.mode(0o600);
         }
-        let mut f = o.open(&part).map_err(|e| format!("Gagal menulis {}: {e}", part.display()))?;
+        let mut f = o.open(&part).map_err(|e| tr!("Gagal menulis {}: {e}", "Failed to write {}: {e}", part.display()))?;
         f.write_all(("\u{feff}".to_string() + &lines.join("\r\n") + "\r\n").as_bytes())
-            .map_err(|e| format!("Gagal menulis {}: {e}", part.display()))?;
+            .map_err(|e| tr!("Gagal menulis {}: {e}", "Failed to write {}: {e}", part.display()))?;
     }
-    fs::rename(&part, &out).map_err(|e| format!("Gagal menyimpan {}: {e}", out.display()))?;
+    fs::rename(&part, &out).map_err(|e| tr!("Gagal menyimpan {}: {e}", "Failed to save {}: {e}", out.display()))?;
     Ok(serde_json::json!({ "path": out.to_string_lossy(), "rows": rows_written, "truncated": truncated }))
 }
 
