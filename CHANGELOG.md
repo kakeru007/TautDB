@@ -9,6 +9,9 @@ Semua perubahan penting **TautDB** dicatat di sini. Format mengikuti [Keep a Cha
 - **Kebijakan nama & logo** [TRADEMARK.md](TRADEMARK.md): kode tetap Apache-2.0, sedangkan nama dan logo TautDB dipakai untuk build resmi. Fork dipersilakan dengan nama, logo, identifier, dan feed update sendiri. README ID & EN menautkannya.
 - **DCO untuk kontributor**: commit kontribusi wajib memuat `Signed-off-by` (`git commit -s`). Aturannya ada di CONTRIBUTING.md dan checklist PR. Job CI baru *DCO* memeriksanya di setiap PR, kecuali PR dari pemilik repo dan Dependabot.
 
+### Diperbaiki
+- Tautan *Laporkan celah keamanan secara privat* di template issue dan semua entri `.github/CODEOWNERS` masih memakai username GitHub lama `adhisuranto`, yang sudah diganti menjadi `kakeru007`. Akibatnya tautan laporan keamanan mengarah ke repo yang salah, dan GitHub tidak mengenali code owner sehingga review code owner tidak pernah diminta. Keduanya kini menunjuk `kakeru007`.
+
 ## [1.2.0] — 2026-12-10
 
 ### Diubah
