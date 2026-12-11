@@ -7,6 +7,9 @@ Semua perubahan penting **TautDB** dicatat di sini. Format mengikuti [Keep a Cha
 ### Ditambahkan
 - **Donasi via Trakteer & SociaBuzz**: tombol *Sponsor* di repo GitHub (`.github/FUNDING.yml`) dan bagian *Dukung TautDB* / *Support TautDB* di README ID & EN yang menautkan ke [trakteer.id/tautDB](https://trakteer.id/tautDB) (Indonesia) dan [sociabuzz.com/tautdb/tribe](https://sociabuzz.com/tautdb/tribe) (luar negeri).
 
+### Diperbaiki
+- Tautan *Laporkan celah keamanan secara privat* di template issue dan semua entri `.github/CODEOWNERS` masih menunjuk akun lama `adhisuranto`, yang sudah tidak ada. Akibatnya tautan laporan keamanan mengarah ke repo yang salah, dan GitHub tidak mengenali code owner sehingga review code owner tidak pernah diminta. Keduanya kini menunjuk `kakeru007`.
+
 ## [1.2.0] — 2026-12-10
 
 ### Diubah
