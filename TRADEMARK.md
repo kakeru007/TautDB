@@ -1,27 +1,27 @@
-# Trademark Policy
+# Name and Logo Policy
 
-The TautDB **source code** is licensed under the [Apache License 2.0](LICENSE). That license covers the code only. Section 6 of the license states that it grants no permission to use the project's trade names, trademarks, or logos.
+The TautDB **source code** is licensed under the [Apache License 2.0](LICENSE). That license covers the code only. Section 6 of the license states that it does not grant permission to use the project's trade names, trademarks, service marks, or product names.
 
-This policy explains how the **TautDB name and logo** may be used. Its purpose is to make sure users can tell an official TautDB build apart from a modified one, because TautDB reads and writes production databases and people need to know who built the binary they run.
+This policy explains how the project asks others to use the **TautDB name and logo**. Its purpose is to let users tell an official TautDB build apart from a modified one: TautDB reads and writes production databases, so people need to know who built the binary they run.
 
-## What the marks are
+## What this covers
 
 - The name **TautDB**.
 - The TautDB logos in [`.github/tautdb-logo.svg`](.github/tautdb-logo.svg), [`.github/tautdb-logo-dark.svg`](.github/tautdb-logo-dark.svg), and the application icons in `tautdb/src-tauri/icons/`.
 
-## Allowed without asking
+## Fine to do
 
 - Referring to the project by name: "works with TautDB", "a guide to migrating MariaDB with TautDB", "I contributed to TautDB".
 - Using the name and logo in articles, talks, tutorials, videos, and reviews about TautDB, as long as it is clear you are not the project.
-- Redistributing an **unmodified** official release, under its original name.
+- Redistributing an **unmodified** official release under its original name.
 - Building from source for your own use or your organization's internal use, modified or not.
 - Linking to this repository or the official releases with the logo.
 
-## Not allowed without written permission
+## Please ask first
 
 - Distributing a **modified** build (a fork, a patched binary, a repackage with extra software) under the name **TautDB** or with the TautDB logo or icons.
-- Using **TautDB** or a confusingly similar name (for example *TautDB Pro*, *TautDB Plus*, *TautDB Enterprise*, *Taut DB*) as the name of another product, service, company, or domain.
-- Selling a product or service in a way that suggests it is official, endorsed, or certified by the TautDB project.
+- Using **TautDB** or a confusingly similar name (for example *TautDB Pro*, *TautDB Plus*, *TautDB Enterprise*, *Taut DB*) for another product, service, company, or domain.
+- Presenting a product or service as official, endorsed, or certified by the TautDB project.
 - Changing the logo, or using it as part of another logo.
 
 ## If you fork TautDB
@@ -40,4 +40,4 @@ Official TautDB releases are published only at [github.com/kakeru007/TautDB/rele
 
 ## Questions
 
-To ask for permission or report misuse, open an issue using the **Services & support** template and choose *Trademark / permission*. Do not include confidential information in the public issue; the maintainer will continue the conversation privately.
+To ask for permission or to report a build that misuses the name, open an issue in this repository.

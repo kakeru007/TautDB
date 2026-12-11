@@ -137,16 +137,6 @@ TautDB gratis dan open source. Kalau TautDB menghemat waktu Anda, Anda bisa mend
 
 Target saat ini adalah **Apple Developer ID**, agar build macOS bisa di-notarize dan terpasang tanpa langkah *Open Anyway*. Berikutnya **sertifikat code-signing Windows** untuk menghilangkan peringatan SmartScreen. Progresnya bisa dilihat di halaman donasi.
 
-### Jasa Migrasi & Dukungan
-
-Butuh bantuan di luar aplikasi? Maintainer menyediakan:
-
-- **Proyek migrasi dan upgrade database**: misalnya upgrade LTS MariaDB/MySQL (10.x → 11.x, 5.7 → 8.4) atau pindah dari MySQL/MariaDB ke PostgreSQL, diverifikasi dengan checksum CRC32 TautDB.
-- **Audit kesiapan upgrade**: laporan tertulis tentang apa yang menghambat atau berisiko saat upgrade, beserta cara memperbaikinya.
-- **Dukungan berbayar untuk tim dan perusahaan**: pendampingan saat migrasi produksi, prioritas perbaikan bug, dan fitur khusus yang kemudian dirilis sebagai open source.
-
-[**Ajukan permintaan jasa atau dukungan**](https://github.com/kakeru007/TautDB/issues/new?template=services.yml). Formulirnya publik, jadi cukup tulis gambaran singkat; detailnya dilanjutkan secara privat.
-
 ---
 
 ## Struktur Repo
@@ -161,6 +151,6 @@ tautdb/
 ```
 
 - **Dokumentasi teknis, build & test lengkap (English)**: [tautdb/README.md](../tautdb/README.md)
-- **Panduan Kontribusi**: [CONTRIBUTING.md](../CONTRIBUTING.md) · **Keamanan**: [SECURITY.md](../SECURITY.md) · **Changelog**: [CHANGELOG.md](../CHANGELOG.md) · **Lisensi**: [Apache-2.0](../LICENSE) · **Merek dagang**: [TRADEMARK.md](../TRADEMARK.md)
+- **Panduan Kontribusi**: [CONTRIBUTING.md](../CONTRIBUTING.md) · **Keamanan**: [SECURITY.md](../SECURITY.md) · **Changelog**: [CHANGELOG.md](../CHANGELOG.md) · **Lisensi**: [Apache-2.0](../LICENSE) · **Nama & logo**: [TRADEMARK.md](../TRADEMARK.md)
 
-Kodenya berlisensi Apache-2.0. Nama dan logo **TautDB** tidak termasuk dalam lisensi itu: fork dipersilakan, tetapi build yang dimodifikasi harus memakai nama dan logo lain (lihat [TRADEMARK.md](../TRADEMARK.md), dalam bahasa Inggris).
+Kodenya berlisensi Apache-2.0. Lisensi itu tidak mencakup nama dan logo **TautDB**: fork dipersilakan, tetapi mohon beri build yang dimodifikasi nama dan logo sendiri (lihat [TRADEMARK.md](../TRADEMARK.md), dalam bahasa Inggris).
