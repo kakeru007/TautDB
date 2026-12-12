@@ -1,6 +1,6 @@
 [package]
 name = "tautdb"
-version = "1.2.0"
+version = "1.2.1"
 description = "TautDB — Fast desktop SQL studio & lossless database migration toolkit (MariaDB, MySQL, PostgreSQL, SQLite)"
 license = "Apache-2.0"
 authors = ["TautDB Contributors"]

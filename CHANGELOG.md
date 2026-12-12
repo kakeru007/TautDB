@@ -4,11 +4,16 @@ Semua perubahan penting **TautDB** dicatat di sini. Format mengikuti [Keep a Cha
 
 ## [Belum dirilis]
 
+## [1.2.1] — 2026-12-11
+
 ### Ditambahkan
 - **Donasi via Trakteer & SociaBuzz**: tombol *Sponsor* di repo GitHub (`.github/FUNDING.yml`) dan bagian *Dukung TautDB* / *Support TautDB* di README ID & EN yang menautkan ke [trakteer.id/tautDB](https://trakteer.id/tautDB) (Indonesia) dan [sociabuzz.com/tautdb/tribe](https://sociabuzz.com/tautdb/tribe) (luar negeri).
 - **Kebijakan nama & logo** [TRADEMARK.md](TRADEMARK.md): kode tetap Apache-2.0, sedangkan nama dan logo TautDB dipakai untuk build resmi. Fork dipersilakan dengan nama, logo, identifier, dan feed update sendiri. README ID & EN menautkannya.
 - **DCO untuk kontributor**: commit kontribusi wajib memuat `Signed-off-by` (`git commit -s`). Aturannya ada di CONTRIBUTING.md dan checklist PR. Job CI baru *DCO* memeriksanya di setiap PR, kecuali PR dari pemilik repo dan Dependabot.
 - **Tangkapan layar & GIF demo di README ID & EN** (`.github/screenshots/{en,id}/`): GIF transfer MariaDB 10.1 → PostgreSQL 17 sampai *Terverifikasi identik*, serta galeri transfer, audit upgrade, editor SQL, dan ERD. Semua diambil dari UI asli lewat `ui_bridge` dengan database contoh sintetis.
+
+### Diubah
+- **README**: lencana dan tautan navigasi "Built with AI" dihapus; info bantuan AI (Google Antigravity & Claude) dipindah ke bagian *Built with AI assistance / Dibangun dengan bantuan AI* di dekat akhir README, dengan pembagian peran yang diperbarui.
 
 ### Diperbaiki
 - Tautan *Laporkan celah keamanan secara privat* di template issue dan semua entri `.github/CODEOWNERS` masih memakai username GitHub lama `adhisuranto`, yang sudah diganti menjadi `kakeru007`. Akibatnya tautan laporan keamanan mengarah ke repo yang salah, dan GitHub tidak mengenali code owner sehingga review code owner tidak pernah diminta. Keduanya kini menunjuk `kakeru007`.
