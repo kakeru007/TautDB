@@ -119,6 +119,7 @@ window.HELP_EN_HTML = `
 <ul>
   <li><b>Mapping modes</b>: 1:1 column copy, multi-column join, fixed value, <code>NULL</code>, custom SQL expression, chained <b>Lookup</b> (legacy code → new parent ID), manual <b>Value Map</b>, <b>First Filled Column</b> priority merge, and skip.</li>
   <li><b>Full Validation (<kbd>⌘↵</kbd>)</b>: scans source rows up front to catch NULL-in-NOT-NULL, length overflows, invalid dates, non-numeric strings, and missing lookups — with direct <b>Fix ▾</b> quick actions and CSV export of skipped rows.</li>
+  <li><b>Source ≠ target</b>: the target table cannot be the source table or a joined table, even through another connection profile that points to the same database.</li>
   <li><b>Atomic &amp; Checksummed</b>: writes in strict mode with total rollback on error and CRC32 verification afterward.</li>
 </ul>
 </section>

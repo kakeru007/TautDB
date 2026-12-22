@@ -1543,7 +1543,7 @@
 <tr><td>INSERT IGNORE</td><td>Baris duplikat dilewati; jumlahnya dicatat.</td></tr>
 <tr><td>UPSERT</td><td>Baris dengan kunci sama diperbarui dengan data baru.</td></tr>
 <tr><td>Atomik</td><td>Seluruh transfer 1 transaksi: berhasil semua atau tidak sama sekali.</td></tr>
-<tr><td>Kosongkan tujuan</td><td>Hapus isi tabel tujuan sebelum transfer (butuh konfirmasi; ikut di-ROLLBACK bila mode atomik).</td></tr>
+<tr><td>Kosongkan tujuan</td><td>Hapus isi tabel tujuan sebelum transfer (butuh konfirmasi; ikut di-ROLLBACK bila mode atomik). Tabel tujuan tidak boleh sama dengan tabel asal atau tabel JOIN, termasuk lewat profil koneksi lain ke database yang sama.</td></tr>
 <tr><td>Batas baris</td><td>Untuk uji coba, mis. 100 baris pertama (urut primary key).</td></tr>
 </table>
 <p><b>Pemetaan tersimpan:</b> klik <b>Simpan</b> (<kbd>⌘S</kbd>) di bagian atas untuk menyimpan seluruh pemetaan kolom (termasuk lookup, ganti nilai, kolom terisi pertama, transformasi) beserta tabel asal/tujuan dan opsi transfer ke <code>~/Library/Application Support/TautDB/mappings.json</code>. Pilih dari daftar <b>Pemetaan tersimpan</b> kapan saja untuk memuat kembali tabel, kolom, dan opsinya tanpa mengatur ulang satu per satu, atau klik <b>Terapkan ke tabel ini</b> untuk memakai pemetaan yang sama pada pasangan tabel/database lain. Selain itu, pemetaan terakhir per pasangan tabel juga diingat otomatis.</p>

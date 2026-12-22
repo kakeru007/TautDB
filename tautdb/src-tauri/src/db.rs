@@ -146,9 +146,22 @@ pub fn same_database(a: &mut Conn, a_db: &str, b: &mut Conn, b_db: &str) -> Resu
     if a_db == b_db {
         return Ok(true);
     }
-    // Hanya beda huruf besar/kecil: database yang sama bila server tidak membedakannya (bawaan Windows & macOS).
-    let mode: Option<u8> = b.query_first("SELECT @@lower_case_table_names").map_err(err)?;
+    ignores_name_case(b)
+}
+
+/// Nama database/tabel yang hanya beda huruf besar/kecil dianggap sama oleh server (bawaan Windows & macOS).
+fn ignores_name_case(c: &mut Conn) -> Result<bool, String> {
+    let mode: Option<u8> = c.query_first("SELECT @@lower_case_table_names").map_err(err)?;
     Ok(mode != Some(0))
+}
+
+/// Salah satu `a_tables` di `a_db` adalah tabel `b_db.b_table` secara fisik, walau lewat profil koneksi lain.
+pub fn same_table(a: &mut Conn, a_db: &str, a_tables: &[&str], b: &mut Conn, b_db: &str, b_table: &str) -> Result<bool, String> {
+    let similar = a_tables.iter().any(|t| t.to_lowercase() == b_table.to_lowercase());
+    if !similar || !same_database(a, a_db, b, b_db)? {
+        return Ok(false);
+    }
+    Ok(a_tables.contains(&b_table) || ignores_name_case(b)?)
 }
 
 /// Pastikan koneksi masih hidup; sambungkan ulang otomatis bila sempat terputus saat tabel besar diproses.

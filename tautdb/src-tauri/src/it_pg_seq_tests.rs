@@ -101,3 +101,39 @@ fn it_pg_seq_advanced_after_transfer() {
 
     cl.batch_execute("DROP SCHEMA seq_src CASCADE; DROP SCHEMA seq_tgt CASCADE;").unwrap();
 }
+
+/// Transfer ke tabel sumber sendiri lewat profil lain ditolak sebelum tabel dikosongkan.
+#[test]
+fn it_pg_transfer_same_table_two_profiles_rejected() {
+    let (Some(src), Some(alias)) = (cfg("same_src"), cfg("same_alias")) else { return };
+    {
+        let mut reg = TEST_CONNS.lock().unwrap_or_else(|e| e.into_inner());
+        reg.retain(|c| c.id != "same_src" && c.id != "same_alias");
+        reg.push(src.clone());
+        reg.push(alias);
+    }
+    let mut cl = pg::connect(&src).unwrap();
+    cl.batch_execute(
+        "DROP SCHEMA IF EXISTS tr_same CASCADE; CREATE SCHEMA tr_same;
+         CREATE TABLE tr_same.t (id int PRIMARY KEY, nama text, catatan text);
+         INSERT INTO tr_same.t VALUES (1, 'a', 'x'), (2, 'b', 'y');
+         CREATE TABLE tr_same.t2 (LIKE tr_same.t INCLUDING ALL);",
+    )
+    .unwrap();
+    let mut sp = spec("t", &["id", "nama"], true);
+    sp.src_conn = "same_src".into();
+    sp.tgt_conn = "same_alias".into();
+    sp.src_db = "tr_same".into();
+    sp.tgt_db = "tr_same".into();
+    sp.truncate_first = true;
+    sp.confirm_overwrite = true;
+    let r = transfer::execute(&sp, "transfer", &|_p| {});
+    let n: i64 = cl.query_one("SELECT count(catatan) FROM tr_same.t", &[]).unwrap().get(0);
+    assert_eq!(n, 2, "data sumber harus utuh: {:?}", r.error);
+    assert!(r.error.unwrap_or_default().contains("tidak boleh sama"));
+
+    sp.tgt_table = "t2".into();
+    let r = transfer::execute(&sp, "transfer", &|_p| {});
+    assert!(r.error.is_none() && r.rows_written == 2, "{:?}", r.error);
+    cl.batch_execute("DROP SCHEMA tr_same CASCADE").unwrap();
+}

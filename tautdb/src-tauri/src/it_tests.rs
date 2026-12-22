@@ -2449,3 +2449,50 @@ fn it_same_server_two_profiles_rejected() {
     assert!(r.ok, "{:?} {:?}", r.issues, r.tables);
     tgt.query_drop("DROP DATABASE legacy").unwrap();
 }
+
+/// Transfer Kustom ke tabel sumber (atau tabel JOIN) lewat profil lain ditolak; tanpa cek ini opsi
+/// "Kosongkan tujuan" menghapus kolom yang tidak dipetakan.
+///
+/// Nama test sengaja urut sebelum `it_transfer_lookup`: E2E UI memakai database yang ditinggalkan test itu,
+/// sedangkan `setup()` di sini membuat ulang `legacy` & `app`.
+#[test]
+fn it_transfer_asal_sama_dua_profil_ditolak() {
+    if !enabled() {
+        return;
+    }
+    let (mut src, _tgt) = setup();
+    let alias = ConnConfig { id: "src_alias".into(), name: "alias".into(), ..cfg("src", "ADS_SRC") };
+    TEST_CONNS.lock().unwrap_or_else(|e| e.into_inner()).push(alias);
+
+    let mut s = spec("alamat", vec![map("id", "column", &["id"], &[]), map("kota_id", "column", &["kota_id"], &[])]);
+    s.src_table = "alamat".into();
+    s.tgt_conn = "src_alias".into();
+    s.tgt_db = "legacy".into();
+    s.truncate_first = true;
+    s.confirm_overwrite = true;
+    let mut joined = s.clone();
+    joined.src_table = "kota".into();
+    joined.joins = vec![transfer::SourceJoin {
+        kind: "LEFT".into(),
+        table: "alamat".into(),
+        alias: "j1".into(),
+        on: vec![transfer::JoinOn { left: "id".into(), right: "kota_id".into() }],
+        loose: false,
+    }];
+    joined.mappings = vec![map("id", "column", &["id"], &[]), map("kota_id", "column", &["id"], &[])];
+
+    for sp in [&s, &joined] {
+        let r = transfer::execute(sp, "t", &|_| {});
+        let n: Option<u64> = src.query_first("SELECT COUNT(jalan) FROM legacy.alamat").unwrap();
+        assert_eq!(n, Some(3), "data sumber harus utuh: {:?}", r.error);
+        assert!(r.error.unwrap_or_default().contains("tidak boleh sama"));
+        assert!(transfer::preflight(sp, true).err().unwrap_or_default().contains("tidak boleh sama"));
+    }
+
+    // Tabel lain di database yang sama lewat profil lain tetap boleh.
+    src.query_drop("CREATE TABLE legacy.alamat_salin LIKE legacy.alamat").unwrap();
+    s.tgt_table = "alamat_salin".into();
+    let r = transfer::execute(&s, "t", &|_| {});
+    assert!(r.error.is_none() && r.rows_written == 3, "{:?}", r.error);
+    src.query_drop("DROP TABLE legacy.alamat_salin").unwrap();
+}
