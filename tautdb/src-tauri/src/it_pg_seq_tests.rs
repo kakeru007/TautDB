@@ -137,3 +137,60 @@ fn it_pg_transfer_same_table_two_profiles_rejected() {
     assert!(r.error.is_none() && r.rows_written == 2, "{:?}", r.error);
     cl.batch_execute("DROP SCHEMA tr_same CASCADE").unwrap();
 }
+
+/// Data Transfer lintas engine: SQLite → PostgreSQL, tabel induk didahulukan, pengosongan induk yang dirujuk ditolak.
+#[test]
+fn it_pg_multi_from_sqlite() {
+    use crate::multi;
+    let Some(tgt) = cfg("multi_pg") else { return };
+    let path = std::env::temp_dir().join(format!("ads_multi_{}.sqlite", std::process::id()));
+    let _ = std::fs::remove_file(&path);
+    rusqlite::Connection::open(&path)
+        .unwrap()
+        .execute_batch(
+            "CREATE TABLE a_detail (id INTEGER PRIMARY KEY, nota_id INTEGER, qty INTEGER);
+             CREATE TABLE nota (id INTEGER PRIMARY KEY, nama TEXT);
+             INSERT INTO nota VALUES (1,'x'),(2,'y'); INSERT INTO a_detail VALUES (1,1,5),(2,2,6),(3,2,7);",
+        )
+        .unwrap();
+    {
+        let mut reg = TEST_CONNS.lock().unwrap_or_else(|e| e.into_inner());
+        reg.retain(|c| c.id != "multi_pg" && c.id != "multi_sq");
+        reg.push(tgt.clone());
+        reg.push(ConnConfig {
+            id: "multi_sq".into(),
+            name: "multi_sq".into(),
+            engine: "sqlite".into(),
+            host: path.to_string_lossy().into_owned(),
+            ..Default::default()
+        });
+    }
+    let mut cl = pg::connect(&tgt).unwrap();
+    cl.batch_execute(
+        "DROP SCHEMA IF EXISTS multi_t CASCADE; CREATE SCHEMA multi_t;
+         CREATE TABLE multi_t.nota (id int PRIMARY KEY, nama text);
+         CREATE TABLE multi_t.a_detail (id int PRIMARY KEY, nota_id int REFERENCES multi_t.nota (id) ON DELETE CASCADE, qty int);",
+    )
+    .unwrap();
+    let conn = serde_json::json!({"src_conn": "multi_sq", "src_db": "main", "tgt_conn": "multi_pg", "tgt_db": "multi_t"});
+    let plan = multi::plan(&serde_json::from_value(conn.clone()).unwrap()).unwrap();
+    let spec = |action: &str| -> multi::MultiSpec {
+        let mut v = conn.clone();
+        v["confirm_overwrite"] = true.into();
+        v["tables"] = plan
+            .tables
+            .iter()
+            .map(|t| serde_json::json!({"src_table": t.src_table, "tgt_table": t.tgt_table, "action": action, "columns": t.columns}))
+            .collect();
+        serde_json::from_value(v).unwrap()
+    };
+    let r = multi::run(&spec("append"), "t", &|_| {}).unwrap();
+    assert!(r.ok, "{:?}", r.steps);
+    assert_eq!(r.steps[0].mapping_name, "nota");
+    let pf = multi::preflight(&spec("empty"), &|_| {}).unwrap();
+    assert!(!pf.can_run && pf.steps[0].message.contains("a_detail"), "{:?}", pf.steps);
+    let n: i64 = cl.query_one("SELECT count(*) FROM multi_t.a_detail", &[]).unwrap().get(0);
+    assert_eq!(n, 3);
+    cl.batch_execute("DROP SCHEMA multi_t CASCADE").unwrap();
+    let _ = std::fs::remove_file(&path);
+}

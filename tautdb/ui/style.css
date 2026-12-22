@@ -781,6 +781,8 @@ table.data-table.editing-grid .rn { position: static; }
 /* ---------- Batch Pipeline ---------- */
 .pl-add-row { display: flex; gap: 8px; align-items: center; margin: 10px 0 8px; flex-wrap: wrap; }
 .pl-add-row .combo-wrap { flex: 1; min-width: 220px; }
+.dt-table select { margin: 0; width: 100%; min-width: 150px; }
+.dt-table td:first-child, .dt-table th:first-child { width: 30px; }
 .pl-steps { display: flex; flex-direction: column; gap: 6px; margin-bottom: 12px; }
 .pl-step {
   display: flex; align-items: center; gap: 10px; padding: 8px 10px;

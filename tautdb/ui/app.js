@@ -349,7 +349,7 @@ function checklist(el, items, { placeholder = null, emptyText = null, selected =
 /* ------------------------------------------------------------- Navigasi */
 let currentView = 'home';
 // Urutan = pintasan ⌘1…⌘9; view sesudah indeks 9 tidak punya pintasan angka.
-const VIEWS = ['home', 'conn', 'designer', 'query', 'audit', 'clone', 'transfer', 'reports', 'help', 'settings', 'merge', 'dump', 'maps', 'pipeline', 'find', 'tabular', 'diff', 'monitor', 'erd'];
+const VIEWS = ['home', 'conn', 'designer', 'query', 'audit', 'clone', 'transfer', 'reports', 'help', 'settings', 'merge', 'dump', 'maps', 'pipeline', 'find', 'tabular', 'diff', 'monitor', 'erd', 'multi'];
 
 async function go(view) {
   if (view === currentView) return;
@@ -366,6 +366,7 @@ async function go(view) {
   if (view === 'reports') loadReports().catch(fail);
   if (view === 'maps') loadMaps().catch(fail);
   if (view === 'pipeline') loadPipelines().catch(fail);
+  if (view === 'multi') dtEnter().catch(fail);
   if (view === 'find') findEnter().catch(fail);
   if (view === 'tabular') tabularEnter().catch(fail);
   if (view === 'diff') diffEnter().catch(fail);
@@ -778,6 +779,7 @@ function updateAllTgtWarns() {
   renderTgtWarn('tr-tgt-warn', $('tr-tgt')?.value);
   renderTgtWarn('clone-tgt-warn', $('clone-tgt')?.value);
   renderTgtWarn('merge-tgt-warn', $('merge-tgt')?.value);
+  renderTgtWarn('dt-tgt-warn', $('dt-tgt')?.value);
   renderTgtWarn('dump-im-warn', $('dump-im-conn')?.value);
   renderTgtWarn('tab-im-warn', $('tab-im-conn')?.value);
 }
@@ -4644,11 +4646,13 @@ async function plSave() {
   toast(L(`Pipeline "${saved.name}" disimpan (${saved.steps.length} langkah).`, `Pipeline "${saved.name}" saved (${saved.steps.length} steps).`), 'ok');
 }
 
-function plRenderPreflightResult(r) {
+/** Hasil validasi banyak langkah. `target` bukan #pl-result (Data Transfer): tanpa tombol pemetaan, dengan daftar temuan. */
+function plRenderPreflightResult(r, target = $('pl-result')) {
+  const multi = target !== $('pl-result');
   const cls = r.can_run ? (r.steps.some((s) => s.warnings > 0) ? 'warn' : 'ok') : 'err';
   const rows = r.steps.map((s) => {
     const sc = s.status === 'siap' ? 'ok' : s.status === 'peringatan' || s.status === 'dibatalkan' ? 'warn' : s.status === 'nonaktif' ? '' : 'err';
-    const fixBtn = !s.can_run && s.status !== 'hilang'
+    const fixBtn = !multi && !s.can_run && s.status !== 'hilang'
       ? ` <button class="btn small" type="button" data-pl-open="${esc(s.mapping_id)}">${esc(L('Perbaiki →', 'Fix →'))}</button>`
       : '';
     return `<tr>
@@ -4659,7 +4663,8 @@ function plRenderPreflightResult(r) {
       <td class="small">${esc(s.message)}${fixBtn}</td>
     </tr>`;
   }).join('');
-  $('pl-result').innerHTML = `
+  const issues = multi ? r.steps.flatMap((s) => (s.issues || []).map((i) => ({ ...i, object: i.object.startsWith(s.target.split('.').pop()) ? i.object : `${s.mapping_name} · ${i.object}` }))) : [];
+  target.innerHTML = `
     <div class="card">
       <div class="verdict ${cls}">
         <div class="big">${esc(r.can_run ? L(`✓ ${r.ready_steps} langkah siap dijalankan`, `✓ ${r.ready_steps} step(s) ready to run`) : L(`✕ ${r.failed_steps} langkah bermasalah`, `✕ ${r.failed_steps} step(s) have errors`))}</div>
@@ -4669,6 +4674,7 @@ function plRenderPreflightResult(r) {
         <thead><tr><th>#</th><th>${esc(L('Langkah & Tabel', 'Step & Tables'))}</th><th>Status</th><th>${esc(L('Baris Sumber', 'Source Rows'))}</th><th>${esc(L('Keterangan', 'Details'))}</th></tr></thead>
         <tbody>${rows}</tbody>
       </table></div>
+      ${issues.length ? issuesView(issues) : ''}
     </div>`;
 }
 
@@ -4871,6 +4877,208 @@ $('pl-run').onclick = async () => {
     toast(r.ok ? L(`Pipeline "${r.pipeline_name}" selesai.`, `Pipeline "${r.pipeline_name}" completed.`) : L(`Pipeline selesai: ${r.verdict}.`, `Pipeline finished: ${r.verdict}.`), r.ok ? 'ok' : 'err');
   } catch (e) { fail(e); }
   finally { hideProgress(); }
+};
+
+/* ------------------------------------------------------------- Data Transfer (banyak tabel) */
+// rows: { src, est, srcCols, tgt, cols: [{ target, target_type, required, source }], on, action }
+const dt = { rows: [], tgtTables: [], pf: null, snap: '', seq: 0 };
+const dtConn = () => ({ src_conn: $('dt-src').value, src_db: $('dt-src-db').value, tgt_conn: $('dt-tgt').value, tgt_db: $('dt-tgt-db').value });
+const dtSpec = () => ({
+  ...dtConn(),
+  tables: dt.rows.filter((r) => r.on).map((r) => ({
+    src_table: r.src, tgt_table: r.tgt, action: r.action,
+    columns: r.cols.filter((c) => c.source).map((c) => ({ target: c.target, source: c.source })),
+  })),
+  fix_zero_dates: $('dt-zero').checked,
+  stop_on_error: $('dt-stop').checked,
+});
+const dtActions = () => [
+  ['append', tt('multi.act_append', null, 'Tambah data (INSERT)')],
+  ['ignore', tt('multi.act_ignore', null, 'Tambah, lewati duplikat')],
+  ['upsert', tt('multi.act_upsert', null, 'Tambah / perbarui (UPSERT)')],
+  ['empty', tt('multi.act_empty', null, 'Kosongkan lalu isi')],
+];
+const dtFromPlan = (t) => ({ src: t.src_table, est: t.rows_estimate, srcCols: t.src_columns, tgt: t.tgt_table, cols: t.columns });
+
+function dtInvalidate() {
+  dt.pf = null;
+  dt.snap = '';
+  $('dt-run').disabled = true;
+  $('dt-hint').textContent = tt('multi.hint', null, 'Validasi memeriksa seluruh isi data tanpa menulis apa pun. Tombol transfer aktif bila tidak ada error.');
+}
+
+function dtRender() {
+  const q = $('dt-filter').value.toLowerCase().trim();
+  const acts = dtActions();
+  const list = dt.rows.map((r, i) => [r, i]).filter(([r]) => !q || r.src.toLowerCase().includes(q) || r.tgt.toLowerCase().includes(q));
+  $('dt-rows').innerHTML = list.map(([r, i]) => {
+    const used = r.cols.filter((c) => c.source).length;
+    const miss = r.cols.filter((c) => c.required && !c.source).length;
+    return `<tr data-i="${i}" data-name="${esc(r.src)}">
+      <td><input type="checkbox" data-k="on" ${r.on ? 'checked' : ''} ${r.tgt ? '' : 'disabled'} aria-label="${esc(r.src)}"></td>
+      <td><b>${esc(r.src)}</b> <span class="small muted">~${fmt(r.est)}</span></td>
+      <td><select data-k="tgt"><option value="">${esc(L('— tidak ada yang cocok —', '— no match —'))}</option>${dt.tgtTables.map((t) => `<option ${t === r.tgt ? 'selected' : ''}>${esc(t)}</option>`).join('')}</select></td>
+      <td><select data-k="action" ${r.tgt ? '' : 'disabled'}>${acts.map(([v, l]) => `<option value="${v}" ${v === r.action ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select></td>
+      <td>${r.tgt ? `<button class="btn small" type="button" data-k="cols">${used}/${r.cols.length} ✎</button>${miss ? ` <span class="badge warn">${esc(L(`${miss} wajib kosong`, `${miss} required empty`))}</span>` : ''}` : '—'}</td>
+    </tr>`;
+  }).join('') || `<tr><td colspan="5" class="muted small pad">${esc(dt.rows.length ? tt('common.no_match', null, 'Tidak ada yang cocok.') : L('Pilih koneksi & database sumber serta tujuan dulu.', 'Select the source and target connection & database first.'))}</td></tr>`;
+  const on = dt.rows.filter((r) => r.on).length, can = dt.rows.filter((r) => r.tgt).length;
+  $('dt-all').checked = on > 0 && on === can;
+  $('dt-all').indeterminate = on > 0 && on < can;
+  $('dt-count').textContent = dt.rows.length ? L(`${on} dari ${dt.rows.length} tabel dipilih`, `${on} of ${dt.rows.length} tables selected`) : '';
+}
+
+async function dtLoad() {
+  const seq = ++dt.seq, c = dtConn();
+  dt.rows = [];
+  dt.tgtTables = [];
+  dtInvalidate();
+  $('dt-result').innerHTML = '';
+  dtRender();
+  if (Object.values(c).some((v) => !v)) return;
+  $('dt-rows').innerHTML = `<tr><td colspan="5" class="muted small pad">${esc(L('Memasangkan tabel & kolom…', 'Matching tables & columns…'))}</td></tr>`;
+  let p;
+  try { p = await api('multi_plan', { req: c }); }
+  catch (e) { if (seq === dt.seq) dtRender(); throw e; }
+  if (seq !== dt.seq) return; // pilihan sudah berubah selama dimuat
+  dt.tgtTables = p.tgt_tables;
+  dt.rows = p.tables.map((t) => ({ ...dtFromPlan(t), on: !!t.tgt_table && t.columns.some((x) => x.source), action: 'append' }));
+  dtRender();
+}
+
+async function dtSetTarget(r, tgt) {
+  const seq = dt.seq;
+  dtInvalidate();
+  if (!tgt) Object.assign(r, { tgt: '', cols: [], on: false });
+  else {
+    const p = await api('multi_plan', { req: { ...dtConn(), tables: [{ src_table: r.src, tgt_table: tgt }] } });
+    if (seq !== dt.seq) return;
+    if (p.tables[0]) Object.assign(r, dtFromPlan(p.tables[0]), { on: !!p.tables[0].tgt_table });
+  }
+  dtRender();
+}
+
+async function dtEditCols(r) {
+  const ok = await dialog({
+    title: `${r.src} → ${r.tgt}`,
+    wide: true,
+    body: `<div class="table-wrap" style="max-height:420px"><table><thead><tr><th>${esc(L('Kolom tujuan', 'Target column'))}</th><th>${esc(L('Kolom sumber', 'Source column'))}</th></tr></thead><tbody>
+      ${r.cols.map((c, i) => `<tr><td><b>${esc(c.target)}</b> <span class="small muted mono">${esc(c.target_type)}</span>${c.required ? ` <span class="badge warn">${esc(L('wajib', 'required'))}</span>` : ''}</td>
+        <td><select data-dt-col="${i}"><option value="">${esc(L('— lewati —', '— skip —'))}</option>${r.srcCols.map((s) => `<option ${s === c.source ? 'selected' : ''}>${esc(s)}</option>`).join('')}</select></td></tr>`).join('')}
+      </tbody></table></div>
+      <p class="hint">${esc(L('Perlu gabung kolom, lookup, atau transformasi? Pakai Transfer Kustom untuk tabel itu.', 'Need to join columns, look up, or transform values? Use Custom Transfer for that table.'))}</p>`,
+    yes: L('Terapkan', 'Apply'),
+  });
+  if (!ok) return;
+  $$('#dialog-body [data-dt-col]').forEach((s) => { r.cols[Number(s.dataset.dtCol)].source = s.value; });
+  dtInvalidate();
+  dtRender();
+}
+
+for (const side of ['src', 'tgt']) {
+  $(`dt-${side}`).addEventListener('change', safe(async () => {
+    if (side === 'tgt') renderTgtWarn('dt-tgt-warn', $('dt-tgt').value);
+    await fillDbSelect($(`dt-${side}`), $(`dt-${side}-db`));
+    await dtLoad();
+  }));
+  $(`dt-${side}-db`).addEventListener('change', safe(dtLoad));
+}
+onConnRefresh(async (connId) => {
+  const sides = ['src', 'tgt'].filter((s) => $(`dt-${s}`).value === connId);
+  if (!sides.length) return;
+  for (const s of sides) {
+    const db = $(`dt-${s}-db`).value;
+    await fillDbSelect($(`dt-${s}`), $(`dt-${s}-db`));
+    keepSelected($(`dt-${s}-db`), db);
+  }
+  await dtLoad();
+});
+/** Isi daftar database bila koneksi sudah terpilih otomatis (nilai yang diingat) saat halaman dibuka. */
+async function dtEnter() {
+  renderTgtWarn('dt-tgt-warn', $('dt-tgt').value);
+  let filled = false;
+  for (const s of ['src', 'tgt']) {
+    if ($(`dt-${s}`).value && !$(`dt-${s}-db`).options.length) { await fillDbSelect($(`dt-${s}`), $(`dt-${s}-db`)); filled = true; }
+  }
+  if (filled) await dtLoad(); else dtRender();
+}
+
+$('dt-filter').addEventListener('input', dtRender);
+$('dt-all').addEventListener('change', () => {
+  dt.rows.forEach((r) => { r.on = $('dt-all').checked && !!r.tgt; });
+  dtInvalidate();
+  dtRender();
+});
+$('dt-bulk').addEventListener('change', () => {
+  const v = $('dt-bulk').value;
+  $('dt-bulk').value = '';
+  if (!v) return;
+  dt.rows.filter((r) => r.on).forEach((r) => { r.action = v; });
+  dtInvalidate();
+  dtRender();
+});
+for (const id of ['dt-zero', 'dt-stop']) $(id).addEventListener('change', dtInvalidate);
+$('dt-rows').addEventListener('change', safe(async (e) => {
+  const r = dt.rows[Number(e.target.closest('tr')?.dataset.i)], k = e.target.dataset.k;
+  if (!r) return;
+  if (k === 'tgt') return dtSetTarget(r, e.target.value);
+  if (k === 'on') r.on = e.target.checked;
+  if (k === 'action') r.action = e.target.value;
+  dtInvalidate();
+  dtRender();
+}));
+$('dt-rows').addEventListener('click', safe(async (e) => {
+  const b = e.target.closest('[data-k=cols]');
+  if (b) await dtEditCols(dt.rows[Number(b.closest('tr').dataset.i)]);
+}));
+
+$('dt-preflight').onclick = (e) => busy(e.currentTarget, async () => {
+  const spec = dtSpec(), snap = JSON.stringify(spec);
+  if (Object.values(dtConn()).some((v) => !v)) throw L('Pilih koneksi & database sumber serta tujuan dulu.', 'Select the source and target connection & database first.');
+  if (!spec.tables.length) throw L('Centang minimal satu tabel.', 'Select at least one table.');
+  dtInvalidate();
+  showProgress(L('Validasi tabel…', 'Validating tables…'), L('Memeriksa isi data seluruh tabel…', 'Checking the data of every table…'));
+  let r;
+  try { r = await api('preflight_multi', { spec }); }
+  finally { hideProgress(); }
+  plRenderPreflightResult(r, $('dt-result'));
+  if (r.can_run && snap === JSON.stringify(dtSpec())) {
+    dt.pf = r;
+    dt.snap = snap;
+    $('dt-run').disabled = false;
+    $('dt-hint').textContent = L(`${r.ready_steps} tabel lolos validasi (${fmt(r.total_source_rows)} baris). Siap dijalankan.`, `${r.ready_steps} table(s) passed validation (${fmt(r.total_source_rows)} rows). Ready to run.`);
+  }
+  $('dt-result').scrollIntoView({ behavior: 'smooth', block: 'start' });
+});
+
+$('dt-run').onclick = async () => {
+  const spec = dtSpec(), pf = dt.pf;
+  if (!pf || dt.snap !== JSON.stringify(spec)) {
+    dtInvalidate();
+    return fail(L('Pilihan berubah sejak validasi — validasi ulang dulu.', 'The selection changed since validation — validate again first.'));
+  }
+  const src = connById(spec.src_conn), tgt = connById(spec.tgt_conn);
+  const emptied = spec.tables.filter((t) => t.action === 'empty').map((t) => t.tgt_table);
+  const ok = await dialog({
+    title: L('Mulai data transfer?', 'Start data transfer?'),
+    body: `<ul>
+      <li>${esc(L('Dari', 'From'))} <b>${esc(src?.name)}</b> · <span class="mono">${esc(spec.src_db)}</span> <span class="badge ok">${esc(L('hanya dibaca', 'read-only'))}</span></li>
+      <li>${esc(L('Ke', 'To'))} <b>${esc(tgt?.name)}</b> · <span class="mono">${esc(spec.tgt_db)}</span></li>
+      <li><b>${fmt(spec.tables.length)}</b> ${esc(L('tabel', 'tables'))} · <b>${fmt(pf.total_source_rows)}</b> ${esc(L('baris · tiap tabel 1 transaksi + verifikasi checksum', 'rows · 1 transaction per table + checksum verification'))}</li>
+      ${emptied.length ? `<li class="danger-text"><b>${esc(L('Isi tabel tujuan ini akan dihapus:', 'These target tables will be emptied:'))}</b> <span class="mono">${esc(emptied.join(', '))}</span></li>` : ''}
+    </ul>`,
+    ack: emptied.length ? L(`Saya paham isi ${emptied.length} tabel di ${spec.tgt_db} akan dihapus.`, `I understand the contents of ${emptied.length} table(s) in ${spec.tgt_db} will be deleted.`) : null,
+    yes: tt('multi.run', null, '▶ Mulai Transfer'), danger: emptied.length > 0,
+  });
+  if (!ok) return;
+  showProgress(L('Data transfer…', 'Transferring data…'));
+  try {
+    const r = await api('run_multi', { spec: { ...spec, confirm_overwrite: emptied.length > 0 } });
+    renderPipelineReport(r, $('dt-result'));
+    dropTableCache(spec.tgt_conn, spec.tgt_db);
+    toast(r.ok ? L('Data transfer selesai.', 'Data transfer completed.') : L('Data transfer selesai dengan masalah — lihat hasil.', 'Data transfer finished with issues — see results.'), r.ok ? 'ok' : 'err');
+  } catch (e) { fail(e); }
+  finally { hideProgress(); dtInvalidate(); }
 };
 
 let lastPreflight = null;
@@ -5288,13 +5496,13 @@ function renderDump(r, target) {
 
 /* ------------------------------------------------------------- Laporan */
 const reportKind = (f) => {
-  const k = f.startsWith('transfer_') ? ['TRANSFER', 'acc'] : f.startsWith('pipeline_') ? ['PIPELINE', 'acc']
+  const k = f.startsWith('transfer_') ? ['TRANSFER', 'acc'] : f.startsWith('pipeline_') ? ['PIPELINE', 'acc'] : f.startsWith('multi_') ? ['DATA TRANSFER', 'acc']
     : f.startsWith('clone_') ? ['CLONE', 'ok'] : f.startsWith('merge_') ? [L('GABUNG', 'MERGE'), 'ok']
     : f.startsWith('audit_') ? ['AUDIT', 'info'] : f.startsWith('export_') ? ['EXPORT', 'info']
     : f.startsWith('import_') ? ['IMPORT', 'acc'] : ['', ''];
   return `<span class="badge ${k[1]}">${k[0]}</span>`;
 };
-const reportName = (f) => f.replace(/^(transfer|pipeline|clone|merge|audit|export|import)_/, '').replace(/\.json$/, '');
+const reportName = (f) => f.replace(/^(transfer|pipeline|multi|clone|merge|audit|export|import)_/, '').replace(/\.json$/, '');
 let reportsAll = [];
 
 async function loadReports() {
@@ -5320,7 +5528,7 @@ async function openReport(file) {
   const r = await api('read_report', { file });
   const view = $('report-view');
   if (r.kind === 'transfer') renderTransferReport(r, view);
-  else if (r.kind === 'pipeline') renderPipelineReport(r, view);
+  else if (r.kind === 'pipeline' || r.kind === 'multi') renderPipelineReport(r, view);
   else if (r.kind === 'clone' || r.kind === 'merge') renderClone(r, view);
   else if (r.kind === 'audit') renderAudit(r, view);
   else if (r.kind === 'export' || r.kind === 'import') renderDump(r, view);
@@ -8629,6 +8837,8 @@ window.onLangChange = (lang) => {
   } else if (currentView === 'pipeline') {
     plRenderList();
     plRenderEditor();
+  } else if (currentView === 'multi') {
+    dtRender();
   } else if (currentView === 'reports') {
     renderReportList();
   } else if (currentView === 'settings') {
@@ -8849,6 +9059,7 @@ const getCmdkViews = () => [
   ['clone', L('Clone Database', 'Clone Database'), L('Salin penuh database ke server tujuan', 'Copy entire database to target server'), '⌘6'],
   ['merge', L('Gabung Database', 'Merge Databases'), L('Konsolidasi multi-database dengan prefix', 'Consolidate multiple databases with prefixes'), ''],
   ['transfer', L('Transfer Kustom', 'Custom Transfer'), L('Pemetaan kolom, ekspresi SQL & validasi', 'Column mapping, SQL expressions & validation'), '⌘7'],
+  ['multi', L('Data Transfer', 'Data Transfer'), L('Pindahkan banyak tabel sekaligus ke tabel yang sudah ada', 'Move many tables at once into existing tables'), ''],
   ['maps', L('Pemetaan Tersimpan', 'Saved Maps'), L('Daftar konfigurasi transfer yang disimpan', 'List of saved transfer configurations'), ''],
   ['pipeline', L('Batch Pipeline', 'Batch Pipeline'), L('Jalankan banyak pemetaan tersimpan berurutan', 'Run multiple saved mappings sequentially'), ''],
   ['dump', L('Export / Import Database', 'Export / Import Database'), L('Cadangkan & muat file .sql / .sql.gz', 'Back up & load .sql / .sql.gz files'), ''],

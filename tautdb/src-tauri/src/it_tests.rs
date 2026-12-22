@@ -2496,3 +2496,100 @@ fn it_transfer_asal_sama_dua_profil_ditolak() {
     assert!(r.error.is_none() && r.rows_written == 3, "{:?}", r.error);
     src.query_drop("DROP TABLE legacy.alamat_salin").unwrap();
 }
+
+// ============================================================================
+// Data Transfer: banyak tabel sekaligus ke tabel yang sudah ada
+// ============================================================================
+
+#[test]
+fn it_multi_many_tables() {
+    use crate::multi::{self, ColPair, MultiSpec, PlanReq, TableItem};
+    if !enabled() {
+        return;
+    }
+    let (_src, mut tgt) = setup();
+    for q in [
+        "USE app",
+        "CREATE TABLE Kota (id INT PRIMARY KEY, nama VARCHAR(50) NOT NULL, catatan TEXT NULL) ENGINE=InnoDB",
+        "CREATE TABLE alamat (id INT PRIMARY KEY, kota_id INT NOT NULL, jalan VARCHAR(100),
+            CONSTRAINT fk_multi FOREIGN KEY (kota_id) REFERENCES Kota (id) ON DELETE CASCADE) ENGINE=InnoDB",
+        "CREATE TABLE pelanggan (id INT PRIMARY KEY, nama_depan VARCHAR(30) NOT NULL, tgl_daftar DATE NULL) ENGINE=InnoDB",
+    ] {
+        tgt.query_drop(q).unwrap();
+    }
+    let req: PlanReq =
+        serde_json::from_value(serde_json::json!({"src_conn": "src", "src_db": "legacy", "tgt_conn": "tgt", "tgt_db": "app"})).unwrap();
+    let p = multi::plan(&req).unwrap();
+    assert_eq!(p.tables.len(), 3, "view tidak ikut: {:?}", p.tables);
+    let item = |src: &str, action: &str| {
+        let t = p.tables.iter().find(|t| t.src_table == src).unwrap();
+        TableItem {
+            src_table: src.into(),
+            tgt_table: t.tgt_table.clone(),
+            action: action.into(),
+            columns: t.columns.iter().map(|c| ColPair { target: c.target.clone(), source: c.source.clone() }).collect(),
+        }
+    };
+    assert_eq!(item("kota", "append").tgt_table, "Kota", "cocok tanpa membedakan huruf besar/kecil");
+    let spec = |tables: Vec<TableItem>| MultiSpec {
+        src_conn: "src".into(),
+        src_db: "legacy".into(),
+        tgt_conn: "tgt".into(),
+        tgt_db: "app".into(),
+        tables,
+        fix_zero_dates: true,
+        stop_on_error: true,
+        confirm_overwrite: false,
+    };
+    let count = |c: &mut mysql::Conn, t: &str| c.query_first::<u64, _>(format!("SELECT COUNT(*) FROM app.{t}")).unwrap().unwrap();
+
+    // Anak dipilih lebih dulu; urutan jalan tetap induk (kota) sebelum anak (alamat).
+    let s = spec(vec![item("alamat", "append"), item("kota", "append"), item("pelanggan", "append")]);
+    let pf = multi::preflight(&s, &|_| {}).unwrap();
+    assert!(pf.can_run, "{:?}", pf.steps);
+    assert_eq!(count(&mut tgt, "Kota"), 0, "validasi tidak menulis");
+    let r = multi::run(&s, "t", &|_| {}).unwrap();
+    assert!(r.ok, "{:?}", r.steps);
+    let order: Vec<&str> = r.steps.iter().map(|x| x.mapping_name.as_str()).collect();
+    assert_eq!(order, ["kota", "alamat", "pelanggan"]);
+    assert_eq!((count(&mut tgt, "Kota"), count(&mut tgt, "alamat"), count(&mut tgt, "pelanggan")), (2, 3, 2504));
+
+    // Mengosongkan induk yang masih dirujuk ditolak: ON DELETE CASCADE akan menghapus `alamat` yang tidak dipilih.
+    let mut s = spec(vec![item("kota", "empty")]);
+    s.confirm_overwrite = true;
+    let pf = multi::preflight(&s, &|_| {}).unwrap();
+    assert!(!pf.can_run && pf.steps[0].message.contains("alamat"), "{:?}", pf.steps);
+    assert!(multi::run(&s, "t", &|_| {}).is_err());
+    assert_eq!((count(&mut tgt, "Kota"), count(&mut tgt, "alamat")), (2, 3));
+
+    // Mengosongkan tabel anak boleh, tetapi wajib dikonfirmasi.
+    let mut s = spec(vec![item("alamat", "empty")]);
+    assert!(multi::run(&s, "t", &|_| {}).unwrap_err().contains("konfirmasi"));
+    s.confirm_overwrite = true;
+    let r = multi::run(&s, "t", &|_| {}).unwrap();
+    assert!(r.ok && count(&mut tgt, "alamat") == 3, "{:?}", r.steps);
+
+    // Duplikat: tambah data gagal & di-rollback, tabel berikutnya dilewati; upsert berhasil.
+    let r = multi::run(&spec(vec![item("kota", "append"), item("alamat", "upsert")]), "t", &|_| {}).unwrap();
+    assert!(!r.ok && r.failed == 1 && r.skipped == 1, "{:?}", r.steps);
+    let r = multi::run(&spec(vec![item("kota", "upsert"), item("alamat", "ignore")]), "t", &|_| {}).unwrap();
+    assert!(r.ok, "{:?}", r.steps);
+    assert_eq!((count(&mut tgt, "Kota"), count(&mut tgt, "alamat")), (2, 3));
+
+    // Dua tabel sumber ke satu tujuan ditolak.
+    let mut dup = item("alamat", "append");
+    dup.tgt_table = "Kota".into();
+    assert!(!multi::preflight(&spec(vec![item("kota", "append"), dup]), &|_| {}).unwrap().can_run);
+
+    // Tujuan yang juga tabel sumber (database sama lewat profil lain) ditolak.
+    TEST_CONNS.lock().unwrap_or_else(|e| e.into_inner()).push(ConnConfig { id: "src_alias".into(), ..cfg("src", "ADS_SRC") });
+    let mut s = spec(vec![item("alamat", "append"), item("kota", "empty")]);
+    s.tgt_conn = "src_alias".into();
+    s.tgt_db = "legacy".into();
+    s.confirm_overwrite = true;
+    s.tables[1].tgt_table = "alamat".into();
+    s.tables[0].tgt_table = "pelanggan".into();
+    let pf = multi::preflight(&s, &|_| {}).unwrap();
+    assert!(pf.steps.iter().any(|x| x.message.contains("juga menjadi tabel sumber")), "{:?}", pf.steps);
+    assert!(multi::run(&s, "t", &|_| {}).is_err());
+}

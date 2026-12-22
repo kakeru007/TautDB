@@ -154,184 +154,134 @@ pub struct PipelinePreflightReport {
     pub steps: Vec<PipelineStepPreflight>,
 }
 
+/// Satu langkah siap jalan. Dipakai Batch Pipeline (dari pemetaan tersimpan) dan Data Transfer (banyak tabel).
+pub(crate) struct Step {
+    pub id: String,
+    pub name: String,
+    pub enabled: bool,
+    pub source: String,
+    pub target: String,
+    /// None = pemetaan tersimpan tidak ditemukan.
+    pub spec: Option<transfer::TransferSpec>,
+    /// Alasan langkah tidak boleh dijalankan (diketahui sebelum validasi isi data).
+    pub blocked: Option<String>,
+}
+
+fn resolve(steps: &[PipelineStep], confirm_overwrite: bool, confirm_skip: bool) -> Vec<Step> {
+    let saved: HashMap<String, transfer::SavedMapping> = transfer::saved_list().into_iter().map(|m| (m.id.clone(), m)).collect();
+    steps
+        .iter()
+        .map(|s| {
+            let m = saved.get(&s.mapping_id);
+            Step {
+                id: s.mapping_id.clone(),
+                name: m.map(|m| m.name.clone()).unwrap_or_else(|| s.mapping_id.clone()),
+                enabled: s.enabled,
+                source: m.map(|m| format!("{}.{}", m.src_db, m.src_table)).unwrap_or_default(),
+                target: m.map(|m| format!("{}.{}", m.tgt_db, m.tgt_table)).unwrap_or_default(),
+                spec: m.map(|m| saved_to_spec(m, confirm_overwrite, confirm_skip)),
+                blocked: None,
+            }
+        })
+        .collect()
+}
+
 pub fn preflight(req: &PipelinePreflightReq, progress: &dyn Fn(transfer::Progress)) -> Result<PipelinePreflightReport, String> {
     transfer::CANCEL.store(false, Ordering::SeqCst);
-    let saved_map: HashMap<String, transfer::SavedMapping> = transfer::saved_list().into_iter().map(|m| (m.id.clone(), m)).collect();
-    let active_total = req.steps.iter().filter(|s| s.enabled).count();
+    Ok(preflight_steps(&resolve(&req.steps, true, false), req.deep, "pipeline_preflight", progress))
+}
+
+/// Validasi semua langkah aktif tanpa menulis apa pun. Pemanggil me-reset `transfer::CANCEL`.
+pub(crate) fn preflight_steps(steps: &[Step], deep: bool, job: &str, progress: &dyn Fn(transfer::Progress)) -> PipelinePreflightReport {
+    let active_total = steps.iter().filter(|s| s.enabled).count();
     let mut rep = PipelinePreflightReport { active_steps: active_total, ..Default::default() };
     let mut active_idx = 0usize;
 
-    for (idx, step) in req.steps.iter().enumerate() {
-        let m_opt = saved_map.get(&step.mapping_id);
-        let mapping_name = m_opt.map(|m| m.name.clone()).unwrap_or_else(|| step.mapping_id.clone());
-        let source = m_opt.map(|m| format!("{}.{}", m.src_db, m.src_table)).unwrap_or_default();
-        let target = m_opt.map(|m| format!("{}.{}", m.tgt_db, m.tgt_table)).unwrap_or_default();
-        let write_mode =
-            m_opt.map(|m| if m.write_mode.trim().is_empty() { "INSERT".into() } else { m.write_mode.clone() }).unwrap_or_default();
-        let truncate_first = m_opt.map(|m| m.truncate_first).unwrap_or(false);
-
+    for (idx, step) in steps.iter().enumerate() {
+        let mut out = PipelineStepPreflight {
+            index: idx + 1,
+            mapping_id: step.id.clone(),
+            mapping_name: step.name.clone(),
+            enabled: step.enabled,
+            source: step.source.clone(),
+            target: step.target.clone(),
+            write_mode: step.spec.as_ref().map(|s| s.write_mode.clone()).unwrap_or_default(),
+            truncate_first: step.spec.as_ref().is_some_and(|s| s.truncate_first),
+            status: "error".into(),
+            can_run: false,
+            source_rows: None,
+            target_rows: 0,
+            rows_excluded: 0,
+            errors: 1,
+            warnings: 0,
+            message: String::new(),
+            issues: Vec::new(),
+        };
         if !step.enabled {
             rep.disabled_steps += 1;
-            rep.steps.push(PipelineStepPreflight {
-                index: idx + 1,
-                mapping_id: step.mapping_id.clone(),
-                mapping_name,
-                enabled: false,
-                source,
-                target,
-                write_mode,
-                truncate_first,
-                status: "nonaktif".into(),
-                can_run: true,
-                source_rows: None,
-                target_rows: 0,
-                rows_excluded: 0,
-                errors: 0,
-                warnings: 0,
-                message: "Langkah dinonaktifkan (tidak dijalankan).".into(),
-                issues: Vec::new(),
-            });
-            continue;
-        }
-
-        if transfer::CANCEL.load(Ordering::SeqCst) {
+            out.status = "nonaktif".into();
+            out.can_run = true;
+            out.errors = 0;
+            out.message = tr!("Langkah dinonaktifkan (tidak dijalankan).", "Step disabled (will not run).");
+        } else if transfer::CANCEL.load(Ordering::SeqCst) {
             rep.cancelled = true;
             rep.failed_steps += 1;
-            rep.steps.push(PipelineStepPreflight {
-                index: idx + 1,
-                mapping_id: step.mapping_id.clone(),
-                mapping_name,
-                enabled: true,
-                source,
-                target,
-                write_mode,
-                truncate_first,
-                status: "dibatalkan".into(),
-                can_run: false,
-                source_rows: None,
-                target_rows: 0,
-                rows_excluded: 0,
-                errors: 1,
-                warnings: 0,
-                message: "Validasi dibatalkan oleh pengguna.".into(),
-                issues: Vec::new(),
+            out.status = "dibatalkan".into();
+            out.message = tr!("Validasi dibatalkan oleh pengguna.", "Validation cancelled by the user.");
+        } else if let Some(spec) = &step.spec {
+            active_idx += 1;
+            progress(transfer::Progress {
+                job: job.into(),
+                stage: "preflight".into(),
+                done: active_idx as u64,
+                total: active_total as u64,
+                message: tr!("Validasi {active_idx}/{active_total}: {}…", "Validating {active_idx}/{active_total}: {}…", step.name),
             });
-            continue;
-        }
-
-        let Some(m) = m_opt else {
-            rep.failed_steps += 1;
-            rep.steps.push(PipelineStepPreflight {
-                index: idx + 1,
-                mapping_id: step.mapping_id.clone(),
-                mapping_name,
-                enabled: true,
-                source,
-                target,
-                write_mode,
-                truncate_first,
-                status: "hilang".into(),
-                can_run: false,
-                source_rows: None,
-                target_rows: 0,
-                rows_excluded: 0,
-                errors: 1,
-                warnings: 0,
-                message: "Pemetaan tersimpan tidak ditemukan (mungkin sudah dihapus).".into(),
-                issues: Vec::new(),
-            });
-            continue;
-        };
-
-        active_idx += 1;
-        progress(transfer::Progress {
-            job: "pipeline_preflight".into(),
-            stage: "preflight".into(),
-            done: active_idx as u64,
-            total: active_total as u64,
-            message: format!("Validasi {active_idx}/{active_total}: {}…", m.name),
-        });
-
-        let spec = saved_to_spec(m, m.truncate_first, false);
-        match transfer::preflight(&spec, req.deep) {
-            Ok(pf) => {
-                let errors = pf.issues.iter().filter(|i| i.level == "error").count();
-                let warnings = pf.issues.iter().filter(|i| i.level == "warn").count();
-                let status = if !pf.can_run {
-                    "error"
-                } else if warnings > 0 {
-                    "peringatan"
-                } else {
-                    "siap"
-                };
-                if pf.can_run {
-                    rep.ready_steps += 1;
-                } else {
-                    rep.failed_steps += 1;
+            rep.has_truncate |= spec.truncate_first;
+            match step.blocked.clone().map_or_else(|| transfer::preflight(spec, deep), Err) {
+                Ok(pf) => {
+                    out.errors = pf.issues.iter().filter(|i| i.level == "error").count();
+                    out.warnings = pf.issues.iter().filter(|i| i.level == "warn").count();
+                    let (errors, warnings, rows) = (out.errors, out.warnings, pf.source_rows.unwrap_or(0));
+                    out.can_run = pf.can_run;
+                    if pf.can_run {
+                        rep.ready_steps += 1;
+                    } else {
+                        rep.failed_steps += 1;
+                    }
+                    rep.total_source_rows += rows;
+                    rep.total_excluded += pf.rows_excluded;
+                    (out.status, out.message) = if !pf.can_run {
+                        let first = pf.issues.iter().find(|i| i.level == "error").map(|i| i.message.clone());
+                        ("error".into(), first.unwrap_or_else(|| tr!("{errors} error validasi", "{errors} validation error(s)")))
+                    } else if warnings > 0 {
+                        ("peringatan".into(), tr!("{rows} baris siap · {warnings} peringatan", "{rows} rows ready · {warnings} warning(s)"))
+                    } else if pf.source_rows.is_some() {
+                        ("siap".into(), tr!("{rows} baris siap ditransfer", "{rows} rows ready to transfer"))
+                    } else {
+                        ("siap".into(), tr!("Pratinjau siap", "Preview ready"))
+                    };
+                    out.source_rows = pf.source_rows;
+                    out.target_rows = pf.target_rows;
+                    out.rows_excluded = pf.rows_excluded;
+                    out.issues = pf.issues;
                 }
-                rep.total_source_rows += pf.source_rows.unwrap_or(0);
-                rep.total_excluded += pf.rows_excluded;
-                rep.has_truncate |= m.truncate_first;
-                let message = if !pf.can_run {
-                    pf.issues
-                        .iter()
-                        .find(|i| i.level == "error")
-                        .map(|i| i.message.clone())
-                        .unwrap_or_else(|| format!("{errors} error validasi"))
-                } else if warnings > 0 {
-                    format!("{} baris siap · {warnings} peringatan", pf.source_rows.unwrap_or(0))
-                } else if let Some(n) = pf.source_rows {
-                    format!("{n} baris siap ditransfer")
-                } else {
-                    "Pratinjau siap".into()
-                };
-                rep.steps.push(PipelineStepPreflight {
-                    index: idx + 1,
-                    mapping_id: m.id.clone(),
-                    mapping_name: m.name.clone(),
-                    enabled: true,
-                    source,
-                    target,
-                    write_mode,
-                    truncate_first,
-                    status: status.into(),
-                    can_run: pf.can_run,
-                    source_rows: pf.source_rows,
-                    target_rows: pf.target_rows,
-                    rows_excluded: pf.rows_excluded,
-                    errors,
-                    warnings,
-                    message,
-                    issues: pf.issues,
-                });
+                Err(e) => {
+                    rep.failed_steps += 1;
+                    out.message = e;
+                }
             }
-            Err(e) => {
-                rep.failed_steps += 1;
-                rep.steps.push(PipelineStepPreflight {
-                    index: idx + 1,
-                    mapping_id: m.id.clone(),
-                    mapping_name: m.name.clone(),
-                    enabled: true,
-                    source,
-                    target,
-                    write_mode,
-                    truncate_first,
-                    status: "error".into(),
-                    can_run: false,
-                    source_rows: None,
-                    target_rows: 0,
-                    rows_excluded: 0,
-                    errors: 1,
-                    warnings: 0,
-                    message: e,
-                    issues: Vec::new(),
-                });
-            }
+        } else {
+            rep.failed_steps += 1;
+            out.status = "hilang".into();
+            out.message =
+                tr!("Pemetaan tersimpan tidak ditemukan (mungkin sudah dihapus).", "Saved mapping not found (it may have been deleted).");
         }
+        rep.steps.push(out);
     }
 
     rep.can_run = rep.active_steps > 0 && rep.failed_steps == 0 && !rep.cancelled;
-    Ok(rep)
+    rep
 }
 
 // --------------------------------------------------------------------------
@@ -399,31 +349,53 @@ pub struct PipelineReport {
 }
 
 pub fn run(spec: &PipelineRunSpec, job: &str, progress: &dyn Fn(transfer::Progress)) -> Result<PipelineReport, String> {
-    let saved_map: HashMap<String, transfer::SavedMapping> = transfer::saved_list().into_iter().map(|m| (m.id.clone(), m)).collect();
-    let active_total = spec.steps.iter().filter(|s| s.enabled).count();
+    let steps = resolve(&spec.steps, spec.confirm_overwrite, spec.confirm_skip);
+    let name = if spec.name.trim().is_empty() { "Batch Pipeline" } else { spec.name.trim() };
+    run_steps(&steps, &RunMeta { kind: "pipeline", name, stop_on_error: spec.stop_on_error }, job, progress)
+}
+
+pub(crate) struct RunMeta<'a> {
+    /// Jenis laporan, sekaligus awalan nama filenya.
+    pub kind: &'a str,
+    pub name: &'a str,
+    pub stop_on_error: bool,
+}
+
+/// Jalankan langkah aktif berurutan; tiap langkah adalah satu Transfer Kustom lengkap dengan validasi & verifikasi.
+pub(crate) fn run_steps(
+    steps: &[Step],
+    meta: &RunMeta,
+    job: &str,
+    progress: &dyn Fn(transfer::Progress),
+) -> Result<PipelineReport, String> {
+    let active_total = steps.iter().filter(|s| s.enabled).count();
     if active_total == 0 {
-        return Err("Pipeline tidak memiliki langkah aktif.".into());
+        return Err(tr!("Pipeline tidak memiliki langkah aktif.", "The pipeline has no active steps."));
     }
-    let has_truncate = spec.steps.iter().filter(|s| s.enabled).any(|s| saved_map.get(&s.mapping_id).is_some_and(|m| m.truncate_first));
-    if has_truncate && !spec.confirm_overwrite {
-        return Err("Pipeline memuat langkah yang mengosongkan tabel tujuan — butuh konfirmasi eksplisit.".into());
-    }
-    for s in spec.steps.iter().filter(|s| s.enabled) {
-        if let Some(m) = saved_map.get(&s.mapping_id) {
-            store::require_writable(&m.tgt_conn, &format!("menjalankan langkah pipeline '{}'", m.name))?;
+    for s in steps.iter().filter(|s| s.enabled) {
+        if let Some(why) = &s.blocked {
+            return Err(format!("{}: {why}", s.name));
         }
+        let Some(spec) = &s.spec else { continue };
+        if spec.truncate_first && !spec.confirm_overwrite {
+            return Err(tr!(
+                "Pipeline memuat langkah yang mengosongkan tabel tujuan — butuh konfirmasi eksplisit.",
+                "The pipeline has steps that empty the target table — explicit confirmation is required."
+            ));
+        }
+        store::require_writable(&spec.tgt_conn, &format!("menjalankan langkah pipeline '{}'", s.name))?;
     }
 
     let now = chrono::Local::now();
-    let slug: String = spec.name.chars().filter(|c| c.is_ascii_alphanumeric() || *c == '_' || *c == '-').take(32).collect();
-    let suffix = if slug.is_empty() { "pipeline" } else { slug.as_str() };
+    let slug: String = meta.name.chars().filter(|c| c.is_ascii_alphanumeric() || *c == '_' || *c == '-').take(32).collect();
+    let suffix = if slug.is_empty() { meta.kind } else { slug.as_str() };
     let mut rep = PipelineReport {
         id: format!("{}_{}", now.format("%Y%m%d_%H%M%S"), suffix),
-        kind: "pipeline".into(),
-        pipeline_name: if spec.name.trim().is_empty() { "Batch Pipeline".into() } else { spec.name.trim().to_string() },
+        kind: meta.kind.into(),
+        pipeline_name: meta.name.into(),
         started: now.format("%Y-%m-%d %H:%M:%S").to_string(),
-        stop_on_error: spec.stop_on_error,
-        total_steps: spec.steps.len(),
+        stop_on_error: meta.stop_on_error,
+        total_steps: steps.len(),
         active_steps: active_total,
         ..Default::default()
     };
@@ -433,164 +405,84 @@ pub fn run(spec: &PipelineRunSpec, job: &str, progress: &dyn Fn(transfer::Progre
     let mut cancelled = false;
     let mut cur_active = 0usize;
 
-    for (idx, step) in spec.steps.iter().enumerate() {
-        let m_opt = saved_map.get(&step.mapping_id);
-        let mapping_name = m_opt.map(|m| m.name.clone()).unwrap_or_else(|| step.mapping_id.clone());
-        let source = m_opt.map(|m| format!("{}.{}", m.src_db, m.src_table)).unwrap_or_default();
-        let target = m_opt.map(|m| format!("{}.{}", m.tgt_db, m.tgt_table)).unwrap_or_default();
-        let write_mode =
-            m_opt.map(|m| if m.write_mode.trim().is_empty() { "INSERT".into() } else { m.write_mode.clone() }).unwrap_or_default();
-
+    for (idx, step) in steps.iter().enumerate() {
+        let mut out = PipelineStepResult {
+            index: idx + 1,
+            mapping_id: step.id.clone(),
+            mapping_name: step.name.clone(),
+            enabled: step.enabled,
+            source: step.source.clone(),
+            target: step.target.clone(),
+            write_mode: step.spec.as_ref().map(|s| s.write_mode.clone()).unwrap_or_default(),
+            verdict: String::new(),
+            ok: false,
+            rows_source: 0,
+            rows_written: 0,
+            rows_skipped: 0,
+            rows_excluded: 0,
+            duration_ms: 0,
+            rolled_back: false,
+            message: String::new(),
+            report_path: None,
+        };
         if !step.enabled {
-            rep.steps.push(PipelineStepResult {
-                index: idx + 1,
-                mapping_id: step.mapping_id.clone(),
-                mapping_name,
-                enabled: false,
-                source,
-                target,
-                write_mode,
-                verdict: "NONAKTIF".into(),
-                ok: true,
-                rows_source: 0,
-                rows_written: 0,
-                rows_skipped: 0,
-                rows_excluded: 0,
-                duration_ms: 0,
-                rolled_back: false,
-                message: "Langkah dinonaktifkan.".into(),
-                report_path: None,
-            });
-            continue;
-        }
-
-        if cancelled || transfer::CANCEL.load(Ordering::SeqCst) {
+            out.verdict = "NONAKTIF".into();
+            out.ok = true;
+            out.message = tr!("Langkah dinonaktifkan.", "Step disabled.");
+        } else if cancelled || transfer::CANCEL.load(Ordering::SeqCst) {
             cancelled = true;
             rep.skipped += 1;
-            rep.steps.push(PipelineStepResult {
-                index: idx + 1,
-                mapping_id: step.mapping_id.clone(),
-                mapping_name,
-                enabled: true,
-                source,
-                target,
-                write_mode,
-                verdict: "DIBATALKAN".into(),
-                ok: false,
-                rows_source: 0,
-                rows_written: 0,
-                rows_skipped: 0,
-                rows_excluded: 0,
-                duration_ms: 0,
-                rolled_back: false,
-                message: "Dibatalkan oleh pengguna.".into(),
-                report_path: None,
-            });
-            continue;
-        }
-
-        if halted {
+            out.verdict = "DIBATALKAN".into();
+            out.message = tr!("Dibatalkan oleh pengguna.", "Cancelled by the user.");
+        } else if halted {
             rep.skipped += 1;
-            rep.steps.push(PipelineStepResult {
-                index: idx + 1,
-                mapping_id: step.mapping_id.clone(),
-                mapping_name,
-                enabled: true,
-                source,
-                target,
-                write_mode,
-                verdict: "DILEWATI".into(),
-                ok: false,
-                rows_source: 0,
-                rows_written: 0,
-                rows_skipped: 0,
-                rows_excluded: 0,
-                duration_ms: 0,
-                rolled_back: false,
-                message: "Dihentikan karena langkah sebelumnya gagal.".into(),
-                report_path: None,
-            });
-            continue;
-        }
-
-        let Some(m) = m_opt else {
-            rep.failed += 1;
-            if spec.stop_on_error {
-                halted = true;
+            out.verdict = "DILEWATI".into();
+            out.message = tr!("Dihentikan karena langkah sebelumnya gagal.", "Stopped because an earlier step failed.");
+        } else if let Some(tspec) = &step.spec {
+            cur_active += 1;
+            let step_prefix = format!("[{cur_active}/{active_total} · {}]", step.name);
+            let step_emit = |p: transfer::Progress| {
+                progress(transfer::Progress {
+                    job: job.into(),
+                    stage: p.stage,
+                    done: p.done,
+                    total: p.total,
+                    message: format!("{step_prefix} {}", p.message),
+                });
+            };
+            let r = transfer::execute(tspec, job, &step_emit);
+            out.ok = r.error.is_none() && matches!(r.verdict.as_str(), "TERVERIFIKASI" | "TERVERIFIKASI_KONVERSI" | "JUMLAH_SAJA");
+            out.message = r.error.clone().unwrap_or_else(|| r.verdict_detail.clone());
+            if r.verdict == "DIBATALKAN" || transfer::CANCEL.load(Ordering::SeqCst) {
+                cancelled = true;
             }
-            rep.steps.push(PipelineStepResult {
-                index: idx + 1,
-                mapping_id: step.mapping_id.clone(),
-                mapping_name,
-                enabled: true,
-                source,
-                target,
-                write_mode,
-                verdict: "GAGAL".into(),
-                ok: false,
-                rows_source: 0,
-                rows_written: 0,
-                rows_skipped: 0,
-                rows_excluded: 0,
-                duration_ms: 0,
-                rolled_back: false,
-                message: "Pemetaan tersimpan tidak ditemukan.".into(),
-                report_path: None,
-            });
-            continue;
-        };
-
-        cur_active += 1;
-        let step_prefix = format!("[{cur_active}/{active_total} · {}]", m.name);
-        let step_emit = |p: transfer::Progress| {
-            progress(transfer::Progress {
-                job: job.into(),
-                stage: p.stage,
-                done: p.done,
-                total: p.total,
-                message: format!("{step_prefix} {}", p.message),
-            });
-        };
-
-        let tspec = saved_to_spec(m, spec.confirm_overwrite, spec.confirm_skip);
-        let r = transfer::execute(&tspec, job, &step_emit);
-        let step_ok = r.error.is_none() && matches!(r.verdict.as_str(), "TERVERIFIKASI" | "TERVERIFIKASI_KONVERSI" | "JUMLAH_SAJA");
-        let message = r.error.clone().unwrap_or_else(|| r.verdict_detail.clone());
-
-        if r.verdict == "DIBATALKAN" || transfer::CANCEL.load(Ordering::SeqCst) {
-            cancelled = true;
-        }
-        if step_ok {
-            rep.succeeded += 1;
+            if out.ok {
+                rep.succeeded += 1;
+            } else {
+                rep.failed += 1;
+                halted = meta.stop_on_error;
+            }
+            rep.total_rows_source += r.rows_source;
+            rep.total_rows_written += r.rows_written;
+            rep.total_rows_skipped += r.rows_skipped;
+            out.source = r.source;
+            out.target = r.target;
+            out.write_mode = r.write_mode;
+            out.verdict = r.verdict;
+            out.rows_source = r.rows_source;
+            out.rows_written = r.rows_written;
+            out.rows_skipped = r.rows_skipped;
+            out.rows_excluded = r.rows_excluded;
+            out.duration_ms = r.duration_ms;
+            out.rolled_back = r.rolled_back;
+            out.report_path = r.report_path;
         } else {
             rep.failed += 1;
-            if spec.stop_on_error {
-                halted = true;
-            }
+            halted = meta.stop_on_error;
+            out.verdict = "GAGAL".into();
+            out.message = tr!("Pemetaan tersimpan tidak ditemukan.", "Saved mapping not found.");
         }
-        rep.total_rows_source += r.rows_source;
-        rep.total_rows_written += r.rows_written;
-        rep.total_rows_skipped += r.rows_skipped;
-
-        rep.steps.push(PipelineStepResult {
-            index: idx + 1,
-            mapping_id: m.id.clone(),
-            mapping_name: m.name.clone(),
-            enabled: true,
-            source: r.source,
-            target: r.target,
-            write_mode: r.write_mode,
-            verdict: r.verdict,
-            ok: step_ok,
-            rows_source: r.rows_source,
-            rows_written: r.rows_written,
-            rows_skipped: r.rows_skipped,
-            rows_excluded: r.rows_excluded,
-            duration_ms: r.duration_ms,
-            rolled_back: r.rolled_back,
-            message,
-            report_path: r.report_path,
-        });
+        rep.steps.push(out);
     }
 
     rep.duration_ms = t0.elapsed().as_millis();
@@ -606,11 +498,16 @@ pub fn run(spec: &PipelineRunSpec, job: &str, progress: &dyn Fn(transfer::Progre
     }
     .into();
     rep.ok = !cancelled && rep.failed == 0 && rep.skipped == 0;
-    rep.summary = format!(
+    rep.summary = tr!(
         "{}/{} langkah berhasil, {} gagal, {} dilewati · {} baris ditulis.",
-        rep.succeeded, rep.active_steps, rep.failed, rep.skipped, rep.total_rows_written
+        "{}/{} steps succeeded, {} failed, {} skipped · {} rows written.",
+        rep.succeeded,
+        rep.active_steps,
+        rep.failed,
+        rep.skipped,
+        rep.total_rows_written
     );
-    rep.report_path = store::save_report("pipeline", &rep.id, &rep);
+    rep.report_path = store::save_report(meta.kind, &rep.id, &rep);
 
     progress(transfer::Progress {
         job: job.into(),

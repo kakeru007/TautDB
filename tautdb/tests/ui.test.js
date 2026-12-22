@@ -599,6 +599,45 @@ async function pick(id, text) {
   if (!vm || vm[1] !== vm[2] || vm[1] === '0' || dumpTxt.includes('TIDAK COCOK')) throw 'tidak semua tabel terverifikasi identik';
   await shot('08e-import');
 
+  step('Data Transfer: banyak tabel sekaligus');
+  await page.evaluate(async () => {
+    const id = conns.find((c) => c.name === 'Baru 11.4').id;
+    const sql = `DROP DATABASE IF EXISTS multi_ui; CREATE DATABASE multi_ui; CREATE TABLE multi_ui.kota (id INT PRIMARY KEY, nama VARCHAR(50) NOT NULL) ENGINE=InnoDB;
+      CREATE TABLE multi_ui.alamat (id INT PRIMARY KEY, kota_id INT NOT NULL, jalan VARCHAR(100), FOREIGN KEY (kota_id) REFERENCES multi_ui.kota (id) ON DELETE CASCADE) ENGINE=InnoDB`;
+    await api('query_run', { spec: { session: 'e2e-multi', conn_id: id, db: '', sql, mode: 'auto', max_rows: 10, confirmed: true } });
+    delete cache.dbs[id];
+    await go('multi');
+  });
+  await pick('dt-src', 'Lama 10.1');
+  await pick('dt-src-db', 'legacy');
+  await pick('dt-tgt', 'Baru 11.4');
+  await pick('dt-tgt-db', 'multi_ui');
+  const dtRow = (n) => page.locator(`#dt-rows tr[data-name="${n}"]`);
+  await dtRow('kota').waitFor();
+  if (!(await dtRow('kota').locator('[data-k=on]').isChecked())) throw 'tabel yang cocok harus tercentang';
+  if (await dtRow('pelanggan').locator('[data-k=on]').isChecked()) throw 'tabel tanpa pasangan tidak boleh tercentang';
+  await page.click('#dt-preflight');
+  await page.locator('#dt-result .verdict.ok, #dt-result .verdict.warn').waitFor({ timeout: 30000 });
+  await shot('10z-data-transfer-validasi');
+  await page.click('#dt-run');
+  await yes();
+  await page.locator('#dt-result .stats').waitFor({ timeout: 30000 });
+  const dtTxt = await page.locator('#dt-result').innerText();
+  if (!dtTxt.includes('SELESAI') || dtTxt.indexOf('legacy.kota') > dtTxt.indexOf('legacy.alamat')) throw 'data transfer gagal / urutan salah: ' + dtTxt.slice(0, 500);
+  if (!(await page.locator('#dt-run').isDisabled())) throw 'tombol transfer harus nonaktif setelah dijalankan';
+  // Mengosongkan induk yang masih dirujuk tabel anak ditolak saat validasi.
+  await dtRow('alamat').locator('[data-k=on]').uncheck();
+  await dtRow('kota').locator('[data-k=action]').selectOption('empty');
+  await page.click('#dt-preflight');
+  await page.locator('#dt-result .verdict.err').waitFor({ timeout: 30000 });
+  if (!(await page.locator('#dt-run').isDisabled())) throw 'transfer harus terblokir';
+  // Editor kolom.
+  await dtRow('kota').locator('[data-k=cols]').click();
+  await page.locator('#dialog-body [data-dt-col="1"]').selectOption('');
+  await yes();
+  if (!(await dtRow('kota').innerText()).includes('1/2')) throw 'perubahan kolom tidak diterapkan';
+  await shot('10z-data-transfer');
+
   step('Transfer kustom multi-kolom');
   await page.keyboard.press('Meta+7');
   await pick('tr-src', 'Lama 10.1');
