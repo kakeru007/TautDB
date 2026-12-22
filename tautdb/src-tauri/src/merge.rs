@@ -104,6 +104,8 @@ pub struct TargetState {
 // Validasi & perencanaan (murni, diuji unit)
 // --------------------------------------------------------------------------
 
+const TARGET_IS_SOURCE: &str = "Database tujuan tidak boleh salah satu database sumber di server yang sama — pakai database baru.";
+
 pub fn validate(spec: &MergeSpec) -> Result<(), String> {
     if spec.sources.is_empty() {
         return Err("Pilih minimal satu database sumber.".into());
@@ -124,7 +126,7 @@ pub fn validate(spec: &MergeSpec) -> Result<(), String> {
         }
     }
     if spec.src_conn == spec.tgt_conn && spec.sources.iter().any(|s| s.db == spec.tgt_db) {
-        return Err("Database tujuan tidak boleh salah satu database sumber di server yang sama — pakai database baru.".into());
+        return Err(TARGET_IS_SOURCE.into());
     }
     if !matches!(spec.existing.as_str(), "" | "skip" | "drop") {
         return Err(format!("Pilihan tabel yang sudah ada '{}' tidak dikenal.", spec.existing));
@@ -513,6 +515,12 @@ fn read_target(tgt: &mut Conn, tgt_db: &str) -> Result<TargetState, String> {
 }
 
 fn plan_with(src: &mut Conn, tgt: &mut Conn, spec: &MergeSpec) -> Result<(MergePlan, Vec<SourceObjects>), String> {
+    // `validate` hanya membandingkan profil; dua profil berbeda bisa menuju server yang sama.
+    for s in &spec.sources {
+        if db::same_database(src, &s.db, tgt, &spec.tgt_db)? {
+            return Err(TARGET_IS_SOURCE.into());
+        }
+    }
     let srcs = read_sources(src, spec)?;
     let tstate = read_target(tgt, &spec.tgt_db)?;
     Ok((build_plan(&srcs, &tstate, &spec.existing), srcs))

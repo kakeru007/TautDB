@@ -318,14 +318,6 @@ fn read_target(tgt: &mut Client, schema: &str) -> Result<PgTgt, String> {
     Ok(PgTgt { rels, types, routines })
 }
 
-/// Sumber dan tujuan adalah database yang sama di server yang sama.
-fn same_database(src: &mut Client, tgt: &mut Client) -> Result<bool, String> {
-    let q = "SELECT current_database()::text || '|' || COALESCE(inet_server_port()::text, '') || '|' || pg_postmaster_start_time()::text";
-    let a: String = src.query_one(q, &[]).map_err(pg_err)?.get(0);
-    let b: String = tgt.query_one(q, &[]).map_err(pg_err)?.get(0);
-    Ok(a == b)
-}
-
 /// Rujukan antar-schema yang digabung: (schema perujuk, schema dirujuk, contoh).
 fn cross_deps(src: &mut Client, schemas: &[String]) -> Result<Vec<(String, String, String)>, String> {
     Ok(src
@@ -407,7 +399,7 @@ struct Prepared {
 }
 
 fn prepare(src: &mut Client, tgt: &mut Client, spec: &MergeSpec) -> Result<Prepared, String> {
-    let same_db = same_database(src, tgt)?;
+    let same_db = pg::same_database(src, tgt)?;
     if same_db && spec.sources.iter().any(|s| s.db == spec.tgt_db) {
         return Err("Schema tujuan tidak boleh salah satu schema sumber di database yang sama — pakai schema baru.".into());
     }

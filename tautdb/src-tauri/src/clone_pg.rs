@@ -334,6 +334,14 @@ pub(crate) fn run_inner(
     if ns.is_none() {
         return Err(tr!("Schema sumber '{}' tidak ditemukan.", "Source schema '{}' not found.", spec.src_db));
     }
+    // Dua profil berbeda bisa menuju database yang sama: tanpa cek ini opsi DROP menghapus tabel sumber.
+    if spec.src_db == spec.tgt_db && pg::same_database(&mut src, &mut tgt)? {
+        return Err(tr!(
+            "Sumber dan tujuan adalah schema yang sama ({}) di database yang sama — pakai nama schema atau database lain.",
+            "Source and target are the same schema ({}) in the same database — use another schema name or database.",
+            spec.src_db
+        ));
+    }
     let create_schema = designer_pg::create_schema_sql(&spec.tgt_db)?.replacen("CREATE SCHEMA", "CREATE SCHEMA IF NOT EXISTS", 1);
     tgt.batch_execute(&create_schema).map_err(pg::pg_err)?;
     // Definisi constraint/view dibaca dengan search_path = schema sumber (rujukan sesama schema tidak dikualifikasi),

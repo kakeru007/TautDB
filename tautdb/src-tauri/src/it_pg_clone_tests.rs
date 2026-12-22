@@ -901,3 +901,34 @@ fn it_pg_clone_object_comments() {
     t.batch_execute("DROP SCHEMA cl_tgt CASCADE").unwrap();
     s.batch_execute("DROP SCHEMA cl_src CASCADE").unwrap();
 }
+
+/// Dua profil ke database PostgreSQL yang sama: Clone ke schema sumber ditolak sebelum menulis apa pun.
+#[test]
+fn it_pg_clone_same_schema_two_profiles_rejected() {
+    let (Some(src), Some(alias)) = (cfg("cl_same_a", "ADS_PG", "ADS_PG"), cfg("cl_same_b", "ADS_PG", "ADS_PG")) else { return };
+    {
+        let mut reg = TEST_CONNS.lock().unwrap_or_else(|e| e.into_inner());
+        reg.retain(|c| c.id != "cl_same_a" && c.id != "cl_same_b");
+        reg.push(src.clone());
+        reg.push(alias);
+    }
+    let mut s = pg::connect(&src).unwrap();
+    s.batch_execute(
+        "DROP SCHEMA IF EXISTS cl_same CASCADE; CREATE SCHEMA cl_same;
+         CREATE TABLE cl_same.t (id int PRIMARY KEY); INSERT INTO cl_same.t VALUES (1), (2);",
+    )
+    .unwrap();
+    for (existing, tgt_conn) in [("drop", "cl_same_b"), ("skip", "cl_same_b"), ("drop", "cl_same_a")] {
+        let mut sp = spec(existing, true);
+        sp.src_conn = "cl_same_a".into();
+        sp.src_db = "cl_same".into();
+        sp.tgt_conn = tgt_conn.into();
+        sp.tgt_db = "cl_same".into();
+        let r = clone::run(&sp, "t", &|_| {});
+        let n = s.query_one("SELECT count(*) FROM cl_same.t", &[]).map(|r| r.get::<_, i64>(0)).ok();
+        assert_eq!(n, Some(2), "data sumber harus utuh ({existing}, {tgt_conn}): {:?}", r.issues);
+        assert!(!r.ok && r.tables.is_empty());
+        assert!(r.issues.iter().any(|i| i.message.contains("schema yang sama")), "{:?}", r.issues);
+    }
+    s.batch_execute("DROP SCHEMA cl_same CASCADE").unwrap();
+}

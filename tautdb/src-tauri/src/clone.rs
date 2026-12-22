@@ -407,6 +407,14 @@ fn run_inner(spec: &CloneSpec, job: &str, progress: &dyn Fn(Progress), rep: &mut
     let mut tgt = db::connect(&tc, None)?;
     db::tune_long_session(&mut src);
     db::tune_long_session(&mut tgt);
+    // Dua profil berbeda bisa menuju server yang sama: tanpa cek ini opsi DROP menghapus tabel sumber.
+    if db::same_database(&mut src, &spec.src_db, &mut tgt, &spec.tgt_db)? {
+        return Err(tr!(
+            "Sumber dan tujuan adalah database yang sama ({}) di server yang sama — pakai nama database atau server lain.",
+            "Source and target are the same database ({}) on the same server — use another database name or server.",
+            spec.src_db
+        ));
+    }
 
     tgt.query_drop(format!("CREATE DATABASE IF NOT EXISTS {} CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci", q(&spec.tgt_db)))
         .map_err(db::err)?;
