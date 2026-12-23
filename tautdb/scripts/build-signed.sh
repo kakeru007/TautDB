@@ -51,7 +51,10 @@ fi
 
 # 3. Build dengan identitas tetap (menimpa signingIdentity "-" di tauri.conf.json).
 echo "→ Build v${VER}, ditandatangani \"$IDENTITY\"…"
-(cd "$TAURI" && APPLE_SIGNING_IDENTITY="$IDENTITY" cargo tauri build)
+# Artefak updater dibuat & ditandatangani sendiri di langkah 5; tanpa opsi ini `tauri build` ikut meminta kunci updater.
+# Rust menyimpan lokasi source pustaka (di bawah $HOME) untuk pesan panic: samarkan agar username Mac tidak ikut dirilis.
+(cd "$TAURI" && APPLE_SIGNING_IDENTITY="$IDENTITY" RUSTFLAGS="${RUSTFLAGS:-} --remap-path-prefix=$HOME=/build" \
+  cargo tauri build --config '{"bundle":{"createUpdaterArtifacts":false}}')
 
 APP="$TAURI/target/release/bundle/macos/TautDB.app"
 DMG=$(find "$TAURI/target/release/bundle/dmg" -maxdepth 1 -name "*_${VER}_*.dmg" 2>/dev/null | head -1)
@@ -65,6 +68,7 @@ echo "$REQ" | grep -q 'identifier "dev.tautdb.studio"' || die "Identifier tanda 
 $REQ"
 echo "$REQ" | grep -q 'certificate' || die "Tanda tangan masih ad-hoc (requirement tanpa sertifikat):
 $REQ"
+if grep -raqF "$HOME/" "$APP"; then die "Aplikasi masih memuat lokasi $HOME. Build ini tidak diunggah."; fi
 echo "✓ Tanda tangan valid: $(echo "$REQ" | grep 'designated' | sed 's/^# *//')"
 
 # 5. Artefak dengan nama yang sama seperti aset workflow Release (spasi → titik).
@@ -72,14 +76,26 @@ OUT="$TAURI/target/release/signed"
 rm -rf "$OUT" && mkdir -p "$OUT"
 BASE=$(basename "$DMG" .dmg | tr ' ' '.')
 cp "$DMG" "$OUT/$BASE.dmg"
-tar -czf "$OUT/$BASE.app.tar.gz" -C "$(dirname "$APP")" "$(basename "$APP")"
+# Tanpa metadata macOS (file "._*"): updater membaca entri "._TautDB.app" sebagai file biasa dan gagal memasang.
+# Nama pemilik dikosongkan agar username Mac tidak ikut dirilis.
+tar --no-mac-metadata --no-xattrs --uid 0 --gid 0 --uname '' --gname '' \
+  -czf "$OUT/$BASE.app.tar.gz" -C "$(dirname "$APP")" "$(basename "$APP")"
+# Dibaca dengan Python karena tar bawaan macOS menyembunyikan entri "._*".
+python3 - "$OUT/$BASE.app.tar.gz" "$(basename "$APP")" <<'PY' || die "Isi $BASE.app.tar.gz tidak aman untuk updater."
+import sys, tarfile
+path, app = sys.argv[1:3]
+members = tarfile.open(path).getmembers()
+bad = [m.name for m in members if m.name.split("/")[0] != app or "/._" in m.name or m.uname]
+if not members or bad:
+    sys.exit(f"Entri bermasalah: {bad[:5]}")
+PY
 (cd "$OUT" && shasum -a 256 "$BASE.dmg" "$BASE.app.tar.gz")
 
 # Updater: tanda tangani ulang .app.tar.gz (kunci updater, beda dengan sertifikat code signing).
 # Butuh TAURI_SIGNING_PRIVATE_KEY_PATH (default ~/.tauri/tautdb.key) dan, bila berpassword, TAURI_SIGNING_PRIVATE_KEY_PASSWORD.
 UPD_KEY="${TAURI_SIGNING_PRIVATE_KEY_PATH:-$HOME/.tauri/tautdb.key}"
 if [ -f "$UPD_KEY" ]; then
-  (cd "$TAURI" && TAURI_SIGNING_PRIVATE_KEY_PATH="$UPD_KEY" cargo tauri signer sign "$OUT/$BASE.app.tar.gz") >/dev/null || die "Gagal menandatangani $BASE.app.tar.gz untuk updater."
+  (cd "$TAURI" && env -u TAURI_SIGNING_PRIVATE_KEY TAURI_SIGNING_PRIVATE_KEY_PATH="$UPD_KEY" cargo tauri signer sign "$OUT/$BASE.app.tar.gz") >/dev/null || die "Gagal menandatangani $BASE.app.tar.gz untuk updater."
   [ -f "$OUT/$BASE.app.tar.gz.sig" ] || die "File .sig updater tidak terbentuk."
   echo "✓ Updater: $BASE.app.tar.gz.sig dibuat"
 else
