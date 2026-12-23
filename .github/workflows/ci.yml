@@ -101,8 +101,16 @@ jobs:
         env:
           MARIADB_ROOT_PASSWORD: testpw
         ports: ["3392:3306"]
+      pg17:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_PASSWORD: testpw
+        ports: ["5417:5432"]
+        options: >-
+          --health-cmd "pg_isready -U postgres" --health-interval 3s --health-timeout 3s --health-retries 20
     env:
       ADS_IT: "1"
+      ADS_X_PG: 127.0.0.1:5417  # test tipe kolom MariaDB <-> PostgreSQL
       ADS_SRC: 127.0.0.1:3391
       ADS_TGT: 127.0.0.1:3392
       ADS_PW: testpw

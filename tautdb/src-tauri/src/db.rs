@@ -253,6 +253,12 @@ pub fn vs(v: &Value) -> Option<String> {
         Value::UInt(u) => Some(u.to_string()),
         Value::Float(f) => Some(f.to_string()),
         Value::Double(d) => Some(d.to_string()),
+        // `as_sql` menulis jam 3 digit ("008:30:00"); server menulis minimal 2 digit.
+        Value::Time(neg, d, h, i, s, us) => {
+            let sign = if *neg { "-" } else { "" };
+            let frac = if *us == 0 { String::new() } else { format!(".{us:06}") };
+            Some(format!("{sign}{:02}:{i:02}:{s:02}{frac}", d * 24 + u32::from(*h)))
+        }
         other => Some(other.as_sql(true).trim_matches('\'').to_string()),
     }
 }
@@ -500,6 +506,14 @@ pub fn enforce_strict(conn: &mut impl Queryable) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn time_text_matches_server_format() {
+        let t = |neg, d, h, us| vs(&Value::Time(neg, d, h, 30, 5, us)).unwrap();
+        assert_eq!(t(false, 0, 8, 0), "08:30:05");
+        assert_eq!(t(true, 0, 1, 120_000), "-01:30:05.120000");
+        assert_eq!(t(false, 34, 22, 0), "838:30:05");
+    }
 
     #[test]
     fn version_parsing() {

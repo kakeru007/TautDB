@@ -73,6 +73,7 @@ cargo test --lib --locked -- --test-threads=1          # unit tests
 docker run -d --name ads_test_src101 -e MYSQL_ROOT_PASSWORD=testpw -p 127.0.0.1:3391:3306 mariadb:10.1.38
 docker run -d --name ads_test_tgt114 -e MARIADB_ROOT_PASSWORD=testpw -p 127.0.0.1:3392:3306 mariadb:11.4
 ADS_IT=1 ADS_SRC=127.0.0.1:3391 ADS_TGT=127.0.0.1:3392 ADS_PW=testpw cargo test --lib --locked -- --test-threads=1
+# optional: ADS_X_PG=127.0.0.1:5417 (PostgreSQL, same password) also runs the MariaDB <-> PostgreSQL column type test
 
 # MariaDB End-to-End UI tests (after starting the test containers above)
 cargo run --example ui_bridge -- 1430 &
