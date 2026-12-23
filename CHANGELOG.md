@@ -4,6 +4,8 @@ Semua perubahan penting **TautDB** dicatat di sini. Format mengikuti [Keep a Cha
 
 ## [Belum dirilis]
 
+## [1.3.0] — 2026-12-23
+
 ### Ditambahkan
 - **Data Transfer** (menu *Migrasi*): pindahkan data banyak tabel sekaligus ke tabel yang sudah ada, termasuk beda jenis database. Tabel dan kolom dipasangkan otomatis menurut nama dan bisa diubah; tiap tabel punya perlakuan sendiri (tambah, lewati duplikat, UPSERT, kosongkan lalu isi). Tabel induk diisi sebelum tabel anak, tiap tabel 1 transaksi dan diverifikasi checksum, dan pengosongan tabel yang masih dirujuk tabel lain lewat foreign key ditolak. Pembuatan tabel tujuan otomatis menyusul.
 
