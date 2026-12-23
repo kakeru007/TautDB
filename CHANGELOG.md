@@ -5,7 +5,7 @@ Semua perubahan penting **TautDB** dicatat di sini. Format mengikuti [Keep a Cha
 ## [Belum dirilis]
 
 ### Diperbaiki
-- **Script rilis `build-signed.sh --upload`** hanya memperbarui signature macOS di `latest.json`, bukan alamat unduhannya. Alamat itu berubah saat file di draft diganti, sehingga pembaruan otomatis di Mac akan gagal mengunduh. Kini keduanya diperbarui, isi draft diperiksa ulang setelah unggah, dan script berhenti sebelum mengubah draft bila workflow Release belum selesai. Rilis yang sudah terbit tidak terdampak.
+- **Script rilis `build-signed.sh --upload`** hanya memperbarui signature macOS di `latest.json`, bukan alamat unduhannya. Alamat itu berubah saat file di draft diganti, sehingga pembaruan otomatis di Mac akan gagal mengunduh. Script juga selalu berhenti setelah build karena `tauri build` meminta kunci updater. Kini alamat dan signature diperbarui, build tidak lagi membutuhkan kunci itu, isi draft diperiksa ulang setelah unggah, dan script berhenti sebelum mengubah draft bila workflow Release belum selesai. Rilis yang sudah terbit tidak terdampak.
 
 ## [1.3.0] — 2026-12-23
 

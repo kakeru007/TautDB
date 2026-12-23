@@ -51,7 +51,8 @@ fi
 
 # 3. Build dengan identitas tetap (menimpa signingIdentity "-" di tauri.conf.json).
 echo "→ Build v${VER}, ditandatangani \"$IDENTITY\"…"
-(cd "$TAURI" && APPLE_SIGNING_IDENTITY="$IDENTITY" cargo tauri build)
+# Artefak updater dibuat & ditandatangani sendiri di langkah 5; tanpa opsi ini `tauri build` ikut meminta kunci updater.
+(cd "$TAURI" && APPLE_SIGNING_IDENTITY="$IDENTITY" cargo tauri build --config '{"bundle":{"createUpdaterArtifacts":false}}')
 
 APP="$TAURI/target/release/bundle/macos/TautDB.app"
 DMG=$(find "$TAURI/target/release/bundle/dmg" -maxdepth 1 -name "*_${VER}_*.dmg" 2>/dev/null | head -1)
@@ -79,7 +80,7 @@ tar -czf "$OUT/$BASE.app.tar.gz" -C "$(dirname "$APP")" "$(basename "$APP")"
 # Butuh TAURI_SIGNING_PRIVATE_KEY_PATH (default ~/.tauri/tautdb.key) dan, bila berpassword, TAURI_SIGNING_PRIVATE_KEY_PASSWORD.
 UPD_KEY="${TAURI_SIGNING_PRIVATE_KEY_PATH:-$HOME/.tauri/tautdb.key}"
 if [ -f "$UPD_KEY" ]; then
-  (cd "$TAURI" && TAURI_SIGNING_PRIVATE_KEY_PATH="$UPD_KEY" cargo tauri signer sign "$OUT/$BASE.app.tar.gz") >/dev/null || die "Gagal menandatangani $BASE.app.tar.gz untuk updater."
+  (cd "$TAURI" && env -u TAURI_SIGNING_PRIVATE_KEY TAURI_SIGNING_PRIVATE_KEY_PATH="$UPD_KEY" cargo tauri signer sign "$OUT/$BASE.app.tar.gz") >/dev/null || die "Gagal menandatangani $BASE.app.tar.gz untuk updater."
   [ -f "$OUT/$BASE.app.tar.gz.sig" ] || die "File .sig updater tidak terbentuk."
   echo "✓ Updater: $BASE.app.tar.gz.sig dibuat"
 else
