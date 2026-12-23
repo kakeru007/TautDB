@@ -121,7 +121,7 @@ cd tautdb
 
 Download the latest signed release for your OS from [**Releases**](https://github.com/kakeru007/TautDB/releases/latest):
 
-- **macOS (Universal: Apple Silicon & Intel, macOS 11+)**: Open `.dmg`, drag **TautDB** to **Applications**. On first launch (unsigned Apple Developer ID), open **System Settings → Privacy & Security → Open Anyway**.
+- **macOS (Universal: Apple Silicon & Intel x86_64, macOS 11+)**: Open `.dmg`, drag **TautDB** to **Applications**. On first launch (unsigned Apple Developer ID), open **System Settings → Privacy & Security → Open Anyway**.
 - **Windows 10 / 11 (64-bit, x64)**: Run `-setup.exe` (user-level NSIS installer, no admin prompt required) or `.msi`. If SmartScreen appears on first install, click **More info → Run anyway**.
 - **Zero-Reinstall Updates**: Once installed, open **Settings → App Updates → Check for Updates** (or let TautDB check on startup) to download, signature-verify, and apply new releases automatically without losing connections or passwords.
 

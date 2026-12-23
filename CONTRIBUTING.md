@@ -73,6 +73,7 @@ cargo test --lib --locked -- --test-threads=1          # unit tests
 docker run -d --name ads_test_src101 -e MYSQL_ROOT_PASSWORD=testpw -p 127.0.0.1:3391:3306 mariadb:10.1.38
 docker run -d --name ads_test_tgt114 -e MARIADB_ROOT_PASSWORD=testpw -p 127.0.0.1:3392:3306 mariadb:11.4
 ADS_IT=1 ADS_SRC=127.0.0.1:3391 ADS_TGT=127.0.0.1:3392 ADS_PW=testpw cargo test --lib --locked -- --test-threads=1
+# optional: ADS_X_PG=127.0.0.1:5417 (PostgreSQL, same password) also runs the MariaDB <-> PostgreSQL column type test
 
 # MariaDB End-to-End UI tests (after starting the test containers above)
 cargo run --example ui_bridge -- 1430 &
@@ -120,7 +121,7 @@ Versions follow [SemVer](https://semver.org): `MAJOR.MINOR.PATCH`.
    - moves entries from `## [Belum dirilis]` in `CHANGELOG.md` under the new version heading.
 2. After the PR is merged: `git tag vX.Y.Z && git push origin vX.Y.Z`.
 3. The **Release** workflow builds universal macOS (`.app`, `.dmg`, `.app.tar.gz` for Apple Silicon + Intel) and Windows x64 (`.exe`, `.msi`), signs updater artifacts with Minisign, generates `latest.json`, and creates a Draft GitHub Release.
-4. *(Optional, for stable macOS Keychain identity)* On the maintainer's Mac: `tautdb/scripts/build-signed.sh --upload vX.Y.Z`. This rebuilds the universal macOS bundle with the local self-signed code-signing certificate, re-signs `.app.tar.gz` for the updater, updates the macOS `latest.json` entries, and replaces the macOS assets in the draft. Review the draft and click **Publish release**.
+4. *(Optional, for stable macOS Keychain identity)* On the maintainer's Mac: `tautdb/scripts/build-signed.sh --upload vX.Y.Z`. This rebuilds the universal macOS bundle with the local self-signed code-signing certificate, re-signs `.app.tar.gz` for the updater, updates the macOS `latest.json` entries, and replaces the macOS assets in the draft. Run it after the Release workflow has finished; the draft is updated only if the output ends with `✓ Selesai`. Review the draft and click **Publish release**.
 
 ### Local macOS Signing
 

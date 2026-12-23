@@ -121,7 +121,7 @@ cd tautdb
 
 Unduh installer bertanda tangan terbaru sesuai OS Anda di [**Releases**](https://github.com/kakeru007/TautDB/releases/latest):
 
-- **macOS (Universal: Apple Silicon & Intel, macOS 11+)**: Buka `.dmg`, seret **TautDB** ke folder **Applications**. Saat pertama dibuka (belum pakai sertifikat Apple Developer ID), buka **System Settings → Privacy & Security → Open Anyway**.
+- **macOS (Universal: Apple Silicon & Intel x86_64, macOS 11+)**: Buka `.dmg`, seret **TautDB** ke folder **Applications**. Saat pertama dibuka (belum pakai sertifikat Apple Developer ID), buka **System Settings → Privacy & Security → Open Anyway**.
 - **Windows 10 / 11 (64-bit, x64)**: Jalankan `-setup.exe` (installer NSIS user-level tanpa prompt Administrator) atau `.msi`. Jika SmartScreen muncul di instalasi pertama, klik **More info → Run anyway**.
 - **Update Tanpa Install Ulang**: Setelah terpasang, buka **Pengaturan → Pembaruan aplikasi → Cek Pembaruan** (atau biarkan TautDB cek otomatis saat dibuka) untuk mengunduh, memverifikasi tanda tangan, dan memperbarui aplikasi tanpa menghapus koneksi maupun sandi.
 

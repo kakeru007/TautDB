@@ -141,7 +141,7 @@ BENCH_SIZES="10000 50000 100000" ./scripts/benchmark-6way.sh
 
 Requires **Rust** (`rustup`) and **Tauri CLI v2** (`cargo install tauri-cli --version "^2" --locked`). The frontend in `ui/` uses plain HTML/CSS/JS with no bundler step.
 
-- **Pre-built Installers**: Download the macOS universal `.dmg` (Apple Silicon + Intel) or Windows `.exe` (NSIS) / `.msi` from [GitHub Releases](https://github.com/kakeru007/TautDB/releases/latest).
+- **Pre-built Installers**: Download the macOS universal `.dmg` (Apple Silicon + Intel x86_64) or Windows `.exe` (NSIS) / `.msi` from [GitHub Releases](https://github.com/kakeru007/TautDB/releases/latest).
 - **In-App Updates**: Open **Settings → App Updates → Check for Updates** to download, verify signature, and restart in place.
 
 ```bash

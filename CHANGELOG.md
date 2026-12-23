@@ -4,13 +4,11 @@ Semua perubahan penting **TautDB** dicatat di sini. Format mengikuti [Keep a Cha
 
 ## [Belum dirilis]
 
-### Ditambahkan
-- **Dukungan macOS Intel (x86_64)**: build macOS kini **universal** (Apple Silicon + Intel) dalam satu `.dmg` dan satu `.app.tar.gz` untuk pembaruan otomatis. Sebelumnya rilis hanya menyediakan build Apple Silicon. Workflow Release, `build-signed.sh`, dan entri `latest.json` untuk `darwin-x86_64` ikut menyesuaikan.
-
 ## [1.3.0] — 2026-12-23
 
 ### Ditambahkan
 - **Data Transfer** (menu *Migrasi*): pindahkan data banyak tabel sekaligus ke tabel yang sudah ada, termasuk beda jenis database. Tabel dan kolom dipasangkan otomatis menurut nama dan bisa diubah; tiap tabel punya perlakuan sendiri (tambah, lewati duplikat, UPSERT, kosongkan lalu isi). Tabel induk diisi sebelum tabel anak, tiap tabel 1 transaksi dan diverifikasi checksum, dan pengosongan tabel yang masih dirujuk tabel lain lewat foreign key ditolak. Pembuatan tabel tujuan otomatis menyusul.
+- **Dukungan macOS Intel (x86_64)**: build macOS kini **universal** (Apple Silicon + Intel) dalam satu `.dmg` dan satu `.app.tar.gz` untuk pembaruan otomatis. Sebelumnya rilis hanya menyediakan build Apple Silicon. Workflow Release, `build-signed.sh`, dan entri `latest.json` untuk `darwin-x86_64` ikut menyesuaikan.
 
 ### Diubah
 - Pesan validasi dan hasil Batch Pipeline kini mengikuti bahasa UI.
@@ -18,6 +16,17 @@ Semua perubahan penting **TautDB** dicatat di sini. Format mengikuti [Keep a Cha
 ### Diperbaiki
 - **Clone & Gabung Database bisa menghapus database sumber bila dua profil koneksi menuju server yang sama**: pemeriksaan "sumber = tujuan" hanya membandingkan profil koneksi, dan untuk Clone hanya ada di UI. Dengan dua profil ke server yang sama (mis. `localhost` dan `127.0.0.1`), nama database yang sama, dan opsi *DROP lalu buat ulang*, tabel sumber ikut terhapus. Kini backend mengenali server yang sama tanpa bergantung pada host/port (MariaDB/MySQL & PostgreSQL) dan menolak sebelum menulis apa pun.
 - **Transfer Kustom bisa menghapus data sumber bila dua profil koneksi menuju tabel yang sama**: dengan opsi *Kosongkan tabel tujuan dulu*, isi kolom yang tidak dipetakan hilang dan transfer tetap dilaporkan berhasil. Kini tabel asal (dan tabel JOIN) dibandingkan dengan tabel tujuan di server sebenarnya, untuk MariaDB/MySQL, PostgreSQL, dan SQLite. Berlaku juga untuk Validasi Penuh dan Batch Pipeline.
+- **Transfer beda jenis database bisa menyimpan nilai yang salah tetapi dilaporkan terverifikasi** (Transfer Kustom, Batch Pipeline, dan Data Transfer, antara MariaDB/MySQL, PostgreSQL, dan SQLite):
+  - TIME ke kolom teks: `08:30:00` tersimpan `008:30:00`.
+  - DATETIME/TIMESTAMP tepat tengah malam ke kolom teks kehilangan `00:00:00`.
+  - Angka PostgreSQL ke BIT MariaDB/MySQL: `5` tersimpan `53`. BIT ke teks dan `bytea` juga salah.
+  - FLOAT ke `double precision`, `numeric`, atau teks: `0.1` tersimpan `0.10000000149011612`.
+- **BIT MariaDB/MySQL ↔ PostgreSQL** kini bisa ditransfer ke angka, `boolean`, `bit(n)`, dan `bit varying`. Nilai yang tidak muat di `bit(n)` ditolak dan di-ROLLBACK, bukan dipotong.
+- **Laporan TIDAK_COCOK yang keliru** untuk TIME, FLOAT, UUID yang ditulis dengan huruf besar atau tanpa tanda hubung, serta DATE/DATETIME tengah malam, padahal datanya benar.
+- **Script rilis `build-signed.sh --upload`** hanya memperbarui signature macOS di `latest.json`, bukan alamat unduhannya. Alamat itu berubah saat file di draft diganti, sehingga pembaruan otomatis di Mac akan gagal mengunduh. Script juga selalu berhenti setelah build karena `tauri build` meminta kunci updater. Kini alamat dan signature diperbarui, build tidak lagi membutuhkan kunci itu, isi draft diperiksa ulang setelah unggah, dan script berhenti sebelum mengubah draft bila workflow Release belum selesai. Rilis yang sudah terbit tidak terdampak.
+- Aplikasi macOS dari `build-signed.sh` tidak lagi memuat username Mac pembuatnya (lokasi source pustaka dan pemilik file disamarkan).
+- Arsip pembaruan macOS dari `build-signed.sh` memuat file metadata `._*` yang membuat pembaruan otomatis gagal dipasang. Kini arsip dibuat tanpa file itu dan diperiksa sebelum diunggah. Rilis yang sudah terbit tidak terdampak.
+- `build-signed.sh` mencoba ulang bila pembuatan DMG gagal karena macOS masih memakai image sementaranya (`Resource busy`), dan membersihkan sisa image itu.
 
 ## [1.2.1] — 2026-12-11
 

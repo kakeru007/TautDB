@@ -76,6 +76,8 @@ pub enum XVal {
     Float(f64),
     Text(String),
     Bytes(Vec<u8>),
+    /// Kolom BIT: nilai (paling banyak 64 bit) dan lebar deklarasinya.
+    Bits(u64, usize),
 }
 
 impl XVal {
@@ -92,6 +94,7 @@ impl XVal {
             XVal::Float(f) => Some(format_float(*f)),
             XVal::Text(s) => Some(s.clone()),
             XVal::Bytes(b) => Some(String::from_utf8_lossy(b).into_owned()),
+            XVal::Bits(n, _) => Some(n.to_string()),
         }
     }
 
@@ -108,6 +111,7 @@ impl XVal {
             XVal::Float(f) if *f == 0.0 => Some(false),
             XVal::Text(s) => parse_bool_text(s),
             XVal::Bytes(b) => parse_bool_text(&String::from_utf8_lossy(b)),
+            XVal::Bits(n @ (0 | 1), _) => Some(*n == 1),
             _ => None,
         }
     }
@@ -121,6 +125,7 @@ impl XVal {
         if tgt_class == "bin" {
             let raw = match self {
                 XVal::Bytes(b) => b.as_slice(),
+                XVal::Bits(n, w) => return to_upper_hex(&bits_bytes(*n, *w)).into_bytes(),
                 _ => return to_upper_hex(self.to_text_lossy().as_bytes()).into_bytes(),
             };
             return to_upper_hex(raw).into_bytes();
@@ -146,7 +151,7 @@ impl XVal {
         }
     }
 
-    fn to_mysql_value(&self, tgt_class: &str, tgt_is_bool: bool) -> MyValue {
+    fn to_mysql_value(&self, tgt_class: &str, tgt_is_bool: bool, tgt_is_bit: bool) -> MyValue {
         match self {
             XVal::Null => MyValue::NULL,
             XVal::Bool(b) => MyValue::Int(if *b { 1 } else { 0 }),
@@ -154,6 +159,10 @@ impl XVal {
             XVal::UInt(u) => MyValue::UInt(*u),
             XVal::Float(f) => MyValue::Double(*f),
             XVal::Bytes(b) => MyValue::Bytes(b.clone()),
+            XVal::Bits(n, w) if tgt_class == "bin" => MyValue::Bytes(bits_bytes(*n, *w)),
+            XVal::Bits(n, _) => MyValue::UInt(*n),
+            // BIT menerima string sebagai byte mentah: teks "5" akan tersimpan sebagai 53.
+            XVal::Text(s) if tgt_is_bit && s.trim().parse::<u64>().is_ok() => MyValue::UInt(s.trim().parse().unwrap_or_default()),
             XVal::Text(s) => {
                 if tgt_is_bool {
                     if let Some(b) = parse_bool_text(s) {
@@ -211,13 +220,31 @@ impl XVal {
                 Some(s.clone())
             }
             XVal::Bytes(b) => Some(String::from_utf8_lossy(b).into_owned()),
+            XVal::Bits(n, _) if tgt_is_bool => Some(if *n != 0 { "true" } else { "false" }.into()),
+            XVal::Bits(n, _) => Some(n.to_string()),
         }
+    }
+
+    /// Nilai untuk kolom PostgreSQL `bit(n)` / `bit varying`: deretan 0/1, diisi nol di kiri sampai lebar kolom
+    /// (CAST teks → bit(n) justru mengisi di kanan, sehingga nilainya berubah).
+    fn to_pg_bit_param(&self, tgt: &ColInfo) -> Option<String> {
+        let (n, src_width) = match self {
+            XVal::Null => return None,
+            XVal::Bool(b) => (u64::from(*b), 1),
+            XVal::Int(i) if *i >= 0 => (*i as u64, 1),
+            XVal::UInt(u) => (*u, 1),
+            XVal::Bits(n, w) => (*n, *w),
+            other => return other.to_pg_text_param(false),
+        };
+        let width = if is_varbit(tgt) { src_width } else { bit_width(&tgt.col_type) };
+        Some(format!("{n:0width$b}"))
     }
 
     fn to_pg_bytea_param(&self) -> Option<Vec<u8>> {
         match self {
             XVal::Null => None,
             XVal::Bytes(b) => Some(b.clone()),
+            XVal::Bits(n, w) => Some(bits_bytes(*n, *w)),
             other => Some(other.to_text_lossy().into_bytes()),
         }
     }
@@ -230,6 +257,8 @@ impl XVal {
             XVal::UInt(u) => i64::try_from(*u).map(SqliteValue::Integer).unwrap_or_else(|_| SqliteValue::Text(u.to_string())),
             XVal::Float(f) => SqliteValue::Real(*f),
             XVal::Bytes(b) => SqliteValue::Blob(b.clone()),
+            XVal::Bits(n, w) if tgt_class == "bin" => SqliteValue::Blob(bits_bytes(*n, *w)),
+            XVal::Bits(n, _) => i64::try_from(*n).map(SqliteValue::Integer).unwrap_or_else(|_| SqliteValue::Text(n.to_string())),
             XVal::Text(s) => {
                 if tgt_is_bool {
                     if let Some(b) = parse_bool_text(s) {
@@ -259,6 +288,36 @@ fn format_float(f: f64) -> String {
     } else {
         f.to_string()
     }
+}
+
+/// Kolom `bit(n)` (MariaDB/MySQL & PostgreSQL). `bit varying` ditangani terpisah oleh `is_varbit`.
+fn is_bit(c: &ColInfo) -> bool {
+    let t = c.col_type.to_lowercase();
+    t == "bit" || t.starts_with("bit(")
+}
+
+fn is_varbit(c: &ColInfo) -> bool {
+    let t = c.col_type.to_lowercase();
+    t.starts_with("bit varying") || t.starts_with("varbit")
+}
+
+fn bit_width(col_type: &str) -> usize {
+    col_type.split(['(', ')']).nth(1).and_then(|n| n.trim().parse().ok()).unwrap_or(1)
+}
+
+/// Byte big-endian selebar kolom BIT, sama dengan yang dikirim server MariaDB/MySQL.
+fn bits_bytes(n: u64, width: usize) -> Vec<u8> {
+    n.to_be_bytes()[8 - width.div_ceil(8).clamp(1, 8)..].to_vec()
+}
+
+/// Bentuk baku UUID (huruf kecil, bertanda hubung), seperti yang disimpan PostgreSQL. None bila bukan UUID.
+fn canon_uuid(s: &str) -> Option<String> {
+    let hex: String = s.trim().trim_start_matches('{').trim_end_matches('}').chars().filter(|c| *c != '-').collect();
+    if hex.len() != 32 || !hex.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return None;
+    }
+    let h = hex.to_ascii_lowercase();
+    Some(format!("{}-{}-{}-{}-{}", &h[..8], &h[8..12], &h[12..16], &h[16..20], &h[20..]))
 }
 
 fn to_upper_hex(bytes: &[u8]) -> String {
@@ -300,6 +359,10 @@ fn normalize_date_canon(s: &str) -> String {
                 out.truncate(dot + 1 + trimmed_frac.len());
             }
         }
+    }
+    // DATE dan DATETIME/TIMESTAMP tengah malam adalah nilai yang sama ("2024-01-01" = "2024-01-01 00:00:00").
+    if let Some(day) = out.strip_suffix(" 00:00:00").filter(|d| d.contains('-')) {
+        out = day.to_string();
     }
     out
 }
@@ -439,6 +502,7 @@ struct SelectColSpec {
     sql_expr: String,
     is_bin: bool,
     is_bool: bool,
+    is_bit: bool,
 }
 
 pub(crate) struct ConnBundle {
@@ -709,10 +773,11 @@ impl EngineConn {
                         return Err(tr!("Dibatalkan oleh pengguna.", "Cancelled by the user."));
                     }
                     let row = row.map_err(|e| tr!("Gagal membaca baris: {e}", "Failed to read row: {e}"))?;
+                    let types = row.columns();
                     let vals = row.unwrap();
                     let mut out = Vec::with_capacity(specs.len());
                     for (i, sp) in specs.iter().enumerate() {
-                        out.push(mysql_to_xval(vals.get(i), sp.is_bin, sp.is_bool));
+                        out.push(mysql_to_xval(vals.get(i), types.get(i), sp.is_bin, sp.is_bool));
                     }
                     on_row(out)?;
                 }
@@ -879,6 +944,7 @@ impl EngineConn {
                         return Err(tr!("Dibatalkan oleh pengguna.", "Cancelled by the user."));
                     }
                     let row = row.map_err(|e| tr!("Gagal membaca baris: {e}", "Failed to read row: {e}"))?;
+                    let types = row.columns();
                     let mut vals = row.unwrap();
                     if use_keyset {
                         if let Some(pkv) = vals.pop() {
@@ -887,7 +953,7 @@ impl EngineConn {
                     }
                     let mut out = Vec::with_capacity(specs.len());
                     for (i, sp) in specs.iter().enumerate() {
-                        out.push(mysql_to_xval(vals.get(i), sp.is_bin, sp.is_bool));
+                        out.push(mysql_to_xval(vals.get(i), types.get(i), sp.is_bin, sp.is_bool));
                     }
                     chunk.push(out);
                 }
@@ -940,10 +1006,11 @@ impl EngineConn {
                     sql.push_str(&upd);
                 }
                 let mut params = Vec::with_capacity(n * cols.len());
-                let flags: Vec<(&str, bool)> = cols.iter().map(|c| (c.class.as_str(), transfer::is_bool_target(c))).collect();
+                let flags: Vec<(&str, bool, bool)> =
+                    cols.iter().map(|c| (c.class.as_str(), transfer::is_bool_target(c), is_bit(c))).collect();
                 for r in rows {
-                    for (v, (cls, is_bool)) in r.iter().zip(&flags) {
-                        params.push(v.to_mysql_value(cls, *is_bool));
+                    for (v, (cls, is_bool, is_bit)) in r.iter().zip(&flags) {
+                        params.push(v.to_mysql_value(cls, *is_bool, *is_bit));
                     }
                 }
                 c.exec_drop(sql, Params::Positional(params)).map_err(db::err)?;
@@ -972,6 +1039,10 @@ impl EngineConn {
                         if ci.class == "bin" {
                             phs.push(format!("${idx}"));
                             binds.push(PgBind::Bytea(v.to_pg_bytea_param()));
+                        } else if is_bit(ci) || is_varbit(ci) {
+                            // Lewat varbit: panjang yang tidak pas ditolak server, bukan dipotong diam-diam.
+                            phs.push(format!("CAST(${idx}::text AS varbit)"));
+                            binds.push(PgBind::Text(v.to_pg_bit_param(ci)));
                         } else if ci.col_type.is_empty() {
                             phs.push(format!("${idx}"));
                             binds.push(PgBind::Text(v.to_pg_text_param(*is_bool)));
@@ -1053,9 +1124,19 @@ impl EngineConn {
     }
 }
 
-fn mysql_to_xval(v: Option<&MyValue>, is_bin: bool, is_bool: bool) -> XVal {
+fn mysql_to_xval(v: Option<&MyValue>, col: Option<&mysql::Column>, is_bin: bool, is_bool: bool) -> XVal {
+    use mysql::consts::ColumnType::*;
+    let ty = col.map(|c| c.column_type());
     match v {
         None | Some(MyValue::NULL) => XVal::Null,
+        Some(MyValue::Bytes(b)) if ty == Some(MYSQL_TYPE_BIT) && b.len() <= 8 => {
+            let n = b.iter().fold(0u64, |acc, x| acc << 8 | u64::from(*x));
+            XVal::Bits(n, col.map_or(1, |c| c.column_length() as usize))
+        }
+        // Pustaka mysql menulis DATETIME tengah malam tanpa jam, sehingga tidak terbedakan dari DATE.
+        Some(MyValue::Date(y, m, d, 0, 0, 0, 0)) if matches!(ty, Some(MYSQL_TYPE_DATETIME | MYSQL_TYPE_TIMESTAMP)) => {
+            XVal::Text(format!("{y:04}-{m:02}-{d:02} 00:00:00"))
+        }
         Some(MyValue::Int(i)) => {
             if is_bool && (*i == 0 || *i == 1) {
                 XVal::Bool(*i == 1)
@@ -1070,7 +1151,8 @@ fn mysql_to_xval(v: Option<&MyValue>, is_bin: bool, is_bool: bool) -> XVal {
                 XVal::UInt(*u)
             }
         }
-        Some(MyValue::Float(f)) => XVal::Float(*f as f64),
+        // Lewat teks: 0.1 (FLOAT) tetap 0.1, bukan 0.10000000149011612.
+        Some(MyValue::Float(f)) => XVal::Float(f.to_string().parse().unwrap_or(f64::from(*f))),
         Some(MyValue::Double(d)) => XVal::Float(*d),
         Some(MyValue::Bytes(b)) => {
             if is_bin {
@@ -1093,6 +1175,10 @@ fn pg_row_to_xvals(row: &PgRow, specs: &[SelectColSpec]) -> Result<Vec<XVal>, St
             let v: Option<String> = row.try_get(i).map_err(driver::pg::pg_err)?;
             out.push(match v {
                 None => XVal::Null,
+                Some(s) if sp.is_bit => match u64::from_str_radix(&s, 2) {
+                    Ok(n) if s.len() <= 64 => XVal::Bits(n, s.len()),
+                    _ => XVal::Text(s),
+                },
                 Some(s) if sp.is_bool => match parse_bool_text(&s) {
                     Some(b) => XVal::Bool(b),
                     None => XVal::Text(s),
@@ -1350,10 +1436,18 @@ fn load_lookup_dict(
 ) -> Result<LoadedDict, String> {
     let eng = conn.engine();
     let fq = eng.fq(db_name, &step.table);
-    let mut specs: Vec<SelectColSpec> =
-        step.match_cols.iter().map(|c| SelectColSpec { sql_expr: eng.quote_ident(c), is_bin: false, is_bool: false }).collect();
+    let mut specs: Vec<SelectColSpec> = step
+        .match_cols
+        .iter()
+        .map(|c| SelectColSpec { sql_expr: eng.quote_ident(c), is_bin: false, is_bool: false, is_bit: false })
+        .collect();
     let res_is_bool = transfer::is_bool_target(result_col_info);
-    specs.push(SelectColSpec { sql_expr: eng.quote_ident(&step.result_col), is_bin: result_col_info.class == "bin", is_bool: res_is_bool });
+    specs.push(SelectColSpec {
+        sql_expr: eng.quote_ident(&step.result_col),
+        is_bin: result_col_info.class == "bin",
+        is_bool: res_is_bool,
+        is_bit: is_bit(result_col_info),
+    });
     let nn = step.match_cols.iter().map(|c| format!("{} IS NOT NULL", eng.quote_ident(c))).collect::<Vec<_>>().join(" AND ");
     let from = format!("{fq} WHERE {nn}");
     let is_tgt = step.side == "tgt";
@@ -1629,6 +1723,7 @@ fn prepare_x(
                 sql_expr: col_ref_for(self.eng, name, self.qualify),
                 is_bin: info.is_some_and(|c| c.class == "bin"),
                 is_bool: info.is_some_and(transfer::is_bool_target),
+                is_bit: info.is_some_and(is_bit),
             });
             self.idx_map.insert(name.to_string(), idx);
             self.names.push(name.to_string());
@@ -1640,6 +1735,7 @@ fn prepare_x(
                 sql_expr: format!("({raw})"),
                 is_bin: tc.class == "bin",
                 is_bool: transfer::is_bool_target(tc),
+                is_bit: false,
             });
             self.names.push(label);
             idx
@@ -2366,7 +2462,7 @@ fn prepare_x(
 
     if sreg.specs.is_empty() {
         // Mis. semua kolom dipetakan sebagai constant / NULL: tetap baca 1 kolom dummy agar jumlah baris sesuai.
-        sreg.specs.push(SelectColSpec { sql_expr: "1".into(), is_bin: false, is_bool: false });
+        sreg.specs.push(SelectColSpec { sql_expr: "1".into(), is_bin: false, is_bool: false, is_bit: false });
         sreg.names.push("_one".into());
     }
     let proj = sreg.specs.iter().map(|s| s.sql_expr.as_str()).collect::<Vec<_>>().join(", ");
@@ -3531,6 +3627,15 @@ fn canonical_for_plan(v: &XVal, pl: &XColPlan, cls: &str, is_b: bool) -> Vec<u8>
             }
         }
     }
+    if pl.target.col_type.eq_ignore_ascii_case("uuid") {
+        if let Some(u) = v.to_display().and_then(|s| canon_uuid(&s)) {
+            return u.into_bytes();
+        }
+    }
+    // `bit varying` dibaca kembali sebagai deretan 0/1; samakan bentuk nilai sumbernya.
+    if is_varbit(&pl.target) {
+        return v.to_pg_bit_param(&pl.target).map_or(vec![0u8], String::into_bytes);
+    }
     v.canonical_bytes(cls, is_b)
 }
 
@@ -3570,6 +3675,7 @@ fn verify_x(
             sql_expr: tgt_eng.quote_ident(&pl.target.name),
             is_bin: pl.target.class == "bin",
             is_bool: transfer::is_bool_target(&pl.target),
+            is_bit: is_bit(&pl.target),
         })
         .collect();
     let from = tgt_eng.fq(&spec.tgt_db, &spec.tgt_table);
@@ -3721,6 +3827,41 @@ pub fn export_skipped(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn bit_values_keep_number_and_width() {
+        let col = |t: &str| ColInfo {
+            name: "v".into(),
+            col_type: t.into(),
+            data_type: "bit".into(),
+            nullable: true,
+            key: String::new(),
+            default: None,
+            extra: String::new(),
+            max_len: None,
+            class: db::classify(t).into(),
+        };
+        let v = XVal::Bits(10, 8);
+        assert_eq!(v.to_pg_text_param(false).unwrap(), "10");
+        assert_eq!(v.to_pg_bit_param(&col("bit(16)")).unwrap(), "0000000000001010");
+        assert_eq!(v.to_pg_bit_param(&col("bit varying(8)")).unwrap(), "00001010");
+        // Terlalu lebar: dikirim utuh supaya server menolak, bukan dipotong.
+        assert_eq!(v.to_pg_bit_param(&col("bit(2)")).unwrap(), "1010");
+        assert_eq!(v.to_pg_bytea_param().unwrap(), [10]);
+        assert_eq!(XVal::Bits(256, 9).to_pg_bytea_param().unwrap(), [1, 0]);
+        // Teks angka ke kolom BIT MariaDB/MySQL harus jadi angka, bukan byte karakternya.
+        assert_eq!(XVal::Text("5".into()).to_mysql_value("num", false, true), MyValue::UInt(5));
+        assert_eq!(XVal::Text("5".into()).to_mysql_value("num", false, false), MyValue::Bytes(b"5".to_vec()));
+    }
+
+    #[test]
+    fn uuid_spellings_are_equal() {
+        let want = Some("a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11".to_string());
+        for s in ["A0EEBC99-9C0B-4EF8-BB6D-6BB9BD380A11", "a0eebc999c0b4ef8bb6d6bb9bd380a11", "{A0EEBC99-9C0B-4EF8-BB6D-6BB9BD380A11}"] {
+            assert_eq!(canon_uuid(s), want);
+        }
+        assert_eq!(canon_uuid("bukan uuid"), None);
+    }
     use crate::store::TEST_CONNS;
     use crate::transfer::{ConflictRule, JoinOn, LookupStep, ValueMapEntry};
 
@@ -3736,6 +3877,10 @@ mod tests {
         assert_eq!(XVal::Text("-0.00".into()).canonical_bytes("num", false), b"0");
         assert_eq!(XVal::Text("2025-01-15T10:20:30.000000+00:00".into()).canonical_bytes("date", false), b"2025-01-15 10:20:30");
         assert_eq!(XVal::Bytes(vec![0xDE, 0xAD, 0xBE, 0xEF]).canonical_bytes("bin", false), b"DEADBEEF");
+        // DATE = DATETIME tengah malam, tetapi jam 00:00:00 pada kolom TIME dan jam lain tetap utuh.
+        assert_eq!(XVal::Text("2024-01-01 00:00:00".into()).canonical_bytes("date", false), b"2024-01-01");
+        assert_eq!(XVal::Text("2024-01-01 00:00:01".into()).canonical_bytes("date", false), b"2024-01-01 00:00:01");
+        assert_eq!(XVal::Text("00:00:00".into()).canonical_bytes("date", false), b"00:00:00");
 
         // Seluruh 11 transformasi
         assert_eq!(apply_transforms_val(XVal::Text("  Halo  ".into()), &["trim".into()]), XVal::Text("Halo".into()));
