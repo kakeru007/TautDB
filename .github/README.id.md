@@ -15,7 +15,7 @@ Dibangun dengan **Rust + Tauri 2** untuk **MariaDB · MySQL · PostgreSQL · SQL
 [![Release](https://img.shields.io/github/v/release/kakeru007/TautDB?color=2E9E48&label=Release)](https://github.com/kakeru007/TautDB/releases/latest)
 [![License: Apache-2.0](https://img.shields.io/badge/License-Apache--2.0-2E9E48.svg)](../LICENSE)
 [![Built with: Rust & Tauri 2](https://img.shields.io/badge/Built%20with-Rust%20%26%20Tauri%202-EE7D1F.svg)](https://v2.tauri.app/)
-[![Platform: macOS & Windows](https://img.shields.io/badge/Platform-macOS%20%C2%B7%20Windows%20x64-111111.svg)](https://github.com/kakeru007/TautDB/releases/latest)
+[![Platform: macOS Universal & Windows](https://img.shields.io/badge/Platform-macOS%20Universal%20%C2%B7%20Windows%20x64-111111.svg)](https://github.com/kakeru007/TautDB/releases/latest)
 [![Dukung di Trakteer](https://img.shields.io/badge/Dukung-Trakteer-BE1E2D.svg)](https://trakteer.id/tautDB)
 [![Dukung di SociaBuzz](https://img.shields.io/badge/Dukung-SociaBuzz-6BB536.svg)](https://sociabuzz.com/tautdb/tribe)
 
@@ -121,7 +121,7 @@ cd tautdb
 
 Unduh installer bertanda tangan terbaru sesuai OS Anda di [**Releases**](https://github.com/kakeru007/TautDB/releases/latest):
 
-- **macOS (Apple Silicon, macOS 11+)**: Buka `.dmg`, seret **TautDB** ke folder **Applications**. Saat pertama dibuka (belum pakai sertifikat Apple Developer ID), buka **System Settings → Privacy & Security → Open Anyway**.
+- **macOS (Universal: Apple Silicon & Intel x86_64, macOS 11+)**: Buka `.dmg`, seret **TautDB** ke folder **Applications**. Saat pertama dibuka (belum pakai sertifikat Apple Developer ID), buka **System Settings → Privacy & Security → Open Anyway**.
 - **Windows 10 / 11 (64-bit, x64)**: Jalankan `-setup.exe` (installer NSIS user-level tanpa prompt Administrator) atau `.msi`. Jika SmartScreen muncul di instalasi pertama, klik **More info → Run anyway**.
 - **Update Tanpa Install Ulang**: Setelah terpasang, buka **Pengaturan → Pembaruan aplikasi → Cek Pembaruan** (atau biarkan TautDB cek otomatis saat dibuka) untuk mengunduh, memverifikasi tanda tangan, dan memperbarui aplikasi tanpa menghapus koneksi maupun sandi.
 

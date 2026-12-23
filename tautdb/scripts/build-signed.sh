@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Build .app/.dmg yang ditandatangani sertifikat code signing lokal (self-signed), lalu opsional
-# mengganti file di draf GitHub Release yang dibuat workflow Release.
+# Build universal .app/.dmg (Apple Silicon + Intel) yang ditandatangani sertifikat code signing lokal
+# (self-signed), lalu opsional mengganti file di draf GitHub Release yang dibuat workflow Release.
 #
 # Kenapa: build ad-hoc (signingIdentity "-") punya identitas yang berubah tiap build, sehingga macOS
 # menanyakan izin Keychain lagi setiap versi baru. Dengan sertifikat tetap, izin "Always Allow"
@@ -24,10 +24,16 @@ esac
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 TAURI="$ROOT/src-tauri"
+TARGET="universal-apple-darwin"
 die() { echo "✗ $*" >&2; exit 1; }
 
 [ "$(uname)" = "Darwin" ] || die "Script ini hanya untuk macOS."
 command -v cargo >/dev/null || die "cargo tidak ditemukan."
+command -v rustup >/dev/null || die "rustup tidak ditemukan."
+for ARCH_TARGET in aarch64-apple-darwin x86_64-apple-darwin; do
+  rustup target list --installed | grep -qx "$ARCH_TARGET" \
+    || die "Target Rust $ARCH_TARGET belum terpasang. Jalankan: rustup target add aarch64-apple-darwin x86_64-apple-darwin"
+done
 
 # 1. Sertifikat code signing ada di Keychain.
 if ! security find-identity -p codesigning | grep -Fq "\"$IDENTITY\""; then
@@ -49,17 +55,46 @@ if [ -n "$UPLOAD_TAG" ]; then
   [ "$DRAFT" = "true" ] || die "Release $UPLOAD_TAG sudah dipublikasikan; file hanya diganti saat masih draf."
 fi
 
-# 3. Build dengan identitas tetap (menimpa signingIdentity "-" di tauri.conf.json).
-echo "→ Build v${VER}, ditandatangani \"$IDENTITY\"…"
+# 3. Build universal dengan identitas tetap (menimpa signingIdentity "-" di tauri.conf.json).
+echo "→ Build universal v${VER}, ditandatangani \"$IDENTITY\"…"
 # Artefak updater dibuat & ditandatangani sendiri di langkah 5; tanpa opsi ini `tauri build` ikut meminta kunci updater.
 # Rust menyimpan lokasi source pustaka (di bawah $HOME) untuk pesan panic: samarkan agar username Mac tidak ikut dirilis.
-(cd "$TAURI" && APPLE_SIGNING_IDENTITY="$IDENTITY" RUSTFLAGS="${RUSTFLAGS:-} --remap-path-prefix=$HOME=/build" \
-  cargo tauri build --config '{"bundle":{"createUpdaterArtifacts":false}}')
+BUNDLE="$TAURI/target/$TARGET/release/bundle"
+build() {
+  (cd "$TAURI" && APPLE_SIGNING_IDENTITY="$IDENTITY" RUSTFLAGS="${RUSTFLAGS:-} --remap-path-prefix=$HOME=/build" \
+    cargo tauri build --target "$TARGET" --config '{"bundle":{"createUpdaterArtifacts":false}}')
+}
+# Lepas dan hapus image sementara pembuat DMG (rw.*.dmg) di folder build ini. Gagal bila tidak ada sisa image.
+bersihkan_image() {
+  local img dev ada=1
+  for img in "$BUNDLE"/macos/rw.*.dmg; do
+    [ -e "$img" ] || continue
+    ada=0
+    dev=$(hdiutil info | awk -v p="$img" '$1 == "image-path" { cocok = index($0, p) } cocok && /^\/dev\/disk/ { print $1; exit }')
+    [ -z "$dev" ] || hdiutil detach "$dev" -force >/dev/null || die "Image sementara $dev tidak bisa dilepas. Lepas lewat Disk Utility, lalu jalankan ulang."
+    rm -f "$img"
+  done
+  return "$ada"
+}
+bersihkan_image || true
+# macOS kadang menahan image sementara ("Resource busy") sehingga pembuatan DMG gagal. Hanya kasus itu yang dicoba ulang.
+COBA=1
+until build; do
+  bersihkan_image || die "Build gagal."
+  [ "$COBA" -lt 3 ] || die "Pembuatan DMG gagal $COBA kali."
+  COBA=$((COBA + 1))
+  echo "! Image DMG masih dipakai macOS; mencoba lagi ($COBA/3)…" >&2
+  sleep 5
+done
 
-APP="$TAURI/target/release/bundle/macos/TautDB.app"
-DMG=$(find "$TAURI/target/release/bundle/dmg" -maxdepth 1 -name "*_${VER}_*.dmg" 2>/dev/null | head -1)
+APP="$BUNDLE/macos/TautDB.app"
+DMG=$(find "$BUNDLE/dmg" -maxdepth 1 -name "*_${VER}_*.dmg" 2>/dev/null | head -1)
 [ -d "$APP" ] || die "Bundle .app tidak ditemukan: $APP"
 [ -n "$DMG" ] || die "File .dmg versi $VER tidak ditemukan."
+ARCHS=$(lipo -archs "$APP/Contents/MacOS/tautdb" 2>/dev/null || true)
+echo "$ARCHS" | grep -qw x86_64 && echo "$ARCHS" | grep -qw arm64 \
+  || die "Binary bukan universal (butuh x86_64 + arm64): ${ARCHS:-tidak terbaca}"
+echo "✓ Binary universal: $ARCHS"
 
 # 4. Verifikasi: tanda tangan valid & requirement berbasis sertifikat (bukan cdhash ad-hoc).
 codesign --verify --strict --deep "$APP" || die "Verifikasi codesign gagal."
@@ -72,7 +107,7 @@ if grep -raqF "$HOME/" "$APP"; then die "Aplikasi masih memuat lokasi $HOME. Bui
 echo "✓ Tanda tangan valid: $(echo "$REQ" | grep 'designated' | sed 's/^# *//')"
 
 # 5. Artefak dengan nama yang sama seperti aset workflow Release (spasi → titik).
-OUT="$TAURI/target/release/signed"
+OUT="$TAURI/target/$TARGET/release/signed"
 rm -rf "$OUT" && mkdir -p "$OUT"
 BASE=$(basename "$DMG" .dmg | tr ' ' '.')
 cp "$DMG" "$OUT/$BASE.dmg"

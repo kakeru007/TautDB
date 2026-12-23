@@ -4,15 +4,11 @@ Semua perubahan penting **TautDB** dicatat di sini. Format mengikuti [Keep a Cha
 
 ## [Belum dirilis]
 
-### Diperbaiki
-- **Script rilis `build-signed.sh --upload`** hanya memperbarui signature macOS di `latest.json`, bukan alamat unduhannya. Alamat itu berubah saat file di draft diganti, sehingga pembaruan otomatis di Mac akan gagal mengunduh. Script juga selalu berhenti setelah build karena `tauri build` meminta kunci updater. Kini alamat dan signature diperbarui, build tidak lagi membutuhkan kunci itu, isi draft diperiksa ulang setelah unggah, dan script berhenti sebelum mengubah draft bila workflow Release belum selesai. Rilis yang sudah terbit tidak terdampak.
-- Aplikasi macOS dari `build-signed.sh` tidak lagi memuat username Mac pembuatnya (lokasi source pustaka dan pemilik file disamarkan).
-- Arsip pembaruan macOS dari `build-signed.sh` memuat file metadata `._*` yang membuat pembaruan otomatis gagal dipasang. Kini arsip dibuat tanpa file itu dan diperiksa sebelum diunggah. Rilis yang sudah terbit tidak terdampak.
-
 ## [1.3.0] — 2026-12-23
 
 ### Ditambahkan
 - **Data Transfer** (menu *Migrasi*): pindahkan data banyak tabel sekaligus ke tabel yang sudah ada, termasuk beda jenis database. Tabel dan kolom dipasangkan otomatis menurut nama dan bisa diubah; tiap tabel punya perlakuan sendiri (tambah, lewati duplikat, UPSERT, kosongkan lalu isi). Tabel induk diisi sebelum tabel anak, tiap tabel 1 transaksi dan diverifikasi checksum, dan pengosongan tabel yang masih dirujuk tabel lain lewat foreign key ditolak. Pembuatan tabel tujuan otomatis menyusul.
+- **Dukungan macOS Intel (x86_64)**: build macOS kini **universal** (Apple Silicon + Intel) dalam satu `.dmg` dan satu `.app.tar.gz` untuk pembaruan otomatis. Sebelumnya rilis hanya menyediakan build Apple Silicon. Workflow Release, `build-signed.sh`, dan entri `latest.json` untuk `darwin-x86_64` ikut menyesuaikan.
 
 ### Diubah
 - Pesan validasi dan hasil Batch Pipeline kini mengikuti bahasa UI.
@@ -27,6 +23,10 @@ Semua perubahan penting **TautDB** dicatat di sini. Format mengikuti [Keep a Cha
   - FLOAT ke `double precision`, `numeric`, atau teks: `0.1` tersimpan `0.10000000149011612`.
 - **BIT MariaDB/MySQL ↔ PostgreSQL** kini bisa ditransfer ke angka, `boolean`, `bit(n)`, dan `bit varying`. Nilai yang tidak muat di `bit(n)` ditolak dan di-ROLLBACK, bukan dipotong.
 - **Laporan TIDAK_COCOK yang keliru** untuk TIME, FLOAT, UUID yang ditulis dengan huruf besar atau tanpa tanda hubung, serta DATE/DATETIME tengah malam, padahal datanya benar.
+- **Script rilis `build-signed.sh --upload`** hanya memperbarui signature macOS di `latest.json`, bukan alamat unduhannya. Alamat itu berubah saat file di draft diganti, sehingga pembaruan otomatis di Mac akan gagal mengunduh. Script juga selalu berhenti setelah build karena `tauri build` meminta kunci updater. Kini alamat dan signature diperbarui, build tidak lagi membutuhkan kunci itu, isi draft diperiksa ulang setelah unggah, dan script berhenti sebelum mengubah draft bila workflow Release belum selesai. Rilis yang sudah terbit tidak terdampak.
+- Aplikasi macOS dari `build-signed.sh` tidak lagi memuat username Mac pembuatnya (lokasi source pustaka dan pemilik file disamarkan).
+- Arsip pembaruan macOS dari `build-signed.sh` memuat file metadata `._*` yang membuat pembaruan otomatis gagal dipasang. Kini arsip dibuat tanpa file itu dan diperiksa sebelum diunggah. Rilis yang sudah terbit tidak terdampak.
+- `build-signed.sh` mencoba ulang bila pembuatan DMG gagal karena macOS masih memakai image sementaranya (`Resource busy`), dan membersihkan sisa image itu.
 
 ## [1.2.1] — 2026-12-11
 

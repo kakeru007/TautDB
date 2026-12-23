@@ -1,11 +1,11 @@
 name: Release
 
-# Membuat installer macOS (.dmg & .app) serta Windows (.exe NSIS & .msi) dan draf GitHub Release
-# setiap kali tag versi dipush:
+# Membuat installer macOS universal (.dmg & .app untuk Apple Silicon + Intel) serta Windows (.exe NSIS & .msi)
+# dan draf GitHub Release setiap kali tag versi dipush:
 #   git tag v1.1.0 && git push origin v1.1.0
 # Draf release diperiksa dulu, lalu dipublikasikan manual dari halaman Releases.
 # Build macOS di sini bertanda tangan ad-hoc. Sebelum Publish, maintainer mengganti .dmg & .app.tar.gz
-# dengan build bertanda tangan sertifikat lokal: tautdb/scripts/build-signed.sh --upload vX.Y.Z
+# dengan build universal bertanda tangan sertifikat lokal: tautdb/scripts/build-signed.sh --upload vX.Y.Z
 # (private key sertifikat sengaja tidak disimpan di CI — lihat CONTRIBUTING.md → Rilis → Tanda tangan lokal).
 # Pembaruan otomatis: secret TAURI_SIGNING_PRIVATE_KEY(+_PASSWORD) menandatangani artefak updater (.sig) dan
 # tauri-action menggabungkan latest.json (lihat CONTRIBUTING.md → Rilis → Pembaruan otomatis).
@@ -19,7 +19,7 @@ permissions:
 
 jobs:
   macos:
-    name: Build macOS (Apple Silicon)
+    name: Build macOS (Universal)
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -34,6 +34,8 @@ jobs:
           [ "$TAG" = "$CONF" ] && [ "$TAG" = "$CARGO" ] || { echo "::error::Samakan versi di tauri.conf.json & Cargo.toml dengan tag"; exit 1; }
 
       - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+      - name: Tambah target Rust Apple Silicon & Intel
+        run: rustup target add aarch64-apple-darwin x86_64-apple-darwin
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
           workspaces: tautdb/src-tauri
@@ -46,7 +48,7 @@ jobs:
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         with:
           projectPath: tautdb
-          args: --bundles app,dmg
+          args: --target universal-apple-darwin --bundles app,dmg
           tagName: ${{ github.ref_name }}
           releaseName: "TautDB ${{ github.ref_name }}"
           releaseBody: |
@@ -57,7 +59,7 @@ jobs:
             4. When connecting to a database on your local network for the first time, click **Allow** on the *Local Network* permission prompt.
             5. If macOS prompts for Keychain access (*"…wants to use your confidential information stored in dev.tautdb.studio"*), enter your Mac password and click **Always Allow**. Future builds signed with the same certificate will not prompt again.
 
-            **Requirements:** Apple Silicon Mac (M1 or newer), macOS 11+.
+            **Requirements:** Apple Silicon or Intel Mac, macOS 11+. The `.dmg` is a universal build for both architectures.
 
             ## Windows Installation
             1. Download and run either the `.exe` (NSIS user-level installer) or `.msi` installer below.
