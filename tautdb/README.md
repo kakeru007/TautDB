@@ -55,6 +55,7 @@ TautDB supports 4 engines natively and exposes exact engine capabilities via `En
 | **Explorer, Table Data Browser & Inline Grid Edit** | ✅ | ✅ | ✅ | ✅ | PK-checked updates, `+ Row`, `Delete`, manual Tx (`Commit`/`Rollback`), and **Value/JSON Inspector**. |
 | **Multi-Tab SQL Query, Autocomplete & Formatter** | ✅ | ✅ | ✅ | ✅ | Safe **Read-Only**, manual **Transaction**, or **Auto-Commit** modes. |
 | **Custom Transfer & Batch Pipelines (6-Way Cross-Engine)** | ✅ | ✅ | ✅ | ✅ | `1:1`, multi-column concat, SQL expressions, `LEFT JOIN`, 1–2 hop **Lookup**, **ValueMap**, **First-Filled**, transforms (`0000-00-00 → NULL`, bool text → `1/0`), `INSERT` / `INSERT IGNORE` / `UPSERT`, canonical CRC32 verification. |
+| **Data Transfer (many tables at once, cross-engine)** | ✅ | ✅ | ✅ | ✅ | Into **existing** tables: auto-matched tables/columns, per-table action (`INSERT`, skip duplicates, `UPSERT`, empty + fill), parent-first foreign key order, 1 transaction + CRC32 verification per table. |
 | **CSV & Excel (`.xlsx`) Export / Import** | ✅ | ✅ | ✅ | ✅ | Column mapping import & streaming export. |
 | **ERD Diagram Preview & SVG Export** | ✅ | ✅ | ✅ | ✅ | Read-only metadata (tables, PK, FK incl. composite & self-references); PostgreSQL per schema. |
 | **Side-by-Side LTS Target Provisioner** | ✅ | ✅ | ✅ | — | Docker (Kiri/OrbStack/Docker Desktop), Podman & Native OS; Named Volume, Bind Mount & Ephemeral storage + EOL/LTS catalog. |
@@ -201,6 +202,7 @@ TautDB is built by its maintainer with AI coding assistants, **Google Antigravit
 - `xtransfer.rs` — 6-way cross-engine streaming (`MariaDB ↔ MySQL ↔ PostgreSQL ↔ SQLite`) & canonical CRC32 checksum engine.
 - `diff.rs` / `diff_pg.rs` — Schema diff/sync for MariaDB/MySQL and PostgreSQL.
 - `audit.rs` / `audit_pg.rs` & `lifecycle.rs` — Upgrade compatibility scanners & LTS/EOL catalog (`endoflife.date` + offline fallback).
+- `multi.rs` — Data Transfer: plans many tables (matching, foreign key order, safety blocks) on top of the pipeline/transfer engine.
 - `clone.rs`, `clone_pg.rs`, `clone_pg_objs.rs`, `merge.rs`, `merge_pg.rs` — Database clone & multi-DB/schema merge across MariaDB/MySQL and PostgreSQL.
 - `provision.rs` — Side-by-side LTS staging generator & container manager across Docker (Kiri/OrbStack/Docker Desktop), Podman, and Native OS with Named Volume, Bind Mount, and Ephemeral storage modes.
 - `query.rs`, `grid.rs`, `designer.rs`, `designer_pg.rs`, `objects.rs`, `objects_pg.rs`, `objcopy.rs` — SQL editor/execution, safe inline grid edits, visual table/routine designers (`CONCURRENTLY` + `RAISE NOTICE`), views/routines/triggers/events.

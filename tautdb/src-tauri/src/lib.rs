@@ -47,6 +47,7 @@ pub mod lock;
 pub mod merge;
 pub mod merge_pg;
 pub mod monitor;
+pub mod multi;
 pub mod objcopy;
 pub mod objects;
 pub mod objects_pg;
@@ -152,6 +153,10 @@ pub mod api {
     pub fn run_pipeline(spec: pipeline::PipelineRunSpec, emit: &dyn Fn(transfer::Progress)) -> Result<pipeline::PipelineReport, String> {
         let _g = BusyGuard::acquire()?;
         pipeline::run(&spec, "pipeline", emit)
+    }
+    pub fn run_multi(spec: multi::MultiSpec, emit: &dyn Fn(transfer::Progress)) -> Result<pipeline::PipelineReport, String> {
+        let _g = BusyGuard::acquire()?;
+        multi::run(&spec, "multi", emit)
     }
     pub fn run_clone(spec: clone::CloneSpec, emit: &dyn Fn(transfer::Progress)) -> Result<clone::CloneReport, String> {
         let _g = BusyGuard::acquire()?;
@@ -264,6 +269,13 @@ pub fn dispatch(cmd: &str, a: &JsonValue, emit: &dyn Fn(transfer::Progress)) -> 
         "pipeline_delete" => ok(pipeline::delete(&arg::<String>(a, "id")?)),
         "preflight_pipeline" => ok(pipeline::preflight(&arg(a, "req")?, emit)),
         "run_pipeline" => ok(api::run_pipeline(arg(a, "spec")?, emit)),
+        "multi_plan" => ok(multi::plan(&arg(a, "req")?)),
+        "preflight_multi" => ok(multi::preflight(&arg(a, "spec")?, emit)),
+        "run_multi" => {
+            let spec: multi::MultiSpec = arg(a, "spec")?;
+            store::require_writable(&spec.tgt_conn, "data transfer")?;
+            ok(api::run_multi(spec, emit))
+        }
         "run_clone" => {
             let spec: clone::CloneSpec = arg(a, "spec")?;
             store::require_writable(&spec.tgt_conn, "clone database")?;

@@ -4,6 +4,12 @@ Semua perubahan penting **TautDB** dicatat di sini. Format mengikuti [Keep a Cha
 
 ## [Belum dirilis]
 
+### Ditambahkan
+- **Data Transfer** (menu *Migrasi*): pindahkan data banyak tabel sekaligus ke tabel yang sudah ada, termasuk beda jenis database. Tabel dan kolom dipasangkan otomatis menurut nama dan bisa diubah; tiap tabel punya perlakuan sendiri (tambah, lewati duplikat, UPSERT, kosongkan lalu isi). Tabel induk diisi sebelum tabel anak, tiap tabel 1 transaksi dan diverifikasi checksum, dan pengosongan tabel yang masih dirujuk tabel lain lewat foreign key ditolak. Pembuatan tabel tujuan otomatis menyusul.
+
+### Diubah
+- Pesan validasi dan hasil Batch Pipeline kini mengikuti bahasa UI.
+
 ### Diperbaiki
 - **Clone & Gabung Database bisa menghapus database sumber bila dua profil koneksi menuju server yang sama**: pemeriksaan "sumber = tujuan" hanya membandingkan profil koneksi, dan untuk Clone hanya ada di UI. Dengan dua profil ke server yang sama (mis. `localhost` dan `127.0.0.1`), nama database yang sama, dan opsi *DROP lalu buat ulang*, tabel sumber ikut terhapus. Kini backend mengenali server yang sama tanpa bergantung pada host/port (MariaDB/MySQL & PostgreSQL) dan menolak sebelum menulis apa pun.
 - **Transfer Kustom bisa menghapus data sumber bila dua profil koneksi menuju tabel yang sama**: dengan opsi *Kosongkan tabel tujuan dulu*, isi kolom yang tidak dipetakan hilang dan transfer tetap dilaporkan berhasil. Kini tabel asal (dan tabel JOIN) dibandingkan dengan tabel tujuan di server sebenarnya, untuk MariaDB/MySQL, PostgreSQL, dan SQLite. Berlaku juga untuk Validasi Penuh dan Batch Pipeline.

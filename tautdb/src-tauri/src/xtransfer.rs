@@ -417,12 +417,19 @@ impl ChecksumAcc {
 // Abstraksi koneksi sumber & tujuan (MariaDB/MySQL, PostgreSQL, SQLite)
 // --------------------------------------------------------------------------
 
-struct PgConn {
+pub(crate) struct PgConn {
     client: PgClient,
     in_tx: bool,
 }
 
-enum EngineConn {
+/// Foreign key: tabel `child_db.child` merujuk `parent`.
+pub(crate) struct FkRef {
+    pub child_db: String,
+    pub child: String,
+    pub parent: String,
+}
+
+pub(crate) enum EngineConn {
     MySql(MyConn),
     Pg(Box<PgConn>),
     Sqlite(SqliteConn),
@@ -434,8 +441,8 @@ struct SelectColSpec {
     is_bool: bool,
 }
 
-struct ConnBundle {
-    conn: EngineConn,
+pub(crate) struct ConnBundle {
+    pub(crate) conn: EngineConn,
     /// Nama engine dari profil koneksi (MariaDB atau MySQL) untuk teks ke pengguna. `EngineConn::engine()`
     /// sengaja menyamakan keluarga MySQL karena dialek SQL-nya sama; label ini membedakannya.
     label: &'static str,
@@ -443,7 +450,7 @@ struct ConnBundle {
     _pg_guard: Option<PgRunGuard>,
 }
 
-fn open_conn(cfg: &ConnConfig, db_name: Option<&str>) -> Result<ConnBundle, String> {
+pub(crate) fn open_conn(cfg: &ConnConfig, db_name: Option<&str>) -> Result<ConnBundle, String> {
     let engine = cfg.engine_kind();
     match engine {
         Engine::MariaDb | Engine::MySql => {
@@ -483,7 +490,7 @@ impl EngineConn {
         }
     }
 
-    fn columns(&mut self, db_name: &str, table: &str) -> Result<Vec<ColInfo>, String> {
+    pub(crate) fn columns(&mut self, db_name: &str, table: &str) -> Result<Vec<ColInfo>, String> {
         match self {
             EngineConn::MySql(c) => db::columns(c, db_name, table),
             EngineConn::Pg(p) => driver::pg::columns(&mut p.client, db_name, table),
@@ -512,6 +519,56 @@ impl EngineConn {
             EngineConn::MySql(c) => db::count_rows(c, db_name, table),
             EngineConn::Pg(p) => driver::pg::count_rows(&mut p.client, db_name, table),
             EngineConn::Sqlite(c) => driver::sqlite::count_rows(c, db_name, table),
+        }
+    }
+
+    /// Apakah tabel berisi minimal satu baris.
+    pub(crate) fn has_rows(&mut self, db_name: &str, table: &str) -> Result<bool, String> {
+        let e = self.engine();
+        let sql = format!("SELECT 1 FROM {}.{} LIMIT 1", e.quote_ident(db_name), e.quote_ident(table));
+        match self {
+            EngineConn::MySql(c) => Ok(c.query_first::<u8, _>(sql).map_err(db::err)?.is_some()),
+            EngineConn::Pg(p) => Ok(p.client.query_opt(&sql, &[]).map_err(driver::pg::pg_err)?.is_some()),
+            EngineConn::Sqlite(c) => c.prepare(&sql).and_then(|mut st| st.exists([])).map_err(driver::sqlite::sq_err),
+        }
+    }
+
+    /// Semua foreign key yang merujuk tabel di `db_name`, termasuk dari database/schema lain di server yang sama.
+    pub(crate) fn foreign_keys_to(&mut self, db_name: &str) -> Result<Vec<FkRef>, String> {
+        match self {
+            EngineConn::MySql(c) => c
+                .exec_map(
+                    "SELECT DISTINCT TABLE_SCHEMA, TABLE_NAME, REFERENCED_TABLE_NAME FROM information_schema.KEY_COLUMN_USAGE \
+                     WHERE REFERENCED_TABLE_SCHEMA = ?",
+                    (db_name,),
+                    |(child_db, child, parent)| FkRef { child_db, child, parent },
+                )
+                .map_err(db::err),
+            EngineConn::Pg(p) => Ok(p
+                .client
+                .query(
+                    "SELECT DISTINCT cn.nspname::text, c.relname::text, p.relname::text FROM pg_constraint k \
+                     JOIN pg_class c ON c.oid = k.conrelid JOIN pg_namespace cn ON cn.oid = c.relnamespace \
+                     JOIN pg_class p ON p.oid = k.confrelid JOIN pg_namespace pn ON pn.oid = p.relnamespace \
+                     WHERE k.contype = 'f' AND pn.nspname = $1",
+                    &[&db_name],
+                )
+                .map_err(driver::pg::pg_err)?
+                .into_iter()
+                .map(|r| FkRef { child_db: r.get(0), child: r.get(1), parent: r.get(2) })
+                .collect()),
+            EngineConn::Sqlite(c) => {
+                let mut st = c
+                    .prepare(
+                        "SELECT DISTINCT m.name, f.\"table\" FROM sqlite_master m JOIN pragma_foreign_key_list(m.name) f \
+                         WHERE m.type = 'table'",
+                    )
+                    .map_err(driver::sqlite::sq_err)?;
+                let rows = st
+                    .query_map([], |r| Ok(FkRef { child_db: db_name.to_string(), child: r.get(0)?, parent: r.get(1)? }))
+                    .map_err(driver::sqlite::sq_err)?;
+                rows.collect::<Result<_, _>>().map_err(driver::sqlite::sq_err)
+            }
         }
     }
 
@@ -1477,16 +1534,23 @@ fn is_filled_val(v: &XVal) -> bool {
     !s.trim().is_empty() && !s.starts_with("0000-00-00")
 }
 
-/// Tabel tujuan adalah salah satu tabel sumber secara fisik, walau lewat profil koneksi lain.
-fn same_table(spec: &TransferSpec, src_tables: &[&str], src: &mut EngineConn, tgt: &mut EngineConn) -> Result<bool, String> {
+/// `tgt_table` adalah salah satu `src_tables` secara fisik, walau lewat profil koneksi lain.
+pub(crate) fn is_source_table(
+    src: &mut EngineConn,
+    src_db: &str,
+    src_tables: &[&str],
+    tgt: &mut EngineConn,
+    tgt_db: &str,
+    tgt_table: &str,
+) -> Result<bool, String> {
     match (src, tgt) {
-        (EngineConn::MySql(a), EngineConn::MySql(b)) => db::same_table(a, &spec.src_db, src_tables, b, &spec.tgt_db, &spec.tgt_table),
-        (EngineConn::Pg(a), EngineConn::Pg(b)) => Ok(spec.src_db == spec.tgt_db
-            && src_tables.contains(&spec.tgt_table.as_str())
-            && driver::pg::same_database(&mut a.client, &mut b.client)?),
+        (EngineConn::MySql(a), EngineConn::MySql(b)) => db::same_table(a, src_db, src_tables, b, tgt_db, tgt_table),
+        (EngineConn::Pg(a), EngineConn::Pg(b)) => {
+            Ok(src_db == tgt_db && src_tables.contains(&tgt_table) && driver::pg::same_database(&mut a.client, &mut b.client)?)
+        }
         (EngineConn::Sqlite(a), EngineConn::Sqlite(b)) => {
             let file = |c: &SqliteConn| c.path().and_then(|p| fs::canonicalize(p).ok());
-            Ok(src_tables.iter().any(|t| t.eq_ignore_ascii_case(&spec.tgt_table)) && file(a).is_some() && file(a) == file(b))
+            Ok(src_tables.iter().any(|t| t.eq_ignore_ascii_case(tgt_table)) && file(a).is_some() && file(a) == file(b))
         }
         _ => Ok(false),
     }
@@ -1508,7 +1572,7 @@ fn prepare_x(
     // Dibandingkan di server, bukan per profil: dua profil bisa menuju database yang sama, dan "Kosongkan tujuan"
     // akan menghapus data sumber.
     let src_tables = transfer::source_tables(spec);
-    if same_table(spec, &src_tables, src, tgt)? {
+    if is_source_table(src, &spec.src_db, &src_tables, tgt, &spec.tgt_db, &spec.tgt_table)? {
         return Err(tr!(
             "Tabel asal/join dan tabel tujuan tidak boleh sama.",
             "The source/join table and the target table must not be the same."

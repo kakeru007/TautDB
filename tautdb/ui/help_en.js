@@ -124,13 +124,30 @@ window.HELP_EN_HTML = `
 </ul>
 </section>
 
+<section data-help="multi">
+<h2>10. Data Transfer (many tables)</h2>
+<p>Open <b>Migration</b> → <a data-view-link="multi">Data Transfer</a> to move the data of many tables at once into tables that <b>already exist</b>, on the same or a different engine (MariaDB, MySQL, PostgreSQL, SQLite).</p>
+<ol>
+  <li>Select the <b>source</b> and <b>target</b> connection &amp; database (or schema). Tables and columns with the same name are matched automatically; letter case is ignored when there is no exact match.</li>
+  <li>Tick the tables to move. The target table can be changed, and the <b>✎</b> button opens its column pairs.</li>
+  <li>Choose an <b>Action</b> per table: <i>Add data</i> (fails on duplicate keys), <i>Add, skip duplicates</i>, <i>Add / update</i>, or <i>Empty, then fill</i> (needs confirmation).</li>
+  <li>Click <b>Validate All Tables</b>. All data is checked without writing anything. <b>Start Transfer</b> unlocks when there are no errors.</li>
+</ol>
+<ul>
+  <li><b>Order</b> follows the foreign keys on the target: parent tables are filled before child tables.</li>
+  <li><b>One transaction per table</b>, checksum-verified. If a table fails, only that table is rolled back; finished tables stay saved.</li>
+  <li><b>Empty, then fill is rejected</b> when another table with data references the table through a foreign key, because <code>ON DELETE CASCADE</code> could delete its rows too. Empty the child table first, or use <i>Add / update</i>.</li>
+</ul>
+<div class="callout">💡 Target tables do not exist yet? Use <a data-view-link="clone">Clone Database</a> for the same engine family; for a different engine create them first in <a data-view-link="designer">DB Designer</a>. Need joined columns, lookups, or transforms? Use <a data-view-link="transfer">Custom Transfer</a>.</div>
+</section>
+
 <section data-help="pemetaan">
-<h2>10. Saved Mappings &amp; Batch Pipeline</h2>
+<h2>11. Saved Mappings &amp; Batch Pipeline</h2>
 <p>Save Custom Transfer configurations with <kbd>⌘S</kbd> into <code>mappings.json</code>, inspect or rename them in <a data-view-link="maps">Saved Mappings</a>, share via <code>.json</code> Export/Import, and chain multiple mappings sequentially in <a data-view-link="pipeline">Batch Pipeline</a> with mass preflight validation.</p>
 </section>
 
 <section data-help="dump">
-<h2>11. Export / Import Database (.sql / .sql.gz)</h2>
+<h2>12. Export / Import Database (.sql / .sql.gz)</h2>
 <p>Open <b>Migration</b> → <a data-view-link="dump">Export / Import</a> to stream consistent read-only SQL dumps (plain or gzipped) with embedded TautDB table checksum headers, preview external dumps before running, flag risky statements (<code>DROP</code>/<code>TRUNCATE</code>), and verify restored tables on import.</p>
 <h3>PostgreSQL</h3>
 <p>Also works for PostgreSQL connections; &ldquo;database&rdquo; means <b>schema</b>. Differences:</p>
@@ -144,7 +161,7 @@ window.HELP_EN_HTML = `
 </section>
 
 <section data-help="erd">
-<h2>12. ERD Diagram</h2>
+<h2>13. ERD Diagram</h2>
 <p>Open <b>Tools</b> → <a data-view-link="erd">ERD Diagram</a>, or right-click a database in the explorer → <b>View ERD Diagram</b> (right-click a table → <b>Show in ERD Diagram</b> highlights that table). Works with MariaDB, MySQL, PostgreSQL (per schema), and SQLite. It reads structure only; table data is never read or changed.</p>
 <ol>
   <li>Pick a connection &amp; database. All tables, columns, primary keys, and foreign keys are read at once and laid out automatically: parent tables on the left, child tables on the right, unrelated tables below.</li>
@@ -159,7 +176,7 @@ window.HELP_EN_HTML = `
 </section>
 
 <section data-help="verifikasi">
-<h2>13. Checksum Verification Badges</h2>
+<h2>14. Checksum Verification Badges</h2>
 <table class="doc">
 <tr><th>Badge</th><th>Meaning</th></tr>
 <tr><td><span class="badge ok">Verified identical</span></td><td>Row count plus every per-column and per-row CRC32 checksum matched 100%.</td></tr>
@@ -169,7 +186,7 @@ window.HELP_EN_HTML = `
 </section>
 
 <section data-help="keamanan">
-<h2>14. Data Safety Guarantees</h2>
+<h2>15. Data Safety Guarantees</h2>
 <ul>
   <li>Source snapshots run in <code>READ ONLY</code> transactions with UTC session timezone.</li>
   <li>Strict SQL mode rejects silent truncation; atomic mode rolls back entire batches on any error.</li>
@@ -179,12 +196,12 @@ window.HELP_EN_HTML = `
 </section>
 
 <section data-help="laporan">
-<h2>15. Audit Reports</h2>
+<h2>16. Audit Reports</h2>
 <p>Every Audit, Clone, Merge, Transfer, Pipeline, Export, and Import saves a detailed JSON report in <code>~/Library/Application Support/TautDB/reports/</code> (viewable anytime via <kbd>⌘8</kbd>).</p>
 </section>
 
 <section data-help="masalah">
-<h2>16. Troubleshooting</h2>
+<h2>17. Troubleshooting</h2>
 <table class="doc">
 <tr><th>Message / Symptom</th><th>Cause &amp; Fix</th></tr>
 <tr><td><code>No route to host (os error 65)</code></td><td>Enable <b>TautDB</b> under macOS <i>System Settings → Privacy &amp; Security → Local Network</i>.</td></tr>
@@ -195,7 +212,7 @@ window.HELP_EN_HTML = `
 </section>
 
 <section data-help="pintasan">
-<h2>17. Keyboard Shortcuts</h2>
+<h2>18. Keyboard Shortcuts</h2>
 <table class="doc">
 <tr><td><kbd>⌘B</kbd></td><td>Toggle Database Explorer sidebar</td></tr>
 <tr><td><kbd>⌘K</kbd></td><td>Open Command Palette (jump to views, tables, connections, saved mappings)</td></tr>
