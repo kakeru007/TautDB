@@ -118,6 +118,39 @@ pub fn tune_long_session(conn: &mut Conn) {
     }
 }
 
+/// Dua koneksi menuju server yang sama, walau profil, host, atau port-nya berbeda (alias DNS, tunnel SSH, NAT Docker).
+///
+/// Named lock berlaku se-server: kunci bernama acak diambil di `a`, lalu dicari pemegangnya dari `b`. Tidak menulis data.
+/// Server yang menolak GET_LOCK (mis. cluster Galera) dibandingkan lewat identitasnya.
+fn same_server(a: &mut Conn, b: &mut Conn) -> Result<bool, String> {
+    let name = lit(&crate::store::new_id("tautdb_same"));
+    if let Ok(Some(Some(1))) = a.query_first::<Option<i64>, _>(format!("SELECT GET_LOCK({name}, 0)")) {
+        let holder = b.query_first::<Option<u64>, _>(format!("SELECT IS_USED_LOCK({name})"));
+        let _ = a.query_drop(format!("DO RELEASE_LOCK({name})"));
+        if let Ok(h) = holder {
+            return Ok(h.flatten().is_some());
+        }
+    }
+    let id = "SELECT CONCAT_WS('|', @@hostname, @@port, @@server_id, @@datadir, @@version)";
+    let x: Option<String> = a.query_first(id).map_err(err)?;
+    let y: Option<String> = b.query_first(id).map_err(err)?;
+    Ok(x == y)
+}
+
+/// `a_db` di koneksi `a` dan `b_db` di koneksi `b` adalah database yang sama secara fisik.
+/// Dipakai sebelum menulis ke tujuan agar DROP/INSERT tidak pernah mengenai database sumber.
+pub fn same_database(a: &mut Conn, a_db: &str, b: &mut Conn, b_db: &str) -> Result<bool, String> {
+    if a_db.to_lowercase() != b_db.to_lowercase() || !same_server(a, b)? {
+        return Ok(false);
+    }
+    if a_db == b_db {
+        return Ok(true);
+    }
+    // Hanya beda huruf besar/kecil: database yang sama bila server tidak membedakannya (bawaan Windows & macOS).
+    let mode: Option<u8> = b.query_first("SELECT @@lower_case_table_names").map_err(err)?;
+    Ok(mode != Some(0))
+}
+
 /// Pastikan koneksi masih hidup; sambungkan ulang otomatis bila sempat terputus saat tabel besar diproses.
 pub fn ensure_alive(conn: &mut Conn, c: &ConnConfig, db: Option<&str>) -> Result<(), String> {
     if conn.ping().is_ok() {

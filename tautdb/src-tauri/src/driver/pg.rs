@@ -92,6 +92,15 @@ pub fn pg_error(c: &ConnConfig, msg: String) -> String {
     format!("Gagal konek ke PostgreSQL {}:{}{ssh_note} — {msg}{hint}", c.host, c.effective_port())
 }
 
+/// Dua koneksi menuju database yang sama di server yang sama, walau profil, host, atau port-nya berbeda.
+/// Waktu mulai postmaster (mikrodetik) mengenali server; port tidak dipakai karena kosong lewat socket Unix.
+pub fn same_database(a: &mut Client, b: &mut Client) -> Result<bool, String> {
+    let q = "SELECT current_database()::text || '|' || extract(epoch FROM pg_postmaster_start_time())::text";
+    let x: String = a.query_one(q, &[]).map_err(pg_err)?.get(0);
+    let y: String = b.query_one(q, &[]).map_err(pg_err)?.get(0);
+    Ok(x == y)
+}
+
 pub fn connect(c: &ConnConfig) -> Result<Client, String> {
     connect_inner(c, None)
 }

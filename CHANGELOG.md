@@ -4,6 +4,9 @@ Semua perubahan penting **TautDB** dicatat di sini. Format mengikuti [Keep a Cha
 
 ## [Belum dirilis]
 
+### Diperbaiki
+- **Clone & Gabung Database bisa menghapus database sumber bila dua profil koneksi menuju server yang sama**: pemeriksaan "sumber = tujuan" hanya membandingkan profil koneksi, dan untuk Clone hanya ada di UI. Dengan dua profil ke server yang sama (mis. `localhost` dan `127.0.0.1`), nama database yang sama, dan opsi *DROP lalu buat ulang*, tabel sumber ikut terhapus. Kini backend mengenali server yang sama tanpa bergantung pada host/port (MariaDB/MySQL & PostgreSQL) dan menolak sebelum menulis apa pun.
+
 ## [1.2.1] — 2026-12-11
 
 ### Ditambahkan

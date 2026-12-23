@@ -2389,3 +2389,63 @@ fn it_xtransfer_label_mariadb() {
     TEST_CONNS.lock().unwrap_or_else(|e| e.into_inner()).retain(|c| c.id != "xl_src" && c.id != "xl_tgt");
     let _ = std::fs::remove_file(&path);
 }
+
+// ============================================================================
+// Asal & tujuan database yang sama lewat dua profil koneksi berbeda
+// ============================================================================
+
+/// Dua profil ke server yang sama: Clone/Gabung ke database sumber ditolak sebelum menulis apa pun.
+#[test]
+fn it_same_server_two_profiles_rejected() {
+    if !enabled() {
+        return;
+    }
+    let (mut src, mut tgt) = setup();
+    let alias = ConnConfig { id: "src_alias".into(), name: "alias".into(), ..cfg("src", "ADS_SRC") };
+    TEST_CONNS.lock().unwrap_or_else(|e| e.into_inner()).push(alias);
+    let rows = |c: &mut mysql::Conn| c.query_first::<u64, _>("SELECT COUNT(*) FROM legacy.pelanggan").ok().flatten();
+    let before = rows(&mut src);
+    assert_eq!(before, Some(2504));
+
+    for existing in ["drop", "skip"] {
+        let mut s = clone_spec();
+        s.tgt_conn = "src_alias".into();
+        s.tgt_db = "legacy".into();
+        s.existing = existing.into();
+        s.confirm_drop = true;
+        let r = clone::run(&s, "t", &|_| {});
+        assert_eq!(rows(&mut src), before, "data sumber harus utuh ({existing}): {:?}", r.issues);
+        assert!(!r.ok && r.tables.is_empty(), "{existing}: {:?}", r.tables);
+        assert!(r.issues.iter().any(|i| i.message.contains("database yang sama")), "{:?}", r.issues);
+    }
+
+    let mut m = merge_spec("", "b_");
+    m.sources.truncate(1);
+    m.tgt_conn = "src_alias".into();
+    m.tgt_db = "legacy".into();
+    m.existing = "drop".into();
+    m.confirm_drop = true;
+    assert!(crate::merge::preflight(&m).err().unwrap_or_default().contains("salah satu database sumber"));
+    let r = crate::merge::run(&m, "t", &|_| {});
+    assert_eq!(rows(&mut src), before, "data sumber harus utuh (gabung): {:?}", r.issues);
+    assert!(!r.ok && r.tables.is_empty());
+
+    // Server yang sama dengan nama database lain tetap boleh.
+    src.query_drop("DROP DATABASE IF EXISTS legacy_salinan").unwrap();
+    let mut s = clone_spec();
+    s.tgt_conn = "src_alias".into();
+    s.tgt_db = "legacy_salinan".into();
+    s.tables = vec!["kota".into()];
+    s.copy_objects = false;
+    let r = clone::run(&s, "t", &|_| {});
+    assert!(r.ok, "{:?} {:?}", r.issues, r.tables);
+    src.query_drop("DROP DATABASE legacy_salinan").unwrap();
+
+    // Server lain dengan nama database yang sama tetap boleh.
+    tgt.query_drop("DROP DATABASE IF EXISTS legacy").unwrap();
+    s.tgt_conn = "tgt".into();
+    s.tgt_db = "legacy".into();
+    let r = clone::run(&s, "t", &|_| {});
+    assert!(r.ok, "{:?} {:?}", r.issues, r.tables);
+    tgt.query_drop("DROP DATABASE legacy").unwrap();
+}
