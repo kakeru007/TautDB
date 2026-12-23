@@ -9,7 +9,7 @@
 ![CI](https://github.com/kakeru007/TautDB/actions/workflows/ci.yml/badge.svg)
 ![License: Apache-2.0](https://img.shields.io/badge/License-Apache--2.0-2E9E48.svg)
 ![Built with: Rust & Tauri 2](https://img.shields.io/badge/Built%20with-Rust%20%26%20Tauri%202-EE7D1F.svg)
-![Platform: macOS & Windows](https://img.shields.io/badge/Platform-macOS%20%C2%B7%20Windows%20x64-111111.svg)
+![Platform: macOS Universal & Windows](https://img.shields.io/badge/Platform-macOS%20Universal%20%C2%B7%20Windows%20x64-111111.svg)
 ![Engines: MariaDB | MySQL | PostgreSQL | SQLite](https://img.shields.io/badge/Engines-MariaDB%20%C2%B7%20MySQL%20%C2%B7%20PostgreSQL%20%C2%B7%20SQLite-0a66d8.svg)
 
 </div>
@@ -141,14 +141,15 @@ BENCH_SIZES="10000 50000 100000" ./scripts/benchmark-6way.sh
 
 Requires **Rust** (`rustup`) and **Tauri CLI v2** (`cargo install tauri-cli --version "^2" --locked`). The frontend in `ui/` uses plain HTML/CSS/JS with no bundler step.
 
-- **Pre-built Installers**: Download macOS `.dmg` or Windows `.exe` (NSIS) / `.msi` from [GitHub Releases](https://github.com/kakeru007/TautDB/releases/latest).
+- **Pre-built Installers**: Download the macOS universal `.dmg` (Apple Silicon + Intel) or Windows `.exe` (NSIS) / `.msi` from [GitHub Releases](https://github.com/kakeru007/TautDB/releases/latest).
 - **In-App Updates**: Open **Settings → App Updates → Check for Updates** to download, verify signature, and restart in place.
 
 ```bash
 cd src-tauri
 cargo tauri dev              # Run in development mode
 cargo tauri build            # Build macOS (.app/.dmg) or Windows (.exe/.msi) installers
-../scripts/build-signed.sh   # Signed macOS release build (keeps Keychain & Local Network identity)
+cargo tauri build --target universal-apple-darwin  # Build macOS universal (Apple Silicon + Intel)
+../scripts/build-signed.sh   # Signed macOS universal release build (keeps Keychain & Local Network identity)
 ```
 
 ---

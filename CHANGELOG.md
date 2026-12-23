@@ -4,6 +4,9 @@ Semua perubahan penting **TautDB** dicatat di sini. Format mengikuti [Keep a Cha
 
 ## [Belum dirilis]
 
+### Ditambahkan
+- **Dukungan macOS Intel (x86_64)**: build macOS kini **universal** (Apple Silicon + Intel) dalam satu `.dmg` dan satu `.app.tar.gz` untuk pembaruan otomatis. Sebelumnya rilis hanya menyediakan build Apple Silicon. Workflow Release, `build-signed.sh`, dan entri `latest.json` untuk `darwin-x86_64` ikut menyesuaikan.
+
 ## [1.3.0] — 2026-12-23
 
 ### Ditambahkan

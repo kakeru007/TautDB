@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Build .app/.dmg yang ditandatangani sertifikat code signing lokal (self-signed), lalu opsional
-# mengganti file di draf GitHub Release yang dibuat workflow Release.
+# Build universal .app/.dmg (Apple Silicon + Intel) yang ditandatangani sertifikat code signing lokal
+# (self-signed), lalu opsional mengganti file di draf GitHub Release yang dibuat workflow Release.
 #
 # Kenapa: build ad-hoc (signingIdentity "-") punya identitas yang berubah tiap build, sehingga macOS
 # menanyakan izin Keychain lagi setiap versi baru. Dengan sertifikat tetap, izin "Always Allow"
@@ -24,10 +24,16 @@ esac
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 TAURI="$ROOT/src-tauri"
+TARGET="universal-apple-darwin"
 die() { echo "✗ $*" >&2; exit 1; }
 
 [ "$(uname)" = "Darwin" ] || die "Script ini hanya untuk macOS."
 command -v cargo >/dev/null || die "cargo tidak ditemukan."
+command -v rustup >/dev/null || die "rustup tidak ditemukan."
+for ARCH_TARGET in aarch64-apple-darwin x86_64-apple-darwin; do
+  rustup target list --installed | grep -qx "$ARCH_TARGET" \
+    || die "Target Rust $ARCH_TARGET belum terpasang. Jalankan: rustup target add aarch64-apple-darwin x86_64-apple-darwin"
+done
 
 # 1. Sertifikat code signing ada di Keychain.
 if ! security find-identity -p codesigning | grep -Fq "\"$IDENTITY\""; then
@@ -49,14 +55,19 @@ if [ -n "$UPLOAD_TAG" ]; then
   [ "$DRAFT" = "true" ] || die "Release $UPLOAD_TAG sudah dipublikasikan; file hanya diganti saat masih draf."
 fi
 
-# 3. Build dengan identitas tetap (menimpa signingIdentity "-" di tauri.conf.json).
-echo "→ Build v${VER}, ditandatangani \"$IDENTITY\"…"
-(cd "$TAURI" && APPLE_SIGNING_IDENTITY="$IDENTITY" cargo tauri build)
+# 3. Build universal dengan identitas tetap (menimpa signingIdentity "-" di tauri.conf.json).
+echo "→ Build universal v${VER}, ditandatangani \"$IDENTITY\"…"
+(cd "$TAURI" && APPLE_SIGNING_IDENTITY="$IDENTITY" cargo tauri build --target "$TARGET")
 
-APP="$TAURI/target/release/bundle/macos/TautDB.app"
-DMG=$(find "$TAURI/target/release/bundle/dmg" -maxdepth 1 -name "*_${VER}_*.dmg" 2>/dev/null | head -1)
+BUNDLE="$TAURI/target/$TARGET/release/bundle"
+APP="$BUNDLE/macos/TautDB.app"
+DMG=$(find "$BUNDLE/dmg" -maxdepth 1 -name "*_${VER}_*.dmg" 2>/dev/null | head -1)
 [ -d "$APP" ] || die "Bundle .app tidak ditemukan: $APP"
 [ -n "$DMG" ] || die "File .dmg versi $VER tidak ditemukan."
+ARCHS=$(lipo -archs "$APP/Contents/MacOS/TautDB" 2>/dev/null || true)
+echo "$ARCHS" | grep -qw x86_64 && echo "$ARCHS" | grep -qw arm64 \
+  || die "Binary bukan universal (butuh x86_64 + arm64): ${ARCHS:-tidak terbaca}"
+echo "✓ Binary universal: $ARCHS"
 
 # 4. Verifikasi: tanda tangan valid & requirement berbasis sertifikat (bukan cdhash ad-hoc).
 codesign --verify --strict --deep "$APP" || die "Verifikasi codesign gagal."
@@ -68,7 +79,7 @@ $REQ"
 echo "✓ Tanda tangan valid: $(echo "$REQ" | grep 'designated' | sed 's/^# *//')"
 
 # 5. Artefak dengan nama yang sama seperti aset workflow Release (spasi → titik).
-OUT="$TAURI/target/release/signed"
+OUT="$TAURI/target/$TARGET/release/signed"
 rm -rf "$OUT" && mkdir -p "$OUT"
 BASE=$(basename "$DMG" .dmg | tr ' ' '.')
 cp "$DMG" "$OUT/$BASE.dmg"
@@ -90,7 +101,8 @@ fi
 if [ -n "$UPLOAD_TAG" ]; then
   echo "→ Mengganti aset di draf release ${UPLOAD_TAG}…"
   gh release upload "$UPLOAD_TAG" "$OUT/$BASE.dmg" "$OUT/$BASE.app.tar.gz" "$OUT/$BASE.app.tar.gz.sig" --clobber
-  # Perbarui entri macOS di latest.json agar signature cocok dengan .app.tar.gz hasil build lokal.
+  # Perbarui semua entri macOS (aarch64 & x86_64) di latest.json agar signature cocok dengan
+  # .app.tar.gz universal hasil build lokal.
   WORK="$(mktemp -d)"; trap 'rm -rf "$WORK"' EXIT
   if gh release download "$UPLOAD_TAG" -p latest.json -D "$WORK" 2>/dev/null; then
     python3 - "$WORK/latest.json" "$OUT/$BASE.app.tar.gz.sig" <<'PY'

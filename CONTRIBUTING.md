@@ -119,12 +119,18 @@ Versions follow [SemVer](https://semver.org): `MAJOR.MINOR.PATCH`.
    - bumps `version` in `tautdb/src-tauri/Cargo.toml`, `tautdb/src-tauri/Cargo.lock`, and `tautdb/src-tauri/tauri.conf.json`,
    - moves entries from `## [Belum dirilis]` in `CHANGELOG.md` under the new version heading.
 2. After the PR is merged: `git tag vX.Y.Z && git push origin vX.Y.Z`.
-3. The **Release** workflow builds macOS (`.app`, `.dmg`, `.app.tar.gz`) and Windows x64 (`.exe`, `.msi`), signs updater artifacts with Minisign, generates `latest.json`, and creates a Draft GitHub Release.
-4. *(Optional, for stable macOS Keychain identity)* On the maintainer's Mac: `tautdb/scripts/build-signed.sh --upload vX.Y.Z`. This rebuilds with the local self-signed code-signing certificate, re-signs `.app.tar.gz` for the updater, updates `latest.json`, and replaces the macOS assets in the draft. Review the draft and click **Publish release**.
+3. The **Release** workflow builds universal macOS (`.app`, `.dmg`, `.app.tar.gz` for Apple Silicon + Intel) and Windows x64 (`.exe`, `.msi`), signs updater artifacts with Minisign, generates `latest.json`, and creates a Draft GitHub Release.
+4. *(Optional, for stable macOS Keychain identity)* On the maintainer's Mac: `tautdb/scripts/build-signed.sh --upload vX.Y.Z`. This rebuilds the universal macOS bundle with the local self-signed code-signing certificate, re-signs `.app.tar.gz` for the updater, updates the macOS `latest.json` entries, and replaces the macOS assets in the draft. Review the draft and click **Publish release**.
 
 ### Local macOS Signing
 
 Ad-hoc builds (`signingIdentity: "-"`) receive a new identity on every build, causing macOS to re-prompt for Keychain access on updates. Signing locally with a fixed self-signed certificate lets **Always Allow** persist across future versions.
+
+The script builds a universal binary (Apple Silicon + Intel). Install both Rust targets once before building:
+
+```bash
+rustup target add aarch64-apple-darwin x86_64-apple-darwin
+```
 
 Create the certificate **once** on the maintainer's Mac:
 
