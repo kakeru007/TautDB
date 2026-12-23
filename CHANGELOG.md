@@ -4,6 +4,9 @@ Semua perubahan penting **TautDB** dicatat di sini. Format mengikuti [Keep a Cha
 
 ## [Belum dirilis]
 
+### Diperbaiki
+- Tautan CHANGELOG di catatan rilis GitHub membuka halaman 404. Kini tautannya memakai alamat lengkap ke CHANGELOG versi tersebut.
+
 ## [1.3.0] — 2026-12-23
 
 ### Ditambahkan
