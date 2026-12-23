@@ -4,6 +4,15 @@ Semua perubahan penting **TautDB** dicatat di sini. Format mengikuti [Keep a Cha
 
 ## [Belum dirilis]
 
+### Diperbaiki
+- **Transfer beda jenis database bisa menyimpan nilai yang salah tetapi dilaporkan terverifikasi** (Transfer Kustom, Batch Pipeline, dan Data Transfer, antara MariaDB/MySQL, PostgreSQL, dan SQLite):
+  - TIME ke kolom teks: `08:30:00` tersimpan `008:30:00`.
+  - DATETIME/TIMESTAMP tepat tengah malam ke kolom teks kehilangan `00:00:00`.
+  - Angka PostgreSQL ke BIT MariaDB/MySQL: `5` tersimpan `53`. BIT ke teks dan `bytea` juga salah.
+  - FLOAT ke `double precision`, `numeric`, atau teks: `0.1` tersimpan `0.10000000149011612`.
+- **BIT MariaDB/MySQL ↔ PostgreSQL** kini bisa ditransfer ke angka, `boolean`, `bit(n)`, dan `bit varying`. Nilai yang tidak muat di `bit(n)` ditolak dan di-ROLLBACK, bukan dipotong.
+- **Laporan TIDAK_COCOK yang keliru** untuk TIME, FLOAT, UUID yang ditulis dengan huruf besar atau tanpa tanda hubung, serta DATE/DATETIME tengah malam, padahal datanya benar.
+
 ## [1.3.0] — 2026-12-23
 
 ### Ditambahkan

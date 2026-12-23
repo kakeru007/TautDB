@@ -2501,6 +2501,121 @@ fn it_transfer_asal_sama_dua_profil_ditolak() {
 // Data Transfer: banyak tabel sekaligus ke tabel yang sudah ada
 // ============================================================================
 
+/// MariaDB/MySQL ↔ PostgreSQL: nilai di tujuan dibandingkan langsung, bukan hanya lewat laporan verifikasi,
+/// karena sebagian bug lama menyimpan nilai yang salah tetapi tetap melaporkan "terverifikasi".
+/// Butuh `ADS_X_PG` (host:port PostgreSQL) selain server MariaDB/MySQL.
+#[test]
+fn it_multi_lintas_engine_tipe_kolom() {
+    use crate::multi::{self, MultiSpec, PlanReq};
+    if !enabled() {
+        return;
+    }
+    if std::env::var("ADS_X_PG").is_err() {
+        eprintln!("ADS_X_PG tidak diset: test tipe kolom MariaDB/MySQL <-> PostgreSQL dilewati");
+        return;
+    }
+    const UUID: &str = "a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11";
+    // (tipe asal, tipe tujuan, nilai SQL, nilai yang diharapkan di tujuan)
+    let to_pg = [
+        ("TIME", "time", "'08:30:00'", "08:30:00"),
+        ("TIME", "text", "'08:30:00'", "08:30:00"),
+        ("TIME", "text", "'-01:30:00'", "-01:30:00"),
+        ("TIME", "interval", "'838:59:59'", "838:59:59"),
+        ("TIME(6)", "time(6)", "'08:30:00.12'", "08:30:00.12"),
+        ("DATETIME", "timestamp", "'2024-01-01 00:00:00'", "2024-01-01 00:00:00"),
+        ("DATETIME", "text", "'2024-01-01 00:00:00'", "2024-01-01 00:00:00"),
+        ("DATE", "timestamp", "'2024-01-01'", "2024-01-01 00:00:00"),
+        ("DATE", "text", "'2024-01-01'", "2024-01-01"),
+        ("FLOAT", "real", "0.1", "0.1"),
+        ("FLOAT", "numeric", "0.1", "0.1"),
+        ("FLOAT", "real", "1e20", "1e+20"),
+        ("CHAR(36)", "uuid", "'A0EEBC99-9C0B-4EF8-BB6D-6BB9BD380A11'", UUID),
+        ("CHAR(32)", "uuid", "'A0EEBC999C0B4EF8BB6D6BB9BD380A11'", UUID),
+        ("BIT(8)", "int", "200", "200"),
+        ("BIT(8)", "text", "53", "53"),
+        ("BIT(64)", "numeric", "18446744073709551615", "18446744073709551615"),
+        ("BIT(1)", "boolean", "1", "true"),
+        ("BIT(8)", "bit(16)", "10", "0000000000001010"),
+        ("BIT(8)", "bit varying(8)", "10", "00001010"),
+        ("BIT(8)", "bytea", "200", "\\xc8"),
+    ];
+    let to_my = [
+        ("int", "BIT(8)", "5", "5"),
+        ("bit(8)", "BIT(8)", "B'00001010'", "10"),
+        ("boolean", "BIT(1)", "true", "1"),
+        ("time", "TIME", "'08:30:00'", "08:30:00"),
+        ("real", "FLOAT", "0.1", "0.1"),
+        ("timestamp", "DATETIME", "'2024-01-01 00:00:00'", "2024-01-01 00:00:00"),
+    ];
+    let (src, tgt) = setup();
+    let pg_cfg =
+        ConnConfig { engine: "postgres".into(), user: "postgres".into(), default_db: "postgres".into(), ..cfg("x_pg", "ADS_X_PG") };
+    TEST_CONNS.lock().unwrap_or_else(|e| e.into_inner()).push(pg_cfg.clone());
+    let mut pg = crate::driver::pg::connect(&pg_cfg).unwrap();
+
+    let cols = |list: &[(&str, &str, &str, &str)], target: bool| -> String {
+        list.iter().enumerate().map(|(i, c)| format!(", c{i} {} NULL", if target { c.1 } else { c.0 })).collect()
+    };
+    let vals = |list: &[(&str, &str, &str, &str)]| list.iter().map(|c| format!(", {}", c.2)).collect::<String>();
+    let transfer = |src: &str, src_db: &str, tgt: &str, tgt_db: &str| {
+        let conn = serde_json::json!({"src_conn": src, "src_db": src_db, "tgt_conn": tgt, "tgt_db": tgt_db});
+        let plan = multi::plan(&serde_json::from_value::<PlanReq>(conn.clone()).unwrap()).unwrap();
+        let mut v = conn;
+        v["tables"] = serde_json::json!([{"src_table": "t", "tgt_table": "t", "action": "append", "columns": plan.tables[0].columns}]);
+        multi::run(&serde_json::from_value::<MultiSpec>(v).unwrap(), "t", &|_| {}).unwrap()
+    };
+
+    for (id, mut my) in [("src", src), ("tgt", tgt)] {
+        for q in [
+            "DROP DATABASE IF EXISTS tipe_x".to_string(),
+            "CREATE DATABASE tipe_x".into(),
+            format!("CREATE TABLE tipe_x.t (id INT PRIMARY KEY{}) ENGINE=InnoDB", cols(&to_pg, false)),
+            format!("INSERT INTO tipe_x.t VALUES (1{})", vals(&to_pg)),
+            "INSERT INTO tipe_x.t (id) VALUES (2)".into(),
+        ] {
+            my.query_drop(q).unwrap();
+        }
+        pg.batch_execute(&format!(
+            "DROP SCHEMA IF EXISTS tipe_x CASCADE; CREATE SCHEMA tipe_x; CREATE TABLE tipe_x.t (id int PRIMARY KEY{})",
+            cols(&to_pg, true)
+        ))
+        .unwrap();
+        let r = transfer(id, "tipe_x", "x_pg", "tipe_x");
+        assert!(r.ok, "{id}: {:?}", r.steps);
+        for (i, c) in to_pg.iter().enumerate() {
+            let got: String = pg.query_one(&format!("SELECT c{i}::text FROM tipe_x.t WHERE id = 1"), &[]).unwrap().get(0);
+            assert_eq!(got, c.3, "{id}: {} -> {}", c.0, c.1);
+        }
+
+        pg.batch_execute(&format!(
+            "DROP TABLE tipe_x.t; CREATE TABLE tipe_x.t (id int PRIMARY KEY{}); INSERT INTO tipe_x.t VALUES (1{})",
+            cols(&to_my, false),
+            vals(&to_my)
+        ))
+        .unwrap();
+        my.query_drop("DROP TABLE tipe_x.t").unwrap();
+        my.query_drop(format!("CREATE TABLE tipe_x.t (id INT PRIMARY KEY{}) ENGINE=InnoDB", cols(&to_my, true))).unwrap();
+        let r = transfer("x_pg", "tipe_x", id, "tipe_x");
+        assert!(r.ok, "{id}: {:?}", r.steps);
+        for (i, c) in to_my.iter().enumerate() {
+            let expr = if c.1.starts_with("BIT") { format!("c{i}+0") } else { format!("c{i}") };
+            let got: Option<String> = my.query_first(format!("SELECT CAST({expr} AS CHAR) FROM tipe_x.t WHERE id = 1")).unwrap();
+            assert_eq!(got.as_deref(), Some(c.3), "{id}: {} -> {}", c.0, c.1);
+        }
+
+        // BIT yang tidak muat ditolak server dan di-ROLLBACK, bukan dipotong.
+        pg.batch_execute("DROP TABLE tipe_x.t; CREATE TABLE tipe_x.t (id int PRIMARY KEY, c0 bit(2))").unwrap();
+        my.query_drop("DROP TABLE tipe_x.t").unwrap();
+        my.query_drop("CREATE TABLE tipe_x.t (id INT PRIMARY KEY, c0 BIT(8)) ENGINE=InnoDB").unwrap();
+        my.query_drop("INSERT INTO tipe_x.t VALUES (1, 1), (2, 200)").unwrap();
+        assert!(!transfer(id, "tipe_x", "x_pg", "tipe_x").ok);
+        let n: i64 = pg.query_one("SELECT count(*) FROM tipe_x.t", &[]).unwrap().get(0);
+        assert_eq!(n, 0);
+        my.query_drop("DROP DATABASE tipe_x").unwrap();
+    }
+    pg.batch_execute("DROP SCHEMA tipe_x CASCADE").unwrap();
+}
+
 #[test]
 fn it_multi_many_tables() {
     use crate::multi::{self, ColPair, MultiSpec, PlanReq, TableItem};
