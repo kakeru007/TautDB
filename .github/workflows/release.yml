@@ -71,7 +71,7 @@ jobs:
             ## Auto-Update
             If you already have TautDB `v1.1.0+` installed (in `/Applications` on macOS or via NSIS on Windows), open **Settings → App Updates → Check for Updates** to download, verify, and install `${{ github.ref_name }}` automatically without losing any connections or credentials.
 
-            Full changelog: [CHANGELOG.md](CHANGELOG.md).
+            Full changelog: [CHANGELOG.md](https://github.com/${{ github.repository }}/blob/${{ github.ref_name }}/CHANGELOG.md).
           releaseDraft: true
           prerelease: false
 
