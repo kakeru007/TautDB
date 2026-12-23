@@ -88,30 +88,42 @@ else
 fi
 
 if [ -n "$UPLOAD_TAG" ]; then
-  echo "→ Mengganti aset di draf release ${UPLOAD_TAG}…"
-  gh release upload "$UPLOAD_TAG" "$OUT/$BASE.dmg" "$OUT/$BASE.app.tar.gz" "$OUT/$BASE.app.tar.gz.sig" --clobber
-  # Perbarui entri macOS di latest.json agar signature cocok dengan .app.tar.gz hasil build lokal.
   WORK="$(mktemp -d)"; trap 'rm -rf "$WORK"' EXIT
-  if gh release download "$UPLOAD_TAG" -p latest.json -D "$WORK" 2>/dev/null; then
-    python3 - "$WORK/latest.json" "$OUT/$BASE.app.tar.gz.sig" <<'PY'
+  # latest.json baru lengkap setelah job macOS dan Windows di workflow Release selesai. Periksa sebelum mengganti apa pun.
+  gh release download "$UPLOAD_TAG" -p latest.json -D "$WORK" || die "latest.json belum ada di draf $UPLOAD_TAG — tunggu workflow Release selesai. Draf tidak diubah."
+  for os in darwin windows; do
+    grep -q "\"$os-" "$WORK/latest.json" || die "latest.json belum punya entri $os — tunggu workflow Release selesai. Draf tidak diubah."
+  done
+
+  echo "→ Mengganti aset di draf release ${UPLOAD_TAG}…"
+  gh release upload "$UPLOAD_TAG" "$OUT/$BASE.dmg" "$OUT/$BASE.app.tar.gz" "$OUT/$BASE.app.tar.gz.sig" --clobber \
+    || die "Unggahan terputus, isi draf $UPLOAD_TAG bisa tercampur. JANGAN Publish; jalankan ulang script ini."
+  # latest.json menunjuk aset lewat ID, dan --clobber membuat aset baru dengan ID baru. Signature DAN url entri
+  # macOS harus diganti; kalau tidak, auto-update di Mac mengunduh alamat yang sudah tidak ada.
+  asset_url() { gh release view "$UPLOAD_TAG" --json assets --jq ".assets[] | select(.name == \"$BASE.app.tar.gz\") | .apiUrl"; }
+  URL=$(asset_url)
+  [ -n "$URL" ] || die "Aset $BASE.app.tar.gz tidak ditemukan di draf setelah diunggah. JANGAN Publish; jalankan ulang script ini."
+  python3 - "$WORK/latest.json" "$OUT/$BASE.app.tar.gz.sig" "$URL" <<'PY'
 import json, sys
-path, sigpath = sys.argv[1], sys.argv[2]
+path, sigpath, url = sys.argv[1:4]
 d = json.load(open(path))
 sig = open(sigpath).read().strip()
-n = 0
-for k, v in d.get("platforms", {}).items():
-    if k.startswith("darwin"):
-        v["signature"] = sig
-        n += 1
-if n == 0:
-    sys.exit("latest.json tidak punya entri darwin-*")
+mac = [v for k, v in d.get("platforms", {}).items() if k.startswith("darwin")]
+if not mac:
+    sys.exit("latest.json tidak punya entri darwin-*. JANGAN Publish draf ini.")
+for v in mac:
+    v["signature"], v["url"] = sig, url
 json.dump(d, open(path, "w"), indent=2)
 PY
-    gh release upload "$UPLOAD_TAG" "$WORK/latest.json" --clobber
-    echo "✓ latest.json (entri macOS) diperbarui"
-  else
-    echo "! latest.json belum ada di draf — periksa job Windows/macOS di workflow Release." >&2
-  fi
+  gh release upload "$UPLOAD_TAG" "$WORK/latest.json" --clobber \
+    || die "Unggahan terputus, isi draf $UPLOAD_TAG bisa tercampur. JANGAN Publish; jalankan ulang script ini."
+
+  # Periksa keadaan akhir di GitHub, bukan file lokal.
+  mkdir "$WORK/cek"
+  gh release download "$UPLOAD_TAG" -p latest.json -p "$BASE.app.tar.gz" -D "$WORK/cek"
+  cmp -s "$WORK/cek/latest.json" "$WORK/latest.json" && cmp -s "$WORK/cek/$BASE.app.tar.gz" "$OUT/$BASE.app.tar.gz" && [ "$(asset_url)" = "$URL" ] \
+    || die "Isi draf $UPLOAD_TAG tidak sama dengan hasil build ini. JANGAN Publish; jalankan ulang script ini."
+  echo "✓ latest.json (entri macOS) menunjuk build bertanda tangan yang baru"
   echo "✓ Selesai. Periksa draf di GitHub, lalu klik Publish."
 else
   echo "✓ Hasil: $OUT"
