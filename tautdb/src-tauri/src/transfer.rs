@@ -1964,14 +1964,19 @@ pub(crate) fn checksum_select(items: &[String]) -> String {
 // Persiapan & validasi struktur
 // --------------------------------------------------------------------------
 
+/// Tabel utama dan semua tabel JOIN di database asal.
+pub(crate) fn source_tables(spec: &TransferSpec) -> Vec<&str> {
+    std::iter::once(spec.src_table.as_str()).chain(spec.joins.iter().map(|j| j.table.trim())).collect()
+}
+
 pub fn prepare(spec: &TransferSpec, src: &mut Conn, tgt: &mut Conn) -> Result<Prepared, String> {
     let mut issues = Vec::new();
     let t = |s: &str| format!("{}.{}", spec.tgt_table, s);
 
-    if spec.src_conn == spec.tgt_conn
-        && spec.src_db == spec.tgt_db
-        && (spec.src_table == spec.tgt_table || spec.joins.iter().any(|j| j.table.trim() == spec.tgt_table))
-    {
+    // Dibandingkan di server, bukan per profil: dua profil bisa menuju database yang sama, dan "Kosongkan tujuan"
+    // akan menghapus data sumber.
+    let src_tables = source_tables(spec);
+    if db::same_table(src, &spec.src_db, &src_tables, tgt, &spec.tgt_db, &spec.tgt_table)? {
         return Err(tr!(
             "Tabel asal/join dan tabel tujuan tidak boleh sama.",
             "The source/join table and the target table must not be the same."

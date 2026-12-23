@@ -1477,6 +1477,21 @@ fn is_filled_val(v: &XVal) -> bool {
     !s.trim().is_empty() && !s.starts_with("0000-00-00")
 }
 
+/// Tabel tujuan adalah salah satu tabel sumber secara fisik, walau lewat profil koneksi lain.
+fn same_table(spec: &TransferSpec, src_tables: &[&str], src: &mut EngineConn, tgt: &mut EngineConn) -> Result<bool, String> {
+    match (src, tgt) {
+        (EngineConn::MySql(a), EngineConn::MySql(b)) => db::same_table(a, &spec.src_db, src_tables, b, &spec.tgt_db, &spec.tgt_table),
+        (EngineConn::Pg(a), EngineConn::Pg(b)) => Ok(spec.src_db == spec.tgt_db
+            && src_tables.contains(&spec.tgt_table.as_str())
+            && driver::pg::same_database(&mut a.client, &mut b.client)?),
+        (EngineConn::Sqlite(a), EngineConn::Sqlite(b)) => {
+            let file = |c: &SqliteConn| c.path().and_then(|p| fs::canonicalize(p).ok());
+            Ok(src_tables.iter().any(|t| t.eq_ignore_ascii_case(&spec.tgt_table)) && file(a).is_some() && file(a) == file(b))
+        }
+        _ => Ok(false),
+    }
+}
+
 /// `src_label`/`tgt_label`: nama engine dari profil koneksi, hanya untuk teks (lihat `ConnBundle::label`).
 fn prepare_x(
     spec: &TransferSpec,
@@ -1490,10 +1505,10 @@ fn prepare_x(
     let src_eng = src.engine();
     let tgt_eng = tgt.engine();
 
-    if spec.src_conn == spec.tgt_conn
-        && spec.src_db == spec.tgt_db
-        && (spec.src_table == spec.tgt_table || spec.joins.iter().any(|j| j.table.trim() == spec.tgt_table))
-    {
+    // Dibandingkan di server, bukan per profil: dua profil bisa menuju database yang sama, dan "Kosongkan tujuan"
+    // akan menghapus data sumber.
+    let src_tables = transfer::source_tables(spec);
+    if same_table(spec, &src_tables, src, tgt)? {
         return Err(tr!(
             "Tabel asal/join dan tabel tujuan tidak boleh sama.",
             "The source/join table and the target table must not be the same."
@@ -3671,6 +3686,45 @@ mod tests {
         assert_eq!(apply_transforms_val(XVal::Text("Ya".into()), &["bool_to_01".into()]), XVal::Text("1".into()));
         assert_eq!(apply_transforms_val(XVal::Text("Tidak".into()), &["bool_to_01".into()]), XVal::Text("0".into()));
         assert_eq!(apply_transforms_val(XVal::Text("ok".into()), &["truncate_len".into()]), XVal::Text("ok".into()));
+    }
+
+    /// Dua profil ke file SQLite yang sama: transfer ke tabel sumber sendiri ditolak sebelum tabel dikosongkan.
+    #[test]
+    fn xtransfer_sqlite_same_table_two_profiles_rejected() {
+        let dir = std::env::temp_dir().join(format!("ads_xt_same_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("a.sqlite");
+        let c = SqliteConn::open(&path).unwrap();
+        c.execute_batch("CREATE TABLE t (id INTEGER PRIMARY KEY, nama TEXT, catatan TEXT); INSERT INTO t VALUES (1,'a','x'),(2,'b','y');")
+            .unwrap();
+        for id in ["xt_same_a", "xt_same_b"] {
+            let cfg = ConnConfig {
+                id: id.into(),
+                name: id.into(),
+                engine: "sqlite".into(),
+                host: path.to_string_lossy().into_owned(),
+                ..Default::default()
+            };
+            let mut reg = TEST_CONNS.lock().unwrap_or_else(|e| e.into_inner());
+            reg.retain(|x| x.id != id);
+            reg.push(cfg);
+        }
+        // Nama tabel SQLite tidak membedakan huruf besar/kecil.
+        for tgt in ["t", "T"] {
+            let spec: TransferSpec = serde_json::from_value(serde_json::json!({
+                "src_conn": "xt_same_a", "src_db": "main", "src_table": "t",
+                "tgt_conn": "xt_same_b", "tgt_db": "main", "tgt_table": tgt,
+                "write_mode": "INSERT", "truncate_first": true, "confirm_overwrite": true,
+                "mappings": [{"target": "id", "mode": "column", "sources": ["id"]}, {"target": "nama", "mode": "column", "sources": ["nama"]}],
+            }))
+            .unwrap();
+            let r = transfer::execute(&spec, "t", &|_| {});
+            let n: i64 = c.query_row("SELECT count(catatan) FROM t", [], |r| r.get(0)).unwrap();
+            assert_eq!(n, 2, "data sumber harus utuh ({tgt}): {:?}", r.error);
+            assert!(r.error.unwrap_or_default().contains("tidak boleh sama"));
+        }
+        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]
