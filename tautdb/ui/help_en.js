@@ -72,6 +72,7 @@ window.HELP_EN_HTML = `
 <h3>Inline Grid Editing &amp; Value/JSON Inspector</h3>
 <ul>
   <li>Single-table queries with a <code>PRIMARY KEY</code> / <code>UNIQUE NOT NULL</code> show <b>✎ Edit data</b>. Double-click cells (or press <kbd>Enter</kbd>) to edit, add rows with <b>+ Row</b>, or mark rows for deletion. Changes apply inside one atomic transaction with optimistic concurrency checks.</li>
+  <li>Results are read-only for JOINs or several tables in FROM, views, GROUP BY/DISTINCT/UNION/aggregates, tables without a key, or when the key column is not selected. The <b>source</b> column counts, not its alias: <code>parent_id AS id</code> is not treated as column <code>id</code>.</li>
   <li>Click any cell in read-only results (or <code>Alt+Click</code> / double-click locked cells in edit mode) to open the <b>Value / JSON Inspector</b> side drawer with automatic JSON pretty-print, validation, Minify, Wrap toggle, and direct cell updates.</li>
   <li>In <b>↩ Transaction</b> mode with an open transaction, <b>Apply to Transaction</b> runs grid edits inside that same transaction (SAVEPOINT): they become permanent on <b>Commit</b> and are all undone by <b>Rollback</b>.</li>
 </ul>

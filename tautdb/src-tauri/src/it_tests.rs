@@ -819,6 +819,15 @@ fn grid_flow(conn: &str, label: &str) {
         assert!(r.edit.is_none(), "[{label}] {sql} harus hanya-baca");
         assert!(r.edit_reason.as_deref().unwrap_or("").contains(why), "[{label}] {sql}: {:?}", r.edit_reason);
     }
+    // Self-join di dalam subquery: `id` dan `nama` berasal dari baris berbeda.
+    for sql in [
+        "SELECT x.id, x.nama FROM (SELECT a.id, b.nama FROM barang a, barang b WHERE b.id = a.id + 1) x",
+        "SELECT x.id, x.nama FROM (SELECT a.id, b.nama FROM barang a, barang b WHERE b.id = a.id + 1 LIMIT 5) x",
+        "SELECT a.id, (SELECT b.nama FROM barang b WHERE b.id = a.id + 1) AS nama FROM barang a",
+    ] {
+        let r = run(sql);
+        assert!(!r.edit.is_some_and(|e| e.columns[1].editable), "[{label}] {sql}: `nama` milik baris lain, tidak boleh bisa diedit");
+    }
 
     let spec = |changes: Vec<grid::Change>, confirmed: bool| grid::GridSpec {
         conn_id: conn.into(),
