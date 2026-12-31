@@ -3,7 +3,7 @@
 use crate::db::{self, ColInfo, ServerInfo, TableInfo};
 use crate::designer::{build_data_clauses_for, DataPage, TableDataReq};
 use crate::driver::Engine;
-use crate::grid::{ColMeta, EditCol, EditInfo, GridResult, GridSpec};
+use crate::grid::{self, ColMeta, EditCol, EditInfo, EditSet, GridResult, GridSpec};
 use crate::objects::ObjectInfo;
 use crate::query::{self, RunResult, RunSpec, StmtResult};
 use crate::serverinfo::{DbStat, ServerDetail};
@@ -605,114 +605,36 @@ fn column_origins(conn: &Connection, sql: &str) -> Result<Vec<ColMeta>, String> 
     }
 }
 
-fn sqlite_edit_info(conn: &Connection, stmt: &str) -> Result<EditInfo, String> {
-    let c = query::classify(stmt);
-    let words: Vec<String> = stmt.split(|ch: char| !ch.is_alphanumeric() && ch != '_').map(|w| w.to_uppercase()).collect();
-    if c.kind != "read" || words.iter().find(|w| !w.is_empty()).map(String::as_str) != Some("SELECT") {
-        return Err(tr!("Hanya hasil SELECT yang bisa diedit.", "Only SELECT results can be edited."));
-    }
-    for (w, why) in [
-        ("GROUP", tr!("hasil GROUP BY", "GROUP BY result")),
-        ("DISTINCT", tr!("hasil DISTINCT", "DISTINCT result")),
-        ("UNION", tr!("hasil UNION", "UNION result")),
-        ("HAVING", tr!("hasil HAVING", "HAVING result")),
-        ("COUNT", tr!("berisi fungsi agregat", "contains an aggregate function")),
-        ("SUM", tr!("berisi fungsi agregat", "contains an aggregate function")),
-        ("AVG", tr!("berisi fungsi agregat", "contains an aggregate function")),
-        ("GROUP_CONCAT", tr!("berisi fungsi agregat", "contains an aggregate function")),
-    ] {
-        if words.iter().any(|x| x == w) {
-            return Err(tr!("Hanya baca: {why}.", "Read-only: {why}."));
-        }
-    }
-    if words.iter().any(|w| w == "JOIN") {
-        return Err(tr!("Hanya baca: query memakai JOIN.", "Read-only: the query uses JOIN."));
-    }
-    crate::grid::check_row_source(stmt, Engine::Sqlite)?;
-    let more = || tr!("Hanya baca: hasil berasal dari lebih dari satu tabel.", "Read-only: the result comes from more than one table.");
-    let refs = query::referenced_tables(stmt);
-    let ref_name = match refs.as_slice() {
-        [(_, t)] => t.clone(),
-        [] => return Err(tr!("Hanya baca: hasil tidak berasal dari tabel.", "Read-only: the result does not come from a table.")),
-        _ => return Err(more()),
-    };
-    let meta = column_origins(conn, stmt)?;
-    let mut origins: Vec<(String, String)> =
-        meta.iter().filter(|m| !m.table.is_empty()).map(|m| (m.schema.clone(), m.table.clone())).collect();
-    origins.sort();
-    origins.dedup();
-    let (schema, origin) = match origins.as_slice() {
-        [] => return Err(tr!("Hanya baca: hasil tidak berasal dari tabel.", "Read-only: the result does not come from a table.")),
-        [one] => one.clone(),
-        _ => return Err(more()),
-    };
-    // Untuk VIEW, metadata menunjuk tabel dasarnya; jenis objek diperiksa dari nama yang ditulis di query.
-    let table = if ref_name.eq_ignore_ascii_case(&origin) { origin } else { ref_name };
-    let schema_sql = db_prefix(&schema);
-    let obj_type: Option<String> =
-        conn.query_row(&format!("SELECT type FROM {schema_sql}.sqlite_master WHERE name = ?1 COLLATE NOCASE"), [&table], |r| r.get(0)).ok();
-    match obj_type.as_deref() {
-        Some("table") => {}
-        Some("view") => {
+fn sqlite_edit_info(conn: &Connection, stmt: &str) -> Result<EditSet, String> {
+    let src = grid::row_sources(stmt, Engine::Sqlite)?;
+    // Untuk VIEW, metadata menunjuk tabel DASARNYA, jadi jenis setiap nama di FROM harus diperiksa.
+    for grid::SourceName { name, .. } in &src.names {
+        let types: Vec<String> = conn
+            .prepare("SELECT type FROM pragma_table_list WHERE name = ?1 COLLATE NOCASE")
+            .and_then(|mut st| st.query_map([name], |r| r.get(0))?.collect())
+            .map_err(sq_err)?;
+        if types.iter().any(|t| t == "view") {
             return Err(tr!(
-                "Hanya baca: hasil dari VIEW {table} — edit di tabel asalnya.",
-                "Read-only: result of VIEW {table} — edit its base table instead."
-            ))
+                "Hanya baca: hasil dari VIEW {name} — edit di tabel asalnya.",
+                "Read-only: result of VIEW {name} — edit its base table instead."
+            ));
         }
-        _ => return Err(tr!("Hanya baca: tabel asal tidak ditemukan.", "Read-only: source table not found.")),
-    }
-
-    let key = table_key(conn, &schema, &table).map_err(|e| tr!("Hanya baca: {e}", "Read-only: {e}"))?;
-    let tcols = columns(conn, &schema, &table)?;
-    let mut key_idx = Vec::new();
-    for k in &key {
-        let pos = meta.iter().position(|m| m.name.eq_ignore_ascii_case(k));
-        match pos {
-            Some(p) => key_idx.push(p),
-            None => {
-                return Err(tr!(
-                    "Hanya baca: kolom kunci \"{k}\" tidak ada di hasil — tambahkan ke SELECT untuk mengedit.",
-                    "Read-only: key column \"{k}\" is not in the result — add it to SELECT to edit."
-                ))
-            }
+        if types.is_empty() {
+            return Err(tr!("Hanya baca: tabel asal {name} tidak ditemukan.", "Read-only: source table {name} not found."));
         }
     }
-    let edit_cols = meta
-        .iter()
-        .map(|m| {
-            let tc = tcols.iter().find(|c| !m.name.is_empty() && c.name.eq_ignore_ascii_case(&m.name));
-            match tc {
-                None => EditCol {
-                    name: None,
-                    editable: false,
-                    reason: Some(tr!("kolom hasil hitungan / ekspresi", "computed column / expression")),
-                    nullable: true,
-                    data_type: String::new(),
-                    auto_increment: false,
-                    has_default: true,
-                },
-                Some(tc) => {
-                    let reason = if tc.is_generated() {
-                        Some(tr!("generated column (dihitung server)", "generated column (computed by the server)"))
-                    } else if tc.class == "bin" {
-                        Some(tr!("data biner", "binary data"))
-                    } else {
-                        None
-                    };
-                    EditCol {
-                        name: Some(tc.name.clone()),
-                        editable: reason.is_none(),
-                        reason,
-                        nullable: tc.nullable,
-                        data_type: tc.col_type.clone(),
-                        auto_increment: tc.is_auto_increment(),
-                        has_default: tc.default.is_some() || tc.nullable || tc.is_auto_increment(),
-                    }
-                }
-            }
-        })
-        .collect();
-    Ok(EditInfo { schema, table, key, key_idx, columns: edit_cols, engine: "SQLite".into() })
+    let meta = column_origins(conn, stmt)?;
+    let origins = grid::origin_tables(&meta);
+    let mut set = EditSet { join: src.many || origins.len() > 1, ..Default::default() };
+    for o in &origins {
+        let (schema, table, _) = o;
+        let info = src.check_table(table, Engine::Sqlite).and_then(|_| {
+            let key = table_key(conn, schema, table)?;
+            grid::build_edit_info(Engine::Sqlite, "SQLite".into(), o, key, &columns(conn, schema, table)?, &meta)
+        });
+        set.push(table.clone(), info);
+    }
+    Ok(set)
 }
 
 pub fn exec_query_session(
@@ -792,10 +714,7 @@ pub fn exec_query_session(
         }
         r.ms = st.elapsed().as_millis();
         if r.error.is_none() && !r.columns.is_empty() {
-            match sqlite_edit_info(conn, s) {
-                Ok(info) => r.edit = Some(info),
-                Err(reason) => r.edit_reason = Some(reason),
-            }
+            r.set_edit(sqlite_edit_info(conn, s));
         }
         let failed = r.error.is_some();
         out.results.push(r);
@@ -1584,6 +1503,7 @@ mod tests {
             ],
             confirmed: true,
             session: Some(sess.into()),
+            update_only: false,
         })
         .unwrap();
         assert_eq!(tx_res.applied, 3);
@@ -1634,6 +1554,7 @@ mod tests {
             }],
             confirmed: true,
             session: Some(sess.into()),
+            update_only: false,
         })
         .unwrap();
         crate::query::finish(sess, true).unwrap(); // COMMIT
@@ -1677,6 +1598,11 @@ mod tests {
              CREATE TABLE lain.u (id INTEGER PRIMARY KEY, nama TEXT);",
         )
         .unwrap();
+        let edit = |sql: &str| {
+            let mut r = StmtResult::default();
+            r.set_edit(sqlite_edit_info(&conn, sql));
+            r.edit.ok_or(r.edit_reason)
+        };
         for sql in [
             "SELECT parent_id AS id, nama FROM t",
             "SELECT MAX(id) AS id, nama FROM t",
@@ -1686,13 +1612,42 @@ mod tests {
             "SELECT id, nama FROM v",
             "SELECT id, nama FROM V",
         ] {
-            assert!(sqlite_edit_info(&conn, sql).is_err(), "harus hanya-baca: {sql}");
+            assert!(edit(sql).is_err(), "harus hanya-baca: {sql}");
         }
-        let e = sqlite_edit_info(&conn, "SELECT nama AS label, id AS kode, upper(nama) AS nama FROM T").unwrap();
+        let e = edit("SELECT nama AS label, id AS kode, upper(nama) AS nama FROM T").unwrap();
         assert_eq!((e.table.as_str(), e.key_idx.clone()), ("t", vec![1]));
         assert_eq!(e.columns[0].name.as_deref(), Some("nama"));
         assert!(e.columns[0].editable && !e.columns[2].editable, "kolom hitungan harus terkunci walau aliasnya sama");
-        let e = sqlite_edit_info(&conn, "SELECT id, nama FROM u").unwrap();
+        let e = edit("SELECT id, nama FROM u").unwrap();
         assert_eq!(e.schema, "lain", "database asal dari SQLite, bukan database aktif di UI");
+    }
+
+    #[test]
+    fn edit_info_join_per_tabel() {
+        let conn = Connection::open_in_memory().unwrap();
+        conn.execute_batch(
+            "CREATE TABLE kota (id INTEGER PRIMARY KEY, nama TEXT);
+             CREATE TABLE alamat (id INTEGER PRIMARY KEY, jalan TEXT, kota_id INT);
+             CREATE VIEW v_kota AS SELECT * FROM kota;",
+        )
+        .unwrap();
+        let set = |sql: &str| sqlite_edit_info(&conn, sql).unwrap();
+        let s = set("SELECT a.id, a.jalan, k.id AS kid, k.nama FROM alamat a LEFT JOIN kota k ON k.id = a.kota_id");
+        assert!(s.join);
+        let idx: Vec<_> = s.sources.iter().map(|x| (x.label.as_str(), x.info.as_ref().unwrap().key_idx.clone())).collect();
+        assert_eq!(idx, [("alamat", vec![0]), ("kota", vec![2])]);
+        let kota: Vec<bool> = s.sources[1].info.as_ref().unwrap().columns.iter().map(|c| c.editable).collect();
+        assert_eq!(kota, [false, false, true, true], "hanya kolom kota yang terbuka");
+        // Kunci kota tidak dipilih: alamat tetap bisa, kota tidak.
+        let s = set("SELECT a.id, a.jalan, k.nama FROM alamat a, kota k WHERE k.id = a.kota_id");
+        assert!(s.sources[0].info.is_some() && s.sources[1].info.is_none());
+        assert!(s.sources[1].reason.as_deref().unwrap().contains("\"id\""));
+        // Self-join: hanya tabel yang muncul sekali yang bisa diedit.
+        let s = set("SELECT a.id, a.jalan, k.id, l.nama FROM alamat a JOIN kota k ON k.id = a.kota_id JOIN kota l ON l.id = k.id");
+        assert!(s.sources[0].info.is_some() && s.sources[1].info.is_none());
+        assert!(
+            sqlite_edit_info(&conn, "SELECT k.id, v.nama FROM kota k JOIN v_kota v ON v.id = k.id + 1").is_err(),
+            "VIEW menyamar sebagai tabel dasar"
+        );
     }
 }

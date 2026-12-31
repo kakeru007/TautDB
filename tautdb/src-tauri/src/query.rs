@@ -522,12 +522,32 @@ pub struct StmtResult {
     /// Informasi edit langsung di grid (None = hanya baca, lihat `edit_reason`).
     pub edit: Option<crate::grid::EditInfo>,
     pub edit_reason: Option<String>,
+    /// Hasil JOIN: tabel yang bisa dipilih untuk diedit (`edit` = pilihan awal). Kosong untuk query satu tabel.
+    pub edit_sources: Vec<crate::grid::EditSource>,
+    /// Hasil JOIN: hanya UPDATE yang diizinkan.
+    pub edit_join: bool,
     /// Result set ke-2 dst. (CALL procedure); result set pertama ada di `columns`/`rows`.
     pub extra_sets: Vec<ResultSet>,
     /// Result set tambahan yang tidak disimpan karena melebihi `MAX_EXTRA_SETS`.
     pub sets_omitted: usize,
     #[serde(skip)]
     pub col_meta: Vec<crate::grid::ColMeta>,
+}
+
+impl StmtResult {
+    pub fn set_edit(&mut self, set: Result<crate::grid::EditSet, String>) {
+        match set {
+            Err(e) => self.edit_reason = Some(e),
+            Ok(set) => {
+                self.edit_reason = set.read_only_reason();
+                self.edit = set.sources.iter().find_map(|s| s.info.clone());
+                self.edit_join = set.join;
+                if set.join {
+                    self.edit_sources = set.sources;
+                }
+            }
+        }
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Default)]
@@ -821,10 +841,8 @@ pub fn run(spec: &RunSpec) -> Result<RunResult, String> {
                     r.ms = st.elapsed().as_millis();
                     if r.error.is_none() && !r.columns.is_empty() {
                         let cur_db = sess.db.clone();
-                        match crate::grid::edit_info(conn, s, &cur_db, &r.col_meta) {
-                            Ok(info) => r.edit = Some(info),
-                            Err(reason) => r.edit_reason = Some(reason),
-                        }
+                        let set = crate::grid::edit_info(conn, s, &cur_db, &r.col_meta);
+                        r.set_edit(set);
                     }
                     if plan[i].1.kind == "use" {
                         if let Ok(Some(d)) = conn.query_first::<Option<String>, _>("SELECT DATABASE()") {

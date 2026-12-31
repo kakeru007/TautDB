@@ -187,6 +187,38 @@ fn it_pg_edit_hasil_self_join() {
     assert!(r.edit.is_none(), "kunci asli tidak ada di hasil");
     let e = run("SELECT id AS kode, nama AS label, upper(nama) AS nama FROM it_edit.t").edit.expect("bisa diedit");
     assert_eq!((e.key_idx, e.columns[1].name.as_deref(), e.columns[2].editable), (vec![0], Some("nama"), false));
+    // JOIN: tiap tabel menjadi sumber sendiri; self-join tetap hanya-baca karena metadata tidak memuat alias.
+    cl.batch_execute(
+        "CREATE TABLE it_edit.u (id int PRIMARY KEY, t_id int, ket text);
+         INSERT INTO it_edit.u VALUES (10, 1, 'x'), (11, NULL, 'y');",
+    )
+    .unwrap();
+    let r = run("SELECT u.id, u.ket, t.id AS tid, t.nama FROM it_edit.u u LEFT JOIN it_edit.t t ON t.id = u.t_id ORDER BY 1");
+    assert!(r.edit_join);
+    let idx: Vec<_> = r.edit_sources.iter().map(|s| (s.label.as_str(), s.info.as_ref().unwrap().key_idx.clone())).collect();
+    assert_eq!(idx, [("u", vec![0]), ("t", vec![2])]);
+    let t = r.edit_sources[1].info.clone().unwrap();
+    assert_eq!(t.columns.iter().map(|c| c.editable).collect::<Vec<_>>(), [false, false, true, true]);
+    let res = crate::grid::apply(&crate::grid::GridSpec {
+        conn_id: "pg".into(),
+        schema: t.schema,
+        table: t.table,
+        key: t.key,
+        changes: vec![crate::grid::Change {
+            op: "update".into(),
+            key: vec![r.rows[0][2].clone()],
+            set: vec![("nama".into(), Some("Baru".into()))],
+            orig: vec![("nama".into(), r.rows[0][3].clone())],
+        }],
+        confirmed: true,
+        update_only: true,
+        ..Default::default()
+    })
+    .unwrap();
+    assert_eq!(res.applied, 1);
+    assert_eq!(run("SELECT nama FROM it_edit.t WHERE id = 1").rows[0][0].as_deref(), Some("Baru"));
+    let r = run("SELECT a.id, b.id AS bid, b.nama, u.id AS uid, u.ket FROM it_edit.t a JOIN it_edit.t b ON b.parent_id = a.id JOIN it_edit.u u ON u.t_id = a.id");
+    assert_eq!(r.edit_sources.iter().map(|s| s.info.is_some()).collect::<Vec<_>>(), [false, true]);
     crate::query::close("it_edit");
     cl.batch_execute("DROP SCHEMA it_edit CASCADE").unwrap();
 }

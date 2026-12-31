@@ -1,9 +1,10 @@
 //! Edit data langsung di grid hasil query (seperti Navicat / DBeaver / SQLyog).
 //!
 //! Aturan bisa-diedit (diperiksa dari METADATA KOLOM yang dikirim server, bukan menebak teks query):
-//! - Semua kolom yang berasal dari tabel berasal dari SATU tabel dasar (BASE TABLE, bukan VIEW).
+//! - Kolom berasal dari tabel dasar (BASE TABLE, bukan VIEW). Untuk JOIN, setiap tabel menjadi satu "sumber"
+//!   (`EditSource`); pengguna memilih SATU tabel yang diedit, dan hanya UPDATE yang diizinkan (`update_only`).
 //! - Bukan hasil GROUP BY / DISTINCT / UNION / fungsi agregat.
-//! - Kunci dan kolom lain di satu baris hasil pasti dari baris tabel yang sama (lihat `check_row_source`).
+//! - Kunci dan kolom lain di satu baris hasil pasti dari baris tabel yang sama (lihat `RowSources`).
 //! - Tabel punya PRIMARY KEY (atau UNIQUE yang semua kolomnya NOT NULL) dan semua kolom kunci ada di hasil.
 //! - Kolom hitungan, generated, biner, dan sel yang tampil terpotong tidak bisa diedit.
 //!
@@ -53,6 +54,44 @@ pub struct EditInfo {
     pub engine: String,
 }
 
+/// Satu tabel yang muncul di hasil query. `info` None = tidak bisa diedit, alasannya di `reason`.
+#[derive(Debug, Clone, Serialize)]
+pub struct EditSource {
+    pub label: String,
+    pub info: Option<EditInfo>,
+    pub reason: Option<String>,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct EditSet {
+    pub sources: Vec<EditSource>,
+    /// Query menggabungkan beberapa tabel: hanya UPDATE yang boleh.
+    pub join: bool,
+}
+
+impl EditSet {
+    pub fn push(&mut self, label: String, info: Result<EditInfo, String>) {
+        let (info, reason) = match info {
+            Ok(i) => (Some(i), None),
+            Err(e) => (None, Some(e)),
+        };
+        self.sources.push(EditSource { label, info, reason });
+    }
+
+    /// Alasan hanya-baca bila tidak ada satu pun tabel yang bisa diedit.
+    pub fn read_only_reason(&self) -> Option<String> {
+        if self.sources.iter().any(|s| s.info.is_some()) {
+            return None;
+        }
+        let why = match self.sources.as_slice() {
+            [] => tr!("hasil tidak berasal dari tabel.", "the result does not come from a table."),
+            [one] => one.reason.clone().unwrap_or_default(),
+            many => many.iter().map(|s| format!("{}: {}", s.label, s.reason.as_deref().unwrap_or(""))).collect::<Vec<_>>().join(" "),
+        };
+        Some(tr!("Hanya baca: {why}", "Read-only: {why}"))
+    }
+}
+
 /// Kunci baris: PRIMARY KEY, atau UNIQUE pertama yang semua kolomnya NOT NULL.
 pub fn table_key(conn: &mut impl Queryable, schema: &str, table: &str) -> Result<Vec<String>, String> {
     let pk = db::primary_key(conn, schema, table)?;
@@ -84,16 +123,25 @@ pub fn table_key(conn: &mut impl Queryable, schema: &str, table: &str) -> Result
     )
 }
 
-/// Token SQL sederhana untuk membaca bentuk FROM: kata (huruf besar), `(`, `)`, `,`.
-/// Identifier ber-quote dan nama setelah titik menjadi `"x"` agar tidak dikira kata kunci; string & komentar dibuang.
-/// None = teks tidak bisa dipastikan (quote/komentar tidak ditutup, komentar yang dieksekusi MySQL).
-fn tokens(stmt: &str, engine: Engine) -> Option<Vec<String>> {
+/// Token SQL sederhana untuk membaca bentuk FROM.
+#[derive(Debug)]
+struct Tok {
+    /// Kata (huruf besar) atau tanda `(` `)` `,` `.` `*`. Teks ber-quote dan nama setelah titik menjadi `"x"`
+    /// agar tidak dikira kata kunci.
+    k: String,
+    /// Teks aslinya tanpa quote (nama tabel).
+    name: String,
+}
+
+/// None = teks tidak bisa dipastikan (quote/komentar tidak ditutup, komentar yang dieksekusi MySQL, escape ODBC `{…}`).
+fn tokens(stmt: &str, engine: Engine) -> Option<Vec<Tok>> {
     let my = matches!(engine, Engine::MariaDb | Engine::MySql);
     let pg = engine == Engine::Postgres;
     let ch: Vec<char> = stmt.chars().collect();
     let at = |i: usize| ch.get(i).copied().unwrap_or('\0');
     let is_word = |c: char| c.is_alphanumeric() || c == '_';
-    let mut out: Vec<String> = Vec::new();
+    let mut out: Vec<Tok> = Vec::new();
+    let quoted = |name: String| Tok { k: "\"x\"".into(), name };
     let mut i = 0;
     while i < ch.len() {
         let c = ch[i];
@@ -122,26 +170,30 @@ fn tokens(stmt: &str, engine: Engine) -> Option<Vec<String>> {
                     i += 1;
                 }
             }
-        } else if matches!(c, '\'' | '"' | '`') {
+        } else if matches!(c, '\'' | '"' | '`') || (c == '[' && engine == Engine::Sqlite) {
             // PostgreSQL: backslash hanya berarti escape di E'…'.
             let e_str = pg && c == '\'' && i > 0 && matches!(ch[i - 1], 'e' | 'E') && (i < 2 || !is_word(ch[i - 2]));
             let escapes = (my && c != '`') || e_str;
+            let close = if c == '[' { ']' } else { c };
+            let mut name = String::new();
             i += 1;
             loop {
                 if i >= ch.len() {
                     return None;
                 }
                 // `\x` (bila backslash escape) dan quote ganda: lewati dua karakter.
-                if (escapes && ch[i] == '\\') || (ch[i] == c && at(i + 1) == c) {
+                if (escapes && ch[i] == '\\') || (ch[i] == close && at(i + 1) == close) {
+                    name.push(at(i + 1));
                     i += 2;
-                } else if ch[i] == c {
+                } else if ch[i] == close {
                     i += 1;
                     break;
                 } else {
+                    name.push(ch[i]);
                     i += 1;
                 }
             }
-            out.push("\"x\"".into());
+            out.push(quoted(name));
         } else if pg && c == '$' && (at(i + 1) == '$' || at(i + 1).is_alphabetic() || at(i + 1) == '_') {
             let tag_end = (i + 1..ch.len()).find(|&j| !is_word(ch[j]))?;
             if ch[tag_end] != '$' {
@@ -150,17 +202,20 @@ fn tokens(stmt: &str, engine: Engine) -> Option<Vec<String>> {
             let tag = &ch[i..=tag_end];
             let close = (tag_end + 1..ch.len()).find(|&j| ch[j..].starts_with(tag))?;
             i = close + tag.len();
-            out.push("\"x\"".into());
+            out.push(quoted(String::new()));
         } else if is_word(c) {
             let start = i;
             while i < ch.len() && (is_word(ch[i]) || ch[i] == '$') {
                 i += 1;
             }
-            let after_dot = start > 0 && ch[start - 1] == '.';
-            out.push(if after_dot { "\"x\"".into() } else { ch[start..i].iter().collect::<String>().to_uppercase() });
+            let name: String = ch[start..i].iter().collect();
+            let after_dot = out.last().is_some_and(|t| t.k == ".");
+            out.push(if after_dot { quoted(name) } else { Tok { k: name.to_uppercase(), name } });
+        } else if c == '{' {
+            return None;
         } else {
-            if matches!(c, '(' | ')' | ',') {
-                out.push(c.to_string());
+            if matches!(c, '(' | ')' | ',' | '.' | '*') {
+                out.push(Tok { k: c.into(), name: String::new() });
             }
             i += 1;
         }
@@ -168,22 +223,55 @@ fn tokens(stmt: &str, engine: Engine) -> Option<Vec<String>> {
     Some(out)
 }
 
-/// Bentuk sumber baris sebuah SELECT.
-#[derive(Debug, Default, PartialEq)]
-struct FromShape {
-    /// FROM terluar memuat lebih dari satu tabel (koma / JOIN).
-    many: bool,
-    /// Subquery di FROM memuat lebih dari satu tabel, atau subquery di daftar kolomnya.
+/// Tabel yang dibaca klausa FROM (termasuk subquery di dalamnya).
+///
+/// Metadata kolom saja tidak cukup untuk memastikan kunci dan kolom di satu baris hasil berasal dari baris tabel yang
+/// SAMA: PostgreSQL & SQLite tidak menyertakan alias tabel, dan MariaDB/MySQL menghilangkannya untuk subquery di FROM.
+#[derive(Debug, Default)]
+pub struct RowSources {
+    /// Nama tabel/view di FROM, satu entri per kemunculan.
+    pub names: Vec<SourceName>,
+    /// Lebih dari satu sumber baris (koma / JOIN).
+    pub many: bool,
+    /// Subquery di FROM yang menggabungkan beberapa tabel.
     nested_many: bool,
-    /// Ada subquery di daftar kolom.
+    /// Subquery di daftar kolom: terluar / di dalam subquery FROM.
     scalar_sub: bool,
+    nested_scalar: bool,
+}
+
+#[derive(Debug, PartialEq)]
+pub struct SourceName {
+    pub schema: Option<String>,
+    pub name: String,
+    /// Berada di dalam subquery FROM.
+    nested: bool,
+}
+
+impl RowSources {
+    /// Tolak bila satu baris hasil bisa memuat beberapa baris dari tabel ini tanpa bisa dibedakan.
+    pub fn check_table(&self, table: &str, engine: Engine) -> Result<(), String> {
+        let hits: Vec<bool> = self.names.iter().filter(|n| n.name.to_lowercase() == table.to_lowercase()).map(|n| n.nested).collect();
+        let clear = match engine {
+            // Alias di FROM terluar ada di metadata; hanya kemunculan di subquery yang tidak bisa dibedakan.
+            Engine::MariaDb | Engine::MySql => hits.len() <= 1 || !hits.contains(&true),
+            _ => hits.len() == 1,
+        };
+        if clear {
+            return Ok(());
+        }
+        Err(tr!(
+            "tabel ini dipakai lebih dari sekali atau tidak langsung, sehingga baris asalnya tidak bisa dipastikan.",
+            "this table is used more than once or indirectly, so its source row cannot be determined."
+        ))
+    }
 }
 
 /// Indeks `)` pasangan dari `(` di `open`.
-fn close_paren(t: &[String], open: usize) -> Option<usize> {
+fn close_paren(t: &[Tok], open: usize) -> Option<usize> {
     let mut depth = 0usize;
     for (i, x) in t.iter().enumerate().skip(open) {
-        match x.as_str() {
+        match x.k.as_str() {
             "(" => depth += 1,
             ")" => {
                 depth -= 1;
@@ -197,178 +285,232 @@ fn close_paren(t: &[String], open: usize) -> Option<usize> {
     None
 }
 
-fn select_shape(t: &[String]) -> Option<FromShape> {
+/// Kumpulkan sumber baris sebuah SELECT. Hasil: apakah FROM-nya memuat lebih dari satu sumber.
+fn scan_select(t: &[Tok], nested: bool, out: &mut RowSources) -> Option<bool> {
     let mut i = 0;
-    let mut shape = FromShape::default();
-    while i < t.len() && t[i] != "FROM" {
-        if t[i] == "(" {
+    while i < t.len() && t[i].k != "FROM" {
+        if t[i].k == "(" {
             let end = close_paren(t, i)?;
-            shape.scalar_sub |= t[i..end].iter().any(|x| x == "SELECT");
+            if t[i..end].iter().any(|x| x.k == "SELECT") {
+                *(if nested { &mut out.nested_scalar } else { &mut out.scalar_sub }) = true;
+            }
             i = end;
         }
         i += 1;
     }
-    let items = from_shape(t.get(i + 1..).unwrap_or(&[]))?;
-    Some(FromShape { scalar_sub: shape.scalar_sub, ..items })
+    scan_from(t.get(i + 1..).unwrap_or(&[]), nested, out)
 }
 
 /// Isi klausa FROM, sampai kata kunci klausa berikutnya.
-fn from_shape(t: &[String]) -> Option<FromShape> {
-    let mut shape = FromShape::default();
+fn scan_from(t: &[Tok], nested: bool, out: &mut RowSources) -> Option<bool> {
+    let key = |i: usize| t.get(i).map(|x| x.k.as_str()).unwrap_or("");
+    let mut many = false;
     let mut i = 0;
     while i < t.len() {
-        let prev = if i == 0 { "," } else { t[i - 1].as_str() };
-        match t[i].as_str() {
+        let prev = if i == 0 { "," } else { key(i - 1) };
+        let item_start = matches!(prev, "," | "LATERAL" | "ONLY") || (prev.ends_with("JOIN") && (i < 2 || key(i - 2) != "FOR"));
+        match key(i) {
             // `USE INDEX FOR ORDER BY (…)` bukan akhir FROM.
             "WHERE" | "GROUP" | "HAVING" | "ORDER" | "LIMIT" | "UNION" | "EXCEPT" | "INTERSECT" if prev != "FOR" => break,
-            "FOR" if matches!(t.get(i + 1).map(String::as_str), Some("UPDATE" | "SHARE" | "NO" | "KEY")) => break,
-            "," => shape.many = true,
-            w if w.ends_with("JOIN") && prev != "FOR" => shape.many = true,
+            "FOR" if matches!(key(i + 1), "UPDATE" | "SHARE" | "NO" | "KEY") => break,
+            "," => many = true,
+            w if w.ends_with("JOIN") && prev != "FOR" => many = true,
             "(" => {
                 let end = close_paren(t, i)?;
-                if prev == "," || prev == "LATERAL" || prev == "ONLY" || prev.ends_with("JOIN") {
+                if item_start {
                     let inner = &t[i + 1..end];
-                    let s = match inner.first().map(String::as_str) {
-                        Some("SELECT") => select_shape(inner)?,
+                    match inner.first().map(|x| x.k.as_str()) {
+                        Some("SELECT") => out.nested_many |= scan_select(inner, true, out)?,
                         Some("WITH") => return None,
-                        _ => from_shape(inner)?,
-                    };
-                    shape.nested_many |= s.many || s.nested_many || s.scalar_sub;
+                        // `(a JOIN b ON …)`: masih FROM yang sama.
+                        _ => many |= scan_from(inner, nested, out)?,
+                    }
                 }
                 i = end;
             }
             ")" => return None,
+            "LATERAL" | "ONLY" => {}
+            _ if item_start => {
+                let mut schema = None;
+                while key(i + 1) == "." {
+                    schema = Some(t[i].name.clone());
+                    i += 2;
+                }
+                let tok = t.get(i)?;
+                // `f(…)` adalah fungsi tabel; kolomnya tidak punya tabel asal.
+                if key(i + 1) != "(" {
+                    out.names.push(SourceName { schema, name: tok.name.clone(), nested });
+                }
+            }
             _ => {}
         }
         i += 1;
     }
-    Some(shape)
+    out.many |= many;
+    Some(many)
 }
 
-/// Tolak edit bila kunci dan kolom di satu baris hasil bisa berasal dari baris tabel yang BERBEDA (self-join, subquery).
-/// Metadata kolom saja tidak cukup: PostgreSQL & SQLite tidak menyertakan alias tabel, dan MariaDB/MySQL menghilangkannya
-/// untuk subquery di FROM. Bila bentuk query tidak bisa dipastikan, hasil dianggap hanya-baca.
-pub fn check_row_source(stmt: &str, engine: Engine) -> Result<(), String> {
-    let my = matches!(engine, Engine::MariaDb | Engine::MySql);
-    let safe = tokens(stmt, engine).and_then(|t| select_shape(&t)).is_some_and(|s| {
-        // MariaDB/MySQL: alias di FROM terluar ada di metadata, jadi sudah dibedakan oleh `edit_info`.
-        // SQLite: metadata subquery di daftar kolom menunjuk kolom tabel di dalam subquery.
-        !s.nested_many && (my || !s.many) && !(engine == Engine::Sqlite && s.scalar_sub)
-    });
-    if safe {
-        return Ok(());
-    }
-    Err(tr!(
-        "Hanya baca: kolom hasil bisa berasal dari baris tabel yang berbeda (beberapa tabel atau subquery).",
-        "Read-only: result columns may come from different table rows (multiple tables or a subquery)."
-    ))
-}
-
-pub fn edit_info(conn: &mut impl Queryable, stmt: &str, cur_db: &str, meta: &[ColMeta]) -> Result<EditInfo, String> {
+/// Pemeriksaan teks query yang berlaku untuk semua engine. Err = seluruh hasil hanya-baca.
+pub fn row_sources(stmt: &str, engine: Engine) -> Result<RowSources, String> {
     let c = crate::query::classify(stmt);
     let words: Vec<String> = stmt.split(|ch: char| !ch.is_alphanumeric() && ch != '_').map(|w| w.to_uppercase()).collect();
     if c.kind != "read" || words.iter().find(|w| !w.is_empty()).map(String::as_str) != Some("SELECT") {
         return Err(tr!("Hanya hasil SELECT yang bisa diedit.", "Only SELECT results can be edited."));
     }
+    let agg = || tr!("berisi fungsi agregat", "contains an aggregate function");
     for (w, why) in [
         ("GROUP", tr!("hasil GROUP BY", "GROUP BY result")),
         ("DISTINCT", tr!("hasil DISTINCT", "DISTINCT result")),
         ("UNION", tr!("hasil UNION", "UNION result")),
         ("HAVING", tr!("hasil HAVING", "HAVING result")),
-        ("COUNT", tr!("berisi fungsi agregat", "contains an aggregate function")),
-        ("SUM", tr!("berisi fungsi agregat", "contains an aggregate function")),
-        ("AVG", tr!("berisi fungsi agregat", "contains an aggregate function")),
-        ("GROUP_CONCAT", tr!("berisi fungsi agregat", "contains an aggregate function")),
+        ("COUNT", agg()),
+        ("SUM", agg()),
+        ("AVG", agg()),
+        ("GROUP_CONCAT", agg()),
+        ("STRING_AGG", agg()),
+        ("ARRAY_AGG", agg()),
     ] {
         if words.iter().any(|x| x == w) {
             return Err(tr!("Hanya baca: {why}.", "Read-only: {why}."));
         }
     }
-    let mut tables: Vec<(String, String, String)> = meta
-        .iter()
-        .filter(|m| !m.table.is_empty())
-        .map(|m| (if m.schema.is_empty() { cur_db.to_string() } else { m.schema.clone() }, m.table.clone(), m.alias.clone()))
-        .collect();
-    tables.sort();
-    tables.dedup();
-    let (schema, table, alias) = match tables.as_slice() {
-        [] => return Err(tr!("Hanya baca: hasil tidak berasal dari tabel.", "Read-only: the result does not come from a table.")),
-        [one] => one.clone(),
-        _ => {
-            return Err(tr!(
-                "Hanya baca: hasil berasal dari lebih dari satu tabel (JOIN).",
-                "Read-only: the result comes from more than one table (JOIN)."
-            ))
-        }
-    };
-    if words.iter().any(|w| w == "JOIN") {
-        return Err(tr!("Hanya baca: query memakai JOIN.", "Read-only: the query uses JOIN."));
-    }
-    check_row_source(stmt, Engine::MariaDb)?;
-    if schema.is_empty() {
-        return Err(tr!("Hanya baca: pilih database terlebih dahulu.", "Read-only: select a database first."));
-    }
-    let tt: Option<(String, Option<String>)> = conn
-        .exec_first("SELECT TABLE_TYPE, ENGINE FROM information_schema.TABLES WHERE TABLE_SCHEMA=? AND TABLE_NAME=?", (&schema, &table))
-        .map_err(db::err)?;
-    let (ttype, engine) = tt.ok_or_else(|| tr!("Hanya baca: tabel asal tidak ditemukan.", "Read-only: source table not found."))?;
-    if ttype != "BASE TABLE" {
+    let mut out = RowSources::default();
+    let parsed = tokens(stmt, engine).and_then(|t| scan_select(&t, false, &mut out)).is_some();
+    let my = matches!(engine, Engine::MariaDb | Engine::MySql);
+    // SQLite: metadata subquery di daftar kolom menunjuk kolom tabel di dalam subquery itu.
+    if !parsed || out.nested_scalar || (my && out.nested_many) || (engine == Engine::Sqlite && out.scalar_sub) {
         return Err(tr!(
-            "Hanya baca: hasil dari VIEW {table} — edit di tabel asalnya.",
-            "Read-only: result of VIEW {table} — edit its base table instead."
+            "Hanya baca: kolom hasil bisa berasal dari baris tabel yang berbeda (subquery).",
+            "Read-only: result columns may come from different table rows (subquery)."
         ));
     }
-    let key = table_key(conn, &schema, &table).map_err(|e| tr!("Hanya baca: {e}", "Read-only: {e}"))?;
-    let tcols = db::columns(conn, &schema, &table)?;
+    Ok(out)
+}
+
+/// Tabel asal kolom hasil sebagai (schema, tabel, alias), urut kemunculan.
+pub fn origin_tables(meta: &[ColMeta]) -> Vec<(String, String, String)> {
+    let mut out: Vec<(String, String, String)> = Vec::new();
+    for m in meta.iter().filter(|m| !m.table.is_empty()) {
+        let t = (m.schema.clone(), m.table.clone(), m.alias.clone());
+        if !out.contains(&t) {
+            out.push(t);
+        }
+    }
+    out
+}
+
+/// Info edit untuk satu tabel di hasil query. `origin` = (schema, tabel, alias) sesuai metadata kolom.
+pub fn build_edit_info(
+    engine: Engine,
+    storage: String,
+    origin: &(String, String, String),
+    key: Vec<String>,
+    tcols: &[db::ColInfo],
+    meta: &[ColMeta],
+) -> Result<EditInfo, String> {
+    let (schema, table, alias) = origin;
+    let same = |a: &str, b: &str| if engine == Engine::Postgres { a == b } else { a.eq_ignore_ascii_case(b) };
+    let mine = |m: &ColMeta| m.schema == *schema && m.table == *table && m.alias == *alias;
     let mut key_idx = Vec::new();
     for k in &key {
-        let pos = meta.iter().position(|m| m.table == table && m.alias == alias && m.name.eq_ignore_ascii_case(k));
-        match pos {
-            Some(p) => key_idx.push(p),
-            None => {
-                return Err(tr!(
-                    "Hanya baca: kolom kunci `{k}` tidak ada di hasil — tambahkan ke SELECT untuk mengedit.",
-                    "Read-only: key column `{k}` is not in the result — add it to SELECT to edit."
-                ))
-            }
-        }
+        let kq = engine.quote_ident(k);
+        key_idx.push(meta.iter().position(|m| mine(m) && same(&m.name, k)).ok_or_else(|| {
+            tr!(
+                "kolom kunci {kq} tidak ada di hasil — tambahkan ke SELECT untuk mengedit.",
+                "key column {kq} is not in the result — add it to SELECT to edit."
+            )
+        })?);
     }
     let columns = meta
         .iter()
-        .map(|m| {
-            let tc = if m.table == table { tcols.iter().find(|c| c.name.eq_ignore_ascii_case(&m.name)) } else { None };
-            match tc {
-                None => EditCol {
-                    name: None,
-                    editable: false,
-                    reason: Some(tr!("kolom hasil hitungan / ekspresi", "computed column / expression")),
-                    nullable: true,
-                    data_type: String::new(),
-                    auto_increment: false,
-                    has_default: true,
-                },
-                Some(tc) => {
-                    let reason = if tc.is_generated() {
-                        Some(tr!("generated column (dihitung server)", "generated column (computed by the server)"))
-                    } else if m.binary || tc.class == "bin" {
-                        Some(tr!("data biner", "binary data"))
-                    } else {
-                        None
-                    };
-                    EditCol {
-                        name: Some(tc.name.clone()),
-                        editable: reason.is_none(),
-                        reason,
-                        nullable: tc.nullable,
-                        data_type: tc.col_type.clone(),
-                        auto_increment: tc.is_auto_increment(),
-                        has_default: tc.default.is_some() || tc.nullable || tc.is_auto_increment(),
-                    }
+        .map(|m| match tcols.iter().find(|c| mine(m) && same(&c.name, &m.name)) {
+            None => EditCol {
+                name: None,
+                editable: false,
+                reason: Some(if m.table.is_empty() || mine(m) {
+                    tr!("kolom hasil hitungan / ekspresi", "computed column / expression")
+                } else {
+                    tr!("kolom dari tabel lain", "column from another table")
+                }),
+                nullable: true,
+                data_type: String::new(),
+                auto_increment: false,
+                has_default: true,
+            },
+            Some(tc) => {
+                let reason = if tc.is_generated() {
+                    Some(tr!("generated column (dihitung server)", "generated column (computed by the server)"))
+                } else if m.binary || tc.class == "bin" {
+                    Some(tr!("data biner", "binary data"))
+                } else {
+                    None
+                };
+                EditCol {
+                    name: Some(tc.name.clone()),
+                    editable: reason.is_none(),
+                    reason,
+                    nullable: tc.nullable,
+                    data_type: tc.col_type.clone(),
+                    auto_increment: tc.is_auto_increment(),
+                    has_default: tc.default.is_some() || tc.nullable || tc.is_auto_increment(),
                 }
             }
         })
         .collect();
-    Ok(EditInfo { schema, table, key, key_idx, columns, engine: engine.unwrap_or_default() })
+    Ok(EditInfo { schema: schema.clone(), table: table.clone(), key, key_idx, columns, engine: storage })
+}
+
+pub fn edit_info(conn: &mut impl Queryable, stmt: &str, cur_db: &str, meta: &[ColMeta]) -> Result<EditSet, String> {
+    let src = row_sources(stmt, Engine::MariaDb)?;
+    // Kolom VIEW yang dimaterialisasi (mis. di dalam subquery) tampil di metadata sebagai kolom tabel dasarnya,
+    // padahal view itu bisa menggabungkan beberapa baris.
+    for SourceName { schema, name, .. } in &src.names {
+        let ttype: Option<String> = conn
+            .exec_first(
+                "SELECT TABLE_TYPE FROM information_schema.TABLES WHERE TABLE_SCHEMA=? AND TABLE_NAME=?",
+                (schema.as_deref().unwrap_or(cur_db), name),
+            )
+            .map_err(db::err)?;
+        match ttype.as_deref() {
+            Some("BASE TABLE") => {}
+            None => return Err(tr!("Hanya baca: tabel asal {name} tidak ditemukan.", "Read-only: source table {name} not found.")),
+            Some(_) => {
+                return Err(tr!(
+                    "Hanya baca: hasil dari VIEW {name} — edit di tabel asalnya.",
+                    "Read-only: result of VIEW {name} — edit its base table instead."
+                ))
+            }
+        }
+    }
+    let meta: Vec<ColMeta> = meta
+        .iter()
+        .cloned()
+        .map(|mut m| {
+            if m.schema.is_empty() {
+                m.schema = cur_db.to_string();
+            }
+            m
+        })
+        .collect();
+    let origins = origin_tables(&meta);
+    let mut set = EditSet { join: src.many || origins.len() > 1, ..Default::default() };
+    for o in &origins {
+        let (_, table, alias) = o;
+        let label = if alias.is_empty() || alias == table { table.clone() } else { format!("{table} ({alias})") };
+        set.push(label, src.check_table(table, Engine::MariaDb).and_then(|_| mysql_source(conn, o, &meta)));
+    }
+    Ok(set)
+}
+
+fn mysql_source(conn: &mut impl Queryable, origin: &(String, String, String), meta: &[ColMeta]) -> Result<EditInfo, String> {
+    let (schema, table, _) = origin;
+    if schema.is_empty() {
+        return Err(tr!("pilih database terlebih dahulu.", "select a database first."));
+    }
+    let storage = db::table_engine(conn, schema, table)?;
+    let key = table_key(conn, schema, table)?;
+    let tcols = db::columns(conn, schema, table)?;
+    build_edit_info(Engine::MariaDb, storage, origin, key, &tcols, meta)
 }
 
 /// Metadata bisa-diedit langsung untuk tab Data sebuah tabel dasar (tanpa parsing teks query SELECT).
@@ -454,6 +596,9 @@ pub struct GridSpec {
     pub confirmed: bool,
     #[serde(default)]
     pub session: Option<String>,
+    /// Hasil JOIN: tolak tambah/hapus baris, karena satu baris hasil bukan satu baris tabel.
+    #[serde(default)]
+    pub update_only: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Default)]
@@ -484,6 +629,12 @@ fn show(v: &Option<String>) -> String {
 pub fn apply(spec: &GridSpec) -> Result<GridResult, String> {
     if spec.changes.is_empty() {
         return Err("Tidak ada perubahan.".into());
+    }
+    if spec.update_only && spec.changes.iter().any(|c| c.op != "update") {
+        return Err(tr!(
+            "Hasil JOIN hanya bisa diubah nilainya, bukan ditambah atau dihapus barisnya.",
+            "JOIN results only allow updating values, not adding or deleting rows."
+        ));
     }
     let cfg = store::get(&spec.conn_id)?;
     match cfg.engine_kind() {
@@ -678,13 +829,15 @@ fn apply_mysql_on_conn(conn: &mut mysql::Conn, spec: &GridSpec, in_open_tx: bool
 
 #[cfg(test)]
 mod tests {
-    use super::{check_row_source, parse_rows_matched};
+    use super::{apply, parse_rows_matched, row_sources, Change, GridSpec};
     use crate::driver::Engine::{self, MariaDb, Postgres, Sqlite};
 
     #[test]
     fn row_source_only_one_table_row() {
-        let ok = |sql: &str, e: Engine| assert!(check_row_source(sql, e).is_ok(), "{e:?} harus bisa diedit: {sql}");
-        let no = |sql: &str, e: Engine| assert!(check_row_source(sql, e).is_err(), "{e:?} harus hanya-baca: {sql}");
+        // Tabel `t` boleh diedit dari hasil query ini?
+        let can = |sql: &str, e: Engine| row_sources(sql, e).and_then(|r| r.check_table("t", e)).is_ok();
+        let ok = |sql: &str, e: Engine| assert!(can(sql, e), "{e:?} harus bisa diedit: {sql}");
+        let no = |sql: &str, e: Engine| assert!(!can(sql, e), "{e:?} harus hanya-baca: {sql}");
         for e in [MariaDb, Postgres, Sqlite] {
             ok("SELECT id, nama FROM t", e);
             ok("SELECT id, nama FROM t WHERE a IN (1, 2) ORDER BY a, b LIMIT 5", e);
@@ -692,23 +845,41 @@ mod tests {
             ok("SELECT id, nama FROM (SELECT id, nama FROM t WHERE a > 1 ORDER BY a, b) x", e);
             ok("SELECT id FROM t WHERE id IN (SELECT b.id FROM t b, t c)", e);
             ok("SELECT id, EXTRACT(YEAR FROM tgl), nama FROM t", e);
+            ok("SELECT a.*, k.* FROM db.t a LEFT JOIN kota k ON (k.id = a.kota_id) WHERE k.id IN (SELECT id FROM t)", e);
+            ok("SELECT a.id, k.nama FROM t a, kota k", e);
+            ok("SELECT * FROM (t a JOIN u b ON a.id = b.id) JOIN (SELECT id FROM w) c USING (id)", e);
+            no("SELECT x.id FROM t x JOIN (SELECT id, nama FROM t) y ON x.id = y.id", e);
             no("SELECT x.id, x.nama FROM (SELECT a.id, b.nama FROM t a, t b) x", e);
-            no("SELECT x.id FROM ((SELECT a.id, b.nama FROM t a, t b)) x", e);
             no("SELECT * FROM (SELECT a.id, (SELECT b.nama FROM t b LIMIT 1) AS nama FROM t a) x", e);
-            no("SELECT a.id, b.nama FROM (t a, t b)", e);
+            no("SELECT * FROM (WITH c AS (SELECT * FROM t) SELECT * FROM c) x", e);
             no("SELECT id FROM (SELECT id FROM t", e);
+            no("SELECT * FROM { OJ t LEFT JOIN u ON 1 = 1 }", e);
         }
         for e in [Postgres, Sqlite] {
             no("SELECT a.id, b.nama FROM t a, t b", e);
-            no("SELECT a.id, b.nama FROM t a /* x */ , t b", e);
+            no("SELECT a.id, b.nama FROM t a /* x */ JOIN s.T b ON a.id = b.id", e);
+            no("SELECT a.id, b.nama FROM (t a CROSS JOIN \"t\" b)", e);
         }
-        ok("SELECT a.id, a.nama FROM t a, u b", MariaDb); // dibedakan lewat alias di metadata
-        ok("SELECT id FROM t USE INDEX FOR ORDER BY (a, b) LIMIT 5, 10", MariaDb);
+        // MariaDB/MySQL: self-join di FROM terluar dibedakan lewat alias di metadata.
+        ok("SELECT a.id, b.nama FROM t a JOIN t b ON a.id = b.id", MariaDb);
+        ok("SELECT id FROM t USE INDEX FOR JOIN (a, b) USE INDEX FOR ORDER BY (a, b) LIMIT 5, 10", MariaDb);
         ok("SELECT id, 'it\\'s (' FROM t", MariaDb);
         no("SELECT id FROM t /*! , t b */", MariaDb);
-        ok("SELECT id, E'it\\'s (' , $q$ FROM (, $q$ FROM t FOR UPDATE", Postgres);
+        ok("SELECT id, E'it\\'s (' , $q$ FROM (, $q$ FROM t LIMIT 1", Postgres);
         ok("SELECT id, (SELECT b.nama FROM t b LIMIT 1) FROM t", Postgres);
         no("SELECT id, (SELECT b.nama FROM t b LIMIT 1) AS nama FROM t", Sqlite);
+        let names = |sql: &str, e| row_sources(sql, e).unwrap().names.into_iter().map(|n| n.name).collect::<Vec<_>>();
+        assert_eq!(names("SELECT * FROM [tabel saya], main.\"b\"\"c\" x, json_each(y)", Sqlite), ["tabel saya", "b\"c"]);
+        assert_eq!(names("SELECT a.* FROM db . `t` AS a STRAIGHT_JOIN u", MariaDb), ["t", "u"]);
+    }
+
+    #[test]
+    fn update_only_menolak_tambah_dan_hapus() {
+        for op in ["insert", "delete"] {
+            let ch = Change { op: op.into(), key: vec![], set: vec![], orig: vec![] };
+            let e = apply(&GridSpec { update_only: true, changes: vec![ch], confirmed: true, ..Default::default() }).unwrap_err();
+            assert!(e.contains("JOIN"), "{e}");
+        }
     }
 
     #[test]
