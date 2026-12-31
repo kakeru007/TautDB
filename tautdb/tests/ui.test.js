@@ -374,10 +374,43 @@ async function pick(id, text) {
   if (!gridTxt.includes('Jl. Sudirman No. 1') || !gridTxt.includes('Jl. Baru') || gridTxt.includes('Jl. Thamrin')) throw 'grid tidak termuat ulang dengan data baru: ' + gridTxt;
   await shot('19-grid-tersimpan');
   await page.click('#g-done');
-  // Hasil JOIN harus hanya-baca
+
+  step('SQL Query: edit hasil JOIN (pilih satu tabel)');
+  // kota 2 dipakai alamat 2 & 99; baris pertama (kota 1) sengaja tanpa pasangan.
+  await ed.fill('SELECT a.id, a.jalan, k.id AS kid, k.nama FROM alamat a LEFT JOIN kota k ON k.id = a.kota_id AND k.id = 2 ORDER BY a.id');
+  await ed.press('Meta+Enter');
+  await page.locator('#g-src').waitFor({ state: 'attached', timeout: 15000 });
+  await page.click('#g-edit');
+  const jc = (r, c) => page.locator(`#g-body td[data-qr="${r}"][data-qc="${c}"]`);
+  const isOpen = async (r, c) => (await jc(r, c).getAttribute('class')).split(' ').includes('ce');
+  if (!(await isOpen(0, 1)) || await isOpen(1, 3)) throw 'pilihan awal harus tabel alamat saja';
+  if (await page.locator('#g-add, [data-gdel]').count()) throw 'tambah/hapus baris tidak boleh ada pada hasil JOIN';
+  await page.selectOption('#g-src', '1');
+  await page.waitForFunction(() => document.querySelector('#g-body td[data-qr="1"][data-qc="3"]')?.classList.contains('ce'), null, { timeout: 5000 });
+  if (await isOpen(1, 1) || await isOpen(0, 3)) throw 'kolom alamat / baris tanpa pasangan harus terkunci saat mengedit kota';
+  if (await jc(1, 1).evaluate((td) => getComputedStyle(td).display) !== 'table-cell') throw 'sel terkunci merusak tata letak tabel';
+  const setKota = async (v) => {
+    await jc(1, 3).dblclick();
+    await page.locator('#g-body .cell-ed input').fill(v);
+    await page.keyboard.press('Enter');
+    if ((await jc(2, 3).innerText()).trim() !== v) throw 'baris lain dengan kota yang sama tidak ikut berubah';
+    if (!/\b1 baris berubah/.test(await page.locator('#q-res-panel .grid-bar').innerText())) throw 'satu baris kota harus dihitung sekali';
+    await page.click('#g-save');
+    await page.locator('#dialog-body pre').waitFor();
+    const sql = await page.locator('#dialog-body pre').innerText();
+    if ((sql.match(/UPDATE/g) || []).length !== 1 || !/UPDATE .*`kota` SET `nama` = /.test(sql)) throw 'harus tepat satu UPDATE ke kota: ' + sql;
+    await shot('19c-grid-join');
+    await yes();
+    await page.waitForFunction((x) => !document.querySelector('#g-body td.chg') && document.querySelector('#g-body td[data-qr="2"][data-qc="3"]')?.innerText.trim() === x, v, { timeout: 15000 });
+    if (await page.inputValue('#g-src') !== '1') throw 'tabel pilihan harus tetap setelah dimuat ulang';
+  };
+  await setKota('Surabaya Baru');
+  await setKota('Surabaya');
+  await page.click('#g-done');
+  // Kunci kota tidak di-SELECT: alasannya tampil, alamat tetap bisa diedit.
   await ed.fill('SELECT a.id, k.nama FROM alamat a JOIN kota k ON k.id = a.kota_id');
   await ed.press('Meta+Enter');
-  await page.locator('#q-res-panel .grid-bar').getByText('JOIN').waitFor({ timeout: 15000 });
+  await page.locator('#q-res-panel .grid-bar').getByText('kolom kunci').waitFor({ timeout: 15000 });
 
   step('SQL Query: multi tab (sesi, mode & hasil terpisah)');
   await page.keyboard.press('Meta+t');
@@ -389,7 +422,7 @@ async function pick(id, text) {
   await page.locator('#q-res-panel table').getByText('jawaban').waitFor({ timeout: 15000 });
   await shot('19b-query-multi-tab');
   await page.locator('#q-tabs .q-tab').first().click();
-  await page.locator('#q-res-panel .grid-bar').getByText('JOIN').waitFor({ timeout: 5000 });   // hasil tab 1 tetap ada
+  await page.locator('#q-res-panel .grid-bar').getByText('kolom kunci').waitFor({ timeout: 5000 });   // hasil tab 1 tetap ada
   if (!(await ed.inputValue()).includes('JOIN')) throw 'isi editor tab 1 hilang';
   await page.locator('#q-tabs .q-tab').nth(1).locator('[data-qclose]').click();
   await yes();                                                                  // query belum disimpan → konfirmasi

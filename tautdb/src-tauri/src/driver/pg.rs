@@ -3,7 +3,7 @@
 use crate::db::{self, ColInfo, ServerInfo, TableInfo};
 use crate::designer::{build_data_clauses_for, DataPage, TableDataReq};
 use crate::driver::Engine;
-use crate::grid::{ColMeta, EditCol, EditInfo, GridResult, GridSpec};
+use crate::grid::{self, ColMeta, EditCol, EditInfo, EditSet, GridResult, GridSpec};
 use crate::lifecycle;
 use crate::query::{self, ResultSet, RunResult, RunSpec, StmtResult};
 use crate::serverinfo::{DbStat, ServerDetail};
@@ -821,109 +821,33 @@ fn pg_col_meta(client: &mut Client, stmt_sql: &str) -> Vec<ColMeta> {
     out
 }
 
-fn pg_edit_info(client: &mut Client, stmt: &str, cur_schema: &str, meta: &[ColMeta]) -> Result<EditInfo, String> {
-    let c = query::classify(stmt);
-    let words: Vec<String> = stmt.split(|ch: char| !ch.is_alphanumeric() && ch != '_').map(|w| w.to_uppercase()).collect();
-    if c.kind != "read" || words.iter().find(|w| !w.is_empty()).map(String::as_str) != Some("SELECT") {
-        return Err(tr!("Hanya hasil SELECT yang bisa diedit.", "Only SELECT results can be edited."));
+fn pg_edit_info(client: &mut Client, stmt: &str, meta: &[ColMeta]) -> Result<EditSet, String> {
+    let src = grid::row_sources(stmt, Engine::Postgres)?;
+    let origins = grid::origin_tables(meta);
+    let mut set = EditSet { join: src.many || origins.len() > 1, ..Default::default() };
+    for o in &origins {
+        // relkind diperiksa lebih dulu: untuk VIEW alasannya lebih jelas.
+        let info = pg_source(client, o, meta).and_then(|i| src.check_table(&o.1, Engine::Postgres).map(|_| i));
+        set.push(o.1.clone(), info);
     }
-    for (w, why) in [
-        ("GROUP", tr!("hasil GROUP BY", "GROUP BY result")),
-        ("DISTINCT", tr!("hasil DISTINCT", "DISTINCT result")),
-        ("UNION", tr!("hasil UNION", "UNION result")),
-        ("HAVING", tr!("hasil HAVING", "HAVING result")),
-        ("COUNT", tr!("berisi fungsi agregat", "contains an aggregate function")),
-        ("SUM", tr!("berisi fungsi agregat", "contains an aggregate function")),
-        ("AVG", tr!("berisi fungsi agregat", "contains an aggregate function")),
-        ("STRING_AGG", tr!("berisi fungsi agregat", "contains an aggregate function")),
-        ("ARRAY_AGG", tr!("berisi fungsi agregat", "contains an aggregate function")),
-    ] {
-        if words.iter().any(|x| x == w) {
-            return Err(tr!("Hanya baca: {why}.", "Read-only: {why}."));
-        }
-    }
-    if words.iter().any(|w| w == "JOIN") {
-        return Err(tr!("Hanya baca: query memakai JOIN.", "Read-only: the query uses JOIN."));
-    }
-    crate::grid::check_row_source(stmt, Engine::Postgres)?;
-    let mut tables: Vec<(String, String)> = meta
-        .iter()
-        .filter(|m| !m.table.is_empty())
-        .map(|m| (if m.schema.is_empty() { cur_schema.to_string() } else { m.schema.clone() }, m.table.clone()))
-        .collect();
-    tables.sort();
-    tables.dedup();
-    let (schema, table) = match tables.as_slice() {
-        [] => return Err(tr!("Hanya baca: hasil tidak berasal dari tabel.", "Read-only: the result does not come from a table.")),
-        [one] => one.clone(),
-        _ => {
-            return Err(tr!(
-                "Hanya baca: hasil berasal dari lebih dari satu tabel.",
-                "Read-only: the result comes from more than one table."
-            ))
-        }
-    };
+    Ok(set)
+}
+
+fn pg_source(client: &mut Client, origin: &(String, String, String), meta: &[ColMeta]) -> Result<EditInfo, String> {
+    let (schema, table, _) = origin;
     let relkind: Option<String> = client
         .query_opt(
             "SELECT c.relkind::text FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace WHERE n.nspname = $1 AND c.relname = $2",
-            &[&schema, &table],
+            &[schema, table],
         )
         .map_err(pg_err)?
         .map(|r| r.get(0));
     if !matches!(relkind.as_deref(), Some("r") | Some("p")) {
-        return Err(tr!("Hanya baca: hasil bukan tabel dasar ({table}).", "Read-only: the result is not a base table ({table})."));
+        return Err(tr!("hasil bukan tabel dasar ({table}).", "the result is not a base table ({table})."));
     }
-    let key = table_key(client, &schema, &table).map_err(|e| tr!("Hanya baca: {e}", "Read-only: {e}"))?;
-    let tcols = columns(client, &schema, &table)?;
-    let mut key_idx = Vec::new();
-    for k in &key {
-        let pos = meta.iter().position(|m| m.table == table && m.name == *k);
-        match pos {
-            Some(p) => key_idx.push(p),
-            None => {
-                return Err(tr!(
-                    "Hanya baca: kolom kunci \"{k}\" tidak ada di hasil — tambahkan ke SELECT untuk mengedit.",
-                    "Read-only: key column \"{k}\" is not in the result — add it to SELECT to edit."
-                ))
-            }
-        }
-    }
-    let edit_cols = meta
-        .iter()
-        .map(|m| {
-            let tc = if m.table == table { tcols.iter().find(|c| c.name == m.name) } else { None };
-            match tc {
-                None => EditCol {
-                    name: None,
-                    editable: false,
-                    reason: Some(tr!("kolom hasil hitungan / ekspresi", "computed column / expression")),
-                    nullable: true,
-                    data_type: String::new(),
-                    auto_increment: false,
-                    has_default: true,
-                },
-                Some(tc) => {
-                    let reason = if tc.is_generated() {
-                        Some(tr!("generated column (dihitung server)", "generated column (computed by the server)"))
-                    } else if m.binary || tc.class == "bin" {
-                        Some(tr!("data biner", "binary data"))
-                    } else {
-                        None
-                    };
-                    EditCol {
-                        name: Some(tc.name.clone()),
-                        editable: reason.is_none(),
-                        reason,
-                        nullable: tc.nullable,
-                        data_type: tc.col_type.clone(),
-                        auto_increment: tc.is_auto_increment(),
-                        has_default: tc.default.is_some() || tc.nullable || tc.is_auto_increment(),
-                    }
-                }
-            }
-        })
-        .collect();
-    Ok(EditInfo { schema, table, key, key_idx, columns: edit_cols, engine: "PostgreSQL".into() })
+    let key = table_key(client, schema, table)?;
+    let tcols = columns(client, schema, table)?;
+    grid::build_edit_info(Engine::Postgres, "PostgreSQL".into(), origin, key, &tcols, meta)
 }
 
 pub fn exec_query_session(
@@ -1044,11 +968,8 @@ pub fn exec_query_session(
         }
         r.ms = st.elapsed().as_millis();
         if r.error.is_none() && !r.columns.is_empty() && !r.col_meta.is_empty() {
-            let schema_hint = if cur_db.is_empty() { "public" } else { cur_db.as_str() };
-            match pg_edit_info(client, s, schema_hint, &r.col_meta) {
-                Ok(info) => r.edit = Some(info),
-                Err(reason) => r.edit_reason = Some(reason),
-            }
+            let set = pg_edit_info(client, s, &r.col_meta);
+            r.set_edit(set);
         }
         let failed = r.error.is_some();
         out.results.push(r);

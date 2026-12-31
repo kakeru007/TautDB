@@ -782,6 +782,10 @@ fn grid_flow(conn: &str, label: &str) {
         "INSERT INTO gtest.barang (nama, harga, stok) VALUES ('Pupuk',1500.50,10),('Benih',200,5),('Alat',NULL,1)",
         "CREATE TABLE gtest.tanpa_pk (a INT, b INT) ENGINE=InnoDB",
         "CREATE VIEW gtest.v_barang AS SELECT id, nama FROM gtest.barang",
+        "CREATE VIEW gtest.v_geser AS SELECT a.id, b.nama FROM gtest.barang a JOIN gtest.barang b ON b.id = a.id + 1",
+        "CREATE ALGORITHM=TEMPTABLE VIEW gtest.v_temp AS SELECT a.id, b.nama FROM gtest.barang a JOIN gtest.barang b ON b.id = a.id + 1",
+        "CREATE TABLE gtest.jual (id INT PRIMARY KEY, barang_id INT NULL, qty INT NOT NULL) ENGINE=InnoDB",
+        "INSERT INTO gtest.jual VALUES (1, 1, 3), (2, 1, 4), (3, NULL, 5)",
     ] {
         m.query_drop(q).unwrap();
     }
@@ -809,7 +813,6 @@ fn grid_flow(conn: &str, label: &str) {
     assert!(e.columns[1].editable && !e.columns[4].editable, "[{label}] kolom hitungan harus terkunci");
     // Tidak bisa diedit
     for (sql, why) in [
-        ("SELECT a.id, b.id FROM barang a JOIN barang b ON a.id=b.id", "JOIN"),
         ("SELECT * FROM v_barang", "VIEW"),
         ("SELECT * FROM tanpa_pk", "PRIMARY KEY"),
         ("SELECT nama, COUNT(*) FROM barang GROUP BY nama", "GROUP"),
@@ -824,10 +827,28 @@ fn grid_flow(conn: &str, label: &str) {
         "SELECT x.id, x.nama FROM (SELECT a.id, b.nama FROM barang a, barang b WHERE b.id = a.id + 1) x",
         "SELECT x.id, x.nama FROM (SELECT a.id, b.nama FROM barang a, barang b WHERE b.id = a.id + 1 LIMIT 5) x",
         "SELECT a.id, (SELECT b.nama FROM barang b WHERE b.id = a.id + 1) AS nama FROM barang a",
+        "SELECT x.id, x.nama FROM (SELECT * FROM v_geser LIMIT 5) x",
+        "SELECT x.id, x.nama FROM (SELECT * FROM v_geser) x",
+        "SELECT v.id, v.nama FROM barang b JOIN v_temp v ON v.id = b.id",
     ] {
         let r = run(sql);
         assert!(!r.edit.is_some_and(|e| e.columns[1].editable), "[{label}] {sql}: `nama` milik baris lain, tidak boleh bisa diedit");
     }
+
+    // JOIN: tiap tabel menjadi sumber sendiri; hanya kolomnya yang terbuka.
+    let r = run("SELECT j.id, j.qty, b.id, b.nama FROM jual j LEFT JOIN barang b ON b.id = j.barang_id ORDER BY j.id");
+    let src: Vec<_> = r.edit_sources.iter().map(|s| (s.label.as_str(), s.info.clone().unwrap())).collect();
+    assert!(r.edit_join);
+    assert_eq!(src.iter().map(|(l, i)| (*l, i.key_idx.clone())).collect::<Vec<_>>(), [("jual (j)", vec![0]), ("barang (b)", vec![2])]);
+    assert_eq!(src[1].1.columns.iter().map(|c| c.editable).collect::<Vec<_>>(), [false, false, true, true], "[{label}]");
+    // Self-join: dibedakan lewat alias.
+    let r = run("SELECT a.id, a.nama, b.id, b.nama FROM barang a JOIN barang b ON b.id = a.id + 1");
+    let idx: Vec<_> = r.edit_sources.iter().map(|s| (s.label.as_str(), s.info.as_ref().unwrap().key_idx.clone())).collect();
+    assert_eq!(idx, [("barang (a)", vec![0]), ("barang (b)", vec![2])], "[{label}]");
+    assert!(!r.edit_sources[0].info.as_ref().unwrap().columns[3].editable, "[{label}] kolom alias b tidak boleh ikut alias a");
+    // Tabel yang sama di dua subquery tidak bisa dibedakan.
+    let r = run("SELECT x.id, y.nama FROM (SELECT * FROM barang LIMIT 9) x JOIN (SELECT * FROM barang LIMIT 9) y ON y.id = x.id + 1");
+    assert!(r.edit.is_none(), "[{label}] {:?}", r.edit_sources);
 
     let spec = |changes: Vec<grid::Change>, confirmed: bool| grid::GridSpec {
         conn_id: conn.into(),
@@ -951,6 +972,7 @@ fn data_tab_flow(conn: &str, label: &str) {
         changes,
         confirmed: true,
         session: Some(session.into()),
+        update_only: false,
     };
     let nama2 = |m: &mut mysql::Conn| -> String { m.query_first("SELECT nama FROM dtest.t WHERE id=2").unwrap().unwrap() };
 

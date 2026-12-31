@@ -8102,7 +8102,7 @@ function qRenderResults(t, r, selection) {
   for (const x of r.results) {
     flat.push(x.extra_sets?.length ? { ...x, set_no: 1 } : x);
     (x.extra_sets || []).forEach((s, k) => flat.push({
-      ...x, ...s, set_no: k + 2, extra_sets: [], edit: null, locked_cells: [], affected: 0, last_insert_id: null, warnings: 0, info: '',
+      ...x, ...s, set_no: k + 2, extra_sets: [], edit: null, edit_sources: [], edit_join: false, locked_cells: [], affected: 0, last_insert_id: null, warnings: 0, info: '',
       edit_reason: L('Hanya baca: result set tambahan dari CALL', 'Read-only: extra result set from CALL'),
     }));
   }
@@ -8137,14 +8137,22 @@ const gridPending = (t = qs) => {
   return g ? Object.values(g.edits).reduce((n, r) => n + Object.keys(r).length, 0) + g.del.size + g.added.length : 0;
 };
 const gridRowsChanged = (t = qs) => {
-  const g = t.grid;
-  return g ? new Set([...Object.keys(g.edits).filter((r) => Object.keys(g.edits[r]).length), ...g.del]).size + g.added.length : 0;
+  const g = t.grid, x = t.results?.[g?.idx];
+  // JOIN: beberapa baris hasil bisa berisi baris tabel yang sama → dihitung sekali.
+  const id = (r) => (x?.edit_join && x.edit ? JSON.stringify(rowKeyVals(x, r)) : String(r));
+  return g ? new Set([...Object.keys(g.edits).filter((r) => Object.keys(g.edits[r]).length), ...g.del].map(id)).size + g.added.length : 0;
 };
 async function gridConfirmDiscard(t = qs) {
   if (!gridPending(t)) return true;
   if (t !== qs) qActivate(t);
   return dialog({ title: L('Buang perubahan data?', 'Discard grid edits?'), body: `<p>${esc(L(`Ada ${gridRowsChanged(t)} baris yang diubah di grid dan belum disimpan.`, `${gridRowsChanged(t)} edited row(s) in the grid have not been saved.`))}</p>`, yes: L('Buang perubahan', 'Discard'), no: L('Kembali', 'Go back'), danger: true });
 }
+/* Hasil JOIN: `edit_sources` = tabel di hasil; `edit` = info tabel yang sedang dipilih. Kunci baris = JSON nilai kunci. */
+const editSrc = (x) => x.edit_src ?? (x.edit_sources || []).findIndex((s) => s.info);
+const setEditSrc = (x, i) => { const s = x.edit_sources?.[i]; if (s?.info) { x.edit_src = i; x.edit = s.info; } return x; };
+const rowKeyVals = (x, r) => x.edit.key_idx.map((i) => x.rows[r][i]);
+/* Hasil yang dimuat ulang tetap memakai tabel yang sebelumnya dipilih. */
+const reloadedResult = (old, fresh) => setEditSrc({ ...fresh, index: old.index }, editSrc(old));
 const newGrid = (idx) => ({ idx, editing: false, edits: {}, del: new Set(), added: [] });
 
 function qRenderPanel() {
@@ -8165,19 +8173,26 @@ function qRenderPanel() {
   let bar = '';
   if (x.columns.length) {
     if (pageable) bar += `<button class="btn small" id="q-prev" ${off > 0 ? '' : 'disabled'} title="${esc(L('Halaman sebelumnya', 'Previous page'))}">${esc(L('‹ Sebelumnya', '‹ Previous'))}</button><button class="btn small" id="q-next" ${x.truncated ? '' : 'disabled'} title="${esc(L('Halaman berikutnya', 'Next page'))}">${esc(L('Berikutnya ›', 'Next ›'))}</button><span class="hint">${fmt(x.rows.length)} ${esc(L('baris per halaman (atur lewat "Maks. baris tampil")', 'rows per page (change via "Max displayed rows")'))}</span>`;
+    // JOIN: pilih satu tabel yang diedit; tabel yang tidak bisa diedit tampil nonaktif beserta alasannya.
+    const srcs = x.edit_join ? x.edit_sources || [] : [];
+    const srcPick = srcs.length ? `<label class="inline-label"><span>${esc(L('Edit tabel', 'Edit table'))}</span><select id="g-src">${srcs.map((s, i) => `<option value="${i}" ${i === editSrc(x) ? 'selected' : ''} ${s.info ? '' : 'disabled'}>${s.info ? '' : '🔒 '}${esc(s.label)}</option>`).join('')}</select></label>` : '';
+    const srcWhy = srcs.filter((s) => !s.info).map((s) => `<span class="hint">🔒 <code>${esc(s.label)}</code>: ${esc(s.reason || '')}</span>`).join('');
     if (!e) bar += `<span class="hint" title="${esc(x.edit_reason || '')}">🔒 ${esc((x.edit_reason || L('Hanya baca', 'Read-only')).replace(/^(Hanya baca|Read-only): /, L('Hanya baca — ', 'Read-only — ')))}</span>`;
-    else if (!editing) bar += `<button class="btn small" id="g-edit">${esc(L('✎ Edit data', '✎ Edit rows'))}</button><span class="hint">${esc(L('tabel', 'table'))} <code>${esc(e.schema)}.${esc(e.table)}</code> · ${esc(L('kunci', 'key'))} <code>${esc(e.key.join(', '))}</code>${e.engine && !['InnoDB', 'PostgreSQL', 'SQLite'].includes(e.engine) ? ` · <span class="danger-text">${esc(e.engine)} ${esc(L('non-transaksional', 'non-transactional'))}</span>` : ''}</span>`;
+    else if (!editing) bar += `${srcPick}<button class="btn small" id="g-edit">${esc(L('✎ Edit data', '✎ Edit rows'))}</button><span class="hint">${esc(L('tabel', 'table'))} <code>${esc(e.schema)}.${esc(e.table)}</code> · ${esc(L('kunci', 'key'))} <code>${esc(e.key.join(', '))}</code>${e.engine && !['InnoDB', 'PostgreSQL', 'SQLite'].includes(e.engine) ? ` · <span class="danger-text">${esc(e.engine)} ${esc(L('non-transaksional', 'non-transactional'))}</span>` : ''}</span>`;
     else {
       const n = gridRowsChanged();
       bar += `<span class="badge acc">${esc(L('✎ MODE EDIT ·', '✎ EDIT MODE ·'))} ${esc(e.table)}</span>
-        <button class="btn small" id="g-add">${esc(L('+ Baris', '+ Row'))}</button>
+        ${x.edit_join ? srcPick : `<button class="btn small" id="g-add">${esc(L('+ Baris', '+ Row'))}</button>`}
         <span class="spacer"></span>
         <span class="small ${n ? '' : 'muted'}">${esc(n ? L(`${n} baris berubah`, `${n} row(s) changed`) : L('Klik dua kali sel untuk mengedit', 'Double-click a cell to edit'))}</span>
         <button class="btn small ghost" id="g-revert" ${n ? '' : 'disabled'}>${esc(L('Batalkan perubahan', 'Discard changes'))}</button>
         <button class="btn small go" id="g-save" ${n ? '' : 'disabled'}>${esc(L('Simpan perubahan', 'Save changes'))}</button>
         <button class="btn small" id="g-done">${esc(L('Selesai', 'Done'))}</button>`;
     }
+    if (e) bar += srcWhy;
   }
+  // LEFT JOIN tanpa pasangan: kunci NULL, tidak ada baris tabel yang bisa diubah.
+  const noRow = (r) => !!e && rowKeyVals(x, r).some((v) => v == null);
   const num = numericCols(x.columns, x.rows);
   const cellHtml = (v, cls, attrs, c) => dataCell(v, c != null && num[c], cls, attrs);
   const colEditable = (c) => editing && e.columns[c]?.editable;
@@ -8186,14 +8201,14 @@ function qRenderPanel() {
     return `<th class="${num[i] ? 'num' : ''}">${esc(c)}${editing ? ki : ''}</th>`;
   }).join('');
   const body = x.rows.map((row, r) => {
-    const del = editing && g.del.has(r);
+    const del = editing && g.del.has(r), none = editing && noRow(r);
     const tds = row.map((v, c) => {
       const ed = g.edits[r] && Object.prototype.hasOwnProperty.call(g.edits[r], c);
       const val = ed ? g.edits[r][c] : v;
-      const can = colEditable(c) && !locked.has(r + ':' + c) && !del;
+      const can = colEditable(c) && !locked.has(r + ':' + c) && !del && !none;
       return cellHtml(val, `${can ? 'ce' : editing ? 'lk' : ''} ${ed ? 'chg' : ''}`, `data-qr="${r}" data-qc="${c}"${can ? ` tabindex="0" data-r="${r}" data-c="${c}"` : ''}`, c);
     }).join('');
-    const act = editing ? `<td class="act"><button class="btn icon ghost" data-gdel="${r}" title="${esc(del ? L('Batal hapus', 'Undo delete') : L('Tandai hapus', 'Mark for delete'))}">${del ? '↺' : '🗑'}</button></td>` : '';
+    const act = editing && !x.edit_join ? `<td class="act"><button class="btn icon ghost" data-gdel="${r}" title="${esc(del ? L('Batal hapus', 'Undo delete') : L('Tandai hapus', 'Mark for delete'))}">${del ? '↺' : '🗑'}</button></td>` : '';
     return `<tr class="${del ? 'rdel' : ''}">${act}<td class="rn">${off + r + 1}</td>${tds}</tr>`;
   }).join('');
   const added = editing ? g.added.map((nr, i) => `<tr class="radd"><td class="act"><button class="btn icon ghost" data-gaddrm="${i}" title="${esc(L('Hapus baris baru', 'Remove new row'))}">✕</button></td><td class="rn">+</td>${x.columns.map((_, c) => {
@@ -8209,7 +8224,7 @@ function qRenderPanel() {
     ${x.error ? `<div class="callout err" style="white-space:pre-wrap">${esc(x.error)}</div>` : ''}
     ${bar ? `<div class="grid-bar">${bar}</div>` : ''}
     ${x.columns.length ? `<div class="table-wrap data"><table class="datagrid data-table ${editing ? 'editing-grid' : ''}">
-      <thead><tr>${editing ? '<th></th>' : ''}<th class="rn">#</th>${head}</tr></thead>
+      <thead><tr>${editing && !x.edit_join ? '<th></th>' : ''}<th class="rn">#</th>${head}</tr></thead>
       <tbody id="g-body">${body}${added}${!x.rows.length && !g.added.length ? `<tr><td colspan="${x.columns.length + 2}" class="muted">${esc(L('0 baris.', '0 rows.'))}</td></tr>` : ''}</tbody>
     </table></div>` : ''}`;
 
@@ -8228,6 +8243,11 @@ function qRenderPanel() {
     toast(qs.inTx
       ? L('Mode edit aktif di dalam transaksi terbuka — perubahan baru permanen setelah Commit dan bisa di-Rollback.', 'Edit mode active inside open transaction — changes persist after Commit and can be Rolled Back.')
       : L('Mode edit aktif. Klik dua kali sel untuk mengubah; perubahan baru tersimpan setelah "Simpan perubahan".', 'Edit mode active. Double-click cells to edit; commit with "Save changes".'));
+  });
+  $('g-src')?.addEventListener('change', async (ev) => {
+    const i = Number(ev.target.value);
+    if (await gridConfirmDiscard()) { qs.grid = { ...newGrid(qs.resTab), editing }; setEditSrc(x, i); }
+    qRenderPanel();
   });
   $('g-done')?.addEventListener('click', async () => { if (await gridConfirmDiscard()) { qs.grid = newGrid(qs.resTab); qRenderPanel(); } });
   $('g-revert')?.addEventListener('click', () => { qs.grid = { ...newGrid(qs.resTab), editing: true }; qRenderPanel(); });
@@ -8298,7 +8318,7 @@ async function qPage(dir) {
   const r = await api('query_run', { spec });
   const n = r.results?.[0];
   if (!n || n.error) return fail(n?.error || r.blocked || L('Gagal memuat halaman.', 'Failed to load page.'));
-  t.results[idx] = { ...n, index: x.index };
+  t.results[idx] = reloadedResult(x, n);
   t.grid = newGrid(idx);
   if (t === qs && t.resTab === idx) qRenderPanel();
 }
@@ -8318,8 +8338,15 @@ function gridSet(td, val, focusNext) {
   if (td.dataset.n != null) { const n = Number(td.dataset.n); g.added[n][c] = val; key = `[data-n="${n}"][data-c="${c}"]`; }
   else {
     const r = Number(td.dataset.r);
-    g.edits[r] = g.edits[r] || {};
-    if (val === x.rows[r][c]) delete g.edits[r][c]; else g.edits[r][c] = val;
+    // JOIN: baris tabel yang sama bisa tampil berkali-kali, jadi semua kemunculannya ikut berubah
+    // (juga bila kolom yang sama di-SELECT lebih dari sekali).
+    const id = JSON.stringify(rowKeyVals(x, r));
+    const rows = x.edit_join ? x.rows.map((_, i) => i).filter((i) => JSON.stringify(rowKeyVals(x, i)) === id) : [r];
+    const cols = x.edit_join ? x.edit.columns.map((k, i) => (k.editable && k.name === col.name ? i : -1)).filter((i) => i >= 0) : [c];
+    for (const i of rows) {
+      g.edits[i] = g.edits[i] || {};
+      for (const k of cols) { if (val === x.rows[i][k]) delete g.edits[i][k]; else g.edits[i][k] = val; }
+    }
     key = `[data-r="${r}"][data-c="${c}"]`;
   }
   qRenderPanel();
@@ -8362,12 +8389,19 @@ function openCellEditor(td) {
 async function gridSave() {
   const t = qs, idx = t.resTab, x = t.results[idx], g = t.grid, e = x.edit;
   const name = (c) => e.columns[c].name;
-  const keyOf = (r) => e.key_idx.map((i) => x.rows[r][i]);
-  const changes = [];
+  const keyOf = (r) => rowKeyVals(x, r);
+  const changes = [], sent = new Set();
   for (const [r, cols] of Object.entries(g.edits)) {
     const ri = Number(r);
     if (g.del.has(ri) || !Object.keys(cols).length) continue;
-    changes.push({ op: 'update', key: keyOf(ri), set: Object.entries(cols).map(([c, v]) => [name(c), v]), orig: Object.keys(cols).map((c) => [name(c), x.rows[ri][c]]) });
+    let cs = Object.keys(cols);
+    if (x.edit_join) {   // satu UPDATE per baris tabel, satu SET per kolom
+      const id = JSON.stringify(keyOf(ri));
+      if (sent.has(id)) continue;
+      sent.add(id);
+      cs = cs.filter((c, i) => cs.findIndex((k) => name(k) === name(c)) === i);
+    }
+    changes.push({ op: 'update', key: keyOf(ri), set: cs.map((c) => [name(c), cols[c]]), orig: cs.map((c) => [name(c), x.rows[ri][c]]) });
   }
   for (const nr of g.added) {
     const missing = e.columns.filter((c, i) => c.editable && !c.has_default && !Object.prototype.hasOwnProperty.call(nr, i)).map((c) => c.name);
@@ -8376,7 +8410,7 @@ async function gridSave() {
   }
   for (const r of g.del) changes.push({ op: 'delete', key: keyOf(r) });
   if (!changes.length) return toast(L('Tidak ada perubahan.', 'No changes.'));
-  const spec = { conn_id: t.conn, schema: e.schema, table: e.table, key: e.key, changes, confirmed: false, session: t.inTx ? t.session : null };
+  const spec = { conn_id: t.conn, schema: e.schema, table: e.table, key: e.key, changes, confirmed: false, session: t.inTx ? t.session : null, update_only: !!x.edit_join };
   const plan = await api('grid_apply', { spec });
   const risky = g.del.size > 0 || (e.engine && !['InnoDB', 'PostgreSQL', 'SQLite'].includes(e.engine));
   const ok = await dialog({
@@ -8388,6 +8422,7 @@ async function gridSave() {
       <p class="small muted">${esc(t.inTx
         ? L('Dijalankan dalam transaksi terbuka (SAVEPOINT). Gunakan tombol Commit atau Rollback di toolbar query untuk mengakhiri.', 'Executed inside your open transaction (SAVEPOINT). Use Commit or Rollback in the query toolbar to finish.')
         : L('Dijalankan dalam satu transaksi (strict mode). Bila ada baris yang sudah diubah orang lain sejak dimuat, semua dibatalkan.', 'Executed in a single strict-mode transaction. If a row was concurrently modified, the entire batch rolls back.'))}</p>
+      ${x.edit_join ? `<p class="small muted">${esc(L(`Hanya tabel ${e.table} yang diubah. Bila kolom yang dipakai JOIN atau WHERE berubah, baris bisa hilang dari hasil setelah dimuat ulang.`, `Only table ${e.table} is changed. If a column used by JOIN or WHERE changes, rows may disappear from the result after reload.`))}</p>` : ''}
       <pre>${esc(plan.statements.join(';\n') + ';')}</pre>`,
     ack: risky ? L('Saya sudah memeriksa perubahan di atas.', 'I have reviewed the changes above.') : null,
     yes: t.inTx ? L('Terapkan ke Transaksi', 'Apply to Transaction') : tt('common.save', null, 'Simpan'), danger: risky,
@@ -8409,7 +8444,7 @@ async function gridSave() {
   // Muat ulang hasil dari server agar grid menampilkan data terbaru (pakai sesi transaksi bila sedang terbuka).
   try {
     const r = await api('query_run', { spec: { session: t.inTx ? t.session : 'grid-' + Q_SESSION, conn_id: t.conn, db: t.db || '', sql: x.full_sql, mode: t.inTx ? 'tx' : 'read', max_rows: Number(t.max) || 1000, offset: x.offset || 0, confirmed: false } });
-    if (r.results?.[0]) { t.results[idx] = { ...r.results[0], index: x.index }; }
+    if (r.results?.[0]) { t.results[idx] = reloadedResult(x, r.results[0]); }
   } catch (err) { fail(L('Data tersimpan, tetapi gagal memuat ulang: ', 'Changes saved, but reload failed: ') + err); }
   t.grid = { ...newGrid(idx), editing: true };
   if (t === qs && t.resTab === idx) qRenderPanel();

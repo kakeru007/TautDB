@@ -4,7 +4,12 @@ Semua perubahan penting **TautDB** dicatat di sini. Format mengikuti [Keep a Cha
 
 ## [Belum dirilis]
 
+### Ditambahkan
+- **Edit data di hasil JOIN** (SQL Query): pilih satu tabel di **Edit tabel**, lalu ubah kolomnya langsung di grid. Baris tabel yang muncul berkali-kali ikut berubah bersama dan disimpan sebagai satu UPDATE. Baris tanpa pasangan (LEFT JOIN) terkunci, dan tambah/hapus baris tidak tersedia. Berlaku untuk MariaDB/MySQL, PostgreSQL, dan SQLite; self-join hanya di MariaDB/MySQL.
+
 ### Diperbaiki
+- **MariaDB/MySQL: VIEW di dalam subquery bisa dianggap tabel dasar di grid hasil query**, sehingga edit bisa mengenai baris yang salah. Kini query yang memakai VIEW selalu hanya-baca.
+- Sel terkunci di mode edit grid (mis. kolom hitungan) merusak tata letak tabel.
 - **Edit data di hasil query bisa mengubah atau menghapus baris yang salah**. Pada SQLite, kolom dicocokkan dari nama di hasil, sehingga `SELECT parent_id AS id, nama FROM t` memakai `parent_id` sebagai kunci dan tombol hapus menghapus baris lain. Pada PostgreSQL dan SQLite, self-join dengan koma (`FROM t a, t b`) dianggap satu tabel; pada MariaDB/MySQL hal yang sama terjadi untuk self-join di dalam subquery. Kini kolom SQLite dicocokkan dari kolom asalnya, dan hasil yang kunci serta kolomnya bisa berasal dari baris berbeda menjadi hanya-baca.
 - Tautan CHANGELOG di catatan rilis GitHub membuka halaman 404. Kini tautannya memakai alamat lengkap ke CHANGELOG versi tersebut.
 
