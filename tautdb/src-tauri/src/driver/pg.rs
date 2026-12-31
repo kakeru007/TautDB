@@ -845,6 +845,7 @@ fn pg_edit_info(client: &mut Client, stmt: &str, cur_schema: &str, meta: &[ColMe
     if words.iter().any(|w| w == "JOIN") {
         return Err(tr!("Hanya baca: query memakai JOIN.", "Read-only: the query uses JOIN."));
     }
+    crate::grid::check_row_source(stmt, Engine::Postgres)?;
     let mut tables: Vec<(String, String)> = meta
         .iter()
         .filter(|m| !m.table.is_empty())

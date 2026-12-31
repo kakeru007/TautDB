@@ -143,3 +143,50 @@ fn it_pg_monitor_snapshot_and_kill() {
     let err = monitor::kill(&KillReq { conn_id: "pg".into(), process_id: 2_000_000_000, mode: "connection".into() }).unwrap_err();
     assert!(err.contains("tidak ditemukan"), "{err}");
 }
+
+/// Hasil hanya boleh diedit bila kunci dan kolomnya berasal dari baris yang sama.
+#[test]
+fn it_pg_edit_hasil_self_join() {
+    let Some(c) = cfg() else { return };
+    register(&c);
+    let mut cl = pg::connect(&c).unwrap();
+    cl.batch_execute(
+        "DROP SCHEMA IF EXISTS it_edit CASCADE;
+         CREATE SCHEMA it_edit;
+         CREATE TABLE it_edit.t (id int PRIMARY KEY, parent_id int, nama text);
+         INSERT INTO it_edit.t VALUES (1, NULL, 'Induk'), (2, 1, 'Anak');",
+    )
+    .unwrap();
+    let run = |sql: &str| {
+        crate::query::run(&crate::query::RunSpec {
+            session: "it_edit".into(),
+            conn_id: "pg".into(),
+            db: "it_edit".into(),
+            sql: sql.into(),
+            mode: "read".into(),
+            max_rows: 100,
+            offset: 0,
+            confirmed: false,
+            stop_on_error: None,
+        })
+        .unwrap()
+        .results
+        .remove(0)
+    };
+    for sql in [
+        "SELECT a.id, b.nama FROM it_edit.t a, it_edit.t b WHERE b.parent_id = a.id",
+        "SELECT x.id, x.nama FROM (SELECT a.id, b.nama FROM it_edit.t a, it_edit.t b WHERE b.parent_id = a.id) x",
+        "SELECT a.id, (SELECT b.nama FROM it_edit.t b WHERE b.parent_id = a.id) AS nama FROM it_edit.t a",
+    ] {
+        let r = run(sql);
+        assert!(r.error.is_none(), "{sql}: {:?}", r.error);
+        assert!(!r.edit.is_some_and(|e| e.columns[1].editable), "{sql}: `nama` milik baris lain, tidak boleh bisa diedit");
+    }
+    // Alias tidak mengubah kolom asal.
+    let r = run("SELECT parent_id AS id, nama FROM it_edit.t");
+    assert!(r.edit.is_none(), "kunci asli tidak ada di hasil");
+    let e = run("SELECT id AS kode, nama AS label, upper(nama) AS nama FROM it_edit.t").edit.expect("bisa diedit");
+    assert_eq!((e.key_idx, e.columns[1].name.as_deref(), e.columns[2].editable), (vec![0], Some("nama"), false));
+    crate::query::close("it_edit");
+    cl.batch_execute("DROP SCHEMA it_edit CASCADE").unwrap();
+}

@@ -5,6 +5,7 @@ Semua perubahan penting **TautDB** dicatat di sini. Format mengikuti [Keep a Cha
 ## [Belum dirilis]
 
 ### Diperbaiki
+- **Edit data di hasil query bisa mengubah atau menghapus baris yang salah**. Pada SQLite, kolom dicocokkan dari nama di hasil, sehingga `SELECT parent_id AS id, nama FROM t` memakai `parent_id` sebagai kunci dan tombol hapus menghapus baris lain. Pada PostgreSQL dan SQLite, self-join dengan koma (`FROM t a, t b`) dianggap satu tabel; pada MariaDB/MySQL hal yang sama terjadi untuk self-join di dalam subquery. Kini kolom SQLite dicocokkan dari kolom asalnya, dan hasil yang kunci serta kolomnya bisa berasal dari baris berbeda menjadi hanya-baca.
 - Tautan CHANGELOG di catatan rilis GitHub membuka halaman 404. Kini tautannya memakai alamat lengkap ke CHANGELOG versi tersebut.
 
 ## [1.3.0] — 2026-12-23
